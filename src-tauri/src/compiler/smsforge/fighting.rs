@@ -11,7 +11,7 @@ const ROUND: &str = "src/duel_mirror_round.inc";
 const TAG: &str = "smsforge.fighting.g6e/v1";
 const P1: &str = "RDS_P1_START_X";
 const P2: &str = "RDS_P2_START_X";
-const PROFILE_INPUTS: [(&str, &str, &str, &str, &str); 3] = [
+const PROFILE_INPUTS: [(&str, &str, &str, &str, &str); 4] = [
     (
         "inc/duel_rules.h",
         "#define MOF_DUEL_HEAVY_HITSTOP 11u",
@@ -31,6 +31,13 @@ const PROFILE_INPUTS: [(&str, &str, &str, &str, &str); 3] = [
         "port_apron_scroll=16u-(center>>3);",
         "port_apron_scroll=RDS_SMS_APRON_OFFSET-(center>>RDS_SMS_APRON_SHIFT);",
         "rolagem do plano distante",
+        "RDS_SMS_APRON_OFFSET",
+    ),
+    (
+        ROUND,
+        "mof_magic_plan(&duel,16u-((duel.fighters[0].x+duel.fighters[1].x)>>4));",
+        "mof_magic_plan(&duel,RDS_SMS_APRON_OFFSET-((duel.fighters[0].x+duel.fighters[1].x)>>(1+RDS_SMS_APRON_SHIFT)));",
+        "alinhamento dos efeitos com o plano distante",
         "RDS_SMS_APRON_OFFSET",
     ),
 ];
