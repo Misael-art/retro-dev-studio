@@ -34,7 +34,7 @@ export default function SmsFightArena({ art, value, disabled, onChange }: Props)
     setDrag(null);
   }
   return <section aria-label="Arena de luta" className="grid gap-2">
-    <div className="flex items-baseline justify-between"><strong>Arena de luta</strong><small>Posições iniciais · 256 × 192</small></div>
+    <div className="flex items-baseline justify-between"><strong>Arena · posições iniciais</strong><small>Master System · 256 × 192</small></div>
     <svg ref={svg} viewBox="0 0 256 192" role="group" aria-label="Canvas da arena. Arraste um lutador ou use as setas."
       data-testid="sms-arena-canvas" style={{ imageRendering: "pixelated", touchAction: "none", width: "min(100%, 48vh, 512px)", margin: "auto" }}
       onPointerMove={e => { const p = pointer.current; if (p?.id === e.pointerId) setDrag(position(p.player, logicalX(e) - p.offset)); }}

@@ -20,6 +20,7 @@ interface Cartridge {
   bytes: number;
   log: string;
   log_excerpt: string;
+  sms_header_verified?: boolean;
 }
 
 export default function SmsForgeProject({ visible, onClose, createMode = false }: { visible: boolean; onClose: () => void; createMode?: boolean }) {
@@ -82,7 +83,7 @@ export default function SmsForgeProject({ visible, onClose, createMode = false }
     onClose={() => { if (!dirty || window.confirm("Fechar sem salvar a arena?")) onClose(); }} closeDisabled={busy} closeOnEscape={!busy} testId="smsforge-dialog">
     <div className="grid max-h-[72vh] gap-3 overflow-y-auto pr-1">
       {createMode && !project && <form className="grid gap-2" onSubmit={e => { e.preventDefault(); void action(async () => loadProject(await invoke<Project>("smsforge_create_fighter", { parent, name: gameName.trim() }))); }}>
-        <strong>Novo jogo de luta · Master System</strong>
+        <strong>Novo jogo de luta · Sega Master System</strong>
         <label className="rds-start-name">Nome do jogo<input required maxLength={64} autoFocus data-testid="sms-game-name" value={gameName} disabled={busy} onChange={e => setGameName(e.target.value)} /></label>
         <small>{parent ?? "~/RetroDevStudio-work/projects"} / {gameName.trim() || "…"}</small>
         <div className="flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => void action(async () => {
@@ -148,8 +149,8 @@ export default function SmsForgeProject({ visible, onClose, createMode = false }
       {status && <p role="status" data-testid="smsforge-status">{status}</p>}
       {error && <p role="alert" className="rds-start-error whitespace-pre-wrap break-words">{error}</p>}
       {cartridge && <details className="rds-start-more" data-testid="smsforge-receipt">
-        <summary>Recibo da ROM · {(cartridge.bytes / 1024).toLocaleString()} KiB</summary>
-        <dl className="grid gap-1 break-all"><dt>Cartucho</dt><dd>{cartridge.rom}</dd><dt>SHA-256</dt><dd>{cartridge.sha256}</dd><dt>Log</dt><dd>{cartridge.log}</dd></dl>
+        <summary>Recibo da ROM Master System · {(cartridge.bytes / 1024).toLocaleString()} KiB</summary>
+        <dl className="grid gap-1 break-all"><dt>Cartucho</dt><dd>{cartridge.rom}</dd><dt>SHA-256</dt><dd>{cartridge.sha256}</dd><dt>Log</dt><dd>{cartridge.log}</dd><dt>Hardware de destino</dt><dd>Sega Master System{cartridge.sms_header_verified ? " · cabeçalho do cartucho conferido" : ""}</dd></dl>
         <pre className="max-h-48 overflow-auto whitespace-pre-wrap">{cartridge.log_excerpt}</pre>
       </details>}
     </div>

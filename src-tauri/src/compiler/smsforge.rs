@@ -171,6 +171,8 @@ pub struct Cartridge {
     log: PathBuf,
     #[serde(default)]
     log_excerpt: String,
+    #[serde(default)]
+    sms_header_verified: bool,
 }
 
 fn log_tail(file: &Path) -> String {
@@ -207,6 +209,14 @@ fn new_session(project: &Path) -> Result<(String, PathBuf), String> {
     let path = root.join(&id);
     fs::create_dir(&path).map_err(|e| e.to_string())?;
     Ok((id, path))
+}
+
+fn has_sms_header(data: &[u8]) -> bool {
+    [0x7ff0, 0x3ff0, 0x1ff0].into_iter().any(|offset| {
+        data.get(offset..offset + 16).is_some_and(|header| {
+            header.starts_with(b"TMR SEGA") && matches!(header[15] >> 4, 3 | 4)
+        })
+    })
 }
 
 fn build(directory: String, variant: String) -> Result<Cartridge, String> {
@@ -253,6 +263,13 @@ fn build(directory: String, variant: String) -> Result<Cartridge, String> {
     let rom = resolve(&session, &artifact.join(&rom_rel))?;
     let data = fs::read(&rom).map_err(|e| e.to_string())?;
     let sha256 = sha256_hex(&data);
+    let sms_header_verified = has_sms_header(&data);
+    if project.arena.is_some() && !sms_header_verified {
+        return Err(format!(
+            "A ROM de luta não contém o cabeçalho de cartucho Sega Master System. Log: {}",
+            log.display()
+        ));
+    }
     if data.is_empty()
         || record["schema"] != "smsforge.candidate_build/v1"
         || record["project"] != project.name
@@ -273,6 +290,7 @@ fn build(directory: String, variant: String) -> Result<Cartridge, String> {
         ));
     }
     let result = Cartridge {
+        sms_header_verified,
         session: id,
         name: project.name,
         variant,
@@ -415,6 +433,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cartridge_header_distinguishes_sms_and_game_gear() {
+        let mut rom = vec![0; 0x8000];
+        rom[0x7ff0..0x7ff8].copy_from_slice(b"TMR SEGA");
+        rom[0x7fff] = 0x4c;
+        assert!(has_sms_header(&rom));
+        rom[0x7fff] = 0x7c;
+        assert!(!has_sms_header(&rom));
+        assert!(!has_sms_header(&rom[..0x2000]));
+    }
+
+    #[test]
     fn indexed_fighting_recipe_belongs_to_selected_game() {
         let root = std::env::temp_dir().join(format!(
             "rds-sms-test-{}-{}",
@@ -455,6 +484,7 @@ mod tests {
         let rom = rom_dir.join("demo.sms");
         fs::write(&rom, b"original").unwrap();
         let receipt = Cartridge {
+            sms_header_verified: false,
             session: id.into(),
             name: "demo".into(),
             variant: NOMINAL.into(),
