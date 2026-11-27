@@ -18,7 +18,7 @@ export default function PlatformPortDialog({ projectDir, projectName, source, on
   const origin = source === "megadrive" ? "md" : source;
   const options = platforms.filter(([id]) => id !== origin);
   const key = "rds.port-target.v1:" + projectDir;
-  const [target, setTarget] = useState(() => {
+  const [target, setTarget] = useState<string>(() => {
     try {
       const saved = localStorage.getItem(key);
       return options.find(([id]) => id === saved)?.[0] ?? "";
