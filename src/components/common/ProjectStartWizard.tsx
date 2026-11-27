@@ -32,6 +32,7 @@ export interface ProjectStartWizardProps {
   onCreate: () => void;
   onImport: () => void;
   onOpen: () => void;
+  onOpenSmsForge: () => void;
   onImportRom?: () => void;
   onOpenDetected: () => void;
   onSuggestedName: () => void;
@@ -42,7 +43,7 @@ export interface ProjectStartWizardProps {
 const INTENTS: { id: Intent; icon: IconName; title: string; detail: string }[] = [
   { id: "new", icon: "spawn", title: "Criar do zero", detail: "Uma cena vazia para construir seu próprio jogo." },
   { id: "template", icon: "studio-scene", title: "Começar com um modelo", detail: "Escolha uma base pronta e transforme em seu jogo." },
-  { id: "open", icon: "studio-files", title: "Abrir projeto", detail: "Continue um projeto RetroDev que você já salvou." },
+  { id: "open", icon: "studio-files", title: "Abrir projeto", detail: "Continue um projeto RetroDev ou SMSForge." },
   { id: "import", icon: "export", title: "Importar projeto", detail: "Traga um projeto Mega Drive, MUGEN ou outro formato disponível." },
 ];
 const platformName = (target: "megadrive" | "snes") => target === "megadrive" ? "Mega Drive" : "Super Nintendo";
@@ -140,6 +141,7 @@ export default function ProjectStartWizard(p: ProjectStartWizardProps) {
         {step === "open" && <div className="rds-start-open">
           <Icon name="studio-files" size={56} /><p>Selecione o arquivo <strong>project.rds</strong> do projeto que deseja continuar.</p>
           <button type="button" data-testid="wizard-open-project" className="rds-start-primary" disabled={p.busy} onClick={p.onOpen}>Selecionar projeto salvo</button>
+          <button type="button" data-testid="wizard-open-smsforge" disabled={p.busy} onClick={p.onOpenSmsForge}>Abrir Master System (SMSForge)</button>
         </div>}
         {step === "details" && <form id="project-start-form" onSubmit={event => { event.preventDefault(); if (!p.busy) { if (intent === "import") p.onImport(); else p.onCreate(); } }}>
           <div className="rds-start-summary"><Icon name={intent === "import" ? "studio-files" : "studio-game"} size={30} />

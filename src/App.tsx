@@ -1,3 +1,4 @@
+import SmsForgeProject from "./components/common/SmsForgeProject";
 import CommandHint from "./components/common/CommandHint";
 import ProjectStartWizard from "./components/common/ProjectStartWizard";
 import ImageIngress from "./components/artstudio/ImageIngress";
@@ -1957,6 +1958,7 @@ export default function App() {
   // Automacao E2E: substitui SO o dialogo nativo de pasta (que o WebDriver nao dirige).
   const pendingExternalImportPathRef = useRef<string | null>(null);
   const pendingProjectOpenFileRef = useRef<{ path: string | null } | null>(null);
+  const [showSmsForge, setShowSmsForge] = useState(false);
   const [showProjectWizard, setShowProjectWizard] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
   const [projectWizardError, setProjectWizardError] = useState("");
@@ -2848,6 +2850,12 @@ export default function App() {
           shortcut: getShortcutLabel("project.open", shortcuts),
           title: getShortcutTitle("project.open", "Abrir workspace existente", shortcuts),
           testId: "menu-action-project-open",
+        },
+        {
+          label: "Abrir Master System (SMSForge)",
+          onClick: () => setShowSmsForge(true),
+          title: "Selecionar projeto, compilar a variante e testar no Emulicious",
+          testId: "menu-action-smsforge",
         },
         {
           label: creatingProject ? "Importando..." : "Importar Projeto Externo",
@@ -5402,7 +5410,9 @@ export default function App() {
           </div>
         </form>
       </Dialog>
+      <SmsForgeProject visible={showSmsForge} onClose={() => setShowSmsForge(false)} />
       {showProjectWizard && <ProjectStartWizard
+        onOpenSmsForge={() => { setShowProjectWizard(false); setShowSmsForge(true); }}
         activeProject={Boolean(activeProjectDir)} busy={creatingProject} loading={templatesLoading}
         name={newProjName} target={newProjTarget} templates={projectTemplates}
         selectedTemplate={selectedTemplate} canCreateSelected={Boolean(selectedTemplateAvailability?.readyToCreate)} profiles={externalImportProfiles} selectedProfile={selectedExternalImportProfile}

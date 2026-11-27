@@ -1,3 +1,9 @@
+## Abrir e testar um projeto Master System no Linux
+
+No Studio, escolha **Projeto → Abrir Master System (SMSForge)**. O assistente inicial também oferece **Abrir projeto → Abrir Master System (SMSForge)**. Selecione a pasta que contém `.mddev/project.json`. Escolha a variante, use **Compilar ROM .sms** e, após o recibo, **Testar no Emulicious**. O seletor usa os manifestos de candidatos encontrados no projeto. **Escolher outro manifesto** permite compilar uma receita nova. Alterar a variante exige outra compilação para testar.
+
+Para `SMS_projects/master_of_fighters`, a receita de luta usada pela candidata Alis Guardiões G6e é `out/diagnostics/alis_guardioes_g6/chapter.json`. A opção padrão compila o esqueleto. O Studio compila as fontes atuais no SMSForge e confere o tamanho e o SHA-256 do cartucho com o recibo dessa compilação. A janela **Recibo da ROM** mostra o arquivo e o log. O perfil de controles do lançador oficial é usado quando disponível no Steam Deck. A edição de fontes e recursos do jogo continua no projeto SMSForge.
+
 ## Recertificação Full do Deck em 26/11/2026
 
 

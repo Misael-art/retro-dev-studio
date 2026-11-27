@@ -6853,6 +6853,9 @@ pub fn run() {
         .manage(ProjectAssetWatchState::default())
         .manage(ProjectAssetScopeState::default())
         .invoke_handler(tauri::generate_handler![
+            compiler::smsforge::smsforge_open,
+            compiler::smsforge::smsforge_build,
+            compiler::smsforge::smsforge_play,
             close_studio_panel,
             app_build_identity,
             // Build pipeline

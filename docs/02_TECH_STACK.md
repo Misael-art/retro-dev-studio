@@ -33,6 +33,10 @@
 - `serde` / `serde_json` para schema UGDM
 - Rascunhos desktop: `scenePersistence.ts` mantém formato/contexto/revisão e usa IPC `scene_draft_storage`, no backend existente, para escrita atômica + sincronização + leitura de confirmação em `<projeto>/.rds/scene-drafts/<SHA256(scenePath)>.json`. `localStorage` é entrada legada de migração; sua leitura não comprova durabilidade após matar WebKit. Sem novo banco, dependência ou autosave paralelo; a cena editável só muda pelo save canônico. Falha antes do recibo deixa o rascunho não confirmado. Isso não garante sobrevivência a perda do disco ou falha de energia em qualquer filesystem.
 
+### Master System com SMSForge (Experimental, Linux)
+
+O adaptador Tauri abre projetos com `.mddev/project.json` da plataforma `sega_master_system`. O build usa SDCC/devkitSMS e o wrapper da instalação externa em `SMSFORGE_ROOT` (padrão em `~/Projects/SMSForge`). Requer Bash e Bubblewrap com suporte a overlay. As saídas da compilação ficam em `$RDS_WORK_ROOT/sessions/smsforge`, com padrão em `~/RetroDevStudio-work`. O Emulicious e o Java vêm da instalação local do SMSForge. No Deck o build exige admissão do Fôlego. O adaptador preserva a edição e a compilação existentes de Mega Drive e SNES.
+
 ### Emulacao
 - Libretro API via FFI no Rust
 - Cores oficiais consumidos como binarios externos
