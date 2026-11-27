@@ -6,6 +6,12 @@ work=${RDS_WORK_ROOT:-"$HOME/RetroDevStudio-work"}
 state="$work/desktop-launcher"
 exe="$PWD/src-tauri/target-test/debug/retro-dev-studio"
 mkdir -p "$state" "$work/tmp"
+# KDE launches desktop files without the development shell's managed Bison path.
+bison_root="${RDS_HOST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/retrodevstudio}/bootstrap/bison-3.8.2-8/usr"
+export PATH="$HOME/.cargo/bin:$PATH"
+if [[ -x "$bison_root/bin/bison" ]]; then
+  export PATH="$bison_root/bin:$PATH" BISON_PKGDATADIR="$bison_root/share/bison"
+fi
 export TMPDIR="$work/tmp" RDS_BUILD_JOBS=1 CARGO_BUILD_JOBS=1
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_CODEGEN_UNITS=1
 export RUSTC_WORKSPACE_WRAPPER="$PWD/scripts/deck-rustc.sh" MALLOC_ARENA_MAX=2
