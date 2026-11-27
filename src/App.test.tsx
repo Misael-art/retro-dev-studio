@@ -2420,29 +2420,30 @@ describe("App build flow", () => {
   });
 
   it("disables Build & Run and explains why when live validation reports a fresh fatal error", async () => {
+    const hardwareWithError = {
+      vram_used: 70000,
+      vram_limit: 65536,
+      sprite_count: 12,
+      sprite_limit: 80,
+      scanline_sprite_peak: 6,
+      scanline_sprite_limit: 20,
+      dma_used: 70000,
+      dma_limit: 7372,
+      palette_banks_used: 2,
+      palette_banks_limit: 4,
+      bg_layers: 2,
+      bg_layers_limit: 4,
+      errors: ["Estouro de VRAM"],
+      warnings: [],
+    };
+    mocks.validateSceneDraft.mockResolvedValue({ ok: true, error: "", hw_status: hardwareWithError });
     await act(async () => {
-      useEditorStore.setState({
-        hwStatus: {
-          vram_used: 70000,
-          vram_limit: 65536,
-          sprite_count: 12,
-          sprite_limit: 80,
-          scanline_sprite_peak: 6,
-          scanline_sprite_limit: 20,
-          dma_used: 70000,
-          dma_limit: 7372,
-          palette_banks_used: 2,
-          palette_banks_limit: 4,
-          bg_layers: 2,
-          bg_layers_limit: 4,
-          errors: ["Estouro de VRAM"],
-          warnings: [],
-        },
-        hwValidationState: "fresh",
-        hwValidatedRevision: 1,
-      });
-      await flush();
+      useEditorStore.getState().requestHwValidationRefresh();
     });
+    await flushUntil(() => {
+      const state = useEditorStore.getState();
+      return state.hwValidationState === "fresh" && state.hwStatus === hardwareWithError;
+    }, 80, 25);
 
     const buildButton = findBuildRunButton(container);
     const reason = container.querySelector("[data-testid='build-disabled-reason']");
@@ -3724,13 +3725,14 @@ describe("App build flow", () => {
   });
 
   it("shows an explicit pending live analysis summary while keeping Build & Run enabled", async () => {
+    // Keep this validation in flight while exercising the pending build controls.
+    mocks.validateSceneDraft.mockClear();
+    mocks.validateSceneDraft.mockImplementation(() => new Promise(() => {}));
     await act(async () => {
-      useEditorStore.setState({
-        hwValidationState: "pending",
-        hwValidationError: null,
-      });
-      await flush();
+      useEditorStore.getState().requestHwValidationRefresh();
     });
+    await flushUntil(() => mocks.validateSceneDraft.mock.calls.length > 0, 80, 25);
+    expect(useEditorStore.getState().hwValidationState).toBe("pending");
 
     const buildButton = findBuildRunButton(container);
     const liveState = container.querySelector("[data-testid='build-live-state']");
