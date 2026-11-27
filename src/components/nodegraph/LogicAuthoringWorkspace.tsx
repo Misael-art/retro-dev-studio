@@ -7,7 +7,7 @@ import { InstanceCodeView, LogicViewTabs } from "./InstanceCodeView";
 
 const NodeGraphEditor = lazy(() => import("./NodeGraphEditor"));
 
-export default function LogicAuthoringWorkspace({ showNativePoses, nodes, code }: { showNativePoses: boolean; nodes?: ReactNode; code?: ReactNode }) {
+export default function LogicAuthoringWorkspace({ showNativePoses, code }: { showNativePoses: boolean; code?: ReactNode }) {
   const view = useCodeFocusStore((state) => state.logicView);
   const codePanel = useRef<PanelImperativeHandle | null>(null);
   const lastCodeWidth = useRef(42);
@@ -24,9 +24,9 @@ export default function LogicAuthoringWorkspace({ showNativePoses, nodes, code }
               <div className="flex h-full min-h-0 flex-col">
                 {showNativePoses ? <div className="shrink-0 border-b border-[#313244] px-2 py-1"><PoseDurationField testId="nodes-pose-duration" /></div> : null}
                 <div className="relative min-h-0 flex-1">
-                  {nodes ?? <Suspense fallback={<p className="p-3 text-sm">Carregando Nós…</p>}>
+                  <Suspense fallback={<p className="p-3 text-sm">Carregando Nós…</p>}>
                     <NodeGraphEditor />
-                  </Suspense>}
+                  </Suspense>
                 </div>
               </div>
             </Panel>

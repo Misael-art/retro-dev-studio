@@ -1,3 +1,7 @@
+import { EntityPaletteSection, PaletteQuickBanks, PaletteSummary } from "../inspector/PalettePanel";
+import PaletteBankManager, { buildArtStudioPaletteManager } from "./PaletteBankManager";
+export { buildArtStudioPaletteManager } from "./PaletteBankManager";
+export type { ArtStudioPaletteEntry, ArtStudioPaletteSlot, ArtStudioPaletteManager } from "./PaletteBankManager";
 import { requestCameraConfiguration } from "../../core/cameraWorkflow";
 import {
   createContext,
@@ -9,6 +13,7 @@ import {
   useRef,
   useState,
   type Dispatch,
+  type ReactNode,
   type DragEvent,
   type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
@@ -514,66 +519,6 @@ export function buildArtStudioHitboxCMetadata(
   }
   lines.push("};");
   return lines.join("\n");
-}
-
-export type ArtStudioPaletteEntry = {
-  asset: string;
-  slot: number;
-  colors: string[];
-};
-
-export type ArtStudioPaletteSlot = {
-  slot: number;
-  assets: string[];
-  assetCount: number;
-  colors: string[];
-  conflict: boolean;
-  suggestion: string;
-};
-
-export type ArtStudioPaletteManager = {
-  target: string;
-  slots: ArtStudioPaletteSlot[];
-  status: "ok" | "warn";
-  experimentalFeatures: string[];
-};
-
-function normalizePaletteSignature(colors: string[]): string {
-  return colors.map((color) => color.trim().toLowerCase()).join("|");
-}
-
-export function buildArtStudioPaletteManager(
-  entries: ArtStudioPaletteEntry[],
-  target: "megadrive" | "snes" | string
-): ArtStudioPaletteManager {
-  const slotCount = target === "snes" ? 8 : 4;
-  const slots: ArtStudioPaletteSlot[] = Array.from({ length: slotCount }, (_, slot) => {
-    const slotEntries = entries.filter((entry) => entry.slot === slot);
-    const signatures = new Set(slotEntries.map((entry) => normalizePaletteSignature(entry.colors)));
-    const colors = Array.from(
-      new Set(slotEntries.flatMap((entry) => entry.colors.map((color) => color.trim().toLowerCase())))
-    );
-    const conflict = signatures.size > 1;
-    return {
-      slot,
-      assets: slotEntries.map((entry) => entry.asset),
-      assetCount: slotEntries.length,
-      colors,
-      conflict,
-      suggestion: conflict
-        ? "merge palettes or move one asset to another slot"
-        : slotEntries.length > 0
-          ? "slot compatible"
-          : "slot free",
-    };
-  });
-
-  return {
-    target,
-    slots,
-    status: slots.some((slot) => slot.conflict) ? "warn" : "ok",
-    experimentalFeatures: ["palette_animation", "mid_screen_palette_swap", "shadow_highlight"],
-  };
 }
 
 export type ArtStudioPreviewOnionFrame = {
@@ -1987,6 +1932,7 @@ function ArtStudioInspectorSection() {
           : "border-[#334155] bg-[#111827] text-[#94a3b8]";
   const activeFrame = activeSequence?.frames[0] ?? 0;
   const projectFps = useEditorStore((editor) => editor.projectFps);
+  const activeTarget = useEditorStore((editor) => editor.activeTarget);
   const occurrenceAnimation = activeSequence?.sourceAnimation;
   const imageDurations = occurrenceAnimation
     ? new Set(occurrenceDurations({ ...occurrenceAnimation, fps: activeSequence?.fps ?? occurrenceAnimation.fps }, projectFps)
@@ -2012,7 +1958,7 @@ function ArtStudioInspectorSection() {
           },
         ]
       : [],
-    "megadrive"
+    activeTarget
   );
   const importStrategy = buildArtStudioImportStrategy();
 
@@ -2636,46 +2582,7 @@ function ArtStudioInspectorSection() {
                 />
               ))}
             </div>
-            <div
-              data-testid="artstudio-palette-manager"
-              className="mt-3 rounded-xl border border-[#1f2937] bg-[#0b1220] p-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#94e2d5]">
-                  Palette manager
-                </span>
-                <span className={paletteManager.status === "warn" ? "text-[10px] text-[#f9e2af]" : "text-[10px] text-[#a6e3a1]"}>
-                  {paletteManager.status}
-                </span>
-              </div>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                {paletteManager.slots.map((slot) => (
-                  <div
-                    key={slot.slot}
-                    className={`rounded-lg border px-2 py-1.5 text-[10px] ${
-                      slot.conflict
-                        ? "border-[#f38ba8]/35 bg-[#f38ba8]/10 text-[#fecdd3]"
-                        : "border-[#334155] bg-[#111827] text-[#94a3b8]"
-                    }`}
-                  >
-                    Slot {slot.slot}: {slot.assetCount} asset(s)
-                    <span className="block truncate text-[#64748b]" title={slot.suggestion}>
-                      {slot.suggestion}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {paletteManager.experimentalFeatures.map((feature) => (
-                  <span
-                    key={feature}
-                    className="rounded-full border border-[#cba6f7]/30 bg-[#cba6f7]/10 px-2 py-0.5 text-[9px] text-[#e9d5ff]"
-                  >
-                    Experimental: {feature}
-                  </span>
-                ))}
-              </div>
-            </div>
+            <PaletteBankManager manager={paletteManager} />
           </div>
         </div>
 
@@ -2736,7 +2643,7 @@ function ArtStudioInspectorSection() {
   );
 }
 
-export default function ArtStudioPanel() {
+export default function ArtStudioPanel({ adapterPalettes }: { adapterPalettes?: ReactNode } = {}) {
   // JV05: o divisor palco/timeline sobrevive a sair e voltar para Arte (mesmo mecanismo do shell).
   const artLayout = useDefaultLayout({
     id: "retrodev-artstudio-layout",
@@ -2782,7 +2689,7 @@ export default function ArtStudioPanel() {
     }
     return constrainSpriteFrameSize(activeTarget, asset, width, height);
   }, [activeTarget]);
-  const [artMode, setArtMode] = useState<"prepare" | "pixel">("prepare");
+  const [artMode, setArtMode] = useState<"prepare" | "pixel" | "palettes">("prepare");
   /** Área visível do stage (sem o padding), para o zoom de enquadramento. */
   const stageViewportSize = useCallback(() => {
     const stage = stageScrollRef.current;
@@ -4226,9 +4133,10 @@ export default function ArtStudioPanel() {
               type="button"
               role="tab"
               data-testid="artstudio-mode-prepare"
-              aria-selected={artMode === "prepare"}
+              disabled={Boolean(adapterPalettes)} title={adapterPalettes ? "A receita deste round fornece poses prontas." : undefined}
+              aria-selected={!adapterPalettes && artMode === "prepare"}
               onClick={() => setArtMode("prepare")}
-              className={`px-3 py-1 ${artMode === "prepare" ? "bg-[#7dd3fc]/20 text-[#7dd3fc]" : "text-[#94a3b8] hover:bg-[#1f2937]"}`}
+              className={`px-3 py-1 ${!adapterPalettes && artMode === "prepare" ? "bg-[#7dd3fc]/20 text-[#7dd3fc]" : "text-[#94a3b8] hover:bg-[#1f2937]"}`}
             >
               Preparar e animar
             </button>
@@ -4236,17 +4144,25 @@ export default function ArtStudioPanel() {
               type="button"
               role="tab"
               data-testid="artstudio-mode-pixel"
-              aria-selected={artMode === "pixel"}
+              disabled={Boolean(adapterPalettes)} title={adapterPalettes ? "A gravação de pixels desta receita ainda não está integrada." : undefined}
+              aria-selected={!adapterPalettes && artMode === "pixel"}
               onClick={() => setArtMode("pixel")}
-              className={`px-3 py-1 ${artMode === "pixel" ? "bg-[#7dd3fc]/20 text-[#7dd3fc]" : "text-[#94a3b8] hover:bg-[#1f2937]"}`}
+              className={`px-3 py-1 ${!adapterPalettes && artMode === "pixel" ? "bg-[#7dd3fc]/20 text-[#7dd3fc]" : "text-[#94a3b8] hover:bg-[#1f2937]"}`}
             >
               Editor de pixels (MD)
             </button>
+            <button type="button" role="tab" data-testid="artstudio-mode-palettes" aria-selected={Boolean(adapterPalettes) || artMode === "palettes"}
+              onClick={() => setArtMode("palettes")} className="px-3 py-1 text-[#94a3b8] aria-selected:bg-[#7dd3fc]/20 aria-selected:text-[#7dd3fc]">Paletas</button>
           </div>
           <span className="hidden text-[10px] text-[#6c7086] lg:inline">{ARTSTUDIO_SUPPORTED_FORMATS_LABEL}</span>
         </div>
       </div>
 
+      {adapterPalettes || artMode === "palettes" ? <div className="min-h-0 flex-1 overflow-auto px-3 py-2">{adapterPalettes ?? <>
+        <PaletteQuickBanks entityId={selectedEntityId} />
+        {selectedEntityId && <EntityPaletteSection entityId={selectedEntityId} />}
+        <PaletteSummary />
+      </>}</div> : <>
       {gameSprite && state.spriteSourceAssetPath === gameSprite.asset ? (
         <div
           data-testid="artstudio-game-sprite"
@@ -4646,6 +4562,7 @@ export default function ArtStudioPanel() {
         <ArtStudioInspectorSection />
       </div>
       )}
+      </>}
       </div>
     </ArtStudioContext.Provider>
   );

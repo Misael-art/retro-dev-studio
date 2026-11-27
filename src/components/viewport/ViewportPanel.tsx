@@ -1,3 +1,5 @@
+import { smsFightArtwork, type ArenaArt } from "../../core/smsFightScene";
+import { studioVideoModes, type StudioVideoTarget } from "../../core/studioVideoMode";
 import { CanvasAuthoringBar, type CanvasPathTool } from "./CanvasAuthoringBar";
 import { entityLockScopeKey } from "../../core/sceneComposition";
 import { loadSceneArtworkAsset, drawRepeatedAsset, drawTilemapArtworkBand, sampleSceneArtwork, type SceneArtworkOrigin, type SceneArtworkPass, type ViewportAssetCacheEntry } from "./sceneArtworkRenderer";
@@ -299,7 +301,7 @@ function buildSceneDensityStatus(scene: { entities: Entity[] } | null) {
 
 function getEntityBounds(
   entity: Entity,
-  target: "megadrive" | "snes",
+  target: StudioVideoTarget,
   entities: Entity[] = []
 ): EntityBounds {
   return getSceneEntityBounds(entity, target, entities);
@@ -336,12 +338,17 @@ function drawResizeHandle(
 
 
 export default function ViewportPanel({
+  smsArt, adapterCode, adapterTest, adapterPalettes,
   showWorkspaceTabs = true,
   compactTools = false,
   onAnimateInScene,
   stopSessionButton,
   materialDock,
 }: {
+  smsArt?: ArenaArt;
+  adapterCode?: ReactNode;
+  adapterTest?: ReactNode;
+  adapterPalettes?: ReactNode;
   showWorkspaceTabs?: boolean;
   compactTools?: boolean;
   onAnimateInScene?: () => void;
@@ -402,6 +409,8 @@ export default function ViewportPanel({
     rexCopyRun,
   } = useEditorStore();
 
+  const frameTarget = smsArt ? "sms" : activeTarget;
+  const preparedArtwork = useMemo(() => smsArt && smsFightArtwork(smsArt), [smsArt]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [gameFrameSize, setGameFrameSize] = useState({ width: MD_WIDTH, height: MD_HEIGHT });
   const gameViewportStageRef = useRef<HTMLDivElement>(null);
@@ -721,7 +730,7 @@ export default function ViewportPanel({
     void persistActiveScene(preview.projectDir, "Viewport", "Posições do template restauradas.")
       .catch((error) => logMessage("error", `[Viewport] Falha ao salvar a composição restaurada: ${String(error)}`));
   }
-  const sceneWorld = resolveSceneWorldMetrics(activeScene, activeTarget);
+  const sceneWorld = resolveSceneWorldMetrics(activeScene, frameTarget);
   const hudBandInfo = useMemo(() => (activeTarget === "megadrive" ? hudBand(activeScene) : null), [activeScene, activeTarget]);
   const selectedImportedContext = selectedEntity
     ? resolveImportedEntityContext(selectedEntity)
@@ -1061,10 +1070,10 @@ export default function ViewportPanel({
   );
   const focusEntityInViewport = useCallback(
     (entity: Entity) => {
-      const bounds = getEntityBounds(entity, activeTarget, activeScene?.entities ?? []);
+      const bounds = getEntityBounds(entity, frameTarget, activeScene?.entities ?? []);
       focusWorldPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     },
-    [activeScene?.entities, activeTarget, focusWorldPoint]
+    [activeScene?.entities, frameTarget, focusWorldPoint]
   );
   const focusSelectedEntity = useCallback(() => {
     if (!selectedEntity) {
@@ -1363,11 +1372,11 @@ export default function ViewportPanel({
     }
     assetCacheRef.current.clear();
     setAssetCacheVersion((current) => current + 1);
-  }, [showKeyColor]);
+  }, [showKeyColor, preparedArtwork]);
 
   const getViewportAsset = useCallback(
     (relativePath?: string | null): ViewportAssetCacheEntry | null => {
-      if (!activeProjectDir || !relativePath) {
+      if ((!activeProjectDir && !preparedArtwork) || !relativePath) {
         return null;
       }
 
@@ -1402,6 +1411,18 @@ export default function ViewportPanel({
         assetCacheRef.current.set(absolutePath, { status, errorMessage: fullMessage });
         setAssetCacheVersion((current) => current + 1);
       };
+      if (preparedArtwork) {
+        const image = new Image();
+        image.onload = () => {
+          if (assetCacheRef.current.get(absolutePath) === cacheEntry) markLoaded(image, image.naturalWidth, image.naturalHeight);
+        };
+        image.onerror = () => {
+          if (assetCacheRef.current.get(absolutePath) === cacheEntry) markFailure("error");
+        };
+        const source = preparedArtwork[relativePath];
+        if (source) image.src = source; else markFailure("missing");
+        return cacheEntry;
+      }
       void loadSceneArtworkAsset(activeProjectDir, relativePath, showKeyColor)
         .then(asset => markLoaded(asset.source!, asset.width!, asset.height!))
         .catch(err => {
@@ -1410,12 +1431,12 @@ export default function ViewportPanel({
         });
       return cacheEntry;
     },
-    [activeProjectDir, logMessage, showKeyColor]
+    [activeProjectDir, logMessage, showKeyColor, preparedArtwork]
   );
 
   // Pré-carregamento de assets da cena para garantir WYSIWYG no primeiro frame
   useEffect(() => {
-    if (activeViewportTab !== "scene" || !activeScene || !activeProjectDir) return;
+    if (activeViewportTab !== "scene" || !activeScene || (!activeProjectDir && !preparedArtwork)) return;
     activeScene.entities.forEach((entity) => {
       const sprite = entity.components?.sprite;
       if (sprite?.asset) {
@@ -1432,7 +1453,7 @@ export default function ViewportPanel({
         getViewportAsset(backgroundAsset);
       }
     });
-  }, [activeViewportTab, activeScene, activeProjectDir, getViewportAsset]);
+  }, [activeViewportTab, activeScene, activeProjectDir, preparedArtwork, getViewportAsset]);
 
   const getGuideSnapStep = useCallback(() => {
     return showSubGrid ? SUB_GRID_SIZE : GRID_SNAP_SIZE;
@@ -2586,7 +2607,7 @@ export default function ViewportPanel({
       }
     }
 
-    const artworkRank = new Map(sceneArtworkEntities(activeScene, activeTarget).map((e,i)=>[e.entity_id,i]));
+    const artworkRank = new Map(sceneArtworkEntities(activeScene, frameTarget).map((e,i)=>[e.entity_id,i]));
     const compositionEntities = activeScene.entities
       .map((entity, index) => ({
         entity,
@@ -2595,7 +2616,7 @@ export default function ViewportPanel({
       }))
       .filter(({ entity }) => !compositionHiddenByLayer.has(entity.entity_id) && !paletteFilteredOut(entity.entity_id))
       .sort((left, right) => {
-        if (activeTarget !== "megadrive" && left.depth !== right.depth) {
+        if (frameTarget !== "megadrive" && left.depth !== right.depth) {
           return left.depth - right.depth;
         }
         return (artworkRank.get(left.entity.entity_id) ?? left.index) - (artworkRank.get(right.entity.entity_id) ?? right.index);
@@ -2631,8 +2652,8 @@ export default function ViewportPanel({
       const tilemap = showTilemaps ? components.tilemap : null;
       const sprite = showSprites ? components.sprite : null;
       if (!tilemap && !sprite) continue;
-      let bounds = getEntityBounds(entity, activeTarget, activeScene.entities);
-      if (sprite && activeTarget === "megadrive" && components.pose_attachment) {
+      let bounds = getEntityBounds(entity, frameTarget, activeScene.entities);
+      if (sprite && frameTarget === "megadrive" && components.pose_attachment) {
         const link = components.pose_attachment;
         const parent = compositionEntities.find((item) => item.entity.entity_id === link.actor)?.entity;
         const clips = parent?.components.sprite?.animations ?? {};
@@ -2653,7 +2674,7 @@ export default function ViewportPanel({
       const layerId = compositionLayerIdByEntityId.get(id);
       const tilemapAsset = tilemap ? getViewportAsset(tilemap.tileset) : null;
       if (tilemap && tilemapAsset?.status === "loaded" && tilemapAsset.source) {
-        const plane = activeTarget === "megadrive" ? planes.get(id) : undefined;
+        const plane = frameTarget === "megadrive" ? planes.get(id) : undefined;
         const bands = plane ? tilePriorityBands(tilemap) : null;
         const addTilemapPass = (high: boolean, band?: TilePriorityRegion[]) => {
           if (band?.length === 0) return;
@@ -2692,7 +2713,7 @@ export default function ViewportPanel({
           poseBounds.x, poseBounds.y, poseBounds.width, poseBounds.height) });
     }
 
-    if (activeTarget === "megadrive") passes.sort((left, right) => (left.priorityRank ?? -1) - (right.priorityRank ?? -1));
+    if (frameTarget === "megadrive") passes.sort((left, right) => (left.priorityRank ?? -1) - (right.priorityRank ?? -1));
     for (const pass of passes) pass.draw(context);
     context.restore();
     return;
@@ -2731,7 +2752,7 @@ export default function ViewportPanel({
     activeScene.entities.forEach((entity: Entity, index: number) => {
       if (hiddenByLayer.has(entity.entity_id)) return;
 
-      const bounds = getEntityBounds(entity, activeTarget, activeScene.entities);
+      const bounds = getEntityBounds(entity, frameTarget, activeScene.entities);
       const x = bounds.x;
       const y = bounds.y;
       const width = bounds.width;
@@ -2955,6 +2976,7 @@ export default function ViewportPanel({
   }, [
     activeScene,
     activeTarget,
+    frameTarget,
     activeViewportTab,
     assetCacheVersion,
     getViewportAsset,
@@ -3010,7 +3032,7 @@ export default function ViewportPanel({
       context.font = "11px monospace";
       context.textAlign = "center";
       context.fillText(
-        `${sceneWidth} x ${sceneHeight} - ${activeTarget === "snes" ? "SNES" : "Mega Drive"} Safe Area`,
+        `${sceneWidth} x ${sceneHeight} - ${frameTarget === "sms" ? "Master System" : activeTarget === "snes" ? "SNES" : "Mega Drive"} Safe Area`,
         sceneScaleWidth / 2,
         sceneScaleHeight / 2
       );
@@ -3127,7 +3149,7 @@ export default function ViewportPanel({
       pill: "donor" | "staging" | "inferred" | string | null;
     }[] = [];
     orderedEntities.forEach(({ entity, index }) => {
-      const bounds = getEntityBounds(entity, activeTarget, activeScene.entities);
+      const bounds = getEntityBounds(entity, frameTarget, activeScene.entities);
       const x = worldToSceneCanvasX(bounds.x);
       const y = worldToSceneCanvasY(bounds.y);
       const width = scaleSceneDimension(bounds.width);
@@ -3304,7 +3326,7 @@ export default function ViewportPanel({
     if (spotlightEntityId) {
       const spotlightEntity = activeScene.entities.find((entity) => entity.entity_id === spotlightEntityId);
       if (spotlightEntity) {
-        const sb = getEntityBounds(spotlightEntity, activeTarget, activeScene.entities);
+        const sb = getEntityBounds(spotlightEntity, frameTarget, activeScene.entities);
         const sx = worldToSceneCanvasX(sb.x);
         const sy = worldToSceneCanvasY(sb.y);
         const sw = scaleSceneDimension(sb.width);
@@ -3334,7 +3356,7 @@ export default function ViewportPanel({
       const focused = activeScene.entities.filter((entity) => attentionFocus.entityIds.includes(entity.entity_id));
       if (focused.length > 0) {
         const rects = focused.map((entity) => {
-          const fb = getEntityBounds(entity, activeTarget, activeScene.entities);
+          const fb = getEntityBounds(entity, frameTarget, activeScene.entities);
           return {
             x: worldToSceneCanvasX(fb.x),
             y: worldToSceneCanvasY(fb.y),
@@ -3367,7 +3389,7 @@ export default function ViewportPanel({
       let maxX = Number.NEGATIVE_INFINITY;
       let maxY = Number.NEGATIVE_INFINITY;
       for (const ent of stagingSprites) {
-        const b = getEntityBounds(ent, activeTarget, activeScene.entities);
+        const b = getEntityBounds(ent, frameTarget, activeScene.entities);
         minX = Math.min(minX, b.x);
         minY = Math.min(minY, b.y);
         maxX = Math.max(maxX, b.x + b.width);
@@ -3427,7 +3449,7 @@ export default function ViewportPanel({
       const tileSize = tilePaintSize > 0 ? tilePaintSize : 8;
       const target = resolveTilemapTarget(sceneMousePos.x, sceneMousePos.y);
       if (target) {
-        const bounds = getEntityBounds(target.entity, activeTarget, activeScene.entities);
+        const bounds = getEntityBounds(target.entity, frameTarget, activeScene.entities);
         const ghostX = bounds.x + target.col * tileSize;
         const ghostY = bounds.y + target.row * tileSize;
         const screenX = worldToSceneCanvasX(ghostX);
@@ -3453,7 +3475,7 @@ export default function ViewportPanel({
           ? activeScene.entities.find((e) => e.entity_id === activeTilemapId)
           : null;
         if (target) {
-          const bounds = getEntityBounds(target, activeTarget, activeScene.entities);
+          const bounds = getEntityBounds(target, frameTarget, activeScene.entities);
           const minC = Math.min(tilePaintRectPreview.c0, tilePaintRectPreview.c1);
           const maxC = Math.max(tilePaintRectPreview.c0, tilePaintRectPreview.c1);
           const minR = Math.min(tilePaintRectPreview.r0, tilePaintRectPreview.r1);
@@ -3609,6 +3631,7 @@ export default function ViewportPanel({
     activeBrush,
     activeScene,
     activeTarget,
+    frameTarget,
     activeViewportTab,
     editorMode,
     gameViewLight,
@@ -3858,7 +3881,7 @@ export default function ViewportPanel({
         continue;
       }
       if (entityEditLock(entity.entity_id, activeScene.layers, lockedIds).locked) {
-        const b = getEntityBounds(entity, activeTarget, activeScene.entities);
+        const b = getEntityBounds(entity, frameTarget, activeScene.entities);
         if (!lockedHit && mx >= b.x && mx <= b.x + b.width && my >= b.y && my <= b.y + b.height) lockedHit = entity;
         continue;
       }
@@ -3868,7 +3891,7 @@ export default function ViewportPanel({
       if (entity.components?.sprite && !showSprites) {
         continue;
       }
-      const bounds = getEntityBounds(entity, activeTarget, activeScene.entities);
+      const bounds = getEntityBounds(entity, frameTarget, activeScene.entities);
       if (
         mx >= bounds.x &&
         mx <= bounds.x + bounds.width &&
@@ -3907,7 +3930,7 @@ export default function ViewportPanel({
     if (entityEditLock(entity.entity_id, activeScene.layers, useEditorStore.getState().lockedEntityIdsByScene[entityLockScopeKey(activeProjectDir, activeScenePath)] ?? []).locked) {
       return null;
     }
-    const bounds = getEntityBounds(entity, activeTarget, activeScene.entities);
+    const bounds = getEntityBounds(entity, frameTarget, activeScene.entities);
     if (!bounds.resizable) {
       return null;
     }
@@ -3951,7 +3974,7 @@ export default function ViewportPanel({
       }
     }
     for (const entity of candidates) {
-      const bounds = getEntityBounds(entity, activeTarget, activeScene.entities);
+      const bounds = getEntityBounds(entity, frameTarget, activeScene.entities);
       if (
         mx < bounds.x ||
         my < bounds.y ||
@@ -4217,7 +4240,7 @@ export default function ViewportPanel({
 
     const resizeTarget = moveScope === "entity" ? hitTestResizeHandle(mx, my) : null;
     if (resizeTarget) {
-      const bounds = getEntityBounds(resizeTarget.entity, activeTarget, activeScene.entities);
+      const bounds = getEntityBounds(resizeTarget.entity, frameTarget, activeScene.entities);
       setSelectedEntityId(resizeTarget.entity.entity_id);
       dragRef.current = {
         mode: "resize",
@@ -4289,8 +4312,9 @@ export default function ViewportPanel({
       }
     }
 
-    const bounds = getEntityBounds(entity, activeTarget, activeScene.entities);
+    const bounds = getEntityBounds(entity, frameTarget, activeScene.entities);
     setSelectedEntityId(entity.entity_id);
+    if (smsArt && !entity.components.sprite) return;
     dragRef.current = {
       mode: "move",
       scope: moveScope,
@@ -4927,7 +4951,7 @@ export default function ViewportPanel({
   const nativeCOverlay = lastBuildArtifact?.nativeCodeRevision != null
     && lastBuildArtifact.sha256 === emulatorRomIdentity?.sha256;
   const sceneAssetHealth = (() => {
-    if (!activeScene || !activeProjectDir) {
+    if (!activeScene || (!activeProjectDir && !preparedArtwork)) {
       return summarizeSceneAssetHealth([]);
     }
     const referenced = new Set<string>();
@@ -4962,11 +4986,11 @@ export default function ViewportPanel({
     return summarizeSceneAssetHealth(refs);
   })();
 
-  const isSnes = activeTarget === "snes";
-  const targetLabel = isSnes ? "SNES" : "Mega Drive";
-  const resolution = isSnes ? "256x224" : "320x224";
-  const spriteLimit = isSnes ? 128 : 80;
-  const bgLayerLimit = 4;
+  const mode = studioVideoModes[frameTarget];
+  const targetLabel = mode.label;
+  const resolution = `${mode.width}x${mode.height}`;
+  const spriteLimit = mode.spriteLimit;
+  const bgLayerLimit = smsArt ? 1 : 4;
   const overlayInteractionBusy =
     activeViewportTab === "scene" && (isDragging || isPanning || Boolean(paintDragRef.current) || Boolean(eraseDragRef.current) || Boolean(collisionDragRef.current));
   const overlayAuthoringMode =
@@ -5192,6 +5216,7 @@ export default function ViewportPanel({
                   key={tool.id}
                   type="button"
                   data-testid={`viewport-tool-${tool.id}`}
+                  disabled={!!smsArt && tool.id !== "select"}
                   aria-label={tool.label}
                   aria-pressed={editorMode === tool.id}
                   onClick={() => setEditorMode(tool.id)}
@@ -5201,7 +5226,7 @@ export default function ViewportPanel({
                       : "text-[#7f849c] hover:bg-[#313244] hover:text-[#cdd6f4]"
                   }`}
                   data-tool-hint={tool.label}
-                  title={tool.label}
+                  title={smsArt && tool.id !== "select" ? "A receita deste round permite editar as posições dos lutadores." : tool.label}
                 >
                   <Icon name={tool.icon} size={19} />
                 </button>
@@ -5241,7 +5266,7 @@ export default function ViewportPanel({
                 type="button"
                 data-testid="viewport-move-layer"
                 aria-pressed={moveScope === "layer"}
-                disabled={!compositionMembers}
+                disabled={Boolean(smsArt) || !compositionMembers}
                 onClick={() => { setMoveScope("layer"); setEditorMode("select"); }}
                 className={`rounded border px-2 py-1 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${moveScope === "layer" ? "border-[#fab387] text-[#fab387]" : "border-[#313244] text-[#a6adc8]"}`}
                 title={compositionMembers
@@ -5271,7 +5296,7 @@ export default function ViewportPanel({
               <div className="mx-1 w-px bg-[#313244] self-stretch" />
             </div>
 
-            <CanvasAuthoringBar compact={compactTools} pathTool={pathTool} onPathToolChange={(tool) => { cancelPriorityDrawing(); pathDragRef.current = null; setPathPreview(null); setPathTool(tool); }}
+            <CanvasAuthoringBar onRoundPalette={smsArt ? () => { setActiveWorkspace("artstudio"); setActiveViewportTab("artstudio"); } : undefined} compact={compactTools} pathTool={pathTool} onPathToolChange={(tool) => { cancelPriorityDrawing(); pathDragRef.current = null; setPathPreview(null); setPathTool(tool); }}
               onDrawPriorityRegion={(high) => {
                 setSceneProbeArmed(false);
                 setSceneProbe(null);
@@ -5448,7 +5473,7 @@ export default function ViewportPanel({
                 Prévia sem guias
               </button>
               </div>
-              {compactTools && activeScene && !gameViewLight ? (
+              {compactTools && activeScene && !smsArt && !gameViewLight ? (
                 <SceneAttentionPanel assets={{ missing: sceneAssetHealth.missing, failed: sceneAssetHealth.failed }} />
               ) : null}
             </details>
@@ -5688,6 +5713,12 @@ export default function ViewportPanel({
                 onMouseLeave={handleMouseLeave}
                 onDoubleClick={handleSceneDoubleClick}
                 onKeyDown={(event) => {
+                  if (smsArt && selectedEntity?.components.sprite && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+                    event.preventDefault();
+                    const step = (event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? 8 : 1);
+                    updateEntity(selectedEntity.entity_id, { transform: { x: selectedEntity.transform.x + step, y: 0 } });
+                    return;
+                  }
                   if (drawingPriority && event.key === "Escape") {
                     event.preventDefault();
                     event.stopPropagation();
@@ -5777,7 +5808,7 @@ export default function ViewportPanel({
               {showNonCriticalSceneOverlays ? (
                 <div className="pointer-events-none absolute left-2 top-2 z-20 rounded border border-[#313244] bg-[#11111b]/85 px-2 py-1 text-[9px] text-[#a6adc8]">
                   <p className="font-semibold text-[#cdd6f4]">
-                    Janela MD visivel: {sceneFrameWidth}x{sceneFrameHeight}
+                    Janela {targetLabel}: {sceneFrameWidth}x{sceneFrameHeight}
                   </p>
                   <p>
                     Mundo: {sceneWidth}x{sceneHeight} px
@@ -6218,7 +6249,7 @@ export default function ViewportPanel({
           </div>
         )}
 
-        {activeViewportTab === "game" && (
+        {activeViewportTab === "game" && (adapterTest ? <div className="min-h-0 flex-1 overflow-auto">{adapterTest}</div> :
           <div className="flex min-h-0 flex-1 flex-col gap-2">
             {assetHotReloadNotice && (
               <div
@@ -6430,9 +6461,9 @@ export default function ViewportPanel({
         )}
 
         {activeViewportTab === "logic" && (
-          !nativeCProject && activeProjectDir ? (
+          !nativeCProject && (activeProjectDir || adapterCode) ? (
             <Suspense fallback={<WorkspaceViewportFallback label="Carregando Lógica..." />}>
-              <LogicAuthoringWorkspace showNativePoses={showNativePoses} />
+              <LogicAuthoringWorkspace showNativePoses={showNativePoses} code={adapterCode} />
             </Suspense>
           ) : (
           <div className="flex h-full w-full flex-col">
@@ -6491,7 +6522,7 @@ export default function ViewportPanel({
               </Suspense>
             ) : (
               <Suspense fallback={<WorkspaceViewportFallback label="Carregando ArtStudio..." />}>
-                <ArtStudioPanel />
+                <ArtStudioPanel adapterPalettes={adapterPalettes} />
               </Suspense>
             )}
           </div>
@@ -6501,12 +6532,12 @@ export default function ViewportPanel({
 
       <div className={compactTools ? "sr-only" : "flex h-6 shrink-0 items-center gap-4 border-t border-[#313244] bg-[#181825] px-3"}>
         <span className="select-none text-[10px] text-[#45475a]">{targetLabel}</span>
-        <span className="select-none text-[10px] text-[#45475a]">{resolution} / 60fps</span>
+        <span className="select-none text-[10px] text-[#45475a]">{resolution}{!smsArt && " / 60fps"}</span>
         <span data-testid="viewport-scene-sprites" title="Instâncias com componente sprite nesta cena. Metasprites e o jogo C original exigem seu próprio orçamento/captura." className="select-none text-[10px] text-[#45475a]">
-          Sprites: {activeScene?.entities.filter((entity) => entity.components.sprite).length ?? 0} / {spriteLimit}
+          {smsArt ? "Lutadores" : "Sprites"}: {activeScene?.entities.filter((entity) => entity.components.sprite).length ?? 0}{smsArt ? ` · VDP: até ${spriteLimit} sprites` : ` / ${spriteLimit}`}
         </span>
         <span className="select-none text-[10px] text-[#45475a]">
-          BG Layers: {activeScene?.background_layers.length ?? 0} / {bgLayerLimit}
+          BG Layers: {(smsArt ? activeScene?.entities.filter(entity => entity.components.tilemap).length : activeScene?.background_layers.length) ?? 0} / {bgLayerLimit}
         </span>
         {selectedEntityId && !selectedEntityId.startsWith("layer::") && (
           <span className="ml-auto select-none text-[10px] text-[#cba6f7]">

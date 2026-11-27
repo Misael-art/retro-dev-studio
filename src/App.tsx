@@ -1,6 +1,6 @@
 import WorkspaceActivityBar, { WORKSPACE_ITEMS } from "./components/common/WorkspaceActivityBar";
 import PlatformPortDialog from "./components/common/PlatformPortDialog";
-import SmsForgeProject from "./components/common/SmsForgeProject";
+import { useSmsProject, type SmsMode } from "./components/common/SmsForgeProject";
 import CommandHint from "./components/common/CommandHint";
 import ProjectStartWizard from "./components/common/ProjectStartWizard";
 import ImageIngress from "./components/artstudio/ImageIngress";
@@ -1457,7 +1457,7 @@ function ShortcutEditorDialog({
 type AutomationState = {
   activeProjectDir: string;
   activeProjectName: string;
-  activeTarget: "megadrive" | "snes";
+  activeTarget: "megadrive" | "snes" | "sms";
   activeViewportTab: string;
   sceneRevision: number;
   hwValidationState: string;
@@ -1617,19 +1617,8 @@ declare global {
   }
 }
 
-type SmsMode = "open" | "create" | { directory: string };
 export default function App() {
-  const [smsMode, setSmsMode] = useState<SmsMode | null>(null);
-  const [smsReady, setSmsReady] = useState(false);
-  return <>
-    {!smsReady && <CartridgeStudio setSmsMode={setSmsMode} />}
-    {smsMode && <SmsForgeProject visible createMode={smsMode === "create"}
-      initialDirectory={typeof smsMode === "object" ? smsMode.directory : undefined}
-      onOpened={() => setSmsReady(true)} onClose={() => { setSmsReady(false); setSmsMode(null); }} />}
-  </>;
-}
-
-function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode) => void }) {
+  const [smsMode, openSms] = useState<SmsMode | null>(null);
   const {
     logMessage,
     setHwStatus,
@@ -1894,6 +1883,21 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
   const pendingProjectOpenFileRef = useRef<{ path: string | null } | null>(null);
   const [showPort, setShowPort] = useState(false);
   const [showProjectWizard, setShowProjectWizard] = useState(false);
+  const sms = useSmsProject({
+    mode: smsMode,
+    setArea: (area) => { setActiveWorkspace(area); setActiveViewportTab(area === "explorer" ? "scene" : area); },
+    onOpened: () => {
+      // The previous document was persisted before showing the chooser.
+      setActiveProject("", ""); setActiveScenePath(""); setActiveScene(null); setSelectedEntityId(null);
+      setProjectSourceKind(""); setProjectLegacyIndex(null); setPendingSceneDraft(null); setRightPanelMode("inspector");
+      setLastSgdkImportSummary(null); setShowProjectWizard(false); openSms(null);
+    },
+    onCancel: () => { openSms(null); if (!activeProjectDir && !useEditorStore.getState().projectSourceKind.startsWith("sms_")) setShowProjectWizard(true); },
+  });
+  const smsRef = useRef(sms);
+  smsRef.current = sms;
+  const projectDirectory = sms.project?.directory || activeProjectDir;
+  const projectName = sms.project?.name || activeProjectName;
   const [creatingProject, setCreatingProject] = useState(false);
   const [projectWizardError, setProjectWizardError] = useState("");
   const [showAbout, setShowAbout] = useState(false);
@@ -2163,6 +2167,14 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
   }
 
   function isCommandDisabled(commandId: string) {
+    if (sms.project) {
+      if (commandId === "build.run") return !sms.canBuild;
+      if (commandId === "scene.save") return sms.busy || !sms.dirty;
+      if (commandId === "edit.undo") return sms.busy || !sms.canUndo;
+      if (commandId === "edit.redo") return sms.busy || !sms.canRedo;
+      if (commandId.startsWith("workspace.")) return !!sms.unavailable(commandId.slice(10) as EditorWorkspace);
+      if (!["project.open", "project.new", "layout.focus", "layout.save", "layout.restore", "commandPalette.open", "shortcuts.edit", "console.open"].includes(commandId)) return true;
+    }
     if (commandId === "workspace.logic" || commandId === "workspace.artstudio") {
       const workspaceId = commandId === "workspace.logic" ? "logic" : "artstudio";
       if (!isSurfaceVisibleForPersona(getWorkspaceSurface(workspaceId), shellPersona)) {
@@ -2217,10 +2229,10 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
         void handleGenerateC();
         break;
       case "edit.undo":
-        if (!dispatchGraphHistory("undo")) undo();
+        if (sms.project) sms.stepHistory(-1); else if (!dispatchGraphHistory("undo")) undo();
         break;
       case "edit.redo":
-        if (!dispatchGraphHistory("redo")) redo();
+        if (sms.project) sms.stepHistory(1); else if (!dispatchGraphHistory("redo")) redo();
         break;
       case "layout.focus":
         toggleFocusMode();
@@ -2599,13 +2611,13 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
   }, [showProjectWizard, estimatedProjectRoot, newProjName, projectNameSuggestionMode]);
 
   useEffect(() => {
-    if (activeProjectDir) {
+    if (projectDirectory) {
       setShowProjectWizard(false);
       return;
     }
 
     setShowProjectWizard(true);
-  }, [activeProjectDir]);
+  }, [projectDirectory]);
 
   useEffect(() => {
     if (!activeProjectDir) {
@@ -2760,7 +2772,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
     [...consoleEntries].reverse().find((entry) => entry.level === "error" || entry.level === "warn")
       ?.message ?? consoleEntries[consoleEntries.length - 1]?.message ?? "";
   const breadcrumbItems = [
-    activeProjectName || "Sem projeto",
+    projectName || "Sem projeto",
     activeWorkspace === "explorer"
       ? "Explorer"
       : activeScenePath || workspaceMeta.label,
@@ -2810,7 +2822,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
         {
           label: "Salvar",
           onClick: () => void handleSaveScene(),
-          disabled: !activeProjectDir,
+          disabled: sms.project ? !sms.dirty || sms.busy : !activeProjectDir,
           shortcut: getShortcutLabel("scene.save", shortcuts),
           title: getShortcutTitle("scene.save", "Salvar cena ativa", shortcuts),
         },
@@ -2828,7 +2840,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
         {
           label: "Portar…",
           onClick: () => setShowPort(true),
-          disabled: !activeProjectDir,
+          disabled: !projectDirectory,
           testId: "menu-action-port",
           title: "Planejar o port deste jogo para outro console",
         },
@@ -2842,7 +2854,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
         {
           label: "Fechar",
           onClick: () => void handleCloseProject(),
-          disabled: !activeProjectDir,
+          disabled: !projectDirectory || sms.busy,
           accent: "danger",
         },
       ],
@@ -2853,7 +2865,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
         {
           label: "Desfazer",
           onClick: () => executeAppCommand("edit.undo"),
-          disabled: !activeProjectDir,
+          disabled: sms.project ? !sms.canUndo || sms.busy : !activeProjectDir,
           shortcut: getShortcutLabel("edit.undo", shortcuts),
           title: getShortcutTitle("edit.undo", "Desfazer a ultima alteracao (inclui a selecao daquele momento)", shortcuts),
           testId: "menu-action-undo",
@@ -2861,7 +2873,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
         {
           label: "Refazer",
           onClick: () => executeAppCommand("edit.redo"),
-          disabled: !activeProjectDir,
+          disabled: sms.project ? !sms.canRedo || sms.busy : !activeProjectDir,
           shortcut: getShortcutLabel("edit.redo", shortcuts),
           title: getShortcutTitle("edit.redo", "Refazer a alteracao desfeita", shortcuts),
           testId: "menu-action-redo",
@@ -3006,6 +3018,10 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
     scope: string,
     preferredScenePath?: string | null
   ) {
+    if (smsRef.current.project) {
+      if (smsRef.current.busy) return false;
+      try { await smsRef.current.save(); } catch (error) { logMessage("error", String(error)); return false; }
+    }
     flushPendingEdits();
     const previous = useEditorStore.getState();
     if (previous.activeProjectDir && previous.activeSceneSource && previous.sceneRevision !== previous.sceneSaveState.revision) {
@@ -3025,6 +3041,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
       sceneData = await getSceneData(projectDir);
     }
     if (!sceneData.ok) {
+      if (smsRef.current.project) { logMessage("warn", `[${scope}] ${sceneData.error}`); return false; }
       setActiveProject(projectDir, projectName);
       setSelectedEntityId(null);
       setHwStatus(hw);
@@ -3038,6 +3055,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
 
     const hydrated = await hydrateSceneResult(projectDir, sceneData);
     if (!hydrated) {
+      if (smsRef.current.project) { logMessage("error", `[${scope}] Falha ao reconstruir a cena do projeto.`); return false; }
       setActiveProject(projectDir, projectName);
       setSelectedEntityId(null);
       setHwStatus(hw);
@@ -3049,6 +3067,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
       return false;
     }
 
+    smsRef.current.reset();
     setActiveProject(projectDir, projectName);
     const localContext = useEditorStore.getState().studio;
     const remembered = localContext.savedScenePath === sceneData.scene_path
@@ -3164,6 +3183,10 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
   }
 
   async function setSmsMode(mode: SmsMode) {
+    if (sms.busy) return;
+    if (sms.project) {
+      try { await sms.save(); } catch (error) { logMessage("error", String(error)); return; }
+    }
     if (activeProjectDir && !(await persistActiveScene(activeProjectDir, "Master System", undefined, { onlyIfChanged: true }))) return;
     await resetEmulatorSession();
     openSms(mode);
@@ -3173,7 +3196,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
     try {
       const result = await openProjectDialog();
       if (!result.selected) return;
-      if (result.platform === "sega_master_system") { setSmsMode({ directory: result.path }); return; }
+      if (result.platform === "sega_master_system") { await setSmsMode({ directory: result.path }); return; }
       const hydrated = await hydrateProjectState(
         result.path,
         result.name,
@@ -3199,7 +3222,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
     if (!result.selected) {
       throw new Error(`Projeto invalido ou incompleto: ${projectDir}`);
     }
-    if (result.platform === "sega_master_system") { setSmsMode({ directory: result.path }); return true; }
+    if (result.platform === "sega_master_system") { await setSmsMode({ directory: result.path }); return true; }
     const hydrated = await hydrateProjectState(
       result.path,
       result.name,
@@ -3873,6 +3896,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
   }
 
   async function handleSaveScene() {
+    if (sms.project) { await sms.action(sms.save); return; }
     if (!activeProjectDir) {
       logMessage("warn", "Nenhum projeto aberto.");
       return;
@@ -3937,6 +3961,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
   }
 
   async function handleBuildAndRun(options: { testScene?: string } = {}) {
+    if (sms.project) { if (sms.canBuild) await sms.buildAndRun(); return; }
     if (!activeProjectDir) {
       logMessage("warn", "Nenhum projeto aberto. Use Abrir Projeto.");
       return;
@@ -4206,6 +4231,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
   }
 
   async function handleCloseProject() {
+    if (sms.project) { if (sms.busy) return; try { await sms.save(); } catch (error) { logMessage("error", String(error)); return; } sms.reset(); setShowProjectWizard(true); return; }
     const saved = await persistActiveScene(activeProjectDir, "Fechar", "Projeto salvo antes de fechar.", { onlyIfChanged: true });
     if (!saved) {
       const discard = window.confirm(
@@ -4237,6 +4263,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
   }
 
   function handleWorkspaceSelect(workspace: EditorWorkspace) {
+    if (sms.project && sms.unavailable(workspace)) return;
     setPropertiesDock(null);
     trackProductMetric({ kind: "workspace_visit", workspace });
     setActiveWorkspace(workspace);
@@ -4248,7 +4275,9 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
       return;
     }
 
-    if (config.defaultRightMode === "tools") {
+    if (sms.project) {
+      setRightPanelMode("inspector");
+    } else if (config.defaultRightMode === "tools") {
       openToolsWorkspace(
         workspace === "logic" ? "palette" : toolPanelActive,
         "editing",
@@ -4913,7 +4942,9 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
       },
       getState: () => {
         const state = useEditorStore.getState();
-        const sceneWorldMetrics = resolveSceneWorldMetrics(state.activeScene, state.activeTarget);
+        const nativeSms = smsRef.current.project;
+        const target = nativeSms ? "sms" : state.activeTarget;
+        const sceneWorldMetrics = resolveSceneWorldMetrics(state.activeScene, target);
         const currentLiveBuildBlocked =
           state.hwValidationState === "fresh" &&
           Boolean(state.hwStatus && state.hwStatus.errors.length > 0);
@@ -4977,9 +5008,9 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
               })),
             })),
           },
-          activeProjectDir: state.activeProjectDir,
-          activeProjectName: state.activeProjectName,
-          activeTarget: state.activeTarget,
+          activeProjectDir: nativeSms?.directory ?? state.activeProjectDir,
+          activeProjectName: nativeSms?.name ?? state.activeProjectName,
+          activeTarget: target,
           activeWorkspace: state.activeWorkspace,
           activeViewportTab: state.activeViewportTab,
           activeScenePath: state.activeScenePath,
@@ -5124,7 +5155,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
       </div>
       <div id="workspace-project-panel-layers" role="tabpanel" aria-labelledby="workspace-project-tab-layers"
         className="min-h-0 flex-1 overflow-hidden" hidden={sceneDesk.projectTab !== "layers"}>
-        <LayerPanel />
+        <fieldset className="h-full min-w-0" disabled={Boolean(sms.project)} title={sms.project ? "A receita deste round fixa as camadas de cenário e lutadores." : undefined}><LayerPanel /></fieldset>
       </div>
     </div>
   ) : null;
@@ -5139,14 +5170,15 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
     && !hiddenSidePanels[propertiesLeft ? "left" : "right"] && !floating.open.properties && rightPanelMode === "inspector";
   const workspaceEditor = activeWorkspace === "explorer" ? (
     <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Explorer..." />}>
-      <ExplorerWorkspace
-        onSelectionChange={setExplorerBreadcrumb}
-        onOpenSceneEditor={() => handleWorkspaceSelect("scene")}
-      />
+      <ExplorerWorkspace onSelectionChange={setExplorerBreadcrumb} adapterDocument={sms.project ? sms.code : undefined}
+        onOpenSceneEditor={() => handleWorkspaceSelect("scene")} />
     </Suspense>
   ) : (
     <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Workspace..." />}>
-      <ViewportPanel showWorkspaceTabs={false} compactTools={splitTimeline} onAnimateInScene={() => changeSceneDesk("animate")}
+      <ViewportPanel smsArt={sms.project?.art} adapterCode={sms.project ? sms.code : undefined}
+        adapterTest={sms.project ? sms.test : undefined}
+        adapterPalettes={sms.project && sms.palettes ? <>{sms.palettes}{sms.feedback}</> : undefined}
+        showWorkspaceTabs={false} compactTools={splitTimeline} onAnimateInScene={() => changeSceneDesk("animate")}
         materialDock={useMaterialDock ? materialDock : null} stopSessionButton={transportAtGame ? stopSessionButton : undefined} />
     </Suspense>
   );
@@ -5271,6 +5303,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
             <button
               type="button"
               data-testid="right-panel-tools"
+              disabled={Boolean(sms.project)}
               onClick={() => openToolsWorkspace(
                 toolPanelActive === "setup" ? "palette" : toolPanelActive,
                 activeWorkspace === "debug" ? "debug" : "editing",
@@ -5324,6 +5357,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
 
   return (
     <div
+      data-platform={sms.project ? "sms" : activeTarget}
       data-density={shellDensity}
       data-shell-persona={shellPersona}
       data-testid="studio-workspace-shell"
@@ -5336,7 +5370,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
       {(splitTimeline || floating.open.timeline) && createPortal(timelineContent, floating.hosts.timeline, "studio-timeline")}
       {(liveInspector || floating.open.properties) && createPortal(
         <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Inspector..." />}>
-          <InspectorPanel />
+          <InspectorPanel round={sms.project ? {positions: sms.current, edit: sms.edit, busy: sms.busy} : undefined} />
         </Suspense>,
         floating.hosts.properties, "studio-properties",
       )}
@@ -5360,8 +5394,9 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
           </div>
         </form>
       </Dialog>
-      {showPort && activeProjectDir && <PlatformPortDialog key={activeProjectDir} projectDir={activeProjectDir} projectName={activeProjectName || activeProjectDir} source={activeTarget || ""} onClose={() => setShowPort(false)} />}
-      {showProjectWizard && <ProjectStartWizard
+      {sms.chooser}
+      {showPort && projectDirectory && <PlatformPortDialog key={projectDirectory} projectDir={projectDirectory} projectName={projectName || projectDirectory} source={sms.project ? "sms" : activeTarget} onClose={() => setShowPort(false)} />}
+      {showProjectWizard && !smsMode && <ProjectStartWizard
         onNewSmsFighter={() => { setShowProjectWizard(false); setSmsMode("create"); }}
         onOpenSmsForge={() => { setShowProjectWizard(false); setSmsMode("open"); }}
         activeProject={Boolean(activeProjectDir)} busy={creatingProject} loading={templatesLoading}
@@ -5694,8 +5729,8 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
           <>
             <select
               aria-label="Target de build"
-              title={`Target atual: ${getTargetLabel(activeTarget)}`}
-              value={activeTarget}
+              title={`Target atual: ${sms.project ? "Master System · SDCC" : getTargetLabel(activeTarget)}`}
+              value={sms.project ? "sms" : activeTarget}
               disabled={!activeProjectDir}
               onChange={(event) => void handleSwitchTarget(event.target.value as "megadrive" | "snes")}
               className={`h-7 shrink-0 rounded-full border px-2 text-[10px] font-bold uppercase transition-colors ${
@@ -5704,6 +5739,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
                   : "border-[#89b4fa]/40 bg-[#89b4fa] text-[#1e1e2e]"
               } disabled:cursor-not-allowed disabled:opacity-40`}
             >
+              {sms.project && <option value="sms">SMS</option>}
               <option value="megadrive">MD</option>
               <option value="snes">SNES</option>
             </select>
@@ -5711,7 +5747,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
               icon="studio-game"
               label={building ? "Compilando…" : "Testar projeto"}
               onClick={() => void handleBuildAndRun()}
-              disabled={building || !activeProjectDir || liveBuildBlocked}
+              disabled={sms.project ? !sms.canBuild : building || !activeProjectDir || liveBuildBlocked}
               accent="success"
               testId="toolbar-build-run"
               title={getShortcutTitle(
@@ -5732,7 +5768,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
                 icon="studio-game"
                 label="Testar esta cena"
                 onClick={() => void handleBuildAndRun({ testScene: activeScenePath })}
-                disabled={building || !activeProjectDir || liveBuildBlocked}
+                disabled={sms.project ? !sms.canBuild : building || !activeProjectDir || liveBuildBlocked}
                 testId="toolbar-build-run-scene"
                 title={`Compila e roda começando pela entrada de '${activeScenePath}', só nesta ROM de teste. O jogo continua começando em '${projectEntryScenePath}'.`}
               />
@@ -5915,7 +5951,7 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
             </div>
             ) : null}
             {activeProjectDir ? <SceneSaveStatusChip /> : null}
-            <ToolbarButton icon="save" iconOnly label="Salvar" testId="toolbar-save" disabled={!activeProjectDir}
+            <ToolbarButton icon="save" iconOnly label="Salvar" testId="toolbar-save" disabled={sms.project ? sms.busy || !sms.dirty : !activeProjectDir}
               onClick={() => void handleSaveScene()} title={getShortcutTitle("scene.save", "Salvar cena ativa", shortcuts)} />
             {sceneDraftState.status === "confirmed" && sceneDraftState.savedAt && sceneDraftState.revision === sceneRevision ? (
               <span
@@ -6091,7 +6127,8 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
       {showSceneHistory && activeProjectDir ? <SceneHistoryDialog onClose={() => setShowSceneHistory(false)} /> : null}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <WorkspaceActivityBar activeWorkspace={activeWorkspace} handleWorkspaceSelect={handleWorkspaceSelect}
-          visible={workspace => showAllAreas || isSurfaceVisibleForPersona(workspace, shellPersona)}>
+          unavailable={sms.project ? sms.unavailable : undefined}
+          visible={workspace => Boolean(sms.project) || showAllAreas || isSurfaceVisibleForPersona(workspace, shellPersona)}>
           <div className="flex shrink-0 flex-wrap justify-center gap-1 border-t border-[var(--rds-border-subtle)] p-1.5">
             {WORKSPACE_ITEMS.some((workspace) => !isSurfaceVisibleForPersona(workspace, shellPersona)) ? (
               <button type="button" aria-pressed={showAllAreas} data-testid="workspace-show-all-areas"
@@ -6182,11 +6219,11 @@ function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode)
       </div>
 
       <ProductionStatusBar
-        buildStatus={buildStatus}
-        importStatus={importStatus}
-        emulationStatus={emulationStatus}
-        hardwareSummary={hardwareSummary}
-        lastMessage={lastConsoleMessage}
+        buildStatus={sms.project ? sms.busy ? "em andamento" : sms.cartridge ? "ROM compilada" : "pronto para compilar" : buildStatus}
+        importStatus={sms.project ? "Master System · SDCC" : importStatus}
+        emulationStatus={sms.project ? sms.session ? "Emulicious" : "idle" : emulationStatus}
+        hardwareSummary={sms.project ? "Master System · 256 × 192 · 2 paletas" : hardwareSummary}
+        lastMessage={sms.project ? sms.error || sms.status : lastConsoleMessage}
         onOpenDetails={() => {
           if (!consoleVisible) {
             toggleConsole();

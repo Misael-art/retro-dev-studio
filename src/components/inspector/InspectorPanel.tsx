@@ -1,3 +1,4 @@
+import { limitFighterX, type Positions } from "../../core/smsFightScene";
 import { pathBlockedReason } from "../../core/objectPath";
 import { describeEntityEditLock, entityEditLock, entityLockScopeKey, resolvedTilemapPlanes } from "../../core/sceneComposition";
 import { SpritePriorityControls } from "./SpritePriorityControls";
@@ -783,7 +784,54 @@ function BuildProvenancePanel({
   );
 }
 
-export default function InspectorPanel() {
+function TransformFields({commitOnBlur = false, position, onChange, locked, onDuplicate, duplicateTitle, duplicateReason}: {
+  commitOnBlur?: boolean; position: { x: number; y: number }; onChange: (axis: "x" | "y", value: string) => void;
+  locked?: { x?: string; y?: string }; onDuplicate?: () => void; duplicateTitle?: string; duplicateReason?: string;
+}) {
+  return (
+            <div className="flex flex-wrap items-center gap-2 border-b border-[#313244] px-3 py-1.5 text-[10px] text-[#a6adc8]">
+              <label className="flex items-center gap-1">
+                X
+                <input
+                  data-testid="inspector-transform-x"
+                  disabled={Boolean(locked?.x)} title={locked?.x}
+                  type="number"
+                  {...(commitOnBlur ? { defaultValue: position.x } : { value: position.x })}
+                  key={commitOnBlur ? position.x : "x"}
+                  onBlur={commitOnBlur ? (event) => { const next = event.currentTarget.value; event.currentTarget.value = String(position.x); onChange("x", next); } : undefined}
+                  onKeyDown={commitOnBlur ? (event) => { if (event.key === "Enter") event.currentTarget.blur(); } : undefined}
+                  onChange={commitOnBlur ? undefined : (event) => onChange("x", event.target.value)}
+                  className="w-14 rounded border border-[#45475a] bg-[#11111b] px-1 py-0.5 font-mono text-[#cdd6f4]"
+                />
+              </label>
+              <label className="flex items-center gap-1">
+                Y
+                <input
+                  data-testid="inspector-transform-y"
+                  disabled={Boolean(locked?.y)} title={locked?.y}
+                  type="number"
+                  value={position.y}
+                  onChange={(event) => onChange("y", event.target.value)}
+                  className="w-14 rounded border border-[#45475a] bg-[#11111b] px-1 py-0.5 font-mono text-[#cdd6f4]"
+                />
+              </label>
+              <button
+                type="button"
+                data-testid="inspector-duplicate-entity"
+                onClick={onDuplicate}
+                disabled={Boolean(duplicateReason)}
+                title={duplicateReason || duplicateTitle}
+                className="ml-auto rounded border border-[#45475a] px-2 py-0.5 hover:bg-[#313244]"
+              >
+                Duplicar
+              </button>
+            </div>
+  );
+}
+
+export default function InspectorPanel({ round }: {
+  round?: { positions: Positions | null; busy: boolean; edit: (next: Positions) => void };
+} = {}) {
   const {
     activeProjectDir,
     activeScene,
@@ -1299,6 +1347,22 @@ export default function InspectorPanel() {
     scheduleAutoSave();
   }
 
+  if (round) {
+    const fighter = selectedEntityId === "p1" || selectedEntityId === "p2" ? selectedEntityId : null;
+    const fixed = "A receita define esta propriedade.";
+    return <Panel title="Propriedades" className="flex h-full flex-col">
+      <p className="px-3 py-2 text-sm">{entity ? getEntityDisplayName(entity) : "Selecione um objeto da arena."}</p>
+      {entity && <TransformFields commitOnBlur position={{ x: fighter && round.positions ? round.positions[fighter] : entity.transform.x, y: entity.transform.y }}
+        locked={{ x: fighter && !round.busy ? undefined : fixed, y: fixed }}
+        duplicateReason="Este round possui dois lutadores."
+        onChange={(axis, text) => {
+          if (axis !== "x" || !fighter || !round.positions || !text.trim()) return;
+          round.edit({ ...round.positions, [fighter]: limitFighterX(round.positions, fighter, Number(text)) });
+        }} />}
+      {fighter && <p className="px-3 py-1 text-xs text-[var(--rds-text-secondary)]">X indica o centro do lutador no início do round.</p>}
+    </Panel>;
+  }
+
   return (
     <Panel title="Propriedades" className="flex h-full flex-col">
       <div className="flex-1 overflow-x-hidden overflow-y-auto">
@@ -1450,38 +1514,9 @@ export default function InspectorPanel() {
               </div>
             </div>
             <EntityAttentionSection entityId={entity.entity_id} />
-            <div className="flex flex-wrap items-center gap-2 border-b border-[#313244] px-3 py-1.5 text-[10px] text-[#a6adc8]">
-              <label className="flex items-center gap-1">
-                X
-                <input
-                  data-testid="inspector-transform-x"
-                  type="number"
-                  value={entity.transform.x}
-                  onChange={(event) => handleTransformChange("x", event.target.value)}
-                  className="w-14 rounded border border-[#45475a] bg-[#11111b] px-1 py-0.5 font-mono text-[#cdd6f4]"
-                />
-              </label>
-              <label className="flex items-center gap-1">
-                Y
-                <input
-                  data-testid="inspector-transform-y"
-                  type="number"
-                  value={entity.transform.y}
-                  onChange={(event) => handleTransformChange("y", event.target.value)}
-                  className="w-14 rounded border border-[#45475a] bg-[#11111b] px-1 py-0.5 font-mono text-[#cdd6f4]"
-                />
-              </label>
-              <button
-                type="button"
-                data-testid="inspector-duplicate-entity"
-                onClick={requestDuplicateEntity}
-                disabled={Boolean(entity.components.camera?.visual&&(activeScene?.entities.filter(e=>e.components.camera?.visual).length??0)>=8)}
-                title={entity.components.camera?.visual?"Duplicar configuração de câmera (a cópia começa inativa; até oito por cena)":undefined}
-                className="ml-auto rounded border border-[#45475a] px-2 py-0.5 hover:bg-[#313244]"
-              >
-                Duplicar
-              </button>
-            </div>
+            <TransformFields position={entity.transform} onChange={handleTransformChange} onDuplicate={requestDuplicateEntity}
+              duplicateTitle={entity.components.camera?.visual ? "Duplicar configuração de câmera (a cópia começa inativa; até oito por cena)" : undefined}
+              duplicateReason={entity.components.camera?.visual && (activeScene?.entities.filter(e => e.components.camera?.visual).length ?? 0) >= 8 ? "Até oito configurações de câmera por cena." : undefined} />
             <EntityPaletteSection entityId={entity.entity_id} />
             {entity.components.sprite ? (
               <ObjectPathSection

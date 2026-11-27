@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { clampViewportPan, getSceneEntityBounds, resolveSceneWorldMetrics, sceneArtworkEntities } from "./sceneWorldModel";
+import { smsFightScene } from "./smsFightScene";
 import type { Entity, Scene } from "./ipc/sceneService";
 
 function buildSpriteEntity(
@@ -28,6 +29,16 @@ function buildSpriteEntity(
 }
 
 describe("sceneWorldModel", () => {
+  it("places the SMS fighting template in the same scene coordinates as the artwork preview", () => {
+    const scene = smsFightScene({ p1: 79, p2: 176 });
+    const world = resolveSceneWorldMetrics(scene, "sms");
+    expect(world.frame).toEqual({ width: 256, height: 192 });
+    expect([world.worldWidth, world.worldHeight]).toEqual([256, 192]);
+    expect(sceneArtworkEntities(scene, "sms").map(entity => entity.entity_id)).toEqual(["arena", "p1", "p2"]);
+    expect(getSceneEntityBounds(scene.entities[1], "sms")).toMatchObject({ x: 47, y: 0, width: 64, height: 192 });
+    expect(getSceneEntityBounds(scene.entities[2], "sms").x).toBe(144);
+  });
+
   it("previews effective A/B planes and sprite priority in VDP composition order", () => {
     const low = buildSpriteEntity("low", 0, 0, 16, 16);
     low.components.sprite!.priority = "background";

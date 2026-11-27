@@ -1,7 +1,14 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import SmsForgeProject from "./SmsForgeProject";
+import { useSmsProject } from "./SmsForgeProject";
+import { useEditorStore, type EditorWorkspace } from "../../core/store/editorStore";
+
+function SmsProjectHarness() {
+  const [, setArea] = useState<EditorWorkspace>("scene");
+  const sms = useSmsProject({ mode: "open", setArea, onOpened: () => {}, onCancel: () => {} });
+  return sms.project ? sms.test : sms.chooser;
+}
 
 const { invoke, open } = vi.hoisted(() => ({ invoke: vi.fn(), open: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -22,7 +29,7 @@ it("only plays the receipt for the selected SMSForge build and clears it on a fa
     invoke.mockResolvedValueOnce({ name: "duel", directory: "/games/duel", variants: [
       { path: "base.json", label: "Padrão" }, { path: "fight.json", label: "Duelo" },
     ] });
-    act(() => root.render(<SmsForgeProject visible onClose={() => {}} />));
+    act(() => root.render(<SmsProjectHarness />));
     const picker = [...document.querySelectorAll("button")].find(b => b.textContent === "Selecionar pasta…")!;
     await act(async () => picker.click());
     expect(button("build").disabled).toBe(true);
@@ -54,14 +61,14 @@ it("saves canvas edits into the new game's manifest before building", async () =
   try {
     open.mockResolvedValue(project.directory);
     invoke.mockResolvedValueOnce(project);
-    await act(async () => root.render(<SmsForgeProject visible onClose={() => {}} />));
+    await act(async () => root.render(<SmsProjectHarness />));
     await act(async () => { [...document.querySelectorAll("button")].find(b => b.textContent === "Selecionar pasta…")!.click(); });
-    await act(async () => { find("sms-arena-p1").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", shiftKey: true, bubbles: true })); });
-    expect(find("sms-arena-p1").getAttribute("aria-valuenow")).toBe("103");
-    const undo = [...document.querySelectorAll("button")].find(b => b.textContent === "Desfazer")!;
-    await act(async () => undo.click());
-    expect(find("sms-arena-p1").getAttribute("aria-valuenow")).toBe("111");
-    await act(async () => { [...document.querySelectorAll("button")].find(b => b.textContent === "Refazer")!.click(); });
+    const p1 = () => useEditorStore.getState().activeScene!.entities.find(entity => entity.entity_id === "p1")!;
+    act(() => useEditorStore.getState().updateEntity("p1", { transform: { x: 103 - 32, y: 0 } }));
+    expect(p1().transform.x + 32).toBe(103);
+    act(() => useEditorStore.getState().undo());
+    expect(p1().transform.x + 32).toBe(111);
+    act(() => useEditorStore.getState().redo());
     invoke.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ session: "new", bytes: 16, sha256: "abc", rom: "/built/Aurora.sms", log: "/log" });
     await act(async () => find("smsforge-build").click());
     expect(invoke.mock.calls.slice(-2)).toEqual([
@@ -79,7 +86,7 @@ it("remembers the chosen port destination per game and keeps the SMS build avail
   try {
     open.mockResolvedValue("/games/port");
     invoke.mockResolvedValueOnce({ name: "Port", directory: "/games/port", variants: [{path: ".mddev/project.json", label: "Base"}] });
-    await act(async () => root.render(<SmsForgeProject visible onClose={() => {}} />));
+    await act(async () => root.render(<SmsProjectHarness />));
     await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent === "Selecionar pasta…")!.click());
     await act(async () => find("smsforge-port").click());
     const select = find("port-destination") as HTMLSelectElement;
@@ -114,4 +121,24 @@ it("reads the selected emulator session and removes stale telemetry when the ses
   } finally {
     act(() => root.unmount()); host.remove(); vi.useRealTimers();
   }
+});
+
+it("shares the Art Studio bank manager and protects unavailable SMS colors", async () => {
+  const { SmsPalettes } = await import("./SmsAuthoring");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const save = vi.fn();
+  const tables = [Array(16).fill(0), Array(16).fill(7)];
+  try {
+    act(() => root.render(<SmsPalettes tables={tables} busy={false} save={save} />));
+    const banks = [...host.querySelectorAll<HTMLFieldSetElement>('[data-testid="artstudio-palette-manager"] fieldset')];
+    expect(banks.map(bank => bank.disabled)).toEqual([false, false, true, true]);
+    expect(banks[2].textContent).toContain("dois bancos");
+    const sprites = banks[1].querySelectorAll("button");
+    expect(sprites).toHaveLength(16);
+    expect(sprites[0].disabled).toBe(true);
+    act(() => sprites[5].click());
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Aplicar cor 63"]')!.click());
+    expect(save).toHaveBeenCalledWith(1, 5, 63);
+  } finally { act(() => root.unmount()); }
 });

@@ -1,3 +1,4 @@
+import CodeRegionInput from "./CodeRegionInput";
 // Vista «Código» da Lógica autoral (Experimental, incremento 1 do editor de C/SGDK).
 // Mostra a projeção de código da instância selecionada, região por node, e envia cada
 // edição como transação: o modelo (cena/grafo) continua sendo a única fonte de verdade.
@@ -98,19 +99,8 @@ function RegionEditor({
           {region ? `linhas ${region.start_line}–${region.end_line}` : null}
         </span>
       </header>
-      <textarea
-        id={`${id}-text`}
-        data-testid={`${id}-text`}
-        value={text}
-        spellCheck={false}
-        rows={Math.min(16, Math.max(2, text.split("\n").length))}
-        onChange={(event) => setPending(key, { text: event.target.value, base: pending?.base ?? projected })}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void apply(); }
-          if (event.key === "Escape") setPending(key, null);
-        }}
-        className="block w-full resize-y bg-[#11111b] px-2 py-1 font-mono text-xs text-[#cdd6f4] outline-none focus:ring-1 focus:ring-[#89b4fa]"
-      />
+      <CodeRegionInput id={`${id}-text`} text={text} change={value => setPending(key, { text: value, base: pending?.base ?? projected })}
+        apply={() => void apply()} discard={() => setPending(key, null)} />
       <footer className="flex items-center justify-end gap-2 px-2 py-1 text-[11px]">
         <span className="mr-auto text-[#7f849c]">Ctrl+Enter aplica · Esc descarta</span>
         {conflict ? (

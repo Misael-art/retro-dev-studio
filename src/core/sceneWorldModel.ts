@@ -1,3 +1,4 @@
+import { studioFrame, type StudioVideoTarget } from "./studioVideoMode";
 import type { Entity, Scene } from "./ipc/sceneService";
 import { getEntityDisplayName } from "./entityDisplay";
 import { initialVisualCamera, sampleCamera } from "./cameraWorkflow";
@@ -53,8 +54,9 @@ export function megadriveArtworkRank(kind: "sprite" | "tilemap", high: boolean, 
   return kind === "sprite" ? (high ? 5 : 2) : (high ? 3 : 0) + (plane === "BG_B" ? 0 : 1);
 }
 
-export function sceneArtworkEntities(scene: Scene, target: "megadrive" | "snes"): Entity[] {
+export function sceneArtworkEntities(scene: Scene, target: StudioVideoTarget): Entity[] {
   const maps = scene.entities.filter(e => e.components.tilemap);
+  if (target === "sms") return [...maps, ...scene.entities.filter(e => !e.components.tilemap)];
   if (target === "snes") return [...maps.reverse(), ...scene.entities.filter(e => !e.components.tilemap)];
   const planes = new Map(resolvedTilemapPlanes(scene.entities).map((item) => [item.entityId, item.plane]));
   const rank = (entity: Entity) => {
@@ -77,12 +79,7 @@ export type ViewportPanClampOptions = {
   contentHeight: number;
 };
 
-export function getSceneViewportFrame(target: "megadrive" | "snes"): SceneViewportFrame {
-  return {
-    width: target === "snes" ? 256 : 320,
-    height: 224,
-  };
-}
+export const getSceneViewportFrame = studioFrame;
 
 /** Mirrors `camera_world_limits` in compiler/sgdk_emitter.rs. */
 export function legacyCameraLimits(entities: Entity[], frame: { width: number; height: number }) {
@@ -98,7 +95,7 @@ export function legacyCameraLimits(entities: Entity[], frame: { width: number; h
 
 export function getSceneEntityBounds(
   entity: Entity,
-  target: "megadrive" | "snes",
+  target: StudioVideoTarget,
   entities: Entity[] = []
 ): { x: number; y: number; width: number; height: number; resizable: boolean } {
   if (entity.components?.tilemap) {
@@ -154,7 +151,7 @@ export function getSceneEntityBounds(
     y: entity.transform.y,
     width: entity.components?.sprite?.frame_width ?? 32,
     height: entity.components?.sprite?.frame_height ?? 32,
-    resizable: Boolean(entity.components?.sprite),
+    resizable: target !== "sms" && Boolean(entity.components?.sprite),
   };
 }
 
@@ -189,7 +186,7 @@ function createInitialBounds(frame: SceneViewportFrame): SceneWorldBounds {
 
 export function resolveSceneWorldMetrics(
   scene: Scene | null | undefined,
-  target: "megadrive" | "snes"
+  target: StudioVideoTarget
 ): SceneWorldMetrics {
   const frame = getSceneViewportFrame(target);
   let bounds = createInitialBounds(frame);

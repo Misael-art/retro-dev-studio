@@ -214,6 +214,11 @@ export default function HierarchyPanel({
     const generation = ++hydrationGenerationRef.current;
     let cancelled = false;
 
+    if (!activeProjectDir && useEditorStore.getState().projectSourceKind.startsWith("sms_")) {
+      const scene = useEditorStore.getState().activeScene;
+      setSceneItems(scene ? [{ path: ".mddev/project.json", scene_id: scene.scene_id, display_name: scene.display_name ?? "Arena", is_entry: true }] : []);
+      return;
+    }
     if (!activeProjectDir) {
       setSceneItems([]);
       setActiveScenePath("");
@@ -284,7 +289,7 @@ export default function HierarchyPanel({
     return () => {
       cancelled = true;
     };
-  }, [activeProjectDir, logMessage, setActiveScene, setActiveScenePath]);
+  }, [activeProjectDir, projectSourceKind, logMessage, setActiveScene, setActiveScenePath]);
 
   const entities = activeScene?.entities ?? [];
   const bgLayers = activeScene?.background_layers ?? [];
@@ -663,9 +668,9 @@ export default function HierarchyPanel({
             </button>
             <button
               onClick={() => void handleDeleteEntity()}
-              disabled={!selectedEntityId || !!selectedEntityId?.startsWith("layer::") || isAdding || isDeleting}
+              disabled={projectSourceKind === "sms_fighter" || !selectedEntityId || !!selectedEntityId?.startsWith("layer::") || isAdding || isDeleting}
               className="text-xs text-[#6c7086] hover:text-[#f38ba8] transition-colors px-1 disabled:opacity-30"
-              title="Remover entidade selecionada"
+              title={projectSourceKind === "sms_fighter" ? "A receita do round fixa o cenário e os dois lutadores." : "Remover entidade selecionada"}
             >
               −
             </button>

@@ -1,5 +1,5 @@
 import Icon from "../common/Icon";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import AssetPreview from "../common/AssetPreview";
 import { CGraphPanel } from "./CGraphPanel";
 import ReplaceLinkedAtlasPanel from "./ReplaceLinkedAtlasPanel";
@@ -26,6 +26,7 @@ function describeError(error: unknown): string {
 }
 
 interface ExplorerWorkspaceProps {
+  adapterDocument?: ReactNode;
   onSelectionChange?: (label: string | null) => void;
   onOpenSceneEditor?: () => void;
 }
@@ -202,6 +203,7 @@ function AssetTreeBranch({
 }
 
 export default function ExplorerWorkspace({
+  adapterDocument,
   onSelectionChange,
   onOpenSceneEditor,
 }: ExplorerWorkspaceProps) {
@@ -534,10 +536,10 @@ export default function ExplorerWorkspace({
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#94a3b8]">
             <span className="rounded-full border border-[#27272a] bg-[#111827] px-2.5 py-1">
-              Cenas {sceneCount}
+              Cenas {adapterDocument && activeScene ? 1 : sceneCount}
             </span>
             <span className="rounded-full border border-[#27272a] bg-[#111827] px-2.5 py-1">
-              Assets {assets.length}
+              {adapterDocument ? "Fonte do round" : `Assets ${assets.length}`}
             </span>
             {legacyCount > 0 ? (
               <span className="rounded-full border border-[#27272a] bg-[#111827] px-2.5 py-1">
@@ -621,7 +623,7 @@ export default function ExplorerWorkspace({
                 Scenes
               </div>
               <div className="space-y-1">
-                {scenes.length > 0 ? (
+                {adapterDocument && activeScene ? <button type="button" onClick={onOpenSceneEditor} className="w-full rounded-lg px-2 py-1 text-left text-[#cdd6f4]">{activeScene.display_name}</button> : scenes.length > 0 ? (
                   scenes.map((scene) => {
                     const selected = selection?.kind === "scene" && selection.scene.path === scene.path;
                     const active = activeScenePath === scene.path;
@@ -661,7 +663,7 @@ export default function ExplorerWorkspace({
                 Assets
               </div>
               <div className="space-y-1">
-                {assets.length > 0 ? (
+                {adapterDocument ? <span className="break-all px-2 font-mono text-xs text-[#cdd6f4]">src/duel_mirror_round.inc</span> : assets.length > 0 ? (
                   <AssetTreeBranch
                     node={assetTree}
                     collapsed={collapsedFolders}
@@ -733,7 +735,8 @@ export default function ExplorerWorkspace({
               </div>
             ) : null}
 
-            {!error && !selection ? (
+            {adapterDocument}
+            {!adapterDocument && !error && !selection ? (
               <div className="flex min-h-[360px] items-center justify-center rounded-3xl border border-dashed border-[#334155] bg-[#0b1120]/60 px-8 text-center">
                 <div>
                   <div className="text-[12px] font-semibold uppercase tracking-[0.2em] text-[#7dd3fc]">

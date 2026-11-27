@@ -1,3 +1,5 @@
+import { fighterGraph, fighterPositions, limitFighterX } from "../smsFightScene";
+import { studioFrame } from "../studioVideoMode";
 import { create } from "zustand";
 import type { PixelDoc } from "../pixelEditor";
 import { entityEditLock, entityLockScopeKey } from "../sceneComposition";
@@ -1185,6 +1187,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (!resolvedEntity) {
         return {};
       }
+      if (state.projectSourceKind === "sms_fighter") {
+        const positions = fighterPositions(state.activeScene);
+        if (!positions || (entityId !== "p1" && entityId !== "p2") || !patch.transform) return {};
+        const x = limitFighterX(positions, entityId, patch.transform.x + 32) - 32;
+        if (x === resolvedEntity.transform.x) return {};
+        patch = { transform: { x, y: 0 }, components: { logic: { graph: fighterGraph(entityId, x + 32) } } };
+      }
       const preferredSourceScene = state.activeSceneSource ?? state.activeScene;
       const sourceScene = preferredSourceScene.entities.some((entity) => entity.entity_id === entityId)
         ? preferredSourceScene
@@ -1243,7 +1252,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
   addEntity: (entity, options) =>
     set((state) => {
-      if (!state.activeScene) return {};
+      if (!state.activeScene || state.projectSourceKind === "sms_fighter") return {};
       const sourceScene =
         state.activeSceneSource?.scene_id === state.activeScene.scene_id
           ? state.activeSceneSource
@@ -1267,7 +1276,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
   removeEntity: (entityId) =>
     set((state) => {
-      if (!state.activeScene) return {};
+      if (!state.activeScene || state.projectSourceKind === "sms_fighter") return {};
       const preferredSourceScene = state.activeSceneSource ?? state.activeScene;
       const sourceScene = preferredSourceScene.entities.some((entity) => entity.entity_id === entityId)
         ? preferredSourceScene
@@ -1309,17 +1318,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (!state.activeScene) return {};
 
       // Auto-inicializa o mapa se ainda é null.
-      const defaultDims: Record<"megadrive" | "snes", Pick<CollisionMap, "width" | "height" | "tile_width" | "tile_height">> = {
-        megadrive: { width: 40, height: 28, tile_width: 8, tile_height: 8 },
-        snes:      { width: 32, height: 28, tile_width: 8, tile_height: 8 },
-      };
-
+      const frame = studioFrame(state.activeTarget);
+      const width = frame.width / 8;
+      const height = frame.height / 8;
       const existingMap = state.activeScene.collision_map;
       const collisionMap: CollisionMap = existingMap ?? {
-        ...defaultDims[state.activeTarget],
-        data: Array<number>(
-          defaultDims[state.activeTarget].width * defaultDims[state.activeTarget].height
-        ).fill(0),
+        width, height, tile_width: 8, tile_height: 8,
+        data: Array<number>(width * height).fill(0),
       };
 
       // Guarda limites: ignora índice fora do array.
@@ -1522,7 +1527,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setProjectLegacyIndex: (index) => set({ projectLegacyIndex: index }),
 
   editorMode: "select",
-  setEditorMode: (mode) => set({ editorMode: mode }),
+  setEditorMode: (mode) => set(state => ({ editorMode: state.projectSourceKind === "sms_fighter" ? "select" : mode })),
 
   activeBrush: null,
   setActiveBrush: (brush) => set({ activeBrush: brush }),

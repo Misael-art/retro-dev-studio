@@ -1442,6 +1442,7 @@ interface NodeCardProps {
   /** Portas de entrada compativeis com a conexao em andamento. */
   portChecks: Map<string, ReturnType<typeof checkConnection>> | null;
   title: string;
+  fixedRound?: boolean;
   onActivate: () => void;
   usedOutputs: ReadonlySet<string>;
   onMouseDown: (e: React.MouseEvent) => void;
@@ -1504,7 +1505,7 @@ function NodeCard({
   onToggleDetails,
   onMeasure,
   sfx,
-  behaviorOrigin,
+  behaviorOrigin, fixedRound,
 }: NodeCardProps) {
   const catalog = getNodeCatalogEntry(node.type);
   const category = getNodeCategory(node.type);
@@ -1579,7 +1580,15 @@ function NodeCard({
   };
 
   const renderParamValue = (key: string, value: string | number) => {
-    const mode = editable ? cardEditableParam(node, key) : null;
+    if (fixedRound && node.type === "set_position" && key === "x") {
+      return <input type="number" key={String(value)} defaultValue={value} data-testid={`node-param-${node.id}-x`}
+        aria-label={`Nó X ${String(node.params.target).toUpperCase()}`}
+        className="w-16 rounded border bg-[var(--rds-surface-input)] px-1 font-mono"
+        onMouseDown={event => event.stopPropagation()}
+        onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
+        onBlur={event => { const next = event.currentTarget.valueAsNumber; event.currentTarget.value = String(value); if (Number.isFinite(next)) onParamChange(node.id, key, next); }} />;
+    }
+    const mode = editable && !fixedRound ? cardEditableParam(node, key) : null;
     if(mode==="camera_action"||mode==="camera_target"){
       const actions=[{id:"select",label:"Selecionar câmera"},{id:"regions",label:"Devolver às regiões"},{id:"pause",label:"Travar / pausar"},{id:"resume",label:"Liberar / continuar"},{id:"shake",label:"Tremor temporário"},{id:"offset",label:"Deslocamento temporário"},{id:"restart",label:"Reiniciar câmera ativa"}];
       const options=mode==="camera_action"?actions:(useEditorStore.getState().activeScene?.entities??[]).filter(e=>e.components.camera?.visual).map(e=>({id:e.entity_id,label:getEntityDisplayName(e)}));
@@ -2303,6 +2312,9 @@ function EmptyStateOverlay({
 // ── Main NodeGraph Editor ─────────────────────────────────────────────────────
 
 export default function NodeGraphEditor() {
+  const fixedRound = useEditorStore(state => state.projectSourceKind === "sms_fighter");
+  const roundUndo = useEditorStore(state => fixedRound && state.undoStack.length > 0);
+  const roundRedo = useEditorStore(state => fixedRound && state.redoStack.length > 0);
   const activeProjectDir = useEditorStore((state) => state.activeProjectDir);
   const activeScene = useEditorStore((state) => state.activeScene);
   const activeScenePath = useEditorStore((state) => state.activeScenePath);
@@ -2331,6 +2343,7 @@ export default function NodeGraphEditor() {
    */
   const setGraph = useCallback(
     (updater: NodeGraph | ((current: NodeGraph) => NodeGraph), label = "Editar grafo", coalesceKey?: string) => {
+      if (fixedRound) return;
       const previous = currentGraphRef.current;
       const next = typeof updater === "function" ? updater(previous) : updater;
       if (next === previous) return;
@@ -2344,14 +2357,15 @@ export default function NodeGraphEditor() {
       currentGraphRef.current = next;
       setGraphState(next);
     },
-    []
+    [fixedRound]
   );
   /** Alteracao transitoria (arrasto em andamento): o passo de historico e gravado no fim. */
   const setGraphTransient = useCallback((updater: (current: NodeGraph) => NodeGraph) => {
+    if (fixedRound) return;
     const next = updater(currentGraphRef.current);
     currentGraphRef.current = next;
     setGraphState(next);
-  }, []);
+  }, [fixedRound]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectionKey = logicSelectionKey(activeProjectDir, activeScenePath, selectedEntityId);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -2387,7 +2401,8 @@ export default function NodeGraphEditor() {
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [legendOpen, setLegendOpen] = useState(true);
   const [paletteOpen, setPaletteOpen] = useState(() => window.innerWidth >= 1100);
-  const [contextOpen, setContextOpen] = useState(() => window.innerWidth >= 1440);
+  const [contextRequested, setContextOpen] = useState(() => window.innerWidth >= 1440);
+  const contextOpen = !fixedRound && contextRequested;
   const eventComposerRef = useRef<HTMLDetailsElement>(null);
   // PLAT07: explicit choice is remembered; without one, large graphs show the map.
   const [minimapPreference, setMinimapPreferenceState] = useState<boolean | null>(readMinimapPreference);
@@ -3370,6 +3385,7 @@ export default function NodeGraphEditor() {
 
   // ── Desfazer / refazer ──────────────────────────────────────────────────────
   const undoGraph = useCallback(() => {
+    if (useEditorStore.getState().projectSourceKind === "sms_fighter") { useEditorStore.getState().undo(); return; }
     const result = undoGraphHistory(historyRef.current, currentGraphRef.current);
     if (!result) {
       logMessage("info", "[NodeGraph] Nada para desfazer.");
@@ -3383,6 +3399,7 @@ export default function NodeGraphEditor() {
     logMessage("info", `[NodeGraph] Desfeito: ${result.label}.`);
   }, [logMessage]);
   const redoGraph = useCallback(() => {
+    if (useEditorStore.getState().projectSourceKind === "sms_fighter") { useEditorStore.getState().redo(); return; }
     const result = redoGraphHistory(historyRef.current, currentGraphRef.current);
     if (!result) {
       logMessage("info", "[NodeGraph] Nada para refazer.");
@@ -3737,13 +3754,19 @@ export default function NodeGraphEditor() {
     );
   }, [setGraph]);
   const onParamChange = useCallback((nodeId: string, key: string, value: string | number) => {
+    if (fixedRound) {
+      if (selectedEntity && nodeId === selectedEntity.entity_id + "_start" && key === "x" && Number.isFinite(Number(value))) {
+        updateEntity(selectedEntity.entity_id, { transform: { x: Number(value) - 32, y: 0 } });
+      }
+      return;
+    }
     const owner = needsManualConversion(graph, nodeId, manualAck);
     if (owner) {
       setPendingManualEdit({ nodeId, key, value, instanceId: owner.id, label: owner.label });
       return;
     }
     applyParamChange(nodeId, key, value);
-  }, [applyParamChange, graph, manualAck]);
+  }, [applyParamChange, graph, manualAck, fixedRound, selectedEntity, updateEntity]);
 
   const focusFirstDisconnectedNode = useCallback(() => {
     const firstDisconnectedNode = graphSummary.disconnectedNodeIds[0];
@@ -3842,8 +3865,8 @@ export default function NodeGraphEditor() {
                       className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-[#a6adc8] transition-colors hover:bg-[#313244] hover:text-[#cdd6f4] disabled:cursor-not-allowed disabled:opacity-40"
                       onClick={() => addNode(type)}
                       data-testid={`nodegraph-add-${type}`}
-                      disabled={!selectedEntity || type === "camera_bounds"}
-                      title={`${getNodeCategory(type).label}: ${getNodeCatalogEntry(type).description}`}
+                      disabled={fixedRound || !selectedEntity || type === "camera_bounds"}
+                      title={fixedRound ? "A receita do round já define o evento e a ação de posição." : `${getNodeCategory(type).label}: ${getNodeCatalogEntry(type).description}`}
                     >
                       <span className="opacity-80" style={{ color: getNodeCategory(type).color }}>
                         <Icon name={getNodeCatalogEntry(type).icon} size={13} />
@@ -3854,11 +3877,11 @@ export default function NodeGraphEditor() {
               </div>
             );
           })}
-          <SgdkPatternTemplateGallery onInsertTemplate={appendSgdkPatternTemplate} />
+          <fieldset disabled={fixedRound} title={fixedRound ? "Modelos do compilador SGDK para Mega Drive" : undefined}><SgdkPatternTemplateGallery onInsertTemplate={appendSgdkPatternTemplate} /></fieldset>
         </div>
         <div className="mt-auto shrink-0 border-t border-[#313244] p-2">
           <p className="select-none px-1 text-[10px] text-[#45475a]">
-            {selectedEntity ? "Autosave 600ms no LogicComponent.graph" : "Selecione uma entidade para editar"}
+            {fixedRound ? "Posição inicial usada pelo compilador do round." : selectedEntity ? "Autosave 600ms no LogicComponent.graph" : "Selecione uma entidade para editar"}
           </p>
           {selectedEntity?.components.logic?.graph_ref ? (
             <p className="mt-1 select-none px-1 text-[10px] text-[#45475a]">
@@ -3914,9 +3937,9 @@ export default function NodeGraphEditor() {
           >
             <GraphScopeChip entityId={selectedEntity.entity_id} hydrated={graph.nodes.length > 0 || !selectedEntity.components.logic?.graph_ref} />
             <button type="button" aria-expanded={paletteOpen} onClick={() => { setPaletteOpen((open) => !open); if (window.innerWidth < 1100) setContextOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Nós</button>
-            <button type="button" aria-expanded={contextOpen} data-testid="nodegraph-toggle-context" onClick={() => { setContextOpen((open) => !open); if (window.innerWidth < 1100) setPaletteOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Comportamentos</button>
-            {activeTarget === "megadrive" && !isRecoveredRegionGraph(graph) && (
-              <button type="button" data-testid="nodegraph-open-composer" className="rounded px-2 py-1 text-[#cdd6f4]"
+            <button type="button" aria-expanded={contextOpen} data-testid="nodegraph-toggle-context" disabled={fixedRound} title={fixedRound ? "O round possui comportamento fixo." : undefined} onClick={() => { setContextOpen((open) => !open); if (window.innerWidth < 1100) setPaletteOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Comportamentos</button>
+            {(fixedRound || activeTarget === "megadrive") && !isRecoveredRegionGraph(graph) && (
+              <button type="button" data-testid="nodegraph-open-composer" disabled={fixedRound} title={fixedRound ? "O round já possui uma sequência de inicialização fixa." : undefined} className="rounded px-2 py-1 text-[#cdd6f4]"
                 onClick={() => {
                   if (window.innerWidth < 1100) setPaletteOpen(false);
                   requestAnimationFrame(() => {
@@ -3928,12 +3951,12 @@ export default function NodeGraphEditor() {
                   });
                 }}>Compositor</button>
             )}
-            <button type="button" data-testid="nodegraph-undo" aria-label="Desfazer" data-tool-hint="Desfazer no grafo (Ctrl+Z)" onClick={undoGraph} disabled={history.past.length === 0}
+            <button type="button" data-testid="nodegraph-undo" aria-label="Desfazer" data-tool-hint="Desfazer no grafo (Ctrl+Z)" onClick={undoGraph} disabled={fixedRound ? !roundUndo : history.past.length === 0}
               title={history.past.length ? `Desfazer: ${history.past[history.past.length - 1].label} (Ctrl+Z)` : "Nada para desfazer"}
               className="flex items-center gap-1 rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
               <Icon name="undo" size={16} /><span className="sr-only">Desfazer</span>
             </button>
-            <button type="button" data-testid="nodegraph-redo" aria-label="Refazer" data-tool-hint="Refazer no grafo (Ctrl+Y)" onClick={redoGraph} disabled={history.future.length === 0}
+            <button type="button" data-testid="nodegraph-redo" aria-label="Refazer" data-tool-hint="Refazer no grafo (Ctrl+Y)" onClick={redoGraph} disabled={fixedRound ? !roundRedo : history.future.length === 0}
               title={history.future.length ? `Refazer: ${history.future[0].label} (Ctrl+Y)` : "Nada para refazer"}
               className="flex items-center gap-1 rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
               <Icon name="redo" size={16} /><span className="sr-only">Refazer</span>
@@ -3944,7 +3967,7 @@ export default function NodeGraphEditor() {
             <button type="button" aria-expanded={minimapOpen} aria-pressed={minimapOpen} data-testid="nodegraph-toggle-minimap" onClick={() => setMinimapOpen((open) => !open)}
               title={minimapOpen ? "Recolher o minimapa (preferência lembrada)" : "Mostrar o minimapa do grafo (preferência lembrada)"}
               className={`rounded px-2 py-1 hover:bg-[#313244] ${minimapOpen ? "bg-[#313244] text-[#89b4fa]" : "text-[#cdd6f4]"}`}>Minimapa</button>
-            <button type="button" data-testid="nodegraph-organize-all" onClick={() => organizeGraph("all")} disabled={graph.nodes.length === 0}
+            <button type="button" data-testid="nodegraph-organize-all" onClick={() => organizeGraph("all")} disabled={fixedRound || graph.nodes.length === 0}
               aria-label="Organizar tudo" data-tool-hint="Organizar o grafo pelas conexões" title="Organizar visualmente: so muda posicoes, segue as conexoes e nunca cria ou remove ligacoes. Nos fixados ficam parados."
               className="flex items-center gap-1 rounded border border-[#89b4fa]/40 bg-[#89b4fa]/10 px-2 py-1 font-semibold text-[#89b4fa] hover:bg-[#89b4fa]/20 disabled:opacity-40">
               <Icon name="organize" size={14} /> <span className="sr-only">Organizar tudo</span>
@@ -3955,7 +3978,7 @@ export default function NodeGraphEditor() {
               onClick={(event) => { if ((event.target as Element).closest("button")) event.currentTarget.hidePopover?.(); }}
               onWheel={(event) => event.stopPropagation()}>
             <div className="flex flex-wrap items-center gap-2 [&>button]:min-h-8">
-            <button type="button" data-testid="nodegraph-organize-selection" onClick={() => organizeGraph("selection")} disabled={selectionIds.length === 0}
+            <button type="button" data-testid="nodegraph-organize-selection" onClick={() => organizeGraph("selection")} disabled={fixedRound || selectionIds.length === 0}
               title="Organiza so os nos selecionados; o resto nao se move."
               className="rounded border border-[#89b4fa]/40 px-2 py-1 text-[#89b4fa] hover:bg-[#89b4fa]/20 disabled:opacity-40">
               Organizar selecao
@@ -3965,13 +3988,13 @@ export default function NodeGraphEditor() {
               className="rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
               Selecionar comportamento
             </button>
-            <button type="button" data-testid="nodegraph-pin-selection" onClick={togglePinSelection} disabled={selectionIds.length === 0}
+            <button type="button" data-testid="nodegraph-pin-selection" onClick={togglePinSelection} disabled={fixedRound || selectionIds.length === 0}
               title="Fixar: Organizar nao move estes nos."
               className="flex items-center gap-1 rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
               <Icon name="pin" size={13} />
               {selectionIds.length > 0 && selectionIds.every((id) => graph.nodes.find((node) => node.id === id)?.pinned) ? "Soltar" : "Fixar"}
             </button>
-            <button type="button" data-testid="nodegraph-group-selection" onClick={groupSelection} disabled={selectionIds.length === 0}
+            <button type="button" data-testid="nodegraph-group-selection" onClick={groupSelection} disabled={fixedRound || selectionIds.length === 0}
               title="Cria um grupo nomeavel com a selecao (so visual)."
               className="flex items-center gap-1 rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
               <Icon name="group" size={13} /> Agrupar
@@ -4016,8 +4039,8 @@ export default function NodeGraphEditor() {
         {selectedEntity && (
           <aside
             data-testid="nodegraph-context-rail"
-            hidden={!contextOpen}
-            className={`absolute inset-y-0 right-0 z-20 ${contextOpen ? "flex" : "hidden"} w-72 flex-col overflow-hidden border-l border-[#313244] bg-[#181825]/95 shadow-[-18px_0_40px_rgba(0,0,0,0.24)] backdrop-blur-sm`}
+            hidden={fixedRound || !contextOpen}
+            className={`absolute inset-y-0 right-0 z-20 ${!fixedRound && contextOpen ? "flex" : "hidden"} w-72 flex-col overflow-hidden border-l border-[#313244] bg-[#181825]/95 shadow-[-18px_0_40px_rgba(0,0,0,0.24)] backdrop-blur-sm`}
             onMouseDown={(event) => event.stopPropagation()}
             onWheel={(event) => event.stopPropagation()}
           >
@@ -4930,6 +4953,7 @@ export default function NodeGraphEditor() {
                 const owner = behaviorOwnerOfNode(graph, node.id);
                 return owner ? { label: owner.label, edited: owner.generated[node.id] !== undefined && owner.generated[node.id] !== nodeSignature(node) } : undefined;
               })()}
+              fixedRound={fixedRound}
               screenX={node.x * view.zoom + view.x}
               screenY={node.y * view.zoom + view.y}
               zoom={view.zoom}
@@ -4944,8 +4968,8 @@ export default function NodeGraphEditor() {
               usedOutputs={usedPorts.get(node.id) ?? new Set()}
               onActivate={() => selectStep(node.id)}
               portChecks={pendingEdge ? new Map(node.inputs.map(port => [port.id, checkConnection(graph, pendingEdge.fromNode, pendingEdge.fromPort, node.id, port.id)])) : null}
-              onMouseDown={(e) => onNodeMouseDown(e, node.id)}
-              onPortMouseDown={(e, portId, isOutput) => onPortMouseDown(e, node.id, portId, isOutput)}
+              onMouseDown={(e) => { if (fixedRound) setSelectedId(node.id); else onNodeMouseDown(e, node.id); }}
+              onPortMouseDown={(e, portId, isOutput) => !fixedRound && onPortMouseDown(e, node.id, portId, isOutput)}
               onPortMouseUp={(e, portId, isOutput) => onPortMouseUp(e, node.id, portId, isOutput)}
               onParamChange={onParamChange}
               onToggleDetails={toggleDetails}
@@ -5070,7 +5094,7 @@ export default function NodeGraphEditor() {
           </div>
         )}
       </div>
-            {selectedEntity && activeTarget === "megadrive" && !isRecoveredRegionGraph(graph) && (
+            {!fixedRound && selectedEntity && activeTarget === "megadrive" && !isRecoveredRegionGraph(graph) && (
               <EventSequencePanel key={selectionKey} onOpen={sequence => fitRule(sequence.id)} panelRef={eventComposerRef} graph={graph} palettes={activeScene?.palettes ?? []} selected={selectedNode} selectedSteps={selectedSteps}
                 targets={(activeScene?.entities ?? []).filter((entity) => entity.components.sprite)
                   .map((entity) => ({ id: entity.entity_id, name: getEntityDisplayName(entity),

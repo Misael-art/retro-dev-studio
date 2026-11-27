@@ -445,6 +445,11 @@ describe("ArtStudioPanel helpers", () => {
     });
   });
 
+  it("uses the current video mode for the bank inventory", () => {
+    expect(buildArtStudioPaletteManager([], "sms").slots.map(bank => bank.slot)).toEqual([0, 1]);
+    expect(buildArtStudioPaletteManager([], "snes").slots.map(bank => bank.slot)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+  });
+
   it("groups Mega Drive palettes into 4 slots and flags conflicts with merge suggestions", () => {
     const manager = buildArtStudioPaletteManager(
       [
