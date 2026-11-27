@@ -70,3 +70,25 @@ it("saves canvas edits into the new game's manifest before building", async () =
     ]);
   } finally { act(() => root.unmount()); host.remove(); }
 });
+
+it("remembers the chosen port destination per game and keeps the SMS build available", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+  try {
+    open.mockResolvedValue("/games/port");
+    invoke.mockResolvedValueOnce({ name: "Port", directory: "/games/port", variants: [{path: ".mddev/project.json", label: "Base"}] });
+    await act(async () => root.render(<SmsForgeProject visible onClose={() => {}} />));
+    await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent === "Selecionar pasta…")!.click());
+    await act(async () => find("smsforge-port").click());
+    const select = find("port-destination") as HTMLSelectElement;
+    expect([...select.options].map(o => o.value)).toEqual(expect.arrayContaining(["md","snes","nes","pcengine","gg"]));
+    expect(select.querySelector("option[value=sms]")).toBeNull();
+    await act(async () => { select.value = "md"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await act(async () => find("port-save").click());
+    expect((find("smsforge-build") as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => find("smsforge-port").click());
+    expect((find("port-destination") as HTMLSelectElement).value).toBe("md");
+  } finally { act(() => root.unmount()); host.remove(); localStorage.removeItem("rds.port-target.v1:/games/port"); }
+});

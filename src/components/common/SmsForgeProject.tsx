@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import PlatformPortDialog from "./PlatformPortDialog";
 import SmsFightArena, { type Positions, type ArenaArt } from "./SmsFightArena";
 import Dialog from "./Dialog";
 
@@ -32,6 +33,7 @@ export default function SmsForgeProject({ visible, onClose, createMode = false }
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
+  const [showPort, setShowPort] = useState(false);
   const [gameName, setGameName] = useState("");
   const [parent, setParent] = useState<string | null>(null);
   const [history, setHistory] = useState<Positions[]>([]);
@@ -144,6 +146,7 @@ export default function SmsForgeProject({ visible, onClose, createMode = false }
             await invoke("smsforge_play", { session: cartridge.session });
             setStatus("Emulicious iniciado com a ROM desta compilação.");
           })}>Testar no Emulicious</button>
+          <button type="button" data-testid="smsforge-port" disabled={busy} onClick={() => setShowPort(true)}>Portar…</button>
         </div>
       </>}
       {status && <p role="status" data-testid="smsforge-status">{status}</p>}
@@ -153,6 +156,7 @@ export default function SmsForgeProject({ visible, onClose, createMode = false }
         <dl className="grid gap-1 break-all"><dt>Cartucho</dt><dd>{cartridge.rom}</dd><dt>SHA-256</dt><dd>{cartridge.sha256}</dd><dt>Log</dt><dd>{cartridge.log}</dd><dt>Hardware de destino</dt><dd>Sega Master System{cartridge.sms_header_verified ? " · cabeçalho do cartucho conferido" : ""}</dd></dl>
         <pre className="max-h-48 overflow-auto whitespace-pre-wrap">{cartridge.log_excerpt}</pre>
       </details>}
+      {showPort && project && <PlatformPortDialog key={project.directory} projectDir={project.directory} projectName={project.name} source="sms" onClose={() => setShowPort(false)} />}
     </div>
   </Dialog>;
 }

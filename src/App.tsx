@@ -1,3 +1,4 @@
+import PlatformPortDialog from "./components/common/PlatformPortDialog";
 import SmsForgeProject from "./components/common/SmsForgeProject";
 import CommandHint from "./components/common/CommandHint";
 import ProjectStartWizard from "./components/common/ProjectStartWizard";
@@ -1958,6 +1959,7 @@ export default function App() {
   // Automacao E2E: substitui SO o dialogo nativo de pasta (que o WebDriver nao dirige).
   const pendingExternalImportPathRef = useRef<string | null>(null);
   const pendingProjectOpenFileRef = useRef<{ path: string | null } | null>(null);
+  const [showPort, setShowPort] = useState(false);
   const [smsMode, setSmsMode] = useState<"open" | "create" | null>(null);
   const [showProjectWizard, setShowProjectWizard] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
@@ -2890,6 +2892,13 @@ export default function App() {
             ? "Reabrir o relatorio de compatibilidade da importacao MUGEN (Experimental)"
             : "Abra um projeto importado de MUGEN para ver o relatorio",
           testId: "menu-action-mugen-report",
+        },
+        {
+          label: "Portar…",
+          onClick: () => setShowPort(true),
+          disabled: !activeProjectDir,
+          testId: "menu-action-port",
+          title: "Planejar o port deste jogo para outro console",
         },
         {
           label: "Configuracoes",
@@ -5410,6 +5419,7 @@ export default function App() {
           </div>
         </form>
       </Dialog>
+      {showPort && activeProjectDir && <PlatformPortDialog key={activeProjectDir} projectDir={activeProjectDir} projectName={activeProjectName || activeProjectDir} source={activeTarget || ""} onClose={() => setShowPort(false)} />}
       {smsMode && <SmsForgeProject visible createMode={smsMode === "create"} onClose={() => setSmsMode(null)} />}
       {showProjectWizard && <ProjectStartWizard
         onNewSmsFighter={() => { setShowProjectWizard(false); setSmsMode("create"); }}
