@@ -30,7 +30,11 @@ revision=$(fingerprint)
 if [[ ! -x $exe || ! -r $state/current || "$(cat "$state/current")" != "$revision $(stat -c '%i:%s:%y' "$exe" 2>/dev/null)" ]]; then
   folego=${FOLEGO_BIN:-"$HOME/Projects/Folego/.dev/venv-headless/bin/folego"}
   if [[ ! -x $folego ]]; then notify 'Fôlego indisponível para atualizar a versão.'; exit 1; fi
-  limits=(--ram-mib 3900 --disk-mib 6000 --destination "$work")
+  # An existing native build can reuse the managed Cargo artifacts. The one-job
+  # rebuild peaked at 2160 MiB on the Deck. Keep the larger cold-build allowance.
+  ram_mib=3900
+  if [[ -x $exe ]]; then ram_mib=2800; fi
+  limits=(--ram-mib "$ram_mib" --disk-mib 6000 --destination "$work")
   if ! "$folego" session capacity "${limits[@]}" > "$state/capacity.log"; then
     notify "Atualização adiada pelo Fôlego. $(cat "$state/capacity.log")"; exit 1
   fi
@@ -38,7 +42,7 @@ if [[ ! -x $exe || ! -r $state/current || "$(cat "$state/current")" != "$revisio
   unit="rds-dev-build-$$"
   printf '%s.scope\n' "$unit" > "$state/build-scope"
   if ! "$folego" session run --project RetroDevStudio --label 'RetroDev Studio · desenvolvimento' "${limits[@]}" -- \
-    systemd-run --user --scope --quiet --unit="$unit" -p CPUQuota=40% -p CPUQuotaPeriodSec=10ms -p MemoryMax=3900M -p MemorySwapMax=0 \
+    systemd-run --user --scope --quiet --unit="$unit" -p CPUQuota=40% -p CPUQuotaPeriodSec=10ms -p MemoryMax="${ram_mib}M" -p MemorySwapMax=0 \
     bash scripts/new-host.sh --run npm run build:debug > "$state/build.log" 2>&1; then
     notify "Falha na atualização. Consulte $state/build.log."; exit 1
   fi
