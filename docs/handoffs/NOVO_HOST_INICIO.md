@@ -10,6 +10,8 @@ Na arena, arraste Alis e Eco para definir onde começam o round. Para ajustar co
 
 No Steam Deck, o jogo criado pelo assistente fica em `~/RetroDevStudio-work/projects/Duelo Aurora`. Na sessão `~/RetroDevStudio-work/sessions/sms-template-5S2J8Oh9/`, `desktop.json` identifica a ROM e as capturas do Studio. Em `posicoes-no-emulador.json`, a comparação das poses do canvas com o quadro 438 do Emulicious localiza Alis em X=79 e Eco em X=176. Cada correspondência abrange os 839 pixels opacos da pose. O mesmo ensaio sobre o jogo de referência encontrou X=111 e X=144.
 
+O relatório final da sessão é `conferencia.md`. `certificacao.json` contém os sete gates aprovados em `57eaa36`. A pasta `desktop/` guarda o seletor de destino e as capturas do Emulicious. A pasta `ensaio-p1/` guarda os quadros vinculados ao hash da ROM. A publicação da branch depende de acesso de escrita ao GitHub; o arquivo local `retrodev-sms-template.bundle` permite recuperar os commits sobre a base remota `3612b3d`.
+
 ## Abrir e testar um projeto Master System no Linux
 
 No Studio, escolha **Projeto → Abrir Master System (SMSForge)**. O assistente inicial também oferece **Abrir projeto → Abrir Master System (SMSForge)**. Selecione a pasta que contém `.mddev/project.json`. Escolha a variante, use **Compilar ROM .sms** e, após o recibo, **Testar no Emulicious**. O seletor usa os manifestos de candidatos encontrados no projeto. **Escolher outro manifesto** permite compilar uma receita nova. Alterar a variante exige outra compilação para testar.
