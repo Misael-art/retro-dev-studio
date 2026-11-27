@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import PlatformPortDialog from "./PlatformPortDialog";
-import { fighterPositions, smsFightScene, type Positions, type ArenaArt } from "../../core/smsFightScene";
+import { fighterPositions, smsFightScene, type Positions, type ArenaArt, type SmsRoundProfile } from "../../core/smsFightScene";
 import type { BuildFreshness } from "../../core/buildFreshness";
 import Dialog from "./Dialog";
 
@@ -16,6 +16,7 @@ interface Project {
   directory: string;
   name: string;
   arena?: Positions;
+  round_profile?: SmsRoundProfile;
   art?: ArenaArt;
   variants: { path: string; label: string }[];
 }
@@ -58,10 +59,12 @@ export function useSmsProject({ mode, setArea, onOpened, onCancel }: {
   const undoCount = useEditorStore(state => state.undoStack.length);
   const redoCount = useEditorStore(state => state.redoStack.length);
   const current = project?.arena && scene?.scene_id === "round" ? fighterPositions(scene) : null;
-  const dirty = !!current && !!project?.arena && (current.p1 !== project.arena.p1 || current.p2 !== project.arena.p2);
-  function edit(next: Positions) {
-    if (!current || busy || (current.p1 === next.p1 && current.p2 === next.p2)) return;
-    const updated = smsFightScene(next);
+  const profile = project?.round_profile ? scene?.sms_round_profile : undefined;
+  const profileDirty = !!profile && JSON.stringify(profile) !== JSON.stringify(project?.round_profile);
+  const dirty = !!current && !!project?.arena && (current.p1 !== project.arena.p1 || current.p2 !== project.arena.p2 || profileDirty);
+  function edit(next: Positions, nextProfile = profile) {
+    if (!current || busy || (current.p1 === next.p1 && current.p2 === next.p2 && JSON.stringify(profile) === JSON.stringify(nextProfile))) return;
+    const updated = smsFightScene(next, nextProfile);
     useEditorStore.getState().replaceScenesWithHistory(updated, updated);
     setCartridge(null); setStatus(""); setError("");
   }
@@ -72,7 +75,7 @@ export function useSmsProject({ mode, setArea, onOpened, onCancel }: {
     editor.setProjectSourceKind(data.arena ? "sms_fighter" : "sms_manifest");
     editor.setEditorMode("select"); editor.setActiveBrush(null);
     editor.setActiveScenePath(data.arena ? ".mddev/project.json" : "");
-    editor.setActiveScene(data.arena ? smsFightScene(data.arena) : null);
+    editor.setActiveScene(data.arena ? smsFightScene(data.arena, data.round_profile) : null);
     editor.setSelectedEntityId(data.arena ? "p1" : null);
     editor.setActiveLayerId(null);
     setSession(null);
@@ -92,8 +95,11 @@ export function useSmsProject({ mode, setArea, onOpened, onCancel }: {
   }, [initialDirectory]);
   async function save() {
     if (!dirty || !project || !current) return;
-    await invoke("smsforge_save_arena", { directory: project.directory, previous: project.arena, next: current });
-    setProject(active => active?.directory === project.directory ? { ...active, arena: current } : active);
+    await invoke("smsforge_save_arena", {
+      directory: project.directory, previous: project.arena, next: current,
+      ...(profileDirty ? { previousProfile: project.round_profile, nextProfile: profile } : {}),
+    });
+    setProject(active => active?.directory === project.directory ? { ...active, arena: current, round_profile: profile ?? active.round_profile } : active);
     setStatus("Arena salva no jogo.");
   }
   async function action(work: () => Promise<unknown>) {
@@ -143,6 +149,7 @@ export function useSmsProject({ mode, setArea, onOpened, onCancel }: {
   function unavailable(id: EditorWorkspace) {
     if (id === "game") return;
     if (id === "artstudio" && project?.palettes) return;
+    if (id === "retrofx" && profile) return;
     if (project?.arena && ["scene", "explorer", "logic"].includes(id)) return;
     return "Sem suporte nesta variante do Master System.";
   }
@@ -186,7 +193,8 @@ export function useSmsProject({ mode, setArea, onOpened, onCancel }: {
         const updated = await invoke<Project>("smsforge_open", { directory: project.directory });
         setProject(active => active?.directory === project.directory ? { ...active, art: updated.art, palettes } : active); setStatus("Cor salva no recurso do round.");
       })} /> : null;
-  const code = project?.arena && current ? <SmsRoundCode key={current.p1 + "/" + current.p2} value={current} edit={edit} source={project.round_source} busy={busy} /> : null;
+  const code = project?.arena && current ? <SmsRoundCode key={JSON.stringify([current, profile])}
+    value={current} profile={profile} edit={edit} source={project.round_source} busy={busy} /> : null;
   const currentCartridge = cartridge && buildRevision.current === revision ? cartridge : null;
   const buildFreshness: BuildFreshness = currentCartridge
     ? { kind: "built-not-running", label: "ROM atual compilada · SHA-256 conferido" }
@@ -241,7 +249,7 @@ export function useSmsProject({ mode, setArea, onOpened, onCancel }: {
     description="Abra ou crie um jogo de Master System." onClose={onCancel} closeDisabled={busy}
     closeOnEscape={!busy} testId="smsforge-dialog">{form}</Dialog> : null;
   return {
-    project, current, edit, session, currentCartridge, buildFreshness, busy, dirty, status, error, chooser, test, code, palettes, feedback, unavailable, save, reset, action,
+    project, current, profile, edit, session, currentCartridge, buildFreshness, busy, dirty, status, error, chooser, test, code, palettes, feedback, unavailable, save, reset, action,
     canUndo: Boolean(current && undoCount), canRedo: Boolean(current && redoCount), stepHistory, canBuild: Boolean(variant) && !busy,
     buildAndRun: () => action(async () => { const result = await build(); if (result) await play(result); }),
   };

@@ -6880,6 +6880,8 @@ pub fn run() {
             compiler::smsforge::smsforge_play,
             compiler::smsforge::smsforge_sample,
             compiler::smsforge::preview::smsforge_save_color,
+            compiler::smsforge::preview::smsforge_sprite_library,
+            compiler::smsforge::preview::smsforge_preview_pose,
             close_studio_panel,
             app_build_identity,
             // Build pipeline

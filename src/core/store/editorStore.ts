@@ -1,4 +1,4 @@
-import { fighterGraph, fighterPositions, limitFighterX } from "../smsFightScene";
+import { fighterGraph, fighterPositions, limitFighterX, smsFightScene, validSmsRoundProfile, type SmsRoundProfile } from "../smsFightScene";
 import { studioFrame } from "../studioVideoMode";
 import { create } from "zustand";
 import type { PixelDoc } from "../pixelEditor";
@@ -469,6 +469,7 @@ export interface StoreActions {
    * de uma instância e re-resolver o modelo). Preserva seleção e histórico.
    */
   replaceScenesWithHistory: (resolved: Scene, source: Scene) => void;
+  editSmsRoundProfile: (patch: Partial<SmsRoundProfile>) => void;
   beginHistoryCapture: () => void;
   commitHistoryCapture: () => void;
   cancelHistoryCapture: () => void;
@@ -1108,6 +1109,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   activeScene: null,
   activeSceneSource: null,
+  editSmsRoundProfile: (patch) => {
+    const state = get();
+    if (state.projectSourceKind !== "sms_fighter" || !state.activeScene?.sms_round_profile) return;
+    const previous = state.activeScene.sms_round_profile;
+    const profile = { ...previous, ...patch };
+    const positions = fighterPositions(state.activeScene);
+    if (!positions || !validSmsRoundProfile(profile) || JSON.stringify(profile) === JSON.stringify(previous)) return;
+    // Keep the projection and compiler settings in the same history entry.
+    const scene = smsFightScene(positions, profile);
+    state.replaceScenesWithHistory(scene, scene);
+  },
   replaceScenesWithHistory: (resolved, source) =>
     set((state) => ({
       undoStack: pushHistoryEntry(state.undoStack, createUndoEntry(state)),
@@ -1192,7 +1204,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         if (!positions || (entityId !== "p1" && entityId !== "p2") || !patch.transform) return {};
         const x = limitFighterX(positions, entityId, patch.transform.x + 32) - 32;
         if (x === resolvedEntity.transform.x) return {};
-        patch = { transform: { x, y: 0 }, components: { logic: { graph: fighterGraph(entityId, x + 32) } } };
+        patch = { transform: { x, y: 0 }, components: { logic: { graph: fighterGraph(entityId, x + 32, state.activeScene.sms_round_profile) } } };
       }
       const preferredSourceScene = state.activeSceneSource ?? state.activeScene;
       const sourceScene = preferredSourceScene.entities.some((entity) => entity.entity_id === entityId)

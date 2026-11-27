@@ -7,11 +7,165 @@ use std::{fs, path::Path};
 
 const ARENA: &str = "out/diagnostics/alis_espacoporto_e2/panels";
 const FIGHTERS: &str = "out/diagnostics/alis_espacoporto_e2/fighters";
+const ATLAS: &str = "mirror-banks.bin";
+const ATLAS_BANK_BYTES: usize = 16 * 1024;
+const ATLAS_FIRST_BANK: usize = 2;
+const SAT_HEADER: usize = 17;
 #[derive(Serialize)]
 pub struct Art {
     arena: String,
     p1: String,
     p2: String,
+}
+
+#[derive(Serialize)]
+pub struct PoseEntry {
+    index: usize,
+    symbol: String,
+}
+
+#[derive(Serialize)]
+pub struct PosePreview {
+    image: String,
+    background_cells: bool,
+}
+
+fn atlas_header(root: &Path) -> Result<String, String> {
+    if super::fighting::positions(&json(&resolve(root, Path::new(super::NOMINAL))?)?)?.is_none() {
+        return Err("A biblioteca requer um projeto do template de luta.".into());
+    }
+    let header = palette_file(root)?;
+    if fs::metadata(&header)
+        .map_err(|error| error.to_string())?
+        .len()
+        > 128 * 1024
+    {
+        return Err("Catálogo de poses fora do limite.".into());
+    }
+    fs::read_to_string(header).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn smsforge_sprite_library(directory: String) -> Result<Vec<PoseEntry>, String> {
+    let header = atlas_header(Path::new(&directory))?;
+    let count = panel_field(&header, "MIRROR_POSES")?;
+    if !(1..=128).contains(&count) {
+        return Err("Quantidade de poses incompatível.".into());
+    }
+    let mut poses = std::collections::BTreeMap::new();
+    for line in header.lines() {
+        let Some((symbol, raw)) = line
+            .strip_prefix("#define MOF_MIRROR_")
+            .and_then(|value| value.split_once(' '))
+        else {
+            continue;
+        };
+        if matches!(symbol, "POSES" | "SPILL" | "COSTUME_BANKS") {
+            continue;
+        }
+        if let Some(index) = number(raw).filter(|index| *index < count) {
+            poses.entry(index).or_insert_with(|| symbol.to_owned());
+        }
+    }
+    Ok(poses
+        .into_iter()
+        .map(|(index, symbol)| PoseEntry { index, symbol })
+        .collect())
+}
+
+#[tauri::command]
+pub fn smsforge_preview_pose(
+    directory: String,
+    index: usize,
+    costume: usize,
+    right: bool,
+) -> Result<PosePreview, String> {
+    let root = Path::new(&directory);
+    let header = atlas_header(root)?;
+    let pose_count = panel_field(&header, "MIRROR_POSES")?;
+    if index >= pose_count || index >= 128 || costume > 1 {
+        return Err("Pose ou traje fora do catálogo.".into());
+    }
+    let (_, table) = header
+        .split_once(" mirror_frames[")
+        .and_then(|(_, table)| table.split_once('{'))
+        .ok_or("Índice de poses ausente.")?;
+    let frame = table
+        .lines()
+        .take_while(|line| line.trim() != "};")
+        .filter_map(|line| line.trim().strip_prefix('{'))
+        .nth(index * 2 + usize::from(!right))
+        .and_then(|line| line.split_once('}'))
+        .ok_or("Pose ausente nesta direção.")?;
+    let [address, bank, count, spill]: [usize; 4] = frame
+        .0
+        .split(',')
+        .map(|field| number(field.trim()).ok_or("Entrada de pose inválida."))
+        .collect::<Result<Vec<_>, _>>()?
+        .try_into()
+        .map_err(|_| "Entrada de pose incompleta.")?;
+    let banks_per_costume = panel_field(&header, "MIRROR_COSTUME_BANKS")?;
+    let bank_index = bank
+        .checked_sub(ATLAS_FIRST_BANK)
+        .filter(|value| *value < banks_per_costume)
+        .ok_or("Banco de pose inválido.")?;
+    let offset = address
+        .checked_sub(0x8000)
+        .ok_or("Endereço de pose inválido.")?;
+    let end = offset
+        .checked_add(SAT_HEADER + count.min(32) * 34)
+        .filter(|end| *end <= ATLAS_BANK_BYTES && count <= 32 && count > 0)
+        .ok_or("Pacote de sprites ultrapassa o banco.")?;
+    let path = resolve(root, &Path::new(FIGHTERS).join(ATLAS))?;
+    if fs::metadata(&path)
+        .map_err(|error| error.to_string())?
+        .len()
+        > 1024 * 1024
+    {
+        return Err("Atlas de luta fora do limite.".into());
+    }
+    let bytes = fs::read(path).map_err(|error| error.to_string())?;
+    let base = (bank_index + costume * banks_per_costume) * ATLAS_BANK_BYTES;
+    let packet = bytes
+        .get(base + offset..base + end)
+        .ok_or("Atlas de sprites incompleto.")?;
+    let palette = read_palette_tables(&header)?[1];
+    let mut image = RgbaImage::new(256, 256);
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (256u32, 256u32, 0u32, 0u32);
+    // Each SAT entry stores signed X and unsigned Y, followed by its planar tile.
+    // The runtime draws earlier SAT entries in front of later entries.
+    for entry in (0..count).rev() {
+        let x0 = i32::from(packet[SAT_HEADER + entry * 2] as i8) + 128;
+        let y0 = usize::from(packet[SAT_HEADER + entry * 2 + 1]);
+        let first = SAT_HEADER + count * 2 + entry * 32;
+        let tile = &packet[first..first + 32];
+        for row in 0..8 {
+            for col in 0..8 {
+                let slot = pixel(tile, col, row);
+                let x = x0 + col as i32;
+                let y = y0 + row;
+                if slot == 0 || x >= 256 || y >= 256 {
+                    continue;
+                }
+                let (x, y) = (x as u32, y as u32);
+                image.put_pixel(x, y, color(palette[slot]));
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    if min_x > max_x || min_y > max_y {
+        return Err("Esta pose usa apenas o plano de fundo.".into());
+    }
+    let image =
+        image::imageops::crop_imm(&image, min_x, min_y, max_x - min_x + 1, max_y - min_y + 1)
+            .to_image();
+    Ok(PosePreview {
+        image: png_url(&image)?,
+        background_cells: spill > 0,
+    })
 }
 
 fn png_url(image: &RgbaImage) -> Result<String, String> {

@@ -472,6 +472,8 @@ export interface Scene {
   display_name?: string | null;
   entities: Entity[];
   background_layers: BackgroundLayer[];
+  /** Authoring projection of an installed SDCC round recipe. */
+  sms_round_profile?: import("../smsFightScene").SmsRoundProfile;
   palettes?: PaletteEntry[];
   retrofx?: RetroFXConfig | null;
   /** Mapa de colisão grid-based (schema 1.4.0+). Null = sem mapa de colisão. */

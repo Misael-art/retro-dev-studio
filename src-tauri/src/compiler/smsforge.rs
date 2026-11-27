@@ -75,6 +75,7 @@ pub struct Project {
     name: String,
     variants: Vec<Variant>,
     arena: Option<fighting::Positions>,
+    round_profile: Option<fighting::RoundProfile>,
     art: Option<preview::Art>,
     palettes: Option<preview::Palettes>,
     round_source: Option<String>,
@@ -155,6 +156,7 @@ fn inspect(directory: &Path) -> Result<Project, String> {
             .map(|(path, label)| Variant { path, label }),
     );
     let arena = fighting::positions(&manifest)?;
+    let round_profile = fighting::round_profile(&directory, &manifest)?;
     let art = arena.map(|_| preview::load(&directory)).transpose()?;
     let palettes = arena.and_then(|_| preview::palettes(&directory).ok());
     let round_source = arena
@@ -165,6 +167,7 @@ fn inspect(directory: &Path) -> Result<Project, String> {
         palettes,
         round_source,
         arena,
+        round_profile,
         art,
         directory,
         name,
@@ -255,6 +258,7 @@ fn build(directory: String, variant: String) -> Result<Cartridge, String> {
     }
     let forge = forge()?;
     let (id, session) = new_session(&project.directory)?;
+    fighting::stage_profile(&project.directory, &manifest, &session)?;
     let log = session.join("build.log");
     let output = fs::File::create(&log).map_err(|e| e.to_string())?;
     let status = Command::new("bash")

@@ -2643,7 +2643,11 @@ function ArtStudioInspectorSection() {
   );
 }
 
-export default function ArtStudioPanel({ adapterPalettes }: { adapterPalettes?: ReactNode } = {}) {
+export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adapterLibrary }: {
+  adapterPalettes?: ReactNode;
+  adapterAnimation?: ReactNode;
+  adapterLibrary?: ReactNode;
+} = {}) {
   // JV05: o divisor palco/timeline sobrevive a sair e voltar para Arte (mesmo mecanismo do shell).
   const artLayout = useDefaultLayout({
     id: "retrodev-artstudio-layout",
@@ -2689,7 +2693,9 @@ export default function ArtStudioPanel({ adapterPalettes }: { adapterPalettes?: 
     }
     return constrainSpriteFrameSize(activeTarget, asset, width, height);
   }, [activeTarget]);
-  const [artMode, setArtMode] = useState<"prepare" | "pixel" | "palettes">("prepare");
+  const [artMode, setArtMode] = useState<"prepare" | "pixel" | "palettes" | "library">(
+    () => adapterPalettes && (studio.focus.task !== "character" || !adapterAnimation) ? "palettes" : "prepare",
+  );
   /** Área visível do stage (sem o padding), para o zoom de enquadramento. */
   const stageViewportSize = useCallback(() => {
     const stage = stageScrollRef.current;
@@ -4133,12 +4139,13 @@ export default function ArtStudioPanel({ adapterPalettes }: { adapterPalettes?: 
               type="button"
               role="tab"
               data-testid="artstudio-mode-prepare"
-              disabled={Boolean(adapterPalettes)} title={adapterPalettes ? "A receita deste round fornece poses prontas." : undefined}
-              aria-selected={!adapterPalettes && artMode === "prepare"}
+              disabled={Boolean(adapterPalettes) && !adapterAnimation}
+              title={adapterPalettes && !adapterAnimation ? "A receita deste round fornece poses prontas." : undefined}
+              aria-selected={artMode === "prepare"}
               onClick={() => setArtMode("prepare")}
-              className={`px-3 py-1 ${!adapterPalettes && artMode === "prepare" ? "bg-[#7dd3fc]/20 text-[#7dd3fc]" : "text-[#94a3b8] hover:bg-[#1f2937]"}`}
+              className={`px-3 py-1 ${artMode === "prepare" ? "bg-[#7dd3fc]/20 text-[#7dd3fc]" : "text-[#94a3b8] hover:bg-[#1f2937]"}`}
             >
-              Preparar e animar
+              {adapterAnimation ? "Animação" : "Preparar e animar"}
             </button>
             <button
               type="button"
@@ -4151,14 +4158,17 @@ export default function ArtStudioPanel({ adapterPalettes }: { adapterPalettes?: 
             >
               Editor de pixels (MD)
             </button>
-            <button type="button" role="tab" data-testid="artstudio-mode-palettes" aria-selected={Boolean(adapterPalettes) || artMode === "palettes"}
+            {adapterLibrary && <button type="button" role="tab" data-testid="artstudio-mode-library" aria-selected={artMode === "library"}
+              onClick={() => setArtMode("library")} className="px-3 py-1 text-[#94a3b8] aria-selected:bg-[#7dd3fc]/20 aria-selected:text-[#7dd3fc]">Biblioteca</button>}
+            <button type="button" role="tab" data-testid="artstudio-mode-palettes" aria-selected={artMode === "palettes"}
               onClick={() => setArtMode("palettes")} className="px-3 py-1 text-[#94a3b8] aria-selected:bg-[#7dd3fc]/20 aria-selected:text-[#7dd3fc]">Paletas</button>
           </div>
           <span className="hidden text-[10px] text-[#6c7086] lg:inline">{ARTSTUDIO_SUPPORTED_FORMATS_LABEL}</span>
         </div>
       </div>
 
-      {adapterPalettes || artMode === "palettes" ? <div className="min-h-0 flex-1 overflow-auto px-3 py-2">{adapterPalettes ?? <>
+      {adapterPalettes || adapterAnimation || adapterLibrary || artMode === "palettes" ? <div className="min-h-0 flex-1 overflow-auto px-3 py-2">{
+        (artMode === "prepare" ? adapterAnimation : artMode === "library" ? adapterLibrary : undefined) ?? adapterPalettes ?? <>
         <PaletteQuickBanks entityId={selectedEntityId} />
         {selectedEntityId && <EntityPaletteSection entityId={selectedEntityId} />}
         <PaletteSummary />

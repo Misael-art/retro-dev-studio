@@ -1,4 +1,4 @@
-import { smsFightArtwork, type ArenaArt } from "../../core/smsFightScene";
+import { fighterPositions, smsApronScroll, smsFightArtwork, type ArenaArt } from "../../core/smsFightScene";
 import { studioVideoModes, type StudioVideoTarget } from "../../core/studioVideoMode";
 import { CanvasAuthoringBar, type CanvasPathTool } from "./CanvasAuthoringBar";
 import { entityLockScopeKey } from "../../core/sceneComposition";
@@ -338,7 +338,7 @@ function drawResizeHandle(
 
 
 export default function ViewportPanel({
-  smsArt, adapterCode, adapterTest, adapterPalettes,
+  smsArt, adapterCode, adapterTest, adapterPalettes, adapterAnimation, adapterLibrary, adapterFx, roundMotion,
   showWorkspaceTabs = true,
   compactTools = false,
   onAnimateInScene,
@@ -349,6 +349,10 @@ export default function ViewportPanel({
   adapterCode?: ReactNode;
   adapterTest?: ReactNode;
   adapterPalettes?: ReactNode;
+  adapterAnimation?: ReactNode;
+  adapterLibrary?: ReactNode;
+  adapterFx?: { impact: ReactNode; openMotion: () => void };
+  roundMotion?: { controls: ReactNode; move: (delta: number) => void };
   showWorkspaceTabs?: boolean;
   compactTools?: boolean;
   onAnimateInScene?: () => void;
@@ -519,6 +523,10 @@ export default function ViewportPanel({
   const [isDragging, setIsDragging] = useState(false);
   const [gridSnap, setGridSnap] = useState(true);
   const [moveScope, setMoveScope] = useState<"entity" | "layer">("entity");
+  const [roundMotionOpen, setRoundMotionOpen] = useState(false);
+  const roundDrag = useRef<{ id: number; x: number } | null>(null);
+  const roundMotionAvailable = Boolean(roundMotion && selectedEntityId === "arena");
+  const movingRoundBand = roundMotionAvailable && roundMotionOpen;
   const [moveGlobalCollisionMap, setMoveGlobalCollisionMap] = useState(false);
   const [collisionPaintValue, setCollisionPaintValue] = useState<0 | 1>(1);
   const [showMaterialBrush, setShowMaterialBrush] = useState(false);
@@ -2593,6 +2601,10 @@ export default function ViewportPanel({
     context.translate(-sceneWorldMinX, -sceneWorldMinY);
 
     const compositionHiddenByLayer = new Set<string>();
+    const smsPositions = movingRoundBand ? fighterPositions(activeScene) : null;
+    const apronShift = smsPositions && activeScene.sms_round_profile
+      ? smsApronScroll(activeScene.sms_round_profile, smsPositions)
+      : 0;
     const compositionLayerDepthByEntityId = new Map<string, number>();
     const compositionLayerIdByEntityId = new Map<string, string>();
     for (const sceneLayer of activeScene.layers ?? []) {
@@ -2680,7 +2692,19 @@ export default function ViewportPanel({
           if (band?.length === 0) return;
           passes.push({ id: `tilemap-${id}`, entityId: id, name, layerId, kind: "tilemap", path: tilemap.tileset, plane, bounds,
             priorityRank: plane ? megadriveArtworkRank("tilemap", high, plane) : undefined,
-            draw: (surface) => drawTilemapArtworkBand(surface, tilemapAsset, tilemap, bounds.x, bounds.y, band) });
+            draw: (surface) => {
+              drawTilemapArtworkBand(surface, tilemapAsset, tilemap, bounds.x, bounds.y, band);
+              if (!apronShift || id !== "arena") return;
+              // Classic port preview: the IRQ selects the distant scroll at
+              // line 31 and restores the fixed plane at the next 80–112 IRQ.
+              surface.save();
+              surface.beginPath();
+              surface.rect(bounds.x, bounds.y + 32, bounds.width, 64);
+              surface.clip();
+              for (const wrap of [-bounds.width, 0, bounds.width])
+                drawTilemapArtworkBand(surface, tilemapAsset, tilemap, bounds.x + apronShift + wrap, bounds.y);
+              surface.restore();
+            } });
         };
         if (bands) {
           addTilemapPass(false, bands.low);
@@ -2979,6 +3003,7 @@ export default function ViewportPanel({
     frameTarget,
     activeViewportTab,
     assetCacheVersion,
+    movingRoundBand,
     getViewportAsset,
     sceneHeight,
     sceneWidth,
@@ -5247,13 +5272,13 @@ export default function ViewportPanel({
                 type="button"
                 data-testid="viewport-move-object"
                 aria-pressed={moveScope === "entity"}
-                onClick={() => { setMoveScope("entity"); setMoveGlobalCollisionMap(false); setEditorMode("select"); }}
+                onClick={() => { setRoundMotionOpen(false); setMoveScope("entity"); setMoveGlobalCollisionMap(false); setEditorMode("select"); }}
                 className={`rounded border px-2 py-1 text-[10px] font-semibold ${moveScope === "entity" ? "border-[#89b4fa] text-[#89b4fa]" : "border-[#313244] text-[#a6adc8]"}`}
                 title="Selecionar: arrastar move somente o objeto; espaço+arraste ou botão central move a vista"
               >
                 Mover objeto
               </button>
-              {selectedEntity && nativeAnimations.length > 0 ? (
+              {selectedEntity && (nativeAnimations.length > 0 || (adapterAnimation && selectedEntity.components.sprite)) ? (
                 <button type="button" data-testid="viewport-open-animation"
                   className="rounded border border-[#89b4fa]/50 px-2 py-1 text-[10px] font-semibold text-[#89b4fa]"
                   onClick={() => openStudioEditor({ focus: { task: "character", entityId: selectedEntity.entity_id,
@@ -5265,15 +5290,22 @@ export default function ViewportPanel({
               <button
                 type="button"
                 data-testid="viewport-move-layer"
-                aria-pressed={moveScope === "layer"}
-                disabled={Boolean(smsArt) || !compositionMembers}
-                onClick={() => { setMoveScope("layer"); setEditorMode("select"); }}
+                aria-pressed={smsArt ? movingRoundBand : moveScope === "layer"}
+                disabled={smsArt ? !roundMotionAvailable : !compositionMembers}
+                onClick={() => {
+                  if (smsArt) setRoundMotionOpen(open => !open);
+                  else setMoveScope("layer");
+                  setEditorMode("select");
+                }}
                 className={`rounded border px-2 py-1 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${moveScope === "layer" ? "border-[#fab387] text-[#fab387]" : "border-[#313244] text-[#a6adc8]"}`}
-                title={compositionMembers
+                title={smsArt
+                  ? roundMotionAvailable ? "Editar a rolagem da faixa distante do porto."
+                    : roundMotion ? "Selecione o cenário para mover a faixa de paralaxe." : "A receita fixa a composição e a rolagem."
+                  : compositionMembers
                   ? `Arrastar um objeto da camada ${compositionLayer?.name} move os ${compositionMembers.length} objetos dessa camada`
                   : "Selecione uma camada visível, desbloqueada e com objetos no painel Camadas"}
               >
-                Mover camada{compositionMembers ? ` (${compositionMembers.length})` : ""}
+                {smsArt ? "Mover faixa" : "Mover camada"}{!smsArt && compositionMembers ? ` (${compositionMembers.length})` : ""}
               </button>
               {moveScope === "layer" && (
                 <button
@@ -5296,6 +5328,7 @@ export default function ViewportPanel({
               <div className="mx-1 w-px bg-[#313244] self-stretch" />
             </div>
 
+            {movingRoundBand && roundMotion?.controls}
             <CanvasAuthoringBar onRoundPalette={smsArt ? () => { setActiveWorkspace("artstudio"); setActiveViewportTab("artstudio"); } : undefined} compact={compactTools} pathTool={pathTool} onPathToolChange={(tool) => { cancelPriorityDrawing(); pathDragRef.current = null; setPathPreview(null); setPathTool(tool); }}
               onDrawPriorityRegion={(high) => {
                 setSceneProbeArmed(false);
@@ -5690,7 +5723,8 @@ export default function ViewportPanel({
               <canvas
                 ref={sceneOverlayCanvasRef}
                 tabIndex={0}
-                aria-label="Canvas de autoria. Em Trajeto, setas ajustam a alça; colchetes escolhem ponto; Shift usa 8 pixels; Esc cancela."
+                aria-label={movingRoundBand ? "Canvas de autoria. Arraste ou use as setas para mover a faixa distante."
+                  : "Canvas de autoria. Em Trajeto, setas ajustam a alça; colchetes escolhem ponto; Shift usa 8 pixels; Esc cancela."}
                 data-testid="viewport-scene-overlay"
                 data-world-min-x={sceneWorldMinX}
                 data-world-min-y={sceneWorldMinY}
@@ -5699,13 +5733,27 @@ export default function ViewportPanel({
                 width={sceneScaleWidth}
                 height={sceneScaleHeight}
                 onPointerDown={(event) => {
+                  if (movingRoundBand && event.button === 0 && !spacePressed) {
+                    roundDrag.current = { id: event.pointerId, x: event.clientX };
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    event.currentTarget.focus();
+                    event.preventDefault();
+                    return;
+                  }
                   if (editorMode === "collision" && !drawingPriority && !gameViewLight && !sceneProbeArmed
                       && ((event.button === 0 && !spacePressed) || event.button === 2)) {
                     event.currentTarget.setPointerCapture(event.pointerId);
                   }
                 }}
                 onLostPointerCapture={() => {
+                  roundDrag.current = null;
                   if (collisionDragRef.current) void handleMouseUp();
+                }}
+                onPointerUp={event => {
+                  const drag = roundDrag.current;
+                  if (!drag || drag.id !== event.pointerId) return;
+                  roundDrag.current = null;
+                  if (movingRoundBand) roundMotion?.move(Math.round((event.clientX - drag.x) / viewportZoom));
                 }}
                 onMouseDown={handleMouseDown}
                 onMouseMove={handleMouseMove}
@@ -5713,6 +5761,11 @@ export default function ViewportPanel({
                 onMouseLeave={handleMouseLeave}
                 onDoubleClick={handleSceneDoubleClick}
                 onKeyDown={(event) => {
+                  if (movingRoundBand && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+                    event.preventDefault();
+                    roundMotion?.move(event.key === "ArrowLeft" ? -1 : 1);
+                    return;
+                  }
                   if (smsArt && selectedEntity?.components.sprite && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
                     event.preventDefault();
                     const step = (event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? 8 : 1);
@@ -6509,7 +6562,7 @@ export default function ViewportPanel({
         {activeViewportTab === "retrofx" && (
           <div className="h-full w-full">
             <Suspense fallback={<WorkspaceViewportFallback label="Carregando RetroFX..." />}>
-              <RetroFXDesigner />
+              <RetroFXDesigner round={adapterFx} />
             </Suspense>
           </div>
         )}
@@ -6523,7 +6576,7 @@ export default function ViewportPanel({
               </Suspense>
             ) : (
               <Suspense fallback={<WorkspaceViewportFallback label="Carregando ArtStudio..." />}>
-                <ArtStudioPanel adapterPalettes={adapterPalettes} />
+                <ArtStudioPanel adapterPalettes={adapterPalettes} adapterAnimation={adapterAnimation} adapterLibrary={adapterLibrary} />
               </Suspense>
             )}
           </div>

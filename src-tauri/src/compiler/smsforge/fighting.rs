@@ -11,6 +11,175 @@ const ROUND: &str = "src/duel_mirror_round.inc";
 const TAG: &str = "smsforge.fighting.g6e/v1";
 const P1: &str = "RDS_P1_START_X";
 const P2: &str = "RDS_P2_START_X";
+const PROFILE_INPUTS: [(&str, &str, &str, &str, &str); 3] = [
+    (
+        "inc/duel_rules.h",
+        "#define MOF_DUEL_HEAVY_HITSTOP 11u",
+        "#define MOF_DUEL_HEAVY_HITSTOP RDS_SMS_IMPACT_TICKS",
+        "pausa de impacto",
+        "RDS_SMS_IMPACT_TICKS",
+    ),
+    (
+        "src/duel_mirror_port.inc",
+        "view->x += duel.hitstop & 1u ? 1u : (uint8_t)-1;",
+        "view->x += duel.hitstop & 1u ? RDS_SMS_SHAKE_PIXELS : (uint8_t)-RDS_SMS_SHAKE_PIXELS;",
+        "tremor de impacto",
+        "RDS_SMS_SHAKE_PIXELS",
+    ),
+    (
+        "src/alis_chapter.c",
+        "port_apron_scroll=16u-(center>>3);",
+        "port_apron_scroll=RDS_SMS_APRON_OFFSET-(center>>RDS_SMS_APRON_SHIFT);",
+        "rolagem do plano distante",
+        "RDS_SMS_APRON_OFFSET",
+    ),
+];
+const PROFILE_KEYS: [&str; 4] = [
+    "RDS_SMS_IMPACT_TICKS",
+    "RDS_SMS_SHAKE_PIXELS",
+    "RDS_SMS_APRON_OFFSET",
+    "RDS_SMS_APRON_SHIFT",
+];
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RoundProfile {
+    impact_ticks: u8,
+    shake_pixels: u8,
+    apron_offset: u8,
+    apron_shift: u8,
+}
+
+impl RoundProfile {
+    fn validate(self) -> Result<Self, String> {
+        if !(4..=15).contains(&self.impact_ticks)
+            || self.shake_pixels > 3
+            || self.apron_offset > 31
+            || !(1..=4).contains(&self.apron_shift)
+        {
+            return Err("Use pausa de 4 a 15 quadros, tremor de 0 a 3 px, margem de 0 a 31 px e divisor 2, 4, 8 ou 16.".into());
+        }
+        Ok(self)
+    }
+
+    fn read(manifest: &Value) -> Result<Self, String> {
+        let defs = &manifest["toolchain"]["defines"];
+        if profile_requested(manifest) && PROFILE_KEYS.iter().any(|key| defs.get(*key).is_none()) {
+            return Err("O perfil da receita precisa das quatro definições de autoria.".into());
+        }
+        let read = |key: &str, default: u8| match defs.get(key) {
+            None => Ok(default),
+            Some(value) => value
+                .as_u64()
+                .and_then(|number| u8::try_from(number).ok())
+                .ok_or_else(|| format!("Definição inválida: {key}.")),
+        };
+        Self {
+            impact_ticks: read(PROFILE_KEYS[0], 11)?,
+            shake_pixels: read(PROFILE_KEYS[1], 1)?,
+            apron_offset: read(PROFILE_KEYS[2], 16)?,
+            apron_shift: read(PROFILE_KEYS[3], 3)?,
+        }
+        .validate()
+    }
+
+    fn write(self, manifest: &mut Value) {
+        let values = [
+            self.impact_ticks,
+            self.shake_pixels,
+            self.apron_offset,
+            self.apron_shift,
+        ];
+        for (key, value) in PROFILE_KEYS.into_iter().zip(values) {
+            manifest["toolchain"]["defines"][key] = json!(value);
+        }
+    }
+}
+
+fn profile_requested(manifest: &Value) -> bool {
+    PROFILE_KEYS
+        .iter()
+        .any(|key| manifest["toolchain"]["defines"].get(*key).is_some())
+}
+
+fn profile_sources(root: &Path) -> Result<Vec<(&'static str, String)>, String> {
+    let stage_header = resolve(
+        root,
+        Path::new("out/diagnostics/alis_espacoporto_e2/panels/alis_pages.h"),
+    )?;
+    if fs::metadata(&stage_header)
+        .map_err(|error| error.to_string())?
+        .len()
+        > 128 * 1024
+    {
+        return Err("Catálogo de planos fora do limite.".into());
+    }
+    let stage_header = fs::read_to_string(stage_header).map_err(|error| error.to_string())?;
+    if !stage_header
+        .lines()
+        .any(|line| line.starts_with("#define MOF_PORT_SKY "))
+    {
+        return Err("O atlas não fornece a faixa de rolagem distante do porto.".into());
+    }
+    PROFILE_INPUTS
+        .into_iter()
+        .map(|(relative, anchor, replacement, label, key)| {
+            let path = resolve(root, Path::new(relative))?;
+            if fs::metadata(&path)
+                .map_err(|error| error.to_string())?
+                .len()
+                > 256 * 1024
+            {
+                return Err(format!("Fonte do round excede o limite: {relative}."));
+            }
+            let source = fs::read_to_string(path).map_err(|error| error.to_string())?;
+            if source.matches(anchor).count() != 1 || source.contains(key) {
+                return Err(format!(
+                    "A versão da receita mudou a rotina de {label} ({relative})."
+                ));
+            }
+            Ok((relative, source.replacen(anchor, replacement, 1)))
+        })
+        .collect()
+}
+
+pub(super) fn round_profile(root: &Path, manifest: &Value) -> Result<Option<RoundProfile>, String> {
+    if manifest["retrodev"]["template"] != TAG {
+        return Ok(None);
+    }
+    let profile = RoundProfile::read(manifest)?;
+    match profile_sources(root) {
+        Ok(_) => Ok(Some(profile)),
+        Err(error) if profile_requested(manifest) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+// Publish the actual compiler inputs in the private overlay. Old manifests
+// (and other SMSForge variants) retain the original C and binary defaults.
+pub(super) fn stage_profile(root: &Path, manifest: &Value, session: &Path) -> Result<(), String> {
+    if manifest["retrodev"]["template"] != TAG || !profile_requested(manifest) {
+        return Ok(());
+    }
+    let profile = RoundProfile::read(manifest)?;
+    let sources = profile_sources(root)?;
+    let mut overlay = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        overlay.mode(0o700);
+    }
+    overlay
+        .create(session.join("changes"))
+        .map_err(|error| error.to_string())?;
+    for (relative, source) in sources {
+        let target = session.join("changes").join(relative);
+        fs::create_dir_all(target.parent().ok_or("Pasta de fontes ausente.")?)
+            .map_err(|error| error.to_string())?;
+        fs::write(target, source).map_err(|error| error.to_string())?;
+    }
+    let record = serde_json::to_vec_pretty(&profile).map_err(|error| error.to_string())?;
+    fs::write(session.join("round-profile.json"), record).map_err(|error| error.to_string())
+}
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Positions {
@@ -205,6 +374,8 @@ pub fn smsforge_save_arena(
     directory: String,
     previous: Positions,
     next: Positions,
+    previous_profile: Option<RoundProfile>,
+    next_profile: Option<RoundProfile>,
 ) -> Result<(), String> {
     let _guard = BUILD
         .try_lock()
@@ -225,6 +396,18 @@ pub fn smsforge_save_arena(
         return Err("A arena mudou no disco. Reabra o projeto antes de editar.".into());
     }
     next.validate()?;
+    match (previous_profile, next_profile) {
+        (Some(previous), Some(next)) => {
+            if round_profile(&root, &manifest)? != Some(previous) {
+                return Err(
+                    "O perfil do round mudou no disco. Reabra o projeto antes de editar.".into(),
+                );
+            }
+            next.validate()?.write(&mut manifest);
+        }
+        (None, None) => {}
+        _ => return Err("O salvamento precisa dos dois estados do perfil.".into()),
+    }
     manifest["toolchain"]["defines"][P1] = json!(next.p1);
     manifest["toolchain"]["defines"][P2] = json!(next.p2);
     write_manifest(&file, &manifest)
@@ -244,5 +427,28 @@ mod tests {
         data["toolchain"]["defines"][P2] = json!(66);
         assert!(positions(&data).is_err());
         assert!(positions(&json!({})).unwrap().is_none());
+    }
+
+    #[test]
+    fn round_profile_uses_native_defaults_and_requires_a_complete_valid_edit() {
+        let mut manifest = json!({"retrodev": {"template": TAG}, "toolchain": {"defines": {}}});
+        let base = RoundProfile::read(&manifest).unwrap();
+        assert_eq!(base.impact_ticks, 11);
+        assert!(!profile_requested(&manifest));
+        let edit = RoundProfile {
+            impact_ticks: 8,
+            shake_pixels: 2,
+            apron_offset: 23,
+            apron_shift: 2,
+        };
+        edit.validate().unwrap().write(&mut manifest);
+        assert_eq!(RoundProfile::read(&manifest).unwrap(), edit);
+        manifest["toolchain"]["defines"][PROFILE_KEYS[1]] = json!(4);
+        assert!(RoundProfile::read(&manifest).is_err());
+        manifest["toolchain"]["defines"]
+            .as_object_mut()
+            .unwrap()
+            .remove(PROFILE_KEYS[2]);
+        assert!(RoundProfile::read(&manifest).is_err());
     }
 }

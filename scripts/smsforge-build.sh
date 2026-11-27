@@ -28,7 +28,8 @@ fi
 
 forge=$1 project=$2 manifest=$3 session=$4
 id=${session##*/}
-mkdir -m 700 "$session"/{changes,work,tmp}
+mkdir -m 700 "$session"/{work,tmp}
+mkdir -p -m 700 "$session/changes"
 export PYTHONDONTWRITEBYTECODE=1 MAKEFLAGS=-j1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 export SMS_DEVKITSMS="$forge/sdk/devkitSMS"
 export PATH="$forge/.runtime/bin:$forge/sdk/sdcc-portable/bin:$PATH"

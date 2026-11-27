@@ -1,6 +1,8 @@
 import WorkspaceActivityBar, { WORKSPACE_ITEMS } from "./components/common/WorkspaceActivityBar";
 import PlatformPortDialog from "./components/common/PlatformPortDialog";
 import { useSmsProject, type SmsMode } from "./components/common/SmsForgeProject";
+import { SmsPoseBrowser, SmsRoundFields } from "./components/common/SmsAuthoring";
+import type { SmsRoundProfile } from "./core/smsFightScene";
 import CommandHint from "./components/common/CommandHint";
 import ProjectStartWizard from "./components/common/ProjectStartWizard";
 import ImageIngress from "./components/artstudio/ImageIngress";
@@ -5168,6 +5170,19 @@ export default function App() {
   );
   const useMaterialDock = activeWorkspace === "scene" && !compactShell && !focusedShell
     && !hiddenSidePanels[propertiesLeft ? "left" : "right"] && !floating.open.properties && rightPanelMode === "inspector";
+  const roundProfile = sms.profile;
+  const editRoundProfile = (patch: Partial<SmsRoundProfile>) => {
+    if (!sms.busy) useEditorStore.getState().editSmsRoundProfile(patch);
+  };
+  const roundAnimation = sms.project && roundProfile ? <section className="grid gap-4 p-3" data-testid="sms-round-animation">
+    <SmsPoseBrowser key={sms.project.directory} directory={sms.project.directory} attack />
+    <div className="grid gap-2 rounded-lg border border-[var(--rds-border-subtle)] p-3">
+      <h3 className="font-semibold">Evento de contato pesado</h3>
+      <p className="text-sm">Quando um golpe pesado acerta, a rotina pausa os dois lutadores. O valor é compartilhado pelos golpes pesados do round.</p>
+      <SmsRoundFields profile={roundProfile} fields={["impact_ticks"]} busy={sms.busy} edit={editRoundProfile} />
+      {sms.feedback}
+    </div>
+  </section> : undefined;
   const workspaceEditor = activeWorkspace === "explorer" ? (
     <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Explorer..." />}>
       <ExplorerWorkspace onSelectionChange={setExplorerBreadcrumb} adapterDocument={sms.project ? sms.code : undefined}
@@ -5178,6 +5193,28 @@ export default function App() {
       <ViewportPanel smsArt={sms.project?.art} adapterCode={sms.project ? sms.code : undefined}
         adapterTest={sms.project ? sms.test : undefined}
         adapterPalettes={sms.project && sms.palettes ? <>{sms.palettes}{sms.feedback}</> : undefined}
+        adapterAnimation={roundAnimation}
+        adapterLibrary={sms.project?.arena ? <SmsPoseBrowser key={sms.project.directory} directory={sms.project.directory} /> : undefined}
+        adapterFx={roundProfile ? {
+          impact: <section className="grid gap-3 p-3">
+            <h3 className="font-semibold">Tremor no contato pesado</h3>
+            <p className="text-sm">A receita alterna o deslocamento do defensor durante a pausa. As poses compostas no fundo conservam a posição.</p>
+            <SmsRoundFields profile={roundProfile} fields={["shake_pixels"]} busy={sms.busy} edit={editRoundProfile} />
+            {sms.feedback}
+          </section>,
+          openMotion: () => { handleWorkspaceSelect("scene"); setSelectedEntityId("arena"); },
+        } : undefined}
+        roundMotion={roundProfile ? {
+          controls: <section className="border-b border-[var(--rds-border-subtle)] px-3 py-2 text-xs" data-testid="sms-round-motion">
+            <h3 className="font-semibold">Paralaxe · faixa distante do porto</h3>
+            <p>Arraste horizontalmente no Canvas ou use as setas. A prévia representa a faixa distante. A pista conserva sua rolagem nativa.</p>
+            <SmsRoundFields profile={roundProfile} fields={["apron_offset", "apron_shift"]} busy={sms.busy} edit={editRoundProfile} />
+          </section>,
+          move: (delta) => {
+            const current = useEditorStore.getState().activeScene?.sms_round_profile;
+            if (current) editRoundProfile({ apron_offset: Math.max(0, Math.min(31, current.apron_offset + delta)) });
+          },
+        } : undefined}
         showWorkspaceTabs={false} compactTools={splitTimeline} onAnimateInScene={() => changeSceneDesk("animate")}
         materialDock={useMaterialDock ? materialDock : null} stopSessionButton={transportAtGame ? stopSessionButton : undefined} />
     </Suspense>

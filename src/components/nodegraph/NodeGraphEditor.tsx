@@ -1,4 +1,5 @@
 import { isRecoveredRegionGraph } from "../../core/nodegraph/profileGraphBridge";
+import { smsRoundField, smsRoundFields } from "../../core/smsFightScene";
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, type CSSProperties } from "react";
 import { persistActiveScene, registerPendingEditFlusher } from "../../core/scenePersistence";
 import { openProjectSourcePath } from "../../core/ipc/projectService";
@@ -1580,9 +1581,13 @@ function NodeCard({
   };
 
   const renderParamValue = (key: string, value: string | number) => {
-    if (fixedRound && node.type === "set_position" && key === "x") {
-      return <input type="number" key={String(value)} defaultValue={value} data-testid={`node-param-${node.id}-x`}
-        aria-label={`Nó X ${String(node.params.target).toUpperCase()}`}
+    const roundField = fixedRound && key === "value" ? smsRoundField(node.id) : undefined;
+    const roundPosition = fixedRound && node.type === "set_position" && key === "x";
+    if (roundField || roundPosition) {
+      const field = roundField ? smsRoundFields[roundField] : undefined;
+      return <input type="number" key={String(value)} defaultValue={value} data-testid={`node-param-${node.id}-${key}`}
+        aria-label={field?.label ?? `Nó X ${String(node.params.target).toUpperCase()}`}
+        min={field?.min} max={field?.max}
         className="w-16 rounded border bg-[var(--rds-surface-input)] px-1 font-mono"
         onMouseDown={event => event.stopPropagation()}
         onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
@@ -3755,6 +3760,11 @@ export default function NodeGraphEditor() {
   }, [setGraph]);
   const onParamChange = useCallback((nodeId: string, key: string, value: string | number) => {
     if (fixedRound) {
+      const field = key === "value" ? smsRoundField(nodeId) : undefined;
+      if (field) {
+        useEditorStore.getState().editSmsRoundProfile({ [field]: Number(value) });
+        return;
+      }
       if (selectedEntity && nodeId === selectedEntity.entity_id + "_start" && key === "x" && Number.isFinite(Number(value))) {
         updateEntity(selectedEntity.entity_id, { transform: { x: Number(value) - 32, y: 0 } });
       }
@@ -3866,7 +3876,7 @@ export default function NodeGraphEditor() {
                       onClick={() => addNode(type)}
                       data-testid={`nodegraph-add-${type}`}
                       disabled={fixedRound || !selectedEntity || type === "camera_bounds"}
-                      title={fixedRound ? "A receita do round já define o evento e a ação de posição." : `${getNodeCategory(type).label}: ${getNodeCatalogEntry(type).description}`}
+                      title={fixedRound ? "A inserção de nós depende de geração de código para a receita SMS. Edite os parâmetros já ligados ao round." : `${getNodeCategory(type).label}: ${getNodeCatalogEntry(type).description}`}
                     >
                       <span className="opacity-80" style={{ color: getNodeCategory(type).color }}>
                         <Icon name={getNodeCatalogEntry(type).icon} size={13} />
@@ -3881,7 +3891,7 @@ export default function NodeGraphEditor() {
         </div>
         <div className="mt-auto shrink-0 border-t border-[#313244] p-2">
           <p className="select-none px-1 text-[10px] text-[#45475a]">
-            {fixedRound ? "Posição inicial usada pelo compilador do round." : selectedEntity ? "Autosave 600ms no LogicComponent.graph" : "Selecione uma entidade para editar"}
+            {fixedRound ? "Parâmetros consumidos pelo SDCC. Os parâmetros de impacto e rolagem valem para todo o round." : selectedEntity ? "Autosave 600ms no LogicComponent.graph" : "Selecione uma entidade para editar"}
           </p>
           {selectedEntity?.components.logic?.graph_ref ? (
             <p className="mt-1 select-none px-1 text-[10px] text-[#45475a]">
@@ -3939,7 +3949,7 @@ export default function NodeGraphEditor() {
             <button type="button" aria-expanded={paletteOpen} onClick={() => { setPaletteOpen((open) => !open); if (window.innerWidth < 1100) setContextOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Nós</button>
             <button type="button" aria-expanded={contextOpen} data-testid="nodegraph-toggle-context" disabled={fixedRound} title={fixedRound ? "O round possui comportamento fixo." : undefined} onClick={() => { setContextOpen((open) => !open); if (window.innerWidth < 1100) setPaletteOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Comportamentos</button>
             {(fixedRound || activeTarget === "megadrive") && !isRecoveredRegionGraph(graph) && (
-              <button type="button" data-testid="nodegraph-open-composer" disabled={fixedRound} title={fixedRound ? "O round já possui uma sequência de inicialização fixa." : undefined} className="rounded px-2 py-1 text-[#cdd6f4]"
+              <button type="button" data-testid="nodegraph-open-composer" disabled={fixedRound} title={fixedRound ? "O SDCC compila a sequência de combate do C da receita. O compositor ainda não gera essa sequência para SMS." : undefined} className="rounded px-2 py-1 text-[#cdd6f4]"
                 onClick={() => {
                   if (window.innerWidth < 1100) setPaletteOpen(false);
                   requestAnimationFrame(() => {

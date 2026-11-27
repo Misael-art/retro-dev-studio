@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { useEditorStore } from "../../core/store/editorStore";
 import WaveBandEditor from "./WaveBandEditor";
@@ -412,7 +412,41 @@ function RetroFXBuildPlanCard({
   );
 }
 
-export default function RetroFXDesigner() {
+function EffectHeader({ children }: { children: ReactNode }) {
+  return <div className="border-b border-[#313244] bg-[var(--rds-surface-panel)] px-3 py-1">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-xs font-semibold text-[var(--rds-text-primary)]">RetroFX <small>Experimental</small></h2>
+      <div role="group" aria-label="Tipo de efeito" className="flex flex-wrap items-center gap-1">{children}</div>
+    </div>
+  </div>;
+}
+
+export default function RetroFXDesigner({ round }: { round?: { impact: ReactNode; openMotion: () => void } } = {}) {
+  if (!round) return <SceneRetroFXDesigner />;
+  const rasterReason = "A receita usa faixas de raster fixas para respeitar o orçamento do VDP.";
+  const waveReason = "O emissor de Ondular usa a tabela de rolagem por linha do Mega Drive.";
+  return <div className="flex h-full w-full flex-col overflow-auto bg-[var(--rds-surface-panel)]">
+    <EffectHeader>
+      <span className="rounded-full bg-[#cba6f7] px-3 py-1.5 text-xs font-semibold text-[#111827]">Impacto</span>
+      <button type="button" data-testid="retrofx-tab-parallax" className="rounded-full border px-3 py-1.5 text-xs"
+        onClick={round.openMotion}>Paralaxe no Canvas</button>
+      <button type="button" data-testid="retrofx-tab-raster" className="rounded-full border px-3 py-1.5 text-xs disabled:opacity-55"
+        disabled title={rasterReason}>Raster livre</button>
+      <button type="button" data-testid="retrofx-tab-wave" className="rounded-full border px-3 py-1.5 text-xs disabled:opacity-55"
+        disabled title={waveReason}>Ondular</button>
+    </EffectHeader>
+    {round.impact}
+    <details className="px-3 pb-3 text-xs">
+      <summary className="cursor-pointer">Disponibilidade dos efeitos neste projeto</summary>
+      <dl className="mt-2 grid gap-1">
+        <dt className="font-semibold">Raster livre</dt><dd>{rasterReason}</dd>
+        <dt className="font-semibold">Ondular</dt><dd>{waveReason}</dd>
+      </dl>
+    </details>
+  </div>;
+}
+
+function SceneRetroFXDesigner() {
   const activeProjectDir = useEditorStore((state) => state.activeProjectDir);
   const activeScene = useEditorStore((state) => state.activeScene);
   const activeScenePath = useEditorStore((state) => state.activeScenePath);
@@ -584,10 +618,7 @@ export default function RetroFXDesigner() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[#090d16]">
-      <div className="border-b border-[#313244] bg-[var(--rds-surface-panel)] px-3 py-1">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold text-[var(--rds-text-primary)]">RetroFX <small>Experimental</small></h2>
-          <div role="group" aria-label="Tipo de efeito" className="flex items-center gap-1">
+      <EffectHeader>
             {(["parallax", "raster", "wave"] as const).filter((item) => item !== "wave" || target === "megadrive").map((currentTab) => (
               <button
                 key={currentTab}
@@ -604,9 +635,7 @@ export default function RetroFXDesigner() {
                 {{ parallax: "Parallax", raster: "Raster", wave: "Ondular" }[currentTab]}
               </button>
             ))}
-          </div>
-        </div>
-      </div>
+      </EffectHeader>
 
       {activeTab === "wave" ? <WaveBandEditor key={JSON.stringify([activeProjectDir, activeScenePath])} /> : activeTab === "parallax" ? (
         <div className="grid min-h-0 flex-1 gap-3 p-3 xl:grid-cols-[320px_minmax(0,1fr)_340px]">
