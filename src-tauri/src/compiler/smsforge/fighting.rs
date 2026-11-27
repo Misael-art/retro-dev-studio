@@ -67,6 +67,26 @@ fn write_manifest(path: &Path, value: &Value) -> Result<(), String> {
     result.map_err(|e| e.to_string())
 }
 
+// The receipt lists dependencies at the time the donor cartridge was built.
+// The current game can have new translation units or local includes.
+fn add_sources(source: &Path, relative: &Path, paths: &mut BTreeSet<String>) -> Result<(), String> {
+    let directory = resolve(source, relative)?;
+    for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let file_type = entry.file_type().map_err(|e| e.to_string())?;
+        let child = relative.join(entry.file_name());
+        if file_type.is_dir() {
+            add_sources(source, &child, paths)?;
+        } else if matches!(
+            child.extension().and_then(|s| s.to_str()),
+            Some("c" | "h" | "inc" | "asm" | "s")
+        ) {
+            paths.insert(child.to_str().ok_or("Nome de fonte inválido.")?.to_owned());
+        }
+    }
+    Ok(())
+}
+
 fn materialize(source: &Path, root: &Path, name: &str) -> Result<(), String> {
     let mut manifest = json(&resolve(source, Path::new(RECIPE))?)?;
     let rec = json(&resolve(source, Path::new(RECORD))?)?;
@@ -96,6 +116,10 @@ fn materialize(source: &Path, root: &Path, name: &str) -> Result<(), String> {
             }
             paths.insert(rel.clone());
         }
+    }
+    paths.retain(|p| !p.starts_with("src/") && !p.starts_with("inc/"));
+    for dir in ["src", "inc"] {
+        add_sources(source, Path::new(dir), &mut paths)?;
     }
     let mut total = 0u64;
     for rel in paths {
