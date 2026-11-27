@@ -3355,13 +3355,19 @@ describe("App build flow", () => {
     await wizardClick("external-import-profile-godot"); await wizardClick("external-import-confirm");
     expect(mocks.importExternalProject).toHaveBeenCalledWith("MeuProjeto","","godot","F:/Projects/RetroDevStudio/tests/fixtures");
   });
-  it("opens only an explicitly selected project.rds file from the Open branch", async () => {
+  it("opens an explicitly selected project.rds file from the shared project picker", async () => {
     mocks.dialogOpen.mockResolvedValueOnce("F:/Saved Game/project.rds");
     mocks.openProjectPath.mockResolvedValue({selected:true,path:"F:/Saved Game",name:"Saved Game"});
     await wizardHome(); await wizardClick("wizard-intent-open"); await wizardClick("wizard-open-project");
-    expect(mocks.dialogOpen).toHaveBeenCalledWith(expect.objectContaining({directory:false,filters:[{name:"Projeto RetroDev (project.rds)",extensions:["rds"]}]}));
+    expect(mocks.dialogOpen).toHaveBeenCalledWith(expect.objectContaining({directory:false,filters:[{name:"Projeto RetroDev ou SMSForge",extensions:["rds","json"]}]}));
     expect(mocks.openProjectPath).toHaveBeenCalledWith("F:/Saved Game");
     expect(mocks.createProjectFromTemplate).not.toHaveBeenCalled();
+  });
+  it("rejects a JSON file outside the SMSForge manifest directory", async () => {
+    mocks.dialogOpen.mockResolvedValueOnce("F:/Saved Game/project.json");
+    await wizardHome(); await wizardClick("wizard-intent-open"); await wizardClick("wizard-open-project");
+    expect(mocks.openProjectPath).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(".mddev/project.json");
   });
   it("keeps the open branch available after cancelling a file picker", async () => {
     mocks.dialogOpen.mockResolvedValueOnce(null);
