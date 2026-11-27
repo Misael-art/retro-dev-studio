@@ -1,4 +1,6 @@
 //! External SMSForge projects retain their own source, manifest and compiler.
+pub mod fighting;
+mod preview;
 use crate::core::rom_mastering::sha256_hex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -72,6 +74,8 @@ pub struct Project {
     directory: PathBuf,
     name: String,
     variants: Vec<Variant>,
+    arena: Option<fighting::Positions>,
+    art: Option<preview::Art>,
 }
 
 fn candidate_recipes(root: &Path, name: &str) -> BTreeMap<String, String> {
@@ -138,7 +142,11 @@ fn inspect(directory: &Path) -> Result<Project, String> {
             .into_iter()
             .map(|(path, label)| Variant { path, label }),
     );
+    let arena = fighting::positions(&manifest)?;
+    let art = arena.map(|_| preview::load(&directory)).transpose()?;
     Ok(Project {
+        arena,
+        art,
         directory,
         name,
         variants,

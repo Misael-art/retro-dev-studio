@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import SmsFightArena, { type Positions, type ArenaArt } from "./SmsFightArena";
 import Dialog from "./Dialog";
 
 interface Project {
   directory: string;
   name: string;
+  arena?: Positions;
+  art?: ArenaArt;
   variants: { path: string; label: string }[];
 }
 interface Cartridge {
@@ -19,7 +22,7 @@ interface Cartridge {
   log_excerpt: string;
 }
 
-export default function SmsForgeProject({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+export default function SmsForgeProject({ visible, onClose, createMode = false }: { visible: boolean; onClose: () => void; createMode?: boolean }) {
   const [directory, setDirectory] = useState("");
   const [project, setProject] = useState<Project | null>(null);
   const [variant, setVariant] = useState("");
@@ -28,6 +31,28 @@ export default function SmsForgeProject({ visible, onClose }: { visible: boolean
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
+  const [gameName, setGameName] = useState("");
+  const [parent, setParent] = useState<string | null>(null);
+  const [history, setHistory] = useState<Positions[]>([]);
+  const [index, setIndex] = useState(0);
+  const current = history[index];
+  const dirty = !!current && !!project?.arena && (current.p1 !== project.arena.p1 || current.p2 !== project.arena.p2);
+  function edit(next: Positions) {
+    if (current?.p1 === next.p1 && current?.p2 === next.p2) return;
+    const edits = [...history.slice(0, index + 1), next];
+    setHistory(edits); setIndex(edits.length - 1); setCartridge(null); setStatus(""); setError("");
+  }
+  function loadProject(data: Project) {
+    setDirectory(data.directory); setProject(data); setHistory(data.arena ? [data.arena] : []); setIndex(0);
+    setCartridge(null); setStatus(""); setError("");
+    setVariant(data.arena ? ".mddev/project.json" : data.variants.length === 1 ? data.variants[0].path : "");
+  }
+  async function save() {
+    if (!dirty || !project) return;
+    await invoke("smsforge_save_arena", { directory: project.directory, previous: project.arena, next: current });
+    setProject({ ...project, arena: current });
+    setStatus("Arena salva no jogo.");
+  }
   async function action(work: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -42,21 +67,30 @@ export default function SmsForgeProject({ visible, onClose }: { visible: boolean
   async function inspect(path: string) {
     changeDirectory(path);
     const data = await invoke<Project>("smsforge_open", { directory: path });
-    setDirectory(data.directory);
-    setProject(data);
-    setVariant(data.variants.length === 1 ? data.variants[0].path : "");
+    loadProject(data);
   }
   async function build() {
     if (!project || !variant) return;
     setCartridge(null);
+    await save();
     setStatus("Verificando a margem do host e compilando com o SMSForge…");
     const result = await invoke<Cartridge>("smsforge_build", { directory: project.directory, variant });
     setCartridge(result); setStatus("ROM compilada e SHA-256 conferido.");
   }
 
   return <Dialog open={visible} title="Master System · SMSForge" description="Compile uma variante do projeto e teste o cartucho no Emulicious. Build isolado no Linux."
-    onClose={onClose} closeDisabled={busy} closeOnEscape={!busy} testId="smsforge-dialog">
-    <div className="grid gap-3">
+    onClose={() => { if (!dirty || window.confirm("Fechar sem salvar a arena?")) onClose(); }} closeDisabled={busy} closeOnEscape={!busy} testId="smsforge-dialog">
+    <div className="grid max-h-[72vh] gap-3 overflow-y-auto pr-1">
+      {createMode && !project && <form className="grid gap-2" onSubmit={e => { e.preventDefault(); void action(async () => loadProject(await invoke<Project>("smsforge_create_fighter", { parent, name: gameName.trim() }))); }}>
+        <strong>Novo jogo de luta · Master System</strong>
+        <label className="rds-start-name">Nome do jogo<input required maxLength={64} autoFocus data-testid="sms-game-name" value={gameName} disabled={busy} onChange={e => setGameName(e.target.value)} /></label>
+        <small>{parent ?? "~/RetroDevStudio-work/projects"} / {gameName.trim() || "…"}</small>
+        <div className="flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => void action(async () => {
+          const path = await open({ directory: true, title: "Onde criar o jogo?" }); if (typeof path === "string") setParent(path);
+        })}>Escolher pasta de destino…</button>
+        <button className="rds-start-primary" data-testid="sms-create-game" disabled={busy || !gameName.trim()}>Criar jogo de luta</button></div>
+      </form>}
+      {!createMode && !project?.arena && <>
       <form className="grid gap-2" onSubmit={e => { e.preventDefault(); if (!busy && directory.trim()) void action(() => inspect(directory.trim())); }}>
         <label className="rds-start-name">Pasta do projeto SMSForge
           <input data-testid="smsforge-path" value={directory} placeholder="Pasta que contém .mddev/project.json"
@@ -70,7 +104,17 @@ export default function SmsForgeProject({ visible, onClose }: { visible: boolean
           <button type="submit" data-testid="smsforge-open" disabled={busy || !directory.trim()}>Abrir projeto</button>
         </div>
       </form>
+      </>}
+      {project?.arena && project.art && current && <>
+        <strong>{project.name}</strong><small className="break-all">{project.directory}</small>
+        <SmsFightArena art={project.art} value={current} onChange={edit} disabled={busy} />
+        <div className="flex flex-wrap gap-2">{(["Desfazer", "Refazer"] as const).map((label,i) => <button type="button" key={label}
+          disabled={busy || (i ? index === history.length-1 : index === 0)} onClick={() => {setIndex(index+(i ? 1 : -1));setCartridge(null);setStatus("");}}>{label}</button>)}
+          <button type="button" data-testid="sms-arena-save" disabled={busy || !dirty} onClick={() => void action(save)}>Salvar arena</button>
+        </div>
+      </>}
       {project && <>
+        {!project.arena && <>
         <label className="rds-start-name">Variante de {project.name}
           <select data-testid="smsforge-variant" value={variant} disabled={busy} onChange={e => {
             setVariant(e.target.value); setCartridge(null); setStatus(""); setError("");
@@ -91,6 +135,7 @@ export default function SmsForgeProject({ visible, onClose }: { visible: boolean
           setVariant(path); setCartridge(null); setStatus("");
         })}>Escolher outro manifesto…</button>
         {variant && <small className="break-all">{variant}</small>}
+        </>}
         <div className="flex flex-wrap gap-2">
           <button className="rds-start-primary" data-testid="smsforge-build" disabled={busy || !variant} onClick={() => void action(build)}>Compilar ROM .sms</button>
           <button data-testid="smsforge-play" disabled={busy || !cartridge} onClick={() => void action(async () => {

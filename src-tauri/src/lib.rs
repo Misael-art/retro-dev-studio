@@ -6853,6 +6853,8 @@ pub fn run() {
         .manage(ProjectAssetWatchState::default())
         .manage(ProjectAssetScopeState::default())
         .invoke_handler(tauri::generate_handler![
+            compiler::smsforge::fighting::smsforge_create_fighter,
+            compiler::smsforge::fighting::smsforge_save_arena,
             compiler::smsforge::smsforge_open,
             compiler::smsforge::smsforge_build,
             compiler::smsforge::smsforge_play,

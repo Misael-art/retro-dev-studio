@@ -1958,7 +1958,7 @@ export default function App() {
   // Automacao E2E: substitui SO o dialogo nativo de pasta (que o WebDriver nao dirige).
   const pendingExternalImportPathRef = useRef<string | null>(null);
   const pendingProjectOpenFileRef = useRef<{ path: string | null } | null>(null);
-  const [showSmsForge, setShowSmsForge] = useState(false);
+  const [smsMode, setSmsMode] = useState<"open" | "create" | null>(null);
   const [showProjectWizard, setShowProjectWizard] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
   const [projectWizardError, setProjectWizardError] = useState("");
@@ -2853,7 +2853,7 @@ export default function App() {
         },
         {
           label: "Abrir Master System (SMSForge)",
-          onClick: () => setShowSmsForge(true),
+          onClick: () => setSmsMode("open"),
           title: "Selecionar projeto, compilar a variante e testar no Emulicious",
           testId: "menu-action-smsforge",
         },
@@ -5410,9 +5410,10 @@ export default function App() {
           </div>
         </form>
       </Dialog>
-      <SmsForgeProject visible={showSmsForge} onClose={() => setShowSmsForge(false)} />
+      {smsMode && <SmsForgeProject visible createMode={smsMode === "create"} onClose={() => setSmsMode(null)} />}
       {showProjectWizard && <ProjectStartWizard
-        onOpenSmsForge={() => { setShowProjectWizard(false); setShowSmsForge(true); }}
+        onNewSmsFighter={() => { setShowProjectWizard(false); setSmsMode("create"); }}
+        onOpenSmsForge={() => { setShowProjectWizard(false); setSmsMode("open"); }}
         activeProject={Boolean(activeProjectDir)} busy={creatingProject} loading={templatesLoading}
         name={newProjName} target={newProjTarget} templates={projectTemplates}
         selectedTemplate={selectedTemplate} canCreateSelected={Boolean(selectedTemplateAvailability?.readyToCreate)} profiles={externalImportProfiles} selectedProfile={selectedExternalImportProfile}

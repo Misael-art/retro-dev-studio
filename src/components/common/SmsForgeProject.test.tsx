@@ -43,3 +43,30 @@ it("only plays the receipt for the selected SMSForge build and clears it on a fa
     host.remove();
   }
 });
+
+it("saves canvas edits into the new game's manifest before building", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+  const project = { name: "Aurora", directory: "/games/Aurora", variants: [{ path: ".mddev/project.json", label: "Projeto padrão" }],
+    arena: { p1: 111, p2: 144 }, art: { arena: "bg", p1: "a", p2: "b" } };
+  try {
+    open.mockResolvedValue(project.directory);
+    invoke.mockResolvedValueOnce(project);
+    await act(async () => root.render(<SmsForgeProject visible onClose={() => {}} />));
+    await act(async () => { [...document.querySelectorAll("button")].find(b => b.textContent === "Selecionar pasta…")!.click(); });
+    await act(async () => { find("sms-arena-p1").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", shiftKey: true, bubbles: true })); });
+    expect(find("sms-arena-p1").getAttribute("aria-valuenow")).toBe("103");
+    const undo = [...document.querySelectorAll("button")].find(b => b.textContent === "Desfazer")!;
+    await act(async () => undo.click());
+    expect(find("sms-arena-p1").getAttribute("aria-valuenow")).toBe("111");
+    await act(async () => { [...document.querySelectorAll("button")].find(b => b.textContent === "Refazer")!.click(); });
+    invoke.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ session: "new", bytes: 16, sha256: "abc", rom: "/built/Aurora.sms", log: "/log" });
+    await act(async () => find("smsforge-build").click());
+    expect(invoke.mock.calls.slice(-2)).toEqual([
+      ["smsforge_save_arena", { directory: project.directory, previous: project.arena, next: {p1: 103, p2: 144} }],
+      ["smsforge_build", { directory: project.directory, variant: ".mddev/project.json" }],
+    ]);
+  } finally { act(() => root.unmount()); host.remove(); }
+});

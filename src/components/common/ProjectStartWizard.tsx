@@ -32,6 +32,7 @@ export interface ProjectStartWizardProps {
   onCreate: () => void;
   onImport: () => void;
   onOpen: () => void;
+  onNewSmsFighter?: () => void;
   onOpenSmsForge: () => void;
   onImportRom?: () => void;
   onOpenDetected: () => void;
@@ -108,6 +109,7 @@ export default function ProjectStartWizard(p: ProjectStartWizardProps) {
             <span className={`rds-console-drawing rds-console-drawing--${target}`} aria-hidden="true"><i /><b /><em /><u /></span>
             <strong>{platformName(target)}</strong><span>{target === "megadrive" ? "Crie para o console de 16 bits da Sega." : "Crie para o console de 16 bits da Nintendo."}</span>
           </button>)}
+          {p.onNewSmsFighter && <button type="button" className="rds-start-card" data-testid="wizard-target-sms" onClick={p.onNewSmsFighter}><Icon name="studio-game" size={34} /><strong>Master System</strong><span>Jogo de luta · modelo Alis × Eco</span></button>}
           <p className="rds-start-note">Outras plataformas serão apresentadas aqui quando estiverem disponíveis.</p>
         </div>}
         {step === "templates" && <>
