@@ -6115,6 +6115,7 @@ export default function ViewportPanel({
                         ? " | 🧹 Apagar — clique/arraste para remover"
                         : editorMode === "collision"
                           ? ` | 🛡️ Colisão — clique: ${collisionPaintValue === 1 ? "sólido" : "livre"} · botão direito: livre · Esc: sair`
+                          : smsArt ? " | Arraste o lutador na horizontal ou use as setas"
                           : ` | arraste para mover${selectedEntityId && !selectedEntityId.startsWith("layer::") ? " / handles para resize" : ""}`
                   }`
                 : "Abra um projeto para visualizar a cena"}

@@ -3888,13 +3888,13 @@ export default function NodeGraphEditor() {
               Origem do grafo: {graphOriginLabel === "user_edited_ref" ? "editado no editor" : "importado do graph_ref"}
             </p>
           ) : null}
-          <p className="mt-1 select-none px-1 text-[10px] text-[#45475a]">
+          {!fixedRound && <p className="mt-1 select-none px-1 text-[10px] text-[#45475a]">
             Dica: arraste da saída para a entrada para conectar.
-          </p>
+          </p>}
           <p className="select-none px-1 text-[10px] text-[#45475a]">
             Space + drag ou botao do meio = pan.
           </p>
-          <p className="select-none px-1 text-[10px] text-[#45475a]">Del = remover nó</p>
+          {!fixedRound && <p className="select-none px-1 text-[10px] text-[#45475a]">Del = remover nó</p>}
           {selectedEntity?.components.logic?.graph_ref && graph.nodes.length === 0 ? (
             <p className="mt-1 px-1 text-[9px] leading-snug text-[#f9e2af]">
               graph_ref {selectedEntity.components.logic.graph_ref}: grafo indisponivel para hidratacao.
