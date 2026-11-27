@@ -111,7 +111,7 @@ export default function SmsForgeProject({ visible, onClose, createMode = false, 
     if (project?.arena && ["scene", "explorer", "logic"].includes(id)) return;
     return "Sem suporte nesta variante do Master System.";
   }
-  const content = <div className="grid gap-4">
+  const content = <div className="rds-sms-content grid gap-4">
       {createMode && !project && <form className="grid gap-2" onSubmit={e => { e.preventDefault(); void action(async () => loadProject(await invoke<Project>("smsforge_create_fighter", { parent, name: gameName.trim() }))); }}>
         <strong>Novo jogo de luta · Sega Master System</strong>
         <label className="rds-start-name">Nome do jogo<input required maxLength={64} autoFocus data-testid="sms-game-name" value={gameName} disabled={busy} onChange={e => setGameName(e.target.value)} /></label>
@@ -210,7 +210,7 @@ export default function SmsForgeProject({ visible, onClose, createMode = false, 
         { label: "Salvar arena", disabled: busy || !dirty, onClick: () => void action(save) },
         { label: "Portar…", disabled: busy, onClick: () => setShowPort(true) },
         { label: "Fechar projeto", disabled: busy, onClick: close },
-      ] }]} rightContent={<span className="text-xs text-slate-400">Sega Master System · SMSForge</span>} />
+      ] }]} rightContent={<span className="text-xs text-slate-400">Sega Master System · {project.arena ? "Luta G6e · " : ""}SDCC</span>} />
     <div className="flex min-h-0 flex-1"><WorkspaceActivityBar activeWorkspace={area} handleWorkspaceSelect={setArea} unavailable={unavailable} />
       <main className="min-w-0 flex-1 overflow-auto p-4" aria-label={getWorkspaceSurface(area).label}>
         <div className="mx-auto grid max-w-5xl gap-4"><h1 className="text-sm font-semibold text-slate-400">{getWorkspaceSurface(area).label}</h1>{content}</div>

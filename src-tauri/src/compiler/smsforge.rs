@@ -377,7 +377,7 @@ pub fn smsforge_sample(play: String) -> Result<Value, String> {
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| t.elapsed().ok());
-    if !age.is_some_and(|t| t.as_secs() < 3) {
+    if age.is_none_or(|t| t.as_secs() >= 3) {
         return Err("Aguardando uma amostra atual da ROM nesta sessão.".into());
     }
     json(&file)
