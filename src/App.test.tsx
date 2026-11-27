@@ -3006,28 +3006,35 @@ describe("App build flow", () => {
   });
 
   it("shows build phases as safe-to-continue guidance when validation has warnings only", async () => {
-    await act(async () => {
-      useEditorStore.setState({
-        hwValidationState: "fresh",
-        hwStatus: {
-          vram_used: 4096,
-          vram_limit: 65536,
-          sprite_count: 7,
-          sprite_limit: 80,
-          scanline_sprite_peak: 3,
-          scanline_sprite_limit: 20,
-          dma_used: 1024,
-          dma_limit: 7372,
-          palette_banks_used: 1,
-          palette_banks_limit: 4,
-          bg_layers: 0,
-          bg_layers_limit: 4,
-          errors: [],
-          warnings: ["[SGDK Gerenciado] VRAM Analysis: mode=sgdk_managed asset_total=4KB."],
-        },
-      });
-      await flush();
+    const hardwareWithWarning = {
+      vram_used: 4096,
+      vram_limit: 65536,
+      sprite_count: 7,
+      sprite_limit: 80,
+      scanline_sprite_peak: 3,
+      scanline_sprite_limit: 20,
+      dma_used: 1024,
+      dma_limit: 7372,
+      palette_banks_used: 1,
+      palette_banks_limit: 4,
+      bg_layers: 0,
+      bg_layers_limit: 4,
+      errors: [],
+      warnings: ["[SGDK Gerenciado] VRAM Analysis: mode=sgdk_managed asset_total=4KB."],
+    };
+    mocks.getHwStatus.mockResolvedValue(hardwareWithWarning);
+    mocks.validateSceneDraft.mockResolvedValue({
+      ok: true,
+      error: "",
+      hw_status: hardwareWithWarning,
     });
+    await act(async () => {
+      useEditorStore.getState().requestHwValidationRefresh();
+    });
+    await flushUntil(() => {
+      const state = useEditorStore.getState();
+      return state.hwValidationState === "fresh" && state.hwStatus === hardwareWithWarning;
+    }, 80, 25);
 
     const phasePanel = container.querySelector("[data-testid='build-phase-panel']");
     expect(phasePanel?.textContent).toContain("Seguro continuar");
