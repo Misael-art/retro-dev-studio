@@ -37,6 +37,8 @@
 
 O adaptador Tauri abre projetos com `.mddev/project.json` da plataforma `sega_master_system`. O build usa SDCC/devkitSMS e o wrapper da instalação externa em `SMSFORGE_ROOT` (padrão em `~/Projects/SMSForge`). Requer Bash e Bubblewrap com suporte a overlay. As saídas da compilação ficam em `$RDS_WORK_ROOT/sessions/smsforge`, com padrão em `~/RetroDevStudio-work`. O Emulicious e o Java vêm da instalação local do SMSForge. No Deck o build exige admissão do Fôlego. O adaptador preserva a edição e a compilação existentes de Mega Drive e SNES.
 
+O modelo de luta materializa as entradas locais da receita Alis Guardiões G6e. O canvas apresenta o tilemap e os sprites extraídos dos bancos e tabelas do modelo. As posições iniciais são constantes inteiras do manifesto, consumidas pelo C do novo projeto. O recibo do build desse modelo exige a assinatura SEGA e um código de região de Master System no cartucho. O seletor **Portar…** guarda a preferência local por projeto para a futura conversão entre plataformas.
+
 ### Emulacao
 - Libretro API via FFI no Rust
 - Cores oficiais consumidos como binarios externos

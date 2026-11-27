@@ -1,3 +1,15 @@
+## Criar um jogo de luta de Master System no Steam Deck
+
+Abra **RetroDev Studio (Desenvolvimento)** na área de trabalho. O atalho usa `scripts/open-development.sh` no checkout. Ao detectar alterações nas entradas do build, o launcher consulta o Fôlego e recompila com um job antes de abrir o editor. Se faltar capacidade ou a compilação falhar, a notificação indica o motivo. Os logs ficam em `~/RetroDevStudio-work/desktop-launcher`.
+
+No assistente **Novo projeto**, escolha **Começar com um modelo → Master System** e dê um nome ao jogo. O caminho sugerido fica em `~/RetroDevStudio-work/projects`. Também é possível escolher outra pasta. O modelo requer a receita local Alis Guardiões G6e de `master_of_fighters` em `$SMSFORGE_ROOT/SMS_projects`. Ele copia as entradas de compilação e procedência para uma nova pasta e conserva os gráficos, os menus e a lógica de luta do doador.
+
+Na arena, arraste Alis e Eco para definir onde começam o round. Para ajustar com precisão, use os campos X ou selecione um lutador e use as setas. Shift com seta desloca oito pixels. Desfazer e Refazer percorrem as alterações da sessão. **Salvar arena** grava as coordenadas no manifesto do jogo. **Compilar ROM .sms** também salva a edição pendente antes de compilar. Use **Testar no Emulicious** para abrir a ROM do recibo. Para continuar em outra sessão, use **Projeto → Abrir Master System (SMSForge)** e escolha a pasta do novo jogo.
+
+**Portar…** registra a plataforma desejada para este projeto neste dispositivo. O seletor oferece Mega Drive, SNES, NES, PC Engine, Game Gear e outros destinos. A escolha fica no Studio e o build continua gerando a ROM do hardware de origem. A conversão de código, gráficos e áudio entre consoles é uma etapa futura.
+
+No Steam Deck, o jogo criado pelo assistente fica em `~/RetroDevStudio-work/projects/Duelo Aurora`. Na sessão `~/RetroDevStudio-work/sessions/sms-template-5S2J8Oh9/`, `desktop.json` identifica a ROM e as capturas do Studio. Em `posicoes-no-emulador.json`, a comparação das poses do canvas com o quadro 438 do Emulicious localiza Alis em X=79 e Eco em X=176. Cada correspondência abrange os 839 pixels opacos da pose. O mesmo ensaio sobre o jogo de referência encontrou X=111 e X=144.
+
 ## Abrir e testar um projeto Master System no Linux
 
 No Studio, escolha **Projeto → Abrir Master System (SMSForge)**. O assistente inicial também oferece **Abrir projeto → Abrir Master System (SMSForge)**. Selecione a pasta que contém `.mddev/project.json`. Escolha a variante, use **Compilar ROM .sms** e, após o recibo, **Testar no Emulicious**. O seletor usa os manifestos de candidatos encontrados no projeto. **Escolher outro manifesto** permite compilar uma receita nova. Alterar a variante exige outra compilação para testar.
