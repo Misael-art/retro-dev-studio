@@ -4,6 +4,8 @@ No Studio, escolha **Projeto → Abrir Master System (SMSForge)**. O assistente 
 
 Para `SMS_projects/master_of_fighters`, a receita de luta usada pela candidata Alis Guardiões G6e é `out/diagnostics/alis_guardioes_g6/chapter.json`. A opção padrão compila o esqueleto. O Studio compila as fontes atuais no SMSForge e confere o tamanho e o SHA-256 do cartucho com o recibo dessa compilação. A janela **Recibo da ROM** mostra o arquivo e o log. O perfil de controles do lançador oficial é usado quando disponível no Steam Deck. A edição de fontes e recursos do jogo continua no projeto SMSForge.
 
+No Steam Deck, a sessão `~/RetroDevStudio-work/sessions/sms-studio-DFFNs0ur/` reúne `conferencia.md`, o binário testado, o recibo do Studio, a ROM, a certificação Full e os quadros selados da luta. A captura do Tauri comprova a seleção e o recibo. O quadro 222 do Emulicious exibe o título, o 294 mostra o menu e o 438 abre a luta Alis × Eco. Em `ensaio-p1/evidencia.json` cada quadro indica o SHA-256 da ROM e o número do quadro. O ensaio usa entrada de P1 por processo em um display virtual do próprio Deck. O controle físico exige conferência presencial.
+
 ## Recertificação Full do Deck em 26/11/2026
 
 
