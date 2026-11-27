@@ -24,6 +24,14 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
+it("shows the build evidence supplied by the current project adapter", () => {
+  useEditorStore.getState().setSelectedEntityId("player");
+  act(() => root.render(<StudioContextBar buildFreshness={{ kind: "built-not-running", label: "ROM atual compilada" }} />));
+  const status = container.querySelector('[data-testid="studio-build-freshness"]')!;
+  expect(status.getAttribute("data-kind")).toBe("built-not-running");
+  expect(status.textContent).toContain("ROM atual compilada");
+});
+
 it("offers Configurar câmera for a camera and asks the mounted configurator to open it", async () => {
   useEditorStore.getState().setSelectedEntityId("main_camera");
   act(() => root.render(<StudioContextBar />));

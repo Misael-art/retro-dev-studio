@@ -6122,7 +6122,7 @@ export default function App() {
           onTest={() => void handleBuildAndRun()}
         />
       ) : null}
-      {!showProjectWizard ? <StudioContextBar compact={compactShell} /> : null}
+      {!showProjectWizard ? <StudioContextBar compact={compactShell} buildFreshness={sms.project ? sms.buildFreshness : undefined} /> : null}
       {showDelivery ? <DeliveryPanel onClose={() => setShowDelivery(false)} /> : null}
       {showSceneHistory && activeProjectDir ? <SceneHistoryDialog onClose={() => setShowSceneHistory(false)} /> : null}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -6219,7 +6219,7 @@ export default function App() {
       </div>
 
       <ProductionStatusBar
-        buildStatus={sms.project ? sms.busy ? "em andamento" : sms.cartridge ? "ROM compilada" : "pronto para compilar" : buildStatus}
+        buildStatus={sms.project ? sms.busy ? "em andamento" : sms.currentCartridge ? "ROM compilada" : "pronto para compilar" : buildStatus}
         importStatus={sms.project ? "Master System · SDCC" : importStatus}
         emulationStatus={sms.project ? sms.session ? "Emulicious" : "idle" : emulationStatus}
         hardwareSummary={sms.project ? "Master System · 256 × 192 · 2 paletas" : hardwareSummary}

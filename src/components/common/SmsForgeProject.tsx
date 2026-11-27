@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import PlatformPortDialog from "./PlatformPortDialog";
 import { fighterPositions, smsFightScene, type Positions, type ArenaArt } from "../../core/smsFightScene";
+import type { BuildFreshness } from "../../core/buildFreshness";
 import Dialog from "./Dialog";
 
 import { useEditorStore, type EditorWorkspace } from "../../core/store/editorStore";
@@ -186,6 +187,12 @@ export function useSmsProject({ mode, setArea, onOpened, onCancel }: {
         setProject(active => active?.directory === project.directory ? { ...active, art: updated.art, palettes } : active); setStatus("Cor salva no recurso do round.");
       })} /> : null;
   const code = project?.arena && current ? <SmsRoundCode key={current.p1 + "/" + current.p2} value={current} edit={edit} source={project.round_source} busy={busy} /> : null;
+  const currentCartridge = cartridge && buildRevision.current === revision ? cartridge : null;
+  const buildFreshness: BuildFreshness = currentCartridge
+    ? { kind: "built-not-running", label: "ROM atual compilada · SHA-256 conferido" }
+    : cartridge || dirty
+      ? { kind: "rebuild-needed", label: "Prévia atualizada · recompilação necessária" }
+      : { kind: "no-build", label: "Aguardando build do projeto" };
   const test = <div className="rds-sms-content grid gap-4 p-3">
       <SmsRuntimePanel key={session?.play ?? "idle"} play={session?.play ?? null} sha256={session?.sha256} />
       {project && <>
@@ -213,9 +220,8 @@ export function useSmsProject({ mode, setArea, onOpened, onCancel }: {
         </>}
         <div className="flex flex-wrap gap-2">
           <button className="rds-start-primary" data-testid="smsforge-build" disabled={busy || !variant} onClick={() => void action(build)}>Compilar ROM .sms</button>
-          <button data-testid="smsforge-play" disabled={busy || !cartridge || buildRevision.current !== revision} onClick={() => void action(async () => {
-            if (!cartridge || buildRevision.current !== revision) return;
-            await play(cartridge);
+          <button data-testid="smsforge-play" disabled={busy || !currentCartridge} onClick={() => void action(async () => {
+            if (currentCartridge) await play(currentCartridge);
           })}>Testar no Emulicious</button>
           <button type="button" data-testid="smsforge-port" disabled={busy} onClick={() => setShowPort(true)}>Portar…</button>
         </div>
@@ -235,7 +241,7 @@ export function useSmsProject({ mode, setArea, onOpened, onCancel }: {
     description="Abra ou crie um jogo de Master System." onClose={onCancel} closeDisabled={busy}
     closeOnEscape={!busy} testId="smsforge-dialog">{form}</Dialog> : null;
   return {
-    project, current, edit, session, cartridge, busy, dirty, status, error, chooser, test, code, palettes, feedback, unavailable, save, reset, action,
+    project, current, edit, session, currentCartridge, buildFreshness, busy, dirty, status, error, chooser, test, code, palettes, feedback, unavailable, save, reset, action,
     canUndo: Boolean(current && undoCount), canRedo: Boolean(current && redoCount), stepHistory, canBuild: Boolean(variant) && !busy,
     buildAndRun: () => action(async () => { const result = await build(); if (result) await play(result); }),
   };

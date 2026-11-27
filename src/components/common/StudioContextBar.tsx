@@ -1,7 +1,7 @@
 import { UNDO_STACK_LIMIT, useEditorStore } from "../../core/store/editorStore";
 import { revertLastFileOperation } from "../../core/projectFileOps";
 import { getEntityDisplayName } from "../../core/entityDisplay";
-import { describeBuildFreshness } from "../../core/buildFreshness";
+import { describeBuildFreshness, type BuildFreshness } from "../../core/buildFreshness";
 import { requestCameraConfiguration } from "../../core/cameraWorkflow";
 import { STUDIO_TASK_LABEL, STUDIO_TASK_WORKSPACE, type StudioTask, workspaceToStudioTask } from "../../core/studioContext";
 
@@ -25,7 +25,7 @@ const FLOW_STEPS: { task: StudioTask; testId: string; label: string; hint: strin
  * Faixa de contexto compartilhado (Experimental): mostra o que está em foco na tarefa atual e
  * oferece retorno à origem com seleção e câmera preservadas. Some quando não há nada a mostrar.
  */
-export function StudioContextBar({ compact = false }: { compact?: boolean } = {}) {
+export function StudioContextBar({ compact = false, buildFreshness }: { compact?: boolean; buildFreshness?: BuildFreshness } = {}) {
   const studio = useEditorStore((state) => state.studio);
   const activeWorkspace = useEditorStore((state) => state.activeWorkspace);
   const activeScene = useEditorStore((state) => state.activeScene);
@@ -38,7 +38,7 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
   const artifact = useEditorStore((state) => state.lastBuildArtifact);
   const mappedRomSha = useEditorStore((state) => state.lastBuildSourceMap?.artifact.sha256 ?? null);
   const nativeCodeRevision = useEditorStore((state) => state.nativeCodeRevision);
-  const freshness = describeBuildFreshness({
+  const workspaceBuild = describeBuildFreshness({
     sceneRevision: useEditorStore((state) => state.sceneRevision),
     lastBuildSceneRevision: useEditorStore((state) => state.lastBuildSceneRevision),
     builtRomSha256: artifact?.sha256 ?? mappedRomSha,
@@ -46,6 +46,7 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
     testedBuild: useEditorStore((state) => state.lastBuildTest),
     nativeCode: artifact?.nativeCodeRevision != null ? { revision: nativeCodeRevision, builtRevision: artifact.nativeCodeRevision } : null,
   });
+  const freshness = buildFreshness ?? workspaceBuild;
 
   const origin = studio.returnStack[studio.returnStack.length - 1] ?? null;
   const task = STUDIO_TASK_WORKSPACE[studio.focus.task] === activeWorkspace
