@@ -23,7 +23,7 @@ if [[ $1 == --play ]]; then
   session=$2
   shift 2
   run_on_host "$session" "rds-sms-${session##*/}" 900 120 100% \
-    bash -c 'touch "$1/admitido"; shift; exec "$@"' retrodev "$session" "$@"
+    bash "$session/observe.sh" "$@"
 fi
 
 forge=$1 project=$2 manifest=$3 session=$4

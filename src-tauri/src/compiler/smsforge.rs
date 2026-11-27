@@ -1,6 +1,6 @@
 //! External SMSForge projects retain their own source, manifest and compiler.
 pub mod fighting;
-mod preview;
+pub(crate) mod preview;
 use crate::core::rom_mastering::sha256_hex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -76,6 +76,8 @@ pub struct Project {
     variants: Vec<Variant>,
     arena: Option<fighting::Positions>,
     art: Option<preview::Art>,
+    palettes: Option<preview::Palettes>,
+    round_source: Option<String>,
 }
 
 fn candidate_recipes(root: &Path, name: &str) -> BTreeMap<String, String> {
@@ -118,6 +120,16 @@ fn candidate_recipes(root: &Path, name: &str) -> BTreeMap<String, String> {
     choices
 }
 
+pub(crate) fn project_name(root: &Path) -> Result<Option<String>, String> {
+    if !root.join(NOMINAL).is_file() {
+        return Ok(None);
+    }
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let manifest = json(&resolve(&root, Path::new(NOMINAL))?)?;
+    Ok((manifest["platform"] == "sega_master_system")
+        .then(|| manifest["name"].as_str().unwrap_or("").to_owned()))
+}
+
 fn inspect(directory: &Path) -> Result<Project, String> {
     let directory = directory.canonicalize().map_err(|e| e.to_string())?;
     let manifest = json(&resolve(&directory, Path::new(NOMINAL))?)?;
@@ -144,7 +156,14 @@ fn inspect(directory: &Path) -> Result<Project, String> {
     );
     let arena = fighting::positions(&manifest)?;
     let art = arena.map(|_| preview::load(&directory)).transpose()?;
+    let palettes = arena.and_then(|_| preview::palettes(&directory).ok());
+    let round_source = arena
+        .and_then(|_| resolve(&directory, Path::new("src/duel_mirror_round.inc")).ok())
+        .filter(|path| fs::metadata(path).is_ok_and(|m| m.len() <= 256 * 1024))
+        .and_then(|path| fs::read_to_string(path).ok());
     Ok(Project {
+        palettes,
+        round_source,
         arena,
         art,
         directory,
@@ -341,7 +360,30 @@ fn resolve_cartridge(root: &Path, id: &str) -> Result<(PathBuf, PathBuf), String
     Ok((dir, rom))
 }
 
-fn launch(id: String) -> Result<(), String> {
+static ACTIVE_PLAY: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
+
+#[tauri::command]
+pub fn smsforge_sample(play: String) -> Result<Value, String> {
+    let active = ACTIVE_PLAY.lock().map_err(|e| e.to_string())?;
+    let (_, dir) = active
+        .as_ref()
+        .filter(|(key, _)| key == &play)
+        .ok_or("Sessão do Emulicious encerrada ou substituída.")?;
+    if let Ok(reason) = fs::read_to_string(dir.join("observer-unavailable")) {
+        return Err(reason);
+    }
+    let file = dir.join("studio-sample.json");
+    let age = fs::metadata(&file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok());
+    if !age.is_some_and(|t| t.as_secs() < 3) {
+        return Err("Aguardando uma amostra atual da ROM nesta sessão.".into());
+    }
+    json(&file)
+}
+
+fn launch(id: String) -> Result<String, String> {
     let root = sessions()?.canonicalize().map_err(|e| e.to_string())?;
     let (dir, rom) = resolve_cartridge(&root, &id)?;
     let forge = forge()?;
@@ -357,6 +399,16 @@ fn launch(id: String) -> Result<(), String> {
         .map_err(|e| format!("Emulicious indisponível: {e}"))?;
     fs::copy(installed.join("License.txt"), emu.join("License.txt")).map_err(|e| e.to_string())?;
     let java = forge.join(".runtime/bin/java");
+    fs::write(
+        emu.join("SmsSessionObserver.java"),
+        include_str!("../../../scripts/SmsSessionObserver.java"),
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(
+        emu.join("observe.sh"),
+        include_str!("../../../scripts/smsforge-observe.sh"),
+    )
+    .map_err(|e| e.to_string())?;
     let deck = fs::read_to_string("/sys/class/dmi/id/product_name").unwrap_or_default();
     let mut command = Command::new("bash");
     command
@@ -389,6 +441,8 @@ fn launch(id: String) -> Result<(), String> {
     }
     let log = fs::File::create(emu.join("emulicious.log")).map_err(|e| e.to_string())?;
     let mut child = command
+        .env("RDS_SMS_CARTRIDGE", &rom)
+        .env("RDS_SMS_FORGE", &forge)
         .current_dir(&emu)
         .arg(rom)
         .stdin(Stdio::null())
@@ -415,14 +469,22 @@ fn launch(id: String) -> Result<(), String> {
             log_tail(&emu.join("emulicious.log"))
         ));
     }
+    let key = format!("{id}/{epoch}");
+    *ACTIVE_PLAY.lock().map_err(|e| e.to_string())? = Some((key.clone(), emu));
+    let launched = key.clone();
     std::thread::spawn(move || {
         let _ = child.wait();
+        if let Ok(mut active) = ACTIVE_PLAY.lock() {
+            if active.as_ref().is_some_and(|(k, _)| k == &launched) {
+                *active = None;
+            }
+        }
     });
-    Ok(())
+    Ok(key)
 }
 
 #[tauri::command]
-pub async fn smsforge_play(session: String) -> Result<(), String> {
+pub async fn smsforge_play(session: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || launch(session))
         .await
         .map_err(|e| e.to_string())?

@@ -14,7 +14,49 @@ pub struct Art {
     p2: String,
 }
 
+fn png_url(image: &RgbaImage) -> Result<String, String> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(png.into_inner())
+    ))
+}
+
 pub(super) fn load(root: &Path) -> Result<Art, String> {
+    let Ok(tables) = palettes(root) else {
+        return legacy_art(root);
+    };
+    let pose = |name: &str| -> Result<String, String> {
+        // The opaque colors of the two cached G6e/v1 poses uniquely identify slots 1..15.
+        const G6E_POSE: [u8; 16] = [0, 0, 1, 6, 11, 16, 19, 21, 22, 27, 35, 42, 56, 63, 24, 44];
+        let path = resolve(root, &Path::new(".mddev").join(name))?;
+        if image::image_dimensions(&path).map_err(|e| e.to_string())? != (64, 192) {
+            return Err("Dimensão de pose inválida.".into());
+        }
+        let mut img = image::open(path).map_err(|e| e.to_string())?.into_rgba8();
+        for pixel in img.pixels_mut().filter(|p| p[3] != 0) {
+            if let Some(slot) = G6E_POSE
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find_map(|(i, v)| (color(*v) == *pixel).then_some(i))
+            {
+                *pixel = color(tables[1][slot]);
+            }
+        }
+        png_url(&img)
+    };
+    Ok(Art {
+        arena: png_url(&render_arena(root)?)?,
+        p1: pose("p1.png")?,
+        p2: pose("p2.png")?,
+    })
+}
+
+fn legacy_art(root: &Path) -> Result<Art, String> {
     let image = |name: &str| -> Result<String, String> {
         let path = resolve(root, &Path::new(".mddev").join(name))?;
         if fs::metadata(&path).map_err(|e| e.to_string())?.len() > 256 * 1024 {
@@ -69,19 +111,124 @@ fn values(header: &str, name: &str) -> Result<Vec<u8>, String> {
         })
         .collect()
 }
-pub(super) fn generate(root: &Path, dest: &Path) -> Result<(), String> {
+pub type Palettes = [[u8; 16]; 2];
+const SYMBOLS: [&str; 2] = ["mof_duel_bg_palette", "mof_duel_sprite_palette"];
+fn palette_file(root: &Path) -> Result<std::path::PathBuf, String> {
+    resolve(root, &Path::new(FIGHTERS).join("duel_mirror_assets.h"))
+}
+fn read_palette_tables(header: &str) -> Result<Palettes, String> {
+    let mut banks = [[0; 16]; 2];
+    for (bank, name) in banks.iter_mut().zip(SYMBOLS) {
+        *bank = values(header, name)?
+            .try_into()
+            .map_err(|_| "Paleta SMS requer 16 cores.")?;
+        if bank.iter().any(|v| *v >= 64) {
+            return Err("Cor fora da CRAM SMS.".into());
+        }
+    }
+    Ok(banks)
+}
+fn panel_field(header: &str, name: &str) -> Result<usize, String> {
+    let key = format!("#define MOF_{name} ");
+    header
+        .lines()
+        .find_map(|s| s.strip_prefix(&key).and_then(number))
+        .filter(|v| *v <= 65535)
+        .ok_or_else(|| format!("Campo gráfico inválido: {name}"))
+}
+fn bg_storage(root: &Path) -> Result<(std::path::PathBuf, usize), String> {
+    let header = fs::read_to_string(resolve(root, &Path::new(ARENA).join("alis_pages.h"))?)
+        .map_err(|e| e.to_string())?;
+    let bank = panel_field(&header, "ARENA_BANK")?
+        .checked_sub(panel_field(&header, "PAGE_TITLE")?)
+        .ok_or("Banco inválido.")?;
+    let offset = panel_field(&header, "PORT_PALETTE")?
+        .checked_sub(0x8000)
+        .filter(|v| *v <= 16384 - 16)
+        .ok_or("Endereço de paleta inválido.")?;
+    Ok((
+        resolve(root, &Path::new(ARENA).join("panels.bin"))?,
+        bank * 16384 + offset,
+    ))
+}
+pub(super) fn palettes(root: &Path) -> Result<Palettes, String> {
+    let mut tables =
+        read_palette_tables(&fs::read_to_string(palette_file(root)?).map_err(|e| e.to_string())?)?;
+    let (path, offset) = bg_storage(root)?;
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    tables[0].copy_from_slice(
+        bytes
+            .get(offset..offset + 16)
+            .ok_or("Paleta da arena incompleta.")?,
+    );
+    if tables[0].iter().any(|v| *v >= 64) {
+        return Err("Cor fora da CRAM.".into());
+    }
+    Ok(tables)
+}
+
+#[tauri::command]
+pub fn smsforge_save_color(
+    directory: String,
+    bank: usize,
+    slot: usize,
+    previous: u8,
+    next: u8,
+) -> Result<Palettes, String> {
+    let _build = super::BUILD
+        .try_lock()
+        .map_err(|_| "Aguarde o build atual.")?;
+    if bank >= 2 || slot >= 16 || (bank == 1 && slot == 0) || next >= 64 {
+        return Err("Entrada de paleta incompatível com o Master System.".into());
+    }
+    let root = Path::new(&directory)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let manifest = resolve(&root, Path::new(super::NOMINAL))?;
+    let lock = fs::File::open(manifest.parent().ok_or("Pasta do projeto ausente.")?)
+        .map_err(|e| e.to_string())?;
+    lock.try_lock()
+        .map_err(|_| "Outro Studio está salvando este jogo.")?;
+    if super::fighting::positions(&json(&manifest)?)?.is_none() {
+        return Err("A edição requer um jogo criado pelo template de luta.".into());
+    }
+    let path = palette_file(&root)?;
+    let mut header = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let mut tables = palettes(&root)?;
+    if tables[bank][slot] != previous {
+        return Err("A cor mudou no disco. Reabra o projeto.".into());
+    }
+    tables[bank][slot] = next;
+    if bank == 0 {
+        let (path, offset) = bg_storage(&root)?;
+        let mut data = fs::read(&path).map_err(|e| e.to_string())?;
+        *data.get_mut(offset + slot).ok_or("Paleta incompleta.")? = next;
+        crate::core::project_mgr::write_bytes_atomically_with_retry(&path, &data)
+            .map_err(|e| e.to_string())?;
+        return Ok(tables);
+    }
+    let start = header
+        .find(&format!(" {}[", SYMBOLS[bank]))
+        .ok_or("Tabela ausente.")?;
+    let start = start + header[start..].find('{').ok_or("Tabela inválida.")? + 1;
+    let end = start + header[start..].find('}').ok_or("Tabela incompleta.")?;
+    let body = tables[bank]
+        .iter()
+        .map(|v| format!("0x{v:02x}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    header.replace_range(start..end, &format!("\n    {body}\n"));
+    crate::core::project_mgr::write_text_atomically_with_retry(&path, &header)
+        .map_err(|e| e.to_string())?;
+    Ok(tables)
+}
+
+fn render_arena(root: &Path) -> Result<RgbaImage, String> {
     let read = |dir: &str, name: &str| {
         fs::read_to_string(resolve(root, &Path::new(dir).join(name))?).map_err(|e| e.to_string())
     };
     let header = read(ARENA, "alis_pages.h")?;
-    let field = |name: &str| -> Result<usize, String> {
-        let key = format!("#define MOF_{name} ");
-        header
-            .lines()
-            .find_map(|s| s.strip_prefix(&key).and_then(number))
-            .filter(|v| *v <= 65535)
-            .ok_or_else(|| format!("Campo gráfico inválido: {name}"))
-    };
+    let field = |name: &str| panel_field(&header, name);
     let bank_bytes = fs::read(resolve(root, &Path::new(ARENA).join("panels.bin"))?)
         .map_err(|e| e.to_string())?;
     let bank = field("ARENA_BANK")?
@@ -142,7 +289,10 @@ pub(super) fn generate(root: &Path, dest: &Path) -> Result<(), String> {
             }
         }
     }
-    arena
+    Ok(arena)
+}
+pub(super) fn generate(root: &Path, dest: &Path) -> Result<(), String> {
+    render_arena(root)?
         .save(dest.join("arena.png"))
         .map_err(|e| e.to_string())?;
     let poses = json(&resolve(

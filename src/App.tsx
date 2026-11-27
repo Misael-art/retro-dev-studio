@@ -1,3 +1,4 @@
+import WorkspaceActivityBar, { WORKSPACE_ITEMS } from "./components/common/WorkspaceActivityBar";
 import PlatformPortDialog from "./components/common/PlatformPortDialog";
 import SmsForgeProject from "./components/common/SmsForgeProject";
 import CommandHint from "./components/common/CommandHint";
@@ -180,9 +181,7 @@ import {
 } from "./core/workspaceLayout";
 import {
   SHELL_PERSONAS,
-  SURFACE_REGISTRY,
   getShellPersonaLabel,
-  getSurfaceBadge,
   getWorkspaceSurface,
   isSurfaceVisibleForPersona,
   loadShellPersona,
@@ -290,7 +289,7 @@ function ToolbarButton({
   );
 }
 
-type WorkspaceGroupId = "core" | "authoring" | "advanced";
+
 
 const LAYOUT_STORAGE_KEY = "retrodev-shell-saved-layout";
 
@@ -374,38 +373,6 @@ const EXECUTABLE_COMMAND_IDS = new Set([
   "emulator.play",
   "emulator.stop",
 ]);
-
-/**
- * Itens do rail derivados do Surface Registry (fonte unica das superficies
- * de workspace): rotulo, dominio, badge de maturidade e persona minima vem
- * de `src/core/surfaceRegistry.ts`.
- */
-const WORKSPACE_ITEMS: {
-  id: EditorWorkspace;
-  label: string;
-  icon: IconName;
-  description: string;
-  group: WorkspaceGroupId;
-  badge?: string;
-  minPersona: ShellPersona;
-}[] = SURFACE_REGISTRY.map((surface) => ({
-  id: surface.id,
-  label: surface.label,
-  icon: surface.icon,
-  description: surface.description,
-  group: surface.domain,
-  badge: getSurfaceBadge(surface),
-  minPersona: surface.minPersona,
-}));
-
-const WORKSPACE_GROUPS: {
-  id: WorkspaceGroupId;
-  label: string;
-}[] = [
-  { id: "core", label: "Projeto" },
-  { id: "authoring", label: "Autoria" },
-  { id: "advanced", label: "Avançado" },
-];
 
 type FirstSuccessStep = {
   label: string;
@@ -528,52 +495,6 @@ function getTemplateFirstSuccessSteps({
   });
 
   return steps;
-}
-
-function WorkspaceRailButton({
-  icon,
-  label,
-  active,
-  title,
-  onClick,
-  badge,
-  testId,
-  workspace,
-}: {
-  icon: IconName;
-  label: string;
-  active: boolean;
-  title: string;
-  onClick: () => void;
-  workspace: EditorWorkspace;
-  badge?: string;
-  testId?: string;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={`${label}: ${title}`}
-      aria-current={active ? "page" : undefined}
-      title={title}
-      data-testid={testId}
-      onClick={onClick}
-      data-workspace={workspace}
-      className="rds-workspace-button"
-    >
-      <span aria-hidden="true" className="rds-workspace-icon">
-        <Icon name={icon} size={32} />
-      </span>
-      <span className="text-[11px] font-medium leading-tight">{label}</span>
-      {badge ? (
-        <span
-          aria-hidden="true"
-          className="text-[8px] font-semibold uppercase tracking-[0.18em] text-[#fab387]"
-        >
-          {badge}
-        </span>
-      ) : null}
-    </button>
-  );
 }
 
 type WorkspaceGuideAction = {
@@ -1696,7 +1617,19 @@ declare global {
   }
 }
 
+type SmsMode = "open" | "create" | { directory: string };
 export default function App() {
+  const [smsMode, setSmsMode] = useState<SmsMode | null>(null);
+  const [smsReady, setSmsReady] = useState(false);
+  return <>
+    {!smsReady && <CartridgeStudio setSmsMode={setSmsMode} />}
+    {smsMode && <SmsForgeProject visible createMode={smsMode === "create"}
+      initialDirectory={typeof smsMode === "object" ? smsMode.directory : undefined}
+      onOpened={() => setSmsReady(true)} onClose={() => { setSmsReady(false); setSmsMode(null); }} />}
+  </>;
+}
+
+function CartridgeStudio({ setSmsMode: openSms }: { setSmsMode: (value: SmsMode) => void }) {
   const {
     logMessage,
     setHwStatus,
@@ -1960,7 +1893,6 @@ export default function App() {
   const pendingExternalImportPathRef = useRef<string | null>(null);
   const pendingProjectOpenFileRef = useRef<{ path: string | null } | null>(null);
   const [showPort, setShowPort] = useState(false);
-  const [smsMode, setSmsMode] = useState<"open" | "create" | null>(null);
   const [showProjectWizard, setShowProjectWizard] = useState(false);
   const [creatingProject, setCreatingProject] = useState(false);
   const [projectWizardError, setProjectWizardError] = useState("");
@@ -3231,10 +3163,17 @@ export default function App() {
     }
   }
 
+  async function setSmsMode(mode: SmsMode) {
+    if (activeProjectDir && !(await persistActiveScene(activeProjectDir, "Master System", undefined, { onlyIfChanged: true }))) return;
+    await resetEmulatorSession();
+    openSms(mode);
+  }
+
   async function handleOpenProject() {
     try {
       const result = await openProjectDialog();
       if (!result.selected) return;
+      if (result.platform === "sega_master_system") { setSmsMode({ directory: result.path }); return; }
       const hydrated = await hydrateProjectState(
         result.path,
         result.name,
@@ -3260,6 +3199,7 @@ export default function App() {
     if (!result.selected) {
       throw new Error(`Projeto invalido ou incompleto: ${projectDir}`);
     }
+    if (result.platform === "sega_master_system") { setSmsMode({ directory: result.path }); return true; }
     const hydrated = await hydrateProjectState(
       result.path,
       result.name,
@@ -3282,10 +3222,11 @@ export default function App() {
     try {
       const fixture = pendingProjectOpenFileRef.current;
       pendingProjectOpenFileRef.current = null;
-      const chosen = fixture ? fixture.path : await open({ title: "Abrir projeto RetroDev", directory: false, multiple: false, filters: [{ name: "Projeto RetroDev (project.rds)", extensions: ["rds"] }] });
+      const chosen = fixture ? fixture.path : await open({ title: "Abrir projeto RetroDev", directory: false, multiple: false, filters: [{ name: "Projeto RetroDev ou SMSForge", extensions: ["rds", "json"] }] });
       if (typeof chosen !== "string") return;
-      if (!/(?:^|[\\/])project\.rds$/i.test(chosen)) throw new Error("Selecione o arquivo project.rds do projeto.");
-      let directory = chosen.slice(0, Math.max(chosen.lastIndexOf("/"), chosen.lastIndexOf("\\")));
+      const sms = /[\\/]\.mddev[\\/]project\.json$/i.exec(chosen);
+      if (!sms && !/(?:^|[\\/])project\.rds$/i.test(chosen)) throw new Error("Selecione project.rds ou .mddev/project.json.");
+      let directory = sms ? chosen.slice(0, sms.index) : chosen.slice(0, Math.max(chosen.lastIndexOf("/"), chosen.lastIndexOf("\\")));
       if (/^[A-Za-z]:$/.test(directory)) directory += "\\";
       if (!directory) directory = "/";
       setCreatingProject(true);
@@ -5420,7 +5361,6 @@ export default function App() {
         </form>
       </Dialog>
       {showPort && activeProjectDir && <PlatformPortDialog key={activeProjectDir} projectDir={activeProjectDir} projectName={activeProjectName || activeProjectDir} source={activeTarget || ""} onClose={() => setShowPort(false)} />}
-      {smsMode && <SmsForgeProject visible createMode={smsMode === "create"} onClose={() => setSmsMode(null)} />}
       {showProjectWizard && <ProjectStartWizard
         onNewSmsFighter={() => { setShowProjectWizard(false); setSmsMode("create"); }}
         onOpenSmsForge={() => { setShowProjectWizard(false); setSmsMode("open"); }}
@@ -6150,52 +6090,8 @@ export default function App() {
       {showDelivery ? <DeliveryPanel onClose={() => setShowDelivery(false)} /> : null}
       {showSceneHistory && activeProjectDir ? <SceneHistoryDialog onClose={() => setShowSceneHistory(false)} /> : null}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <aside
-          data-testid="workspace-activity-bar"
-          aria-label="Áreas do projeto"
-          className="flex w-[88px] shrink-0 flex-col border-r border-[#27272a] bg-[#09090b]"
-        >
-          <div className="flex flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto px-1.5 py-3">
-            {WORKSPACE_GROUPS.map((group) => {
-              const groupItems = WORKSPACE_ITEMS.filter(
-                (workspace) =>
-                  workspace.group === group.id &&
-                  (showAllAreas || isSurfaceVisibleForPersona(workspace, shellPersona))
-              );
-              if (groupItems.length === 0) {
-                return null;
-              }
-              return (
-                <div
-                  key={group.id}
-                  data-testid={`workspace-rail-group-${group.id}`}
-                  className="shrink-0 overflow-hidden rounded-2xl border border-[#18181b] bg-[#0b1120] px-1 py-1.5"
-                >
-                  <p
-                    className="truncate px-1 text-center text-[8px] font-semibold uppercase text-[#475569]"
-                    title={group.label}
-                  >
-                    {group.label}
-                  </p>
-                  <div className="mt-1 flex flex-col items-center gap-2.5">
-                    {groupItems.map((workspace) => (
-                      <WorkspaceRailButton
-                        key={workspace.id}
-                        icon={workspace.icon}
-                        label={workspace.label}
-                        active={activeWorkspace === workspace.id}
-                        title={workspace.description}
-                        workspace={workspace.id}
-                        badge={workspace.badge}
-                        testId={`workspace-rail-${workspace.id}`}
-                        onClick={() => handleWorkspaceSelect(workspace.id)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+        <WorkspaceActivityBar activeWorkspace={activeWorkspace} handleWorkspaceSelect={handleWorkspaceSelect}
+          visible={workspace => showAllAreas || isSurfaceVisibleForPersona(workspace, shellPersona)}>
           <div className="flex shrink-0 flex-wrap justify-center gap-1 border-t border-[var(--rds-border-subtle)] p-1.5">
             {WORKSPACE_ITEMS.some((workspace) => !isSurfaceVisibleForPersona(workspace, shellPersona)) ? (
               <button type="button" aria-pressed={showAllAreas} data-testid="workspace-show-all-areas"
@@ -6217,7 +6113,7 @@ export default function App() {
               </button>;
             }) : null}
           </div>
-        </aside>
+        </WorkspaceActivityBar>
 
         {activeWorkspace === "scene" && !focusedShell && propertiesDock ? (
           <div id="workspace-properties-dock-targets" role="group" aria-label="Destino de Propriedades"

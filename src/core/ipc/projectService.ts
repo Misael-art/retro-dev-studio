@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { SgdkImportSummary } from "../sgdkLogicDiagnostics";
 
 export interface OpenProjectResult {
+  platform?: string;
   selected: boolean;
   path: string;
   name: string;

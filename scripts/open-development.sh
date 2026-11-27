@@ -20,7 +20,7 @@ fingerprint() {
   git ls-files --cached --others --exclude-standard -z -- src src-tauri/src src-tauri/icons src-tauri/capabilities \
     src-tauri/.cargo src-tauri/{Cargo.toml,Cargo.lock,build.rs,tauri.conf.json} crates data \
     package.json package-lock.json index.html tsconfig.json tsconfig.node.json vite.config.ts rust-toolchain.toml \
-    scripts/{build.mjs,smsforge-build.sh,open-development.sh,deck-rustc.sh} |
+    scripts/{build.mjs,smsforge-build.sh,smsforge-observe.sh,SmsSessionObserver.java,open-development.sh,deck-rustc.sh} |
     while IFS= read -r -d '' file; do if [[ -f "$file" ]]; then printf '%s\0' "$file"; fi; done |
     xargs -0 -r sha256sum --zero -- | sha256sum | cut -d' ' -f1
 }

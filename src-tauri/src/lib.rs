@@ -4809,6 +4809,8 @@ fn update_project_settings(
 
 #[derive(serde::Serialize)]
 pub struct OpenProjectResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
     pub selected: bool,
     pub path: String,
     pub name: String,
@@ -5209,6 +5211,7 @@ where
 
 fn empty_open_project_result() -> OpenProjectResult {
     OpenProjectResult {
+        platform: None,
         selected: false,
         path: String::new(),
         name: String::new(),
@@ -5503,6 +5506,7 @@ fn create_onboarding_project_at_base_dir(
     seed_onboarding_template(&project_dir, target).map_err(|error| error.to_string())?;
 
     Ok(OpenProjectResult {
+        platform: None,
         selected: true,
         path: project_dir.to_string_lossy().to_string(),
         name: project.name,
@@ -5533,6 +5537,7 @@ fn create_project_from_template_at_base_dir(
         .map_err(|error| error.to_string())?;
 
     Ok(OpenProjectResult {
+        platform: None,
         selected: true,
         path: project_dir.to_string_lossy().to_string(),
         name: project.name,
@@ -5658,6 +5663,7 @@ fn import_sgdk_project_at_base_dir(
     );
 
     Ok(OpenProjectResult {
+        platform: None,
         selected: true,
         path: project_dir.to_string_lossy().to_string(),
         name: project.name,
@@ -5721,6 +5727,7 @@ fn import_mugen_project_at_base_dir(
     };
 
     Ok(OpenProjectResult {
+        platform: None,
         selected: true,
         path: project_dir.to_string_lossy().to_string(),
         name: project.name,
@@ -5880,6 +5887,7 @@ fn import_external_project_at_base_dir_with_review(
     };
 
     Ok(OpenProjectResult {
+        platform: None,
         selected: true,
         path: project_dir.to_string_lossy().to_string(),
         name: project.name,
@@ -5906,6 +5914,16 @@ fn resolve_or_wrap_project_dir(
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "Projeto".to_string());
 
+    if let Some(name) = compiler::smsforge::project_name(selected_dir)? {
+        return Ok(OpenProjectResult {
+            selected: true,
+            platform: Some("sega_master_system".into()),
+            path: selected_dir.to_string_lossy().into_owned(),
+            name,
+            ..empty_open_project_result()
+        });
+    }
+
     let host_needs_reimport = crate::core::project_mgr::legacy_overlay_needs_reimport(selected_dir);
     if let Ok(project_dir) = discover_project_rds(selected_dir).and_then(|dir| {
         if host_needs_reimport {
@@ -5920,6 +5938,7 @@ fn resolve_or_wrap_project_dir(
             .map(|p| (p.name, p.entry_scene))
             .unwrap_or((fallback_name, DEFAULT_ENTRY_SCENE.to_string()));
         return Ok(OpenProjectResult {
+            platform: None,
             selected: true,
             path: project_dir.to_string_lossy().to_string(),
             name: project_name,
@@ -5935,6 +5954,7 @@ fn resolve_or_wrap_project_dir(
         .map_err(|error| error.to_string())?;
     let project = load_project(&overlay_dir).map_err(|error| error.to_string())?;
     Ok(OpenProjectResult {
+        platform: None,
         selected: true,
         path: overlay_dir.to_string_lossy().to_string(),
         name: project.name,
@@ -6858,6 +6878,8 @@ pub fn run() {
             compiler::smsforge::smsforge_open,
             compiler::smsforge::smsforge_build,
             compiler::smsforge::smsforge_play,
+            compiler::smsforge::smsforge_sample,
+            compiler::smsforge::preview::smsforge_save_color,
             close_studio_panel,
             app_build_identity,
             // Build pipeline

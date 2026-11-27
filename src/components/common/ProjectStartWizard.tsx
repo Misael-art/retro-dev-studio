@@ -141,7 +141,7 @@ export default function ProjectStartWizard(p: ProjectStartWizardProps) {
           </details>
         </>}
         {step === "open" && <div className="rds-start-open">
-          <Icon name="studio-files" size={56} /><p>Selecione o arquivo <strong>project.rds</strong> do projeto que deseja continuar.</p>
+          <Icon name="studio-files" size={56} /><p>Abra <strong>project.rds</strong> ou, para Master System, <strong>.mddev/project.json</strong>.</p>
           <button type="button" data-testid="wizard-open-project" className="rds-start-primary" disabled={p.busy} onClick={p.onOpen}>Selecionar projeto salvo</button>
           <button type="button" data-testid="wizard-open-smsforge" disabled={p.busy} onClick={p.onOpenSmsForge}>Abrir Master System (SMSForge)</button>
         </div>}

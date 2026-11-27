@@ -39,6 +39,8 @@ O adaptador Tauri abre projetos com `.mddev/project.json` da plataforma `sega_ma
 
 O modelo de luta materializa as entradas locais da receita Alis Guardiões G6e. O canvas apresenta o tilemap e os sprites extraídos dos bancos e tabelas do modelo. As posições iniciais são constantes inteiras do manifesto, consumidas pelo C do novo projeto. O recibo do build desse modelo exige a assinatura SEGA e um código de região de Master System no cartucho. O seletor **Portar…** guarda a preferência local por projeto para a futura conversão entre plataformas.
 
+A área Teste recebe amostras do processo do Emulicious que abriu o cartucho verificado. O adaptador Java usa a versão local de SHA-256 `db185a1ed0af3bdab5ebdeb254612d02d3848bac155dbc89333d1b04e21c371d` e conta os eventos de quadro concluído do depurador. FPS usa a diferença entre contagens e o tempo monotônico. O painel decodifica os padrões SMS 4 bpp diretamente dos 16 KiB de VRAM e permite percorrer os 8 KiB de RAM. O Rust rejeita amostras antigas e identificadores de outra execução. Uma versão desconhecida do JAR pode executar o jogo com telemetria indisponível.
+
 ### Emulacao
 - Libretro API via FFI no Rust
 - Cores oficiais consumidos como binarios externos

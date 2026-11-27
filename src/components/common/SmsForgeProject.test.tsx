@@ -92,3 +92,26 @@ it("remembers the chosen port destination per game and keeps the SMS build avail
     expect((find("port-destination") as HTMLSelectElement).value).toBe("md");
   } finally { act(() => root.unmount()); host.remove(); localStorage.removeItem("rds.port-target.v1:/games/port"); }
 });
+
+it("reads the selected emulator session and removes stale telemetry when the session ends", async () => {
+  const { default: SmsRuntimePanel } = await import("./SmsRuntimePanel");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.useFakeTimers();
+  try {
+    invoke.mockResolvedValueOnce({ frame: 120, fps: 59.8, running: true,
+      ram: btoa("\x12" + "\0".repeat(8191)), vram: btoa("\0".repeat(16384)), palette: btoa("\0".repeat(32)) });
+    await act(async () => root.render(<SmsRuntimePanel play="build/run" sha256="test-rom" />));
+    expect(invoke).toHaveBeenLastCalledWith("smsforge_sample", {play: "build/run"});
+    expect(host.querySelector("[data-testid=sms-frame]")?.textContent).toBe("120");
+    expect(host.querySelector("[data-testid=sms-ram]")?.textContent).toContain("C000   12");
+    expect(host.querySelectorAll("svg rect")).toHaveLength(64);
+    invoke.mockRejectedValueOnce("Sessão encerrada.");
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    expect(host.querySelector("[data-testid=sms-live]")).toBeNull();
+    expect(host.querySelector("[role=status]")?.textContent).toBe("Sessão encerrada.");
+  } finally {
+    act(() => root.unmount()); host.remove(); vi.useRealTimers();
+  }
+});
