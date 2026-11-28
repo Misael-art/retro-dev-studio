@@ -35,7 +35,7 @@
 
 ### Master System com SMSForge (Experimental, Linux)
 
-O adaptador Tauri abre projetos com `.mddev/project.json` da plataforma `sega_master_system`. O build usa SDCC/devkitSMS e o wrapper da instalação externa em `SMSFORGE_ROOT` (padrão em `~/Projects/SMSForge`). Requer Bash e Bubblewrap com suporte a overlay. As saídas da compilação ficam em `$RDS_WORK_ROOT/sessions/smsforge`, com padrão em `~/RetroDevStudio-work`. O Emulicious e o Java vêm da instalação local do SMSForge. No Deck o build exige admissão do Fôlego. O adaptador preserva a edição e a compilação existentes de Mega Drive e SNES.
+O adaptador Tauri abre projetos com `.mddev/project.json` da plataforma `sega_master_system` no shell comum do editor. O build usa SDCC/devkitSMS e o wrapper da instalação externa em `SMSFORGE_ROOT` (padrão em `~/Projects/SMSForge`). Requer Bash e Bubblewrap com suporte a overlay. As saídas da compilação ficam em `$RDS_WORK_ROOT/sessions/smsforge`, com padrão em `~/RetroDevStudio-work`. O Emulicious e o Java vêm da instalação local do SMSForge. No Deck o build exige admissão do Fôlego. A conservação dos fluxos de Mega Drive e SNES é conferida nos gates e nos ensaios do [aceite por plataforma](06_AI_MEMORY_BANK.md#aceite-atual-md-sms).
 
 O modelo de luta materializa as entradas locais da receita Alis Guardiões G6e. O canvas apresenta o tilemap e os sprites extraídos dos bancos e tabelas do modelo. As posições iniciais são constantes inteiras do manifesto, consumidas pelo C do novo projeto. O recibo do build desse modelo exige a assinatura SEGA e um código de região de Master System no cartucho. O seletor **Portar…** guarda a preferência local por projeto para a futura conversão entre plataformas.
 

@@ -1,5 +1,7 @@
 ## Criar um jogo de luta de Master System no Steam Deck
 
+Consulte a [matriz atual do Duelo Aurora](../06_AI_MEMORY_BANK.md#aceite-atual-md-sms) para conferir os painéis, limites e evidências da revisão testada. O Studio abre a cópia autoral no editor comum e usa a receita da cópia para compilá-la. O SMSForge e o Master of Fighters servem de referência e de origem das entradas locais do modelo.
+
 Abra **RetroDev Studio (Desenvolvimento)** na área de trabalho. O atalho usa `scripts/open-development.sh` no checkout. Ao detectar alterações nas entradas do build, o launcher consulta o Fôlego e recompila com um job antes de abrir o editor. Se faltar capacidade ou a compilação falhar, a notificação indica o motivo. Os logs ficam em `~/RetroDevStudio-work/desktop-launcher`.
 
 No assistente **Novo projeto**, escolha **Começar com um modelo → Master System** e dê um nome ao jogo. O caminho sugerido fica em `~/RetroDevStudio-work/projects`. Também é possível escolher outra pasta. O modelo requer a receita local Alis Guardiões G6e de `master_of_fighters` em `$SMSFORGE_ROOT/SMS_projects`. Ele copia as entradas de compilação e procedência para uma nova pasta e conserva os gráficos, os menus e a lógica de luta do doador.

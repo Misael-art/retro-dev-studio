@@ -15,6 +15,8 @@ Stack base: Tauri + React + TypeScript + Rust + SGDK/PVSnesLib + Libretro.
 
 O RetroDev Studio oferece uma experiência coesa e amigável para construir jogos retrô simples e avançados. Projetos de todas as plataformas usam os mesmos painéis de cena, arte e sprites, paletas, lógica em nós, código, efeitos e teste. A seleção da plataforma determina as dimensões do canvas, bancos e cores disponíveis e as capacidades de cada operação. Manter visíveis as ferramentas incompatíveis, desabilitadas com o motivo. Adaptadores de importação, compilação e emulação específicos devem alimentar o editor comum. Antes de aprovar uma plataforma, conferir a mesma jornada no aplicativo desktop, a conservação das ferramentas e o efeito das edições na ROM.
 
+Consulte o [aceite atual por plataforma](docs/06_AI_MEMORY_BANK.md#aceite-atual-md-sms) antes de modificar um fluxo. Compare com o binário da revisão de referência e use os mockups como inventário de jornadas. Registre separadamente o que foi compilado, o que apareceu no emulador e o que ainda precisa de integração. Mantenha datadas as evidências anteriores e identifique a revisão que substituiu cada estado operacional.
+
 ## Diretriz de produto: autoria visual robusta
 
 Pedido explícito do operador em 2026-11-06: o RetroDev Studio destina-se à produção de jogos de alta performance, gráficos elaborados e mecânicas ricas. A interface deve tornar essa criação moderna, amigável, dinâmica e flexível, preservando recursos robustos, precisão e liberdade de composição.
