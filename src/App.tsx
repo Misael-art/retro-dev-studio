@@ -208,6 +208,7 @@ const InspectorPanel = lazy(() => import("./components/inspector/InspectorPanel"
 const ToolsPanel = lazy(() => import("./components/tools/ToolsPanel"));
 const ViewportPanel = lazy(() => import("./components/viewport/ViewportPanel"));
 const CharacterTimelinePanel = lazy(() => import("./components/artstudio/CharacterTimelinePanel"));
+const SmsRoundTimeline = lazy(() => import("./components/artstudio/SmsRoundTimeline"));
 
 function looksLikeRuntimeDependencyFailure(message: string): boolean {
   const lower = message.toLowerCase();
@@ -5174,15 +5175,23 @@ export default function App() {
   const editRoundProfile = (patch: Partial<SmsRoundProfile>) => {
     if (!sms.busy) useEditorStore.getState().editSmsRoundProfile(patch);
   };
-  const roundAnimation = sms.project && roundProfile ? <section className="grid gap-4 p-3" data-testid="sms-round-animation">
-    <SmsPoseBrowser key={sms.project.directory} directory={sms.project.directory} attack />
-    <div className="grid gap-2 rounded-lg border border-[var(--rds-border-subtle)] p-3">
-      <h3 className="font-semibold">Evento de contato pesado</h3>
-      <p className="text-sm">Quando um golpe pesado acerta, a rotina pausa os dois lutadores. O valor é compartilhado pelos golpes pesados do round.</p>
-      <SmsRoundFields profile={roundProfile} fields={["impact_ticks"]} busy={sms.busy} edit={editRoundProfile} />
-      {sms.feedback}
+  const roundActor = sms.project && roundProfile
+    ? activeScene?.entities.find(entity => entity.entity_id === selectedEntityId && entity.components.sprite)
+    : undefined;
+  const roundAnimation = sms.project && roundProfile ? (
+    <div className="h-full min-h-0" data-testid="sms-round-animation">
+      {roundActor ? <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando timeline…" />}>
+        <SmsRoundTimeline key={`${sms.project.directory}-${roundActor.entity_id}`} directory={sms.project.directory}
+          entity={roundActor} onAnimateInScene={activeWorkspace === "scene" ? undefined : () => changeSceneDesk("animate")}
+          properties={<div className="grid gap-2 rounded-lg border border-[var(--rds-border-subtle)] p-2">
+            <h3 className="font-semibold">Evento de contato pesado</h3>
+            <p>A pausa se aplica aos golpes pesados do round quando acertam.</p>
+            <SmsRoundFields profile={roundProfile} fields={["impact_ticks"]} busy={sms.busy} edit={editRoundProfile} />
+            {sms.feedback}
+          </div>} />
+      </Suspense> : <p className="p-3 text-sm">Selecione Alis ou Eco para inspecionar a estocada.</p>}
     </div>
-  </section> : undefined;
+  ) : undefined;
   const workspaceEditor = activeWorkspace === "explorer" ? (
     <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Explorer..." />}>
       <ExplorerWorkspace onSelectionChange={setExplorerBreadcrumb} adapterDocument={sms.project ? sms.code : undefined}
@@ -5222,13 +5231,13 @@ export default function App() {
   const animationActor = splitTimeline || floating.open.timeline
     ? activeScene?.entities.find((entity) => entity.entity_id === selectedEntityId) : undefined;
   const canAnimate = nativeAnimationNames(animationActor?.components.sprite, activeTarget, projectSourceKind).length > 0;
-  const timelineContent = animationActor && canAnimate ? (
+  const timelineContent = roundAnimation ?? (animationActor && canAnimate ? (
     <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando timeline…" />}>
       <CharacterTimelinePanel key={animationActor.entity_id} entity={animationActor} authored />
     </Suspense>
   ) : (
     <div className="p-3 text-sm text-[var(--rds-text-secondary)]">Selecione no Canvas um ator com animações do projeto.</div>
-  );
+  ));
   const liveInspector = shellConfig.showRight && rightPanelMode === "inspector";
   const workspacePanelContent = (
     <Group orientation="vertical" id="workspace-editor" className="h-full min-h-0" data-testid="workspace-editor-stack"

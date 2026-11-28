@@ -7,58 +7,63 @@ import { smsColor } from "./SmsRuntimePanel";
 
 interface PoseEntry { index: number; symbol: string }
 interface PosePreview { image: string; background_cells: boolean }
-const thrustStages: Record<string, string> = { PREPARE: "Preparação", THRUST: "Estocada", RECOVER: "Recuperação" };
-
-export function SmsPoseBrowser({ directory, attack = false }: { directory: string; attack?: boolean }) {
+export function useSmsPoseCatalog(directory: string) {
   const [catalog, setCatalog] = useState<PoseEntry[]>([]);
-  const [selected, setSelected] = useState<number>();
-  const [costume, setCostume] = useState(0);
-  const [right, setRight] = useState(true);
-  const [image, setImage] = useState<PosePreview | null>(null);
-  const [catalogError, setCatalogError] = useState("");
-  const [poseError, setPoseError] = useState("");
+  const [error, setError] = useState("");
 
   useEffect(() => {
     let current = true;
     setCatalog([]);
-    setSelected(undefined);
-    setCatalogError("");
+    setError("");
     invoke<PoseEntry[]>("smsforge_sprite_library", { directory }).then(entries => {
       if (!current) return;
-      const visible = attack
-        ? entries.filter(entry => Object.keys(thrustStages).includes(entry.symbol))
-        : entries;
-      setCatalog(visible);
-      setSelected(visible[0]?.index);
-      if (!visible.length) setCatalogError("A receita não contém as poses esperadas.");
-    }).catch(error => { if (current) setCatalogError(String(error)); });
+      setCatalog(entries);
+      if (!entries.length) setError("A receita não contém poses no atlas.");
+    }).catch(error => { if (current) setError(String(error)); });
     return () => { current = false; };
-  }, [directory, attack]);
+  }, [directory]);
+
+  return { catalog, error };
+}
+
+export function SmsAtlasPose({ directory, index, costume, right, label, zoom = 1 }: {
+  directory: string; index?: number; costume: number; right: boolean; label?: string; zoom?: number;
+}) {
+  const [image, setImage] = useState<PosePreview | null>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    if (selected === undefined) return;
+    if (index === undefined) return;
     let current = true;
     setImage(null);
-    setPoseError("");
-    invoke<PosePreview>("smsforge_preview_pose", { directory, index: selected, costume, right })
+    setError("");
+    invoke<PosePreview>("smsforge_preview_pose", { directory, index, costume, right })
       .then(pose => { if (current) setImage(pose); })
-      .catch(error => { if (current) setPoseError(String(error)); });
+      .catch(error => { if (current) setError(String(error)); });
     return () => { current = false; };
-  }, [costume, directory, right, selected]);
+  }, [costume, directory, right, index]);
 
-  return <div className="grid gap-3" data-testid={attack ? "sms-attack-poses" : "sms-sprite-library"}>
-    <h3 className="text-sm font-semibold">{attack ? "Poses da estocada forte" : `Biblioteca de sprites · ${catalog.length} poses`}</h3>
-    {attack && catalog.length > 0 && <ol className="flex flex-wrap gap-2" aria-label="Etapas da estocada">
-      {catalog.map(pose => <li key={pose.index}><button type="button" aria-pressed={selected === pose.index}
-        onClick={() => setSelected(pose.index)} className="rounded-md border border-[var(--rds-border-subtle)] px-3 py-1.5 text-sm aria-pressed:border-sky-400">
-        {thrustStages[pose.symbol]}
-      </button></li>)}
-    </ol>}
-    {catalogError ? <p role="alert">{catalogError}</p> : <div className="flex flex-wrap gap-3">
+  return image ? <div className="grid gap-1 justify-items-center">
+    <img src={image.image} alt={label ?? "Pose do atlas"} style={{ height: 128 * zoom }}
+      className="w-auto max-w-full object-contain [image-rendering:pixelated]" />
+    {image.background_cells && <p className="text-[10px]">Prévia dos sprites. A ROM também compõe células do fundo nesta pose.</p>}
+  </div> : <p role={error ? "alert" : "status"}>{error || "Aguardando a pose do atlas…"}</p>;
+}
+
+export function SmsPoseBrowser({ directory }: { directory: string }) {
+  const { catalog, error } = useSmsPoseCatalog(directory);
+  const [selected, setSelected] = useState<number>();
+  const [costume, setCostume] = useState(0);
+  const [right, setRight] = useState(true);
+  const pose = catalog.find(entry => entry.index === selected) ?? catalog[0];
+
+  return <div className="grid gap-3" data-testid="sms-sprite-library">
+    <h3 className="text-sm font-semibold">Biblioteca de sprites · {catalog.length} poses</h3>
+    {error ? <p role="alert">{error}</p> : <div className="flex flex-wrap gap-3">
       <label className="flex flex-col">Pose
-        <select aria-label="Pose do atlas SMS" value={selected ?? ""} disabled={!catalog.length}
+        <select aria-label="Pose do atlas SMS" value={pose?.index ?? ""} disabled={!catalog.length}
           onChange={event => setSelected(Number(event.target.value))}>
-          {catalog.map(pose => <option key={pose.index} value={pose.index}>{pose.index} · {pose.symbol}</option>)}
+          {catalog.map(entry => <option key={entry.index} value={entry.index}>{entry.index} · {entry.symbol}</option>)}
         </select>
       </label>
       <label className="flex flex-col">Traje
@@ -68,13 +73,10 @@ export function SmsPoseBrowser({ directory, attack = false }: { directory: strin
       </label>
       <label className="flex items-end gap-1 pb-1"><input type="checkbox" checked={right} onChange={event => setRight(event.target.checked)} />Voltado à direita</label>
     </div>}
-    <div className="grid min-h-36 place-items-center rounded-lg border border-[var(--rds-border-subtle)] bg-[var(--rds-surface-inset)] p-3">
-      {image ? <img src={image.image} alt={catalog.find(pose => pose.index === selected)?.symbol ?? "Pose do atlas"}
-        className="h-32 w-auto max-w-full object-contain [image-rendering:pixelated]" /> : <p role="status">{poseError || "Aguardando a pose do atlas…"}</p>}
-    </div>
-    {image?.background_cells && <p className="text-xs">Prévia da camada de sprites. A ROM também compõe células do plano de fundo nesta pose.</p>}
-    {attack && <p className="text-xs">A sequência vem do C da receita. A pausa abaixo é acionada pelo contato de um golpe pesado.</p>}
-    {!attack && <p className="text-xs">Poses lidas do atlas compilado. A substituição da arte requer regenerar os bancos da receita.</p>}
+    {!error && <div className="grid min-h-36 place-items-center rounded-lg border border-[var(--rds-border-subtle)] bg-[var(--rds-surface-inset)] p-3">
+      <SmsAtlasPose key={`${pose?.index}-${costume}-${right}`} directory={directory} index={pose?.index} costume={costume} right={right} label={pose?.symbol} />
+    </div>}
+    <p className="text-xs">Poses lidas do atlas compilado. A substituição da arte requer regenerar os bancos da receita.</p>
   </div>;
 }
 

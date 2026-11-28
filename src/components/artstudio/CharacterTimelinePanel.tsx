@@ -1,5 +1,5 @@
 import Icon from "../common/Icon";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   addOccurrenceBox,
@@ -108,7 +108,131 @@ function boxRect(box: unknown): { x: number; y: number; w: number; h: number } |
  * Linha do tempo por ocorrência. A autoria Mega Drive edita a instância
  * selecionada. Animações importadas pelo perfil MUGEN editam o modelo.
  */
-export default function CharacterTimelinePanel({ entity, authored = false, onAnimateInScene }: { entity: Entity; authored?: boolean; onAnimateInScene?: () => void }) {
+export type TimelineAtlasPose = { id: string; label: string; image: number };
+
+export interface CharacterTimelineInspection {
+  animation: string;
+  poses: readonly TimelineAtlasPose[];
+  preview: (pose: TimelineAtlasPose, zoom: number) => ReactNode;
+  controls?: (pose: TimelineAtlasPose, select: (pose: TimelineAtlasPose) => void) => ReactNode;
+  properties?: ReactNode;
+  reason: string;
+}
+
+interface Props {
+  entity: Entity;
+  authored?: boolean;
+  onAnimateInScene?: () => void;
+  inspection?: CharacterTimelineInspection;
+}
+
+function TimelineLayout({ entity, animation, occurrence, children }: {
+  entity: Entity; animation: string; occurrence?: string; children: ReactNode;
+}) {
+  return <div
+    data-testid="character-timeline"
+    data-entity-id={entity.entity_id}
+    data-animation={animation}
+    data-occurrence-id={occurrence ?? ""}
+    className="grid h-full min-h-0 grid-cols-[clamp(108px,14vw,200px)_minmax(0,1fr)_clamp(184px,21vw,260px)] grid-rows-[minmax(0,1fr)_auto] gap-2 bg-[#0b1120] p-2 text-[11px] text-[#cbd5e1]"
+  >{children}</div>;
+}
+
+function TimelineStrip({ children }: { children: ReactNode }) {
+  return <section aria-label="Linha do tempo" className="col-start-2 overflow-x-auto rounded border border-[#27272a] p-2">
+    <ol className="flex gap-1" data-testid="character-occurrences">{children}</ol>
+  </section>;
+}
+
+function TimelineInspection({ entity, inspection, onAnimateInScene }: {
+  entity: Entity; inspection: CharacterTimelineInspection; onAnimateInScene?: () => void;
+}) {
+  const focus = useEditorStore(state => state.studio.focus);
+  const refine = useEditorStore(state => state.refineStudioFocus);
+  const [zoom, setZoom] = useState(1);
+  const [onion, setOnion] = useState(false);
+  const active = focus.entityId === entity.entity_id && focus.animation === inspection.animation;
+  const index = active ? Math.max(0, inspection.poses.findIndex(pose => pose.id === focus.occurrenceId)) : 0;
+  const selected = inspection.poses[index];
+  if (!selected) return <p role="status" className="p-3">Aguardando poses do atlas.</p>;
+
+  function select(pose: TimelineAtlasPose) {
+    refine({ entityId: entity.entity_id, animation: inspection.animation, occurrenceId: pose.id, boxKey: null, eventId: null });
+  }
+
+  return <TimelineLayout entity={entity} animation={inspection.animation} occurrence={selected.id}>
+    <aside aria-label="Animações do personagem" className="row-span-2 min-h-0 overflow-y-auto rounded border border-[#27272a] p-2">
+      <h2 className="mb-2 text-xs font-semibold text-[color:var(--rds-text-primary)]">Animações</h2>
+      <p className="mb-2 text-[10px] text-[#94a3b8]">{getEntityDisplayName(entity)}</p>
+      <button type="button" aria-pressed="true" data-testid={`character-anim-${inspection.animation}`}
+        className="w-full rounded bg-[#312e81] px-2 py-1 text-left text-white" onClick={() => select(inspection.poses[0])}>
+        {inspection.animation}
+      </button>
+      <button type="button" data-testid="character-open-pixels" disabled title="A gravação de pixels desta receita ainda não está integrada."
+        className="mt-2 rounded border border-[#45475a] px-2 py-1 disabled:opacity-50">Editar pixels do atlas</button>
+    </aside>
+    <section aria-label="Prévia do quadro" className="flex min-h-0 flex-col rounded border border-[#27272a]">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#27272a] px-2 py-1">
+        <button type="button" data-testid="character-play" disabled title={inspection.reason}
+          className="rounded border border-[#334155] px-2 py-0.5 disabled:opacity-50" aria-label="Reproduzir animação"><Icon name="play" size={16} /></button>
+        <button type="button" data-testid="character-step" title="Avançar para a próxima ocorrência"
+          className="rounded border border-[#334155] px-2 py-0.5"
+          onClick={() => select(inspection.poses[(index + 1) % inspection.poses.length])}>Próximo quadro ▸</button>
+        <label className="flex items-center gap-1">
+          <input type="checkbox" data-testid="character-onion" checked={onion} onChange={event => setOnion(event.target.checked)} />
+          Onion skin
+        </label>
+        <div className="flex items-center gap-1" role="group" aria-label="Zoom da prévia">
+          <button type="button" aria-label="Reduzir zoom da prévia" disabled={zoom <= 1}
+            onClick={() => setZoom(zoom - 1)} className="min-h-6 min-w-6 rounded border border-[#45475a] disabled:opacity-45">−</button>
+          <span className="font-mono">{zoom}×</span>
+          <button type="button" aria-label="Ampliar zoom da prévia" disabled={zoom >= 4}
+            onClick={() => setZoom(zoom + 1)} className="min-h-6 min-w-6 rounded border border-[#45475a] disabled:opacity-45">+</button>
+        </div>
+        {onAnimateInScene && <button type="button" data-testid="character-preview-in-scene" className="rounded border px-2 py-1"
+          onClick={onAnimateInScene} title="Abrir a cena com a timeline na mesa Animar">Ver timeline na cena</button>}
+      </div>
+      <div data-testid="character-preview" data-shown-occurrence={selected.id} className="grid min-h-0 flex-1 place-items-center overflow-auto">
+        <div className="relative">
+          {onion && index > 0 && <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-30">
+            {inspection.preview(inspection.poses[index - 1], zoom)}
+          </div>}
+          {inspection.preview(selected, zoom)}
+        </div>
+      </div>
+    </section>
+    <aside aria-label="Propriedades da ocorrência" className="row-span-2 min-h-0 space-y-3 overflow-y-auto rounded border border-[#27272a] p-2">
+      <div data-testid="character-scope" className="rounded border px-2 py-1 text-[10px]">Ocorrências em leitura</div>
+      <div>
+        <h3 className="text-xs font-semibold">{selected.label}</h3>
+        <p data-testid="character-occurrence-origin">Imagem {selected.image} · Atlas do projeto</p>
+      </div>
+      {inspection.controls?.(selected, select)}
+      <label className="grid gap-1">Duração desta ocorrência
+        <input data-testid="character-duration" disabled title={inspection.reason} placeholder="Definida no C"
+          className="rounded border border-[#45475a] bg-[#11111b] px-1 disabled:opacity-55" />
+      </label>
+      <p className="text-[10px]">{inspection.reason}</p>
+      {inspection.properties}
+    </aside>
+    <TimelineStrip>
+      {inspection.poses.map(pose => <li key={pose.id} className="relative flex shrink-0">
+        <button type="button" data-testid={`character-occurrence-${pose.id}`} aria-pressed={selected.id === pose.id}
+          onClick={() => select(pose)} className={`rounded border p-2 ${selected.id === pose.id ? "border-[#a78bfa] bg-[#312e81]/40" : "border-[#27272a]"}`}>
+          {pose.label}
+        </button>
+      </li>)}
+    </TimelineStrip>
+  </TimelineLayout>;
+}
+
+export default function CharacterTimelinePanel(props: Props) {
+  return props.inspection
+    ? <TimelineInspection entity={props.entity} inspection={props.inspection} onAnimateInScene={props.onAnimateInScene} />
+    : <EditableTimeline entity={props.entity} authored={props.authored} onAnimateInScene={props.onAnimateInScene} />;
+}
+
+function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<Props, "inspection">) {
   const activeProjectDir = useEditorStore((state) => state.activeProjectDir);
   const activeScene = useEditorStore((state) => state.activeScene);
   const projectFps = useEditorStore((state) => state.projectFps);
@@ -386,13 +510,7 @@ export default function CharacterTimelinePanel({ entity, authored = false, onAni
   }
 
   return (
-    <div
-      data-testid="character-timeline"
-      data-entity-id={entity.entity_id}
-      data-animation={animationName}
-      data-occurrence-id={selected?.id ?? ""}
-      className="grid h-full min-h-0 grid-cols-[clamp(108px,14vw,200px)_minmax(0,1fr)_clamp(184px,21vw,260px)] grid-rows-[minmax(0,1fr)_auto] gap-2 bg-[#0b1120] p-2 text-[11px] text-[#cbd5e1]"
-    >
+    <TimelineLayout entity={entity} animation={animationName} occurrence={selected?.id}>
       <aside aria-label="Animações do personagem" className="row-span-2 min-h-0 overflow-y-auto rounded border border-[#27272a] p-2">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-xs font-semibold text-[color:var(--rds-text-primary)]">Animações</h2>
@@ -955,8 +1073,7 @@ export default function CharacterTimelinePanel({ entity, authored = false, onAni
         ) : null}
       </aside>
 
-      <section aria-label="Linha do tempo" className="col-start-2 overflow-x-auto rounded border border-[#27272a] p-2">
-        <ol className="flex gap-1" data-testid="character-occurrences">
+      <TimelineStrip>
           {occurrences.map((occ) => (
             <li key={occ.id} className="relative flex shrink-0">
               <button
@@ -1025,8 +1142,7 @@ export default function CharacterTimelinePanel({ entity, authored = false, onAni
               ) : null}
             </li>
           ))}
-        </ol>
-      </section>
-    </div>
+      </TimelineStrip>
+    </TimelineLayout>
   );
 }

@@ -5282,7 +5282,7 @@ export default function ViewportPanel({
                 <button type="button" data-testid="viewport-open-animation"
                   className="rounded border border-[#89b4fa]/50 px-2 py-1 text-[10px] font-semibold text-[#89b4fa]"
                   onClick={() => openStudioEditor({ focus: { task: "character", entityId: selectedEntity.entity_id,
-                    animation: showNativePoses ? studio.focus.animation : nativeAnimations[0] } })}>
+                    ...(smsArt ? {} : { animation: showNativePoses ? studio.focus.animation : nativeAnimations[0] }) } })}>
                   Animar
                 </button>
               ) : null}
