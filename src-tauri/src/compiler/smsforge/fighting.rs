@@ -8,6 +8,7 @@ const DONOR: &str = "SMS_projects/master_of_fighters";
 const RECIPE: &str = "out/diagnostics/alis_guardioes_g6/chapter.json";
 const RECORD: &str = "out/candidates/alis_guardioes_g6e/build_record.json";
 const ROUND: &str = "src/duel_mirror_round.inc";
+const ROUND_INIT: &str = "mof_duel_init_pair(&mirror_initial_duel, scene_geometry, MOF_DUEL_HOLD,";
 const TAG: &str = "smsforge.fighting.g6e/v1";
 const P1: &str = "RDS_P1_START_X";
 const P2: &str = "RDS_P2_START_X";
@@ -195,12 +196,58 @@ pub struct Positions {
 }
 
 impl Positions {
+    const TEMPLATE_DEFAULT: Self = Self { p1: 111, p2: 144 };
+
     fn validate(self) -> Result<Self, String> {
         if self.p1 < 43 || self.p2 > 212 || self.p2.saturating_sub(self.p1) < 24 {
             return Err("Use X entre 43 e 212 e deixe 24 pixels entre os lutadores.".into());
         }
         Ok(self)
     }
+}
+
+fn bind_round_positions(source: &str) -> Result<String, String> {
+    let incompatible =
+        || format!("Não foi possível ligar as posições iniciais da receita G6e em {ROUND}.");
+    let (prefix, call) = source.split_once(ROUND_INIT).ok_or_else(incompatible)?;
+    let end = call
+        .split_inclusive('\n')
+        .scan(0, |offset, line| {
+            let start = *offset;
+            *offset += line.len();
+            Some((start, line))
+        })
+        .filter(|(_, line)| !line.trim_start().starts_with('#'))
+        .find_map(|(start, line)| line.find(')').map(|index| start + index))
+        .ok_or_else(incompatible)?;
+    let arguments = &call[..end];
+    let fields: Vec<_> = arguments.rsplitn(6, ',').collect();
+    let [gap, right, left, p2, p1, fighters] = fields.as_slice() else {
+        return Err(incompatible());
+    };
+    let defaults = Positions::TEMPLATE_DEFAULT;
+    if call.contains(ROUND_INIT)
+        || fighters
+            .trim_end()
+            .rsplit(|character: char| character == ',' || character.is_whitespace())
+            .next()
+            != Some("MOF_DUEL_ALIS")
+        || p1.trim() != defaults.p1.to_string()
+        || p2.trim() != defaults.p2.to_string()
+        || left.trim() != "MOF_DUEL_ARENA_MARGIN"
+        || right.trim() != "255 - MOF_DUEL_ARENA_MARGIN"
+        || gap.trim() != "24"
+    {
+        return Err(incompatible());
+    }
+
+    // Bind only the two coordinate arguments. The first fighter can be a
+    // different expression in each preprocessor branch of the same call.
+    let start = prefix.len() + ROUND_INIT.len() + fighters.len() + 1;
+    let end = start + p1.len() + 1 + p2.len();
+    let mut wired = source.to_owned();
+    wired.replace_range(start..end, &format!(" {P1}, {P2}"));
+    Ok(wired)
 }
 
 pub(super) fn positions(manifest: &Value) -> Result<Option<Positions>, String> {
@@ -310,25 +357,14 @@ fn materialize(source: &Path, root: &Path, name: &str) -> Result<(), String> {
     }
     let file = root.join(ROUND);
     let code = fs::read_to_string(&file).map_err(|e| e.to_string())?;
-    let anchor = "MOF_DUEL_ALIS, MOF_DUEL_ALIS, 111, 144,";
-    if code.matches(anchor).count() != 1 {
-        return Err("A inicialização do duelo mudou no doador e precisa de revisão.".into());
-    }
-    fs::write(
-        file,
-        code.replace(
-            anchor,
-            "MOF_DUEL_ALIS, MOF_DUEL_ALIS, RDS_P1_START_X, RDS_P2_START_X,",
-        ),
-    )
-    .map_err(|e| e.to_string())?;
+    fs::write(file, bind_round_positions(&code)?).map_err(|e| e.to_string())?;
     let meta = root.join(".mddev");
     fs::create_dir(&meta).map_err(|e| e.to_string())?;
     super::preview::generate(source, &meta)?;
     manifest["name"] = json!(name);
     manifest["retrodev"] = json!({"template":TAG,"source_recipe":RECIPE});
-    manifest["toolchain"]["defines"][P1] = json!(111);
-    manifest["toolchain"]["defines"][P2] = json!(144);
+    manifest["toolchain"]["defines"][P1] = json!(Positions::TEMPLATE_DEFAULT.p1);
+    manifest["toolchain"]["defines"][P2] = json!(Positions::TEMPLATE_DEFAULT.p2);
     write_manifest(&root.join(NOMINAL), &manifest)
 }
 
@@ -359,11 +395,11 @@ fn create(parent: Option<String>, name: String) -> Result<Project, String> {
     }
     let root = parent.join(name);
     fs::create_dir(&root).map_err(|e| format!("Não foi possível criar {}: {e}", root.display()))?;
-    if let Err(e) = materialize(&source, &root, name) {
+    let result = materialize(&source, &root, name).and_then(|()| inspect(&root));
+    if result.is_err() {
         let _ = fs::remove_dir_all(&root);
-        return Err(e);
     }
-    inspect(&root)
+    result
 }
 
 #[tauri::command]
@@ -423,6 +459,27 @@ pub fn smsforge_save_arena(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn template_binds_only_the_round_positions_in_both_donor_layouts() {
+        let fighters = [
+            "MOF_DUEL_ALIS, MOF_DUEL_ALIS",
+            "#ifdef MOF_ALIS_PROLOGUE\n chapter.fighter,\n#elif defined(MOF_HAYATO_VERSUS_PILOT)\n chapter.story ? MOF_DUEL_ALIS : MOF_DUEL_HAYATO,\n#else\n MOF_DUEL_ALIS,\n#endif\n MOF_DUEL_ALIS",
+        ];
+        for selection in fighters {
+            let before = format!(
+                "other_call(MOF_DUEL_ALIS, MOF_DUEL_ALIS, 111, 144);\nif (!{ROUND_INIT}\n{selection},"
+            );
+            let after = ",\n MOF_DUEL_ARENA_MARGIN, 255 - MOF_DUEL_ARENA_MARGIN, 24)) halt();";
+            let source = format!("{before} 111,\n 144{after}");
+            assert_eq!(
+                bind_round_positions(&source).unwrap(),
+                format!("{before} {P1}, {P2}{after}"),
+            );
+            assert!(bind_round_positions(&source.repeat(2)).is_err());
+            assert!(bind_round_positions(&source.replace("111,\n 144", "115, 144")).is_err());
+        }
+    }
 
     #[test]
     fn arena_uses_compiler_defines_and_preserves_the_game_gap() {
