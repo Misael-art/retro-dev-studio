@@ -1,3 +1,7 @@
+import { EntityPaletteSection, PaletteQuickBanks, PaletteSummary } from "../inspector/PalettePanel";
+import PaletteBankManager, { buildArtStudioPaletteManager } from "./PaletteBankManager";
+export { buildArtStudioPaletteManager } from "./PaletteBankManager";
+export type { ArtStudioPaletteEntry, ArtStudioPaletteSlot, ArtStudioPaletteManager } from "./PaletteBankManager";
 import { requestCameraConfiguration } from "../../core/cameraWorkflow";
 import {
   createContext,
@@ -9,6 +13,7 @@ import {
   useRef,
   useState,
   type Dispatch,
+  type ReactNode,
   type DragEvent,
   type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
@@ -33,7 +38,7 @@ import { openCodeRef } from "../inspector/SpriteCodeLink";
 import AssetQualityPanel from "./AssetQualityPanel";
 import PixelEditor from "./PixelEditor";
 import { persistActiveScene } from "../../core/scenePersistence";
-import { applyImageEdits } from "../../core/imageIngress";
+import { applyImageEdits, validateImageBinding } from "../../core/imageIngress";
 import type {
   AnimationDef,
   SpriteAnimationHitbox,
@@ -41,6 +46,7 @@ import type {
   SpriteAnimationOnionSkin,
   SpriteCommandBinding,
   SpriteComponent,
+  Scene,
 } from "../../core/ipc/sceneService";
 import {
   formatInputCommandSequence,
@@ -51,7 +57,8 @@ import {
 import { constrainSpriteFrameSize } from "../../core/sceneConstraints";
 import { useSpriteAnimator } from "./useSpriteAnimator";
 import { getEntityDisplayName } from "../../core/entityDisplay";
-import { buildTilemapAuthoringBrush, resolvePrimaryAuthoringSurface } from "../../core/entityAuthoring";
+import { buildTilemapAuthoringBrush, resolveLinkedPixelAsset, resolvePrimaryAuthoringSurface } from "../../core/entityAuthoring";
+import { occurrenceDurations, occurrenceIds, setOccurrenceDuration } from "../../core/characterTimeline";
 
 const ARTSTUDIO_SUPPORTED_FORMATS_LABEL = "PNG, BMP, JPG/JPEG, GIF, WebP e PPM";
 const ARTSTUDIO_CANVAS_MIN_ZOOM = 0.2;
@@ -384,12 +391,38 @@ function sanitizeArtStudioHitboxes(
     })
     .map((hitbox) => ({
       frame: Math.trunc(hitbox.frame),
+      ...(hitbox.occurrence_id ? { occurrence_id: hitbox.occurrence_id } : {}),
       kind: hitbox.kind,
       x: Math.trunc(hitbox.x),
       y: Math.trunc(hitbox.y),
       width: Math.max(1, Math.trunc(hitbox.width)),
       height: Math.max(1, Math.trunc(hitbox.height)),
     }));
+}
+
+function withArtStudioFrameOrder(sequence: SpriteSequence, frames: number[], order: number[], newTicks?: number): SpriteSequence {
+  const source = sequence.sourceAnimation;
+  if (!source) return { ...sequence, frames };
+  const ids = occurrenceIds(source);
+  const nextIds = order.map((index) => ids[index] ?? `pose-${crypto.randomUUID()}`);
+  const keep = new Set(nextIds);
+  const hitboxes = sequence.hitboxes?.filter((box) => box.occurrence_id ? keep.has(box.occurrence_id) : frames.includes(box.frame));
+  const loopOccurrence = ids[sequence.loopStart ?? 0];
+  const loopStart = sequence.loopStart === undefined ? undefined : Math.max(0, nextIds.indexOf(loopOccurrence));
+  const sourceAnimation: AnimationDef = {
+    ...source,
+    frames,
+    occurrence_ids: nextIds,
+    ...(source.frame_durations ? {
+      frame_durations: order.map((index, position) => source.frame_durations?.[index] ?? newTicks ?? normalizeFrameDuration(sequence.frameDurations?.[frames[position]])),
+    } : {}),
+    ...(source.frame_events ? { frame_events: source.frame_events.filter((event) => keep.has(event.occurrence)) } : {}),
+    ...(source.pose_alignment ? { pose_alignment: Object.fromEntries(Object.entries(source.pose_alignment).filter(([id]) => keep.has(id))) } : {}),
+    ...(source.pose_sockets ? { pose_sockets: Object.fromEntries(Object.entries(source.pose_sockets).filter(([id]) => keep.has(id))) } : {}),
+    ...(source.pose_code_drafts ? { pose_code_drafts: Object.fromEntries(Object.entries(source.pose_code_drafts).filter(([id]) => keep.has(id))) } : {}),
+    ...(loopStart !== undefined ? { loop_start: loopStart } : {}),
+  };
+  return { ...sequence, frames, sourceAnimation, loopStart, ...(hitboxes ? { hitboxes } : {}) };
 }
 
 export function moveArtStudioSequenceFrame(
@@ -409,7 +442,9 @@ export function moveArtStudioSequenceFrame(
   }
   const [frame] = frames.splice(fromIndex, 1);
   frames.splice(toIndex, 0, frame);
-  return { ...sequence, frames };
+  const order = sequence.frames.map((_, index) => index);
+  order.splice(toIndex, 0, ...order.splice(fromIndex, 1));
+  return withArtStudioFrameOrder(sequence, frames, order);
 }
 
 export function duplicateArtStudioSequenceFrame(
@@ -421,7 +456,9 @@ export function duplicateArtStudioSequenceFrame(
   }
   const frames = [...sequence.frames];
   frames.splice(index + 1, 0, frames[index]);
-  return { ...sequence, frames };
+  const order = sequence.frames.map((_, position) => position);
+  order.splice(index + 1, 0, -1);
+  return withArtStudioFrameOrder(sequence, frames, order, sequence.sourceAnimation?.frame_durations?.[index]);
 }
 
 export function removeArtStudioSequenceFrame(
@@ -433,6 +470,9 @@ export function removeArtStudioSequenceFrame(
   }
   const removedFrame = sequence.frames[index];
   const frames = sequence.frames.filter((_, frameIndex) => frameIndex !== index);
+  if (sequence.sourceAnimation) {
+    return withArtStudioFrameOrder(sequence, frames, sequence.frames.map((_, position) => position).filter((position) => position !== index));
+  }
   const frameStillExists = frames.includes(removedFrame);
   const frameDurations = sequence.frameDurations
     ? Object.fromEntries(
@@ -472,73 +512,13 @@ export function buildArtStudioHitboxCMetadata(
     "} RdsHitboxKind;",
     `static const RdsHitbox RDS_${key}_HITBOXES[] = {`,
   ];
-  for (const hitbox of sanitizeArtStudioHitboxes(hitboxes, hitboxes.map((item) => item.frame))) {
+  for (const hitbox of sanitizeArtStudioHitboxes(hitboxes, hitboxes.map((item) => item.frame)).filter((item) => !item.occurrence_id)) {
     lines.push(
       `  { ${hitbox.frame}, RDS_HITBOX_${hitbox.kind.toUpperCase()}, ${hitbox.x}, ${hitbox.y}, ${hitbox.width}, ${hitbox.height} },`
     );
   }
   lines.push("};");
   return lines.join("\n");
-}
-
-export type ArtStudioPaletteEntry = {
-  asset: string;
-  slot: number;
-  colors: string[];
-};
-
-export type ArtStudioPaletteSlot = {
-  slot: number;
-  assets: string[];
-  assetCount: number;
-  colors: string[];
-  conflict: boolean;
-  suggestion: string;
-};
-
-export type ArtStudioPaletteManager = {
-  target: string;
-  slots: ArtStudioPaletteSlot[];
-  status: "ok" | "warn";
-  experimentalFeatures: string[];
-};
-
-function normalizePaletteSignature(colors: string[]): string {
-  return colors.map((color) => color.trim().toLowerCase()).join("|");
-}
-
-export function buildArtStudioPaletteManager(
-  entries: ArtStudioPaletteEntry[],
-  target: "megadrive" | "snes" | string
-): ArtStudioPaletteManager {
-  const slotCount = target === "snes" ? 8 : 4;
-  const slots: ArtStudioPaletteSlot[] = Array.from({ length: slotCount }, (_, slot) => {
-    const slotEntries = entries.filter((entry) => entry.slot === slot);
-    const signatures = new Set(slotEntries.map((entry) => normalizePaletteSignature(entry.colors)));
-    const colors = Array.from(
-      new Set(slotEntries.flatMap((entry) => entry.colors.map((color) => color.trim().toLowerCase())))
-    );
-    const conflict = signatures.size > 1;
-    return {
-      slot,
-      assets: slotEntries.map((entry) => entry.asset),
-      assetCount: slotEntries.length,
-      colors,
-      conflict,
-      suggestion: conflict
-        ? "merge palettes or move one asset to another slot"
-        : slotEntries.length > 0
-          ? "slot compatible"
-          : "slot free",
-    };
-  });
-
-  return {
-    target,
-    slots,
-    status: slots.some((slot) => slot.conflict) ? "warn" : "ok",
-    experimentalFeatures: ["palette_animation", "mid_screen_palette_swap", "shadow_highlight"],
-  };
 }
 
 export type ArtStudioPreviewOnionFrame = {
@@ -589,7 +569,7 @@ export function buildArtStudioPreviewOverlays(
   }
 
   const hitboxes = sanitizeArtStudioHitboxes(sequence.hitboxes, sequence.frames)
-    .filter((hitbox) => hitbox.frame === activeFrameIndex)
+    .filter((hitbox) => !hitbox.occurrence_id && hitbox.frame === activeFrameIndex)
     .map((hitbox) => ({
       ...hitbox,
       color: ARTSTUDIO_HITBOX_COLORS[hitbox.kind],
@@ -674,7 +654,7 @@ export function buildArtStudioAnimations(
   const usedKeys = new Set<string>();
 
   for (const sequence of sequences) {
-    const normalizedFrames = Array.from(
+    const normalizedFrames = sequence.sourceAnimation ? sequence.frames : Array.from(
       new Set(sequence.frames.filter((frame) => Number.isInteger(frame) && frame >= 0))
     ).sort((left, right) => left - right);
 
@@ -698,11 +678,12 @@ export function buildArtStudioAnimations(
 
     usedKeys.add(key);
     const animation: AnimationDef = {
+      ...sequence.sourceAnimation,
       frames: normalizedFrames,
-      fps: Math.max(1, Math.min(60, Math.trunc(sequence.fps || 12))),
+      fps: sequence.fps === sequence.sourceAnimation?.fps ? sequence.fps : Math.max(1, Math.min(60, Math.trunc(sequence.fps || 12))),
       loop: sequence.loop,
     };
-    if (sequence.frameDurations && Object.keys(sequence.frameDurations).length > 0) {
+    if (!sequence.sourceAnimation && sequence.frameDurations && Object.keys(sequence.frameDurations).length > 0) {
       animation.frame_durations = normalizedFrames.map((frame) =>
         normalizeFrameDuration(sequence.frameDurations?.[frame])
       );
@@ -722,7 +703,7 @@ export function buildArtStudioAnimations(
       };
     }
     const hitboxes = sanitizeArtStudioHitboxes(sequence.hitboxes, normalizedFrames);
-    if (hitboxes.length > 0) {
+    if (hitboxes.length > 0 || sequence.sourceAnimation?.hitboxes) {
       animation.hitboxes = hitboxes;
     }
     animations[key] = animation;
@@ -772,6 +753,13 @@ export interface SpriteSequence {
   loopStart?: number;
   onionSkin?: SpriteAnimationOnionSkin;
   hitboxes?: SpriteAnimationHitbox[];
+  sourceAnimation?: AnimationDef;
+}
+
+function hasOccurrenceData(animation: AnimationDef): boolean {
+  return !animation.mugen_frames && Boolean(animation.occurrence_ids || animation.frame_events?.length
+    || animation.pose_alignment || animation.pose_sockets || animation.pose_code_drafts
+    || new Set(animation.frames).size < animation.frames.length);
 }
 
 const DEFAULT_ARTSTUDIO_SEQUENCES: SpriteSequence[] = [
@@ -876,6 +864,7 @@ export function buildArtStudioSequencesFromSpriteMetadata(
       frames: [...animation.frames],
       fps: animation.fps,
       loop: animation.loop,
+      ...(hasOccurrenceData(animation) ? { sourceAnimation: animation } : {}),
       ...(frameDurations && Object.keys(frameDurations).length > 0 ? { frameDurations } : {}),
       ...(Number.isInteger(animation.loop_start) ? { loopStart: animation.loop_start } : {}),
       ...(animation.onion_skin ? { onionSkin: { ...animation.onion_skin } } : {}),
@@ -1062,7 +1051,7 @@ type ArtStudioAction =
   | { type: "MOVE_SEQUENCE_FRAME"; id: string; fromIndex: number; toIndex: number }
   | { type: "DUPLICATE_SEQUENCE_FRAME"; id: string; index: number }
   | { type: "REMOVE_SEQUENCE_FRAME"; id: string; index: number }
-  | { type: "SET_SEQUENCE_FRAME_DURATION"; id: string; frame: number; duration: number }
+  | { type: "SET_SEQUENCE_FRAME_DURATION"; id: string; frame: number; duration: number; projectFps?: number }
   | { type: "SET_SEQUENCE_LOOP_START"; id: string; loopStart: number }
   | { type: "SET_SEQUENCE_ONION_SKIN"; id: string; onionSkin: SpriteAnimationOnionSkin }
   | { type: "UPSERT_SEQUENCE_HITBOX"; id: string; hitbox: SpriteAnimationHitbox }
@@ -1214,6 +1203,11 @@ function artStudioReducer(state: ArtStudioState, action: ArtStudioAction): ArtSt
         return state;
       }
       const frameIndex = active.frames.indexOf(action.cellIndex);
+      if (active.sourceAnimation) {
+        const next = frameIndex >= 0 ? removeArtStudioSequenceFrame(active, frameIndex)
+          : withArtStudioFrameOrder(active, [...active.frames, action.cellIndex], [...active.frames.map((_, index) => index), -1]);
+        return { ...state, sequences: state.sequences.map((sequence) => sequence.id === active.id ? next : sequence) };
+      }
       const frames =
         frameIndex >= 0
           ? active.frames.filter((_, index) => index !== frameIndex)
@@ -1228,18 +1222,18 @@ function artStudioReducer(state: ArtStudioState, action: ArtStudioAction): ArtSt
     case "SET_SEQUENCE_FRAMES":
       return {
         ...state,
-        sequences: state.sequences.map((sequence) =>
-          sequence.id === action.id
-            ? {
-                ...sequence,
-                frames: Array.from(
-                  new Set(
-                    action.frames.filter((frame) => Number.isInteger(frame) && frame >= 0)
-                  )
-                ).sort((left, right) => left - right),
-              }
-            : sequence
-        ),
+        sequences: state.sequences.map((sequence) => {
+          if (sequence.id !== action.id) return sequence;
+          const frames = action.frames.filter((frame) => Number.isInteger(frame) && frame >= 0);
+          if (!sequence.sourceAnimation) return { ...sequence, frames: [...new Set(frames)].sort((left, right) => left - right) };
+          const used = new Set<number>();
+          const order = frames.map((frame) => {
+            const index = sequence.frames.findIndex((image, position) => image === frame && !used.has(position));
+            if (index >= 0) used.add(index);
+            return index;
+          });
+          return withArtStudioFrameOrder(sequence, frames, order);
+        }),
       };
     case "MOVE_SEQUENCE_FRAME":
       return {
@@ -1268,21 +1262,29 @@ function artStudioReducer(state: ArtStudioState, action: ArtStudioAction): ArtSt
             : sequence
         ),
       };
-    case "SET_SEQUENCE_FRAME_DURATION":
+    case "SET_SEQUENCE_FRAME_DURATION": {
+      const sequence = state.sequences.find((item) => item.id === action.id);
+      if (!sequence) return state;
+      const duration = normalizeFrameDuration(action.duration);
+      let sourceAnimation = sequence.sourceAnimation;
+      if (sourceAnimation) {
+        const ids = occurrenceIds(sourceAnimation);
+        for (const [index, frame] of sequence.frames.entries()) {
+          if (frame !== action.frame) continue;
+          const changed = setOccurrenceDuration(sourceAnimation, ids[index], String(duration), action.projectFps);
+          if (!changed.ok) return { ...state, validationError: changed.message };
+          sourceAnimation = changed.def;
+        }
+      }
       return {
         ...state,
-        sequences: state.sequences.map((sequence) =>
-          sequence.id === action.id
-            ? {
-                ...sequence,
-                frameDurations: {
-                  ...(sequence.frameDurations ?? {}),
-                  [action.frame]: normalizeFrameDuration(action.duration),
-                },
-              }
-            : sequence
+        validationError: null,
+        sequences: state.sequences.map((item) => item.id === sequence.id
+          ? { ...item, sourceAnimation, frameDurations: { ...item.frameDurations, [action.frame]: duration } }
+          : item
         ),
       };
+    }
     case "SET_SEQUENCE_LOOP_START":
       return {
         ...state,
@@ -1322,7 +1324,7 @@ function artStudioReducer(state: ArtStudioState, action: ArtStudioAction): ArtSt
                 hitboxes: sanitizeArtStudioHitboxes(
                   [
                     ...(sequence.hitboxes ?? []).filter(
-                      (hitbox) => !(hitbox.frame === action.hitbox.frame && hitbox.kind === action.hitbox.kind)
+                      (hitbox) => hitbox.occurrence_id || hitbox.frame !== action.hitbox.frame || hitbox.kind !== action.hitbox.kind
                     ),
                     action.hitbox,
                   ],
@@ -1929,8 +1931,16 @@ function ArtStudioInspectorSection() {
           ? "border-[#a6e3a1]/35 bg-[#a6e3a1]/10 text-[#bbf7d0]"
           : "border-[#334155] bg-[#111827] text-[#94a3b8]";
   const activeFrame = activeSequence?.frames[0] ?? 0;
-  const activeFrameDuration = activeSequence?.frameDurations?.[activeFrame] ?? 1;
-  const activeHitbox = activeSequence?.hitboxes?.find((hitbox) => hitbox.frame === activeFrame) ?? {
+  const projectFps = useEditorStore((editor) => editor.projectFps);
+  const activeTarget = useEditorStore((editor) => editor.activeTarget);
+  const occurrenceAnimation = activeSequence?.sourceAnimation;
+  const imageDurations = occurrenceAnimation
+    ? new Set(occurrenceDurations({ ...occurrenceAnimation, fps: activeSequence?.fps ?? occurrenceAnimation.fps }, projectFps)
+      .filter((_, index) => occurrenceAnimation.frames[index] === activeFrame))
+    : null;
+  const activeFrameDuration = imageDurations && imageDurations.size > 1
+    ? "" : imageDurations?.values().next().value ?? activeSequence?.frameDurations?.[activeFrame] ?? 1;
+  const activeHitbox = activeSequence?.hitboxes?.find((hitbox) => !hitbox.occurrence_id && hitbox.frame === activeFrame) ?? {
     frame: activeFrame,
     kind: "attack" as SpriteAnimationHitboxKind,
     x: 0,
@@ -1948,7 +1958,7 @@ function ArtStudioInspectorSection() {
           },
         ]
       : [],
-    "megadrive"
+    activeTarget
   );
   const importStrategy = buildArtStudioImportStrategy();
 
@@ -2087,20 +2097,24 @@ function ArtStudioInspectorSection() {
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <label className="space-y-1 text-[11px] text-[#94a3b8]">
-                    <span>Duracao</span>
+                    <span>{activeSequence.sourceAnimation ? "Duração da imagem" : "Duração"}</span>
                     <input
                       type="number"
                       min={1}
+                      title={activeSequence.sourceAnimation ? "Afeta as ocorrências desta imagem. Use a timeline para ajustar uma só ocorrência." : undefined}
                       value={activeFrameDuration}
+                      placeholder="Varia"
                       disabled={activeSequence.frames.length === 0}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        if (!event.target.value) return;
                         dispatch({
                           type: "SET_SEQUENCE_FRAME_DURATION",
                           id: activeSequence.id,
                           frame: activeFrame,
                           duration: Number(event.target.value) || 1,
-                        })
-                      }
+                          projectFps,
+                        });
+                      }}
                       className="w-full rounded-lg border border-[#334155] bg-[#0b1220] px-2 py-1.5 font-mono text-[12px] text-[#e2e8f0]"
                     />
                   </label>
@@ -2568,46 +2582,7 @@ function ArtStudioInspectorSection() {
                 />
               ))}
             </div>
-            <div
-              data-testid="artstudio-palette-manager"
-              className="mt-3 rounded-xl border border-[#1f2937] bg-[#0b1220] p-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#94e2d5]">
-                  Palette manager
-                </span>
-                <span className={paletteManager.status === "warn" ? "text-[10px] text-[#f9e2af]" : "text-[10px] text-[#a6e3a1]"}>
-                  {paletteManager.status}
-                </span>
-              </div>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                {paletteManager.slots.map((slot) => (
-                  <div
-                    key={slot.slot}
-                    className={`rounded-lg border px-2 py-1.5 text-[10px] ${
-                      slot.conflict
-                        ? "border-[#f38ba8]/35 bg-[#f38ba8]/10 text-[#fecdd3]"
-                        : "border-[#334155] bg-[#111827] text-[#94a3b8]"
-                    }`}
-                  >
-                    Slot {slot.slot}: {slot.assetCount} asset(s)
-                    <span className="block truncate text-[#64748b]" title={slot.suggestion}>
-                      {slot.suggestion}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {paletteManager.experimentalFeatures.map((feature) => (
-                  <span
-                    key={feature}
-                    className="rounded-full border border-[#cba6f7]/30 bg-[#cba6f7]/10 px-2 py-0.5 text-[9px] text-[#e9d5ff]"
-                  >
-                    Experimental: {feature}
-                  </span>
-                ))}
-              </div>
-            </div>
+            <PaletteBankManager manager={paletteManager} />
           </div>
         </div>
 
@@ -2668,7 +2643,11 @@ function ArtStudioInspectorSection() {
   );
 }
 
-export default function ArtStudioPanel() {
+export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adapterLibrary }: {
+  adapterPalettes?: ReactNode;
+  adapterAnimation?: ReactNode;
+  adapterLibrary?: ReactNode;
+} = {}) {
   // JV05: o divisor palco/timeline sobrevive a sair e voltar para Arte (mesmo mecanismo do shell).
   const artLayout = useDefaultLayout({
     id: "retrodev-artstudio-layout",
@@ -2685,6 +2664,7 @@ export default function ArtStudioPanel() {
     hwStatus,
     selectedEntityId,
     artStudioAssetPath,
+    studio,
     addEntity,
     updateEntity,
     setEditorMode,
@@ -2713,7 +2693,9 @@ export default function ArtStudioPanel() {
     }
     return constrainSpriteFrameSize(activeTarget, asset, width, height);
   }, [activeTarget]);
-  const [artMode, setArtMode] = useState<"prepare" | "pixel">("prepare");
+  const [artMode, setArtMode] = useState<"prepare" | "pixel" | "palettes" | "library">(
+    () => adapterPalettes && (studio.focus.task !== "character" || !adapterAnimation) ? "palettes" : "prepare",
+  );
   /** Área visível do stage (sem o padding), para o zoom de enquadramento. */
   const stageViewportSize = useCallback(() => {
     const stage = stageScrollRef.current;
@@ -2739,10 +2721,15 @@ export default function ArtStudioPanel() {
   const selectedEntity = activeScene?.entities.find((entity) => entity.entity_id === selectedEntityId);
   const selectedEntitySprite = selectedEntity?.components?.sprite;
   const sceneSpriteEntities = (activeScene?.entities ?? []).filter((entity) => entity.components.sprite);
-  const importedPixelPath = selectedEntity?.components.logic?.logic_hints?.some(h => h.startsWith("art_ingress:original=") || h.startsWith("pixel_art:document="))
-    ? selectedEntitySprite?.asset ?? selectedEntity?.components.tilemap?.tileset : undefined;
+  const importedPixelPath = resolveLinkedPixelAsset(selectedEntity);
+  const focusedPixelAnimation = studio.focus.task === "pixels" && studio.focus.entityId === selectedEntityId && studio.focus.animation
+    ? selectedEntitySprite?.animations?.[studio.focus.animation] : undefined;
+  const focusedImage = focusedPixelAnimation
+    ? focusedPixelAnimation.frames[occurrenceIds(focusedPixelAnimation).indexOf(studio.focus.occurrenceId ?? "")] : undefined;
   const imageOriginalRelative = selectedEntity?.components.logic?.logic_hints?.find(h=>h.startsWith("art_ingress:original="))?.slice("art_ingress:original=".length);
-  useEffect(() => { if (importedPixelPath) setArtMode("pixel"); }, [importedPixelPath]);
+  useEffect(() => {
+    if (importedPixelPath || studio.focus.task === "pixels") setArtMode("pixel");
+  }, [importedPixelPath, studio.focus.task]);
   const canUpdateEntity = Boolean(selectedEntitySprite);
   const returnToSceneWithSelectedContext = useCallback(() => {
     setActiveWorkspace("scene");
@@ -3449,8 +3436,7 @@ export default function ArtStudioPanel() {
       });
       return false;
     }
-    // Sequencias do ArtStudio nao representam ocorrencias repetidas, ordem, eixo, caixas nem eventos
-    // MUGEN; aplicar aqui apagaria esses dados. A edicao de personagem MUGEN fica no editor Personagem.
+    // O editor Personagem preserva eixo, flags e caixas originais do AIR.
     if (
       targetSprite &&
       Object.values(targetSprite.animations ?? {}).some((animation) => Array.isArray(animation.mugen_frames))
@@ -3554,60 +3540,74 @@ export default function ArtStudioPanel() {
         animations,
         commands: commandBindings,
       };
-      updateEntity(
-        targetEntityId,
-        {
-          components: {
-            sprite: nextSprite,
-          },
-        },
-        { recordHistory: false }
-      );
-
-      const postUpdateSprite = useEditorStore
-        .getState()
-        .activeScene?.entities.find((entity) => entity.entity_id === targetEntityId)
-        ?.components?.sprite;
-      const attackApplied = Boolean(
-        postUpdateSprite &&
-          Object.prototype.hasOwnProperty.call(postUpdateSprite.animations ?? {}, "attack")
-      );
-      const commandsApplied = (postUpdateSprite?.commands?.length ?? 0) > 0;
-      const assetApplied = postUpdateSprite?.asset === artState.spritePath;
-
-      if (!attackApplied || !commandsApplied || !assetApplied) {
-        useEditorStore.setState((store) => {
-          if (!store.activeScene) {
-            return {};
-          }
-
-          const patchEntity = (entity: (typeof store.activeScene.entities)[number]) =>
-            entity.entity_id === targetEntityId
-              ? {
-                  ...entity,
-                  components: {
-                    ...entity.components,
-                    sprite: nextSprite,
-                  },
-                }
-              : entity;
-
-          return {
-            activeScene: {
-              ...store.activeScene,
-              entities: store.activeScene.entities.map(patchEntity),
-            },
-            ...(store.activeSceneSource
-              ? {
-                  activeSceneSource: {
-                    ...store.activeSceneSource,
-                    entities: store.activeSceneSource.entities.map(patchEntity),
-                  },
-                }
-              : {}),
-            sceneRevision: store.sceneRevision + 1,
-          };
+      if (artState.sequences.some((sequence) => sequence.sourceAnimation)
+        || Object.values(targetSprite?.animations ?? {}).some(hasOccurrenceData)) {
+        const editor = useEditorStore.getState();
+        const source = editor.activeSceneSource?.entities.some((entity) => entity.entity_id === targetEntityId)
+          ? editor.activeSceneSource : scene;
+        const replaceSprite = (current: Scene): Scene => ({
+          ...current,
+          entities: current.entities.map((entity) => entity.entity_id === targetEntityId ? {
+            ...entity, components: { ...entity.components, sprite: nextSprite },
+          } : entity),
         });
+        editor.replaceScenesWithHistory(replaceSprite(scene), replaceSprite(source));
+      } else {
+        updateEntity(
+          targetEntityId,
+          {
+            components: {
+              sprite: nextSprite,
+            },
+          },
+          { recordHistory: false }
+        );
+
+        const postUpdateSprite = useEditorStore
+          .getState()
+          .activeScene?.entities.find((entity) => entity.entity_id === targetEntityId)
+          ?.components?.sprite;
+        const attackApplied = Boolean(
+          postUpdateSprite &&
+            Object.prototype.hasOwnProperty.call(postUpdateSprite.animations ?? {}, "attack")
+        );
+        const commandsApplied = (postUpdateSprite?.commands?.length ?? 0) > 0;
+        const assetApplied = postUpdateSprite?.asset === artState.spritePath;
+
+        if (!attackApplied || !commandsApplied || !assetApplied) {
+          useEditorStore.setState((store) => {
+            if (!store.activeScene) {
+              return {};
+            }
+
+            const patchEntity = (entity: (typeof store.activeScene.entities)[number]) =>
+              entity.entity_id === targetEntityId
+                ? {
+                    ...entity,
+                    components: {
+                      ...entity.components,
+                      sprite: nextSprite,
+                    },
+                  }
+                : entity;
+
+            return {
+              activeScene: {
+                ...store.activeScene,
+                entities: store.activeScene.entities.map(patchEntity),
+              },
+              ...(store.activeSceneSource
+                ? {
+                    activeSceneSource: {
+                      ...store.activeSceneSource,
+                      entities: store.activeSceneSource.entities.map(patchEntity),
+                    },
+                  }
+                : {}),
+              sceneRevision: store.sceneRevision + 1,
+            };
+          });
+        }
       }
 
       logMessage("success", "[ArtStudio] Entidade atualizada com animacoes.");
@@ -3768,7 +3768,7 @@ export default function ArtStudioPanel() {
         return true;
       },
       setFrameDuration: (sequenceId: string, frame: number, duration: number) => {
-        dispatch({ type: "SET_SEQUENCE_FRAME_DURATION", id: sequenceId, frame, duration });
+        dispatch({ type: "SET_SEQUENCE_FRAME_DURATION", id: sequenceId, frame, duration, projectFps: useEditorStore.getState().projectFps });
         return true;
       },
       setLoopStart: (sequenceId: string, loopStart: number) => {
@@ -4139,27 +4139,40 @@ export default function ArtStudioPanel() {
               type="button"
               role="tab"
               data-testid="artstudio-mode-prepare"
+              disabled={Boolean(adapterPalettes) && !adapterAnimation}
+              title={adapterPalettes && !adapterAnimation ? "A receita deste round fornece poses prontas." : undefined}
               aria-selected={artMode === "prepare"}
               onClick={() => setArtMode("prepare")}
               className={`px-3 py-1 ${artMode === "prepare" ? "bg-[#7dd3fc]/20 text-[#7dd3fc]" : "text-[#94a3b8] hover:bg-[#1f2937]"}`}
             >
-              Preparar e animar
+              {adapterAnimation ? "Animação" : "Preparar e animar"}
             </button>
             <button
               type="button"
               role="tab"
               data-testid="artstudio-mode-pixel"
-              aria-selected={artMode === "pixel"}
+              disabled={Boolean(adapterPalettes)} title={adapterPalettes ? "A gravação de pixels desta receita ainda não está integrada." : undefined}
+              aria-selected={!adapterPalettes && artMode === "pixel"}
               onClick={() => setArtMode("pixel")}
-              className={`px-3 py-1 ${artMode === "pixel" ? "bg-[#7dd3fc]/20 text-[#7dd3fc]" : "text-[#94a3b8] hover:bg-[#1f2937]"}`}
+              className={`px-3 py-1 ${!adapterPalettes && artMode === "pixel" ? "bg-[#7dd3fc]/20 text-[#7dd3fc]" : "text-[#94a3b8] hover:bg-[#1f2937]"}`}
             >
               Editor de pixels (MD)
             </button>
+            {adapterLibrary && <button type="button" role="tab" data-testid="artstudio-mode-library" aria-selected={artMode === "library"}
+              onClick={() => setArtMode("library")} className="px-3 py-1 text-[#94a3b8] aria-selected:bg-[#7dd3fc]/20 aria-selected:text-[#7dd3fc]">Biblioteca</button>}
+            <button type="button" role="tab" data-testid="artstudio-mode-palettes" aria-selected={artMode === "palettes"}
+              onClick={() => setArtMode("palettes")} className="px-3 py-1 text-[#94a3b8] aria-selected:bg-[#7dd3fc]/20 aria-selected:text-[#7dd3fc]">Paletas</button>
           </div>
           <span className="hidden text-[10px] text-[#6c7086] lg:inline">{ARTSTUDIO_SUPPORTED_FORMATS_LABEL}</span>
         </div>
       </div>
 
+      {adapterPalettes || adapterAnimation || adapterLibrary || artMode === "palettes" ? <div className="min-h-0 flex-1 overflow-auto px-3 py-2">{
+        (artMode === "prepare" ? adapterAnimation : artMode === "library" ? adapterLibrary : undefined) ?? adapterPalettes ?? <>
+        <PaletteQuickBanks entityId={selectedEntityId} />
+        {selectedEntityId && <EntityPaletteSection entityId={selectedEntityId} />}
+        <PaletteSummary />
+      </>}</div> : <>
       {gameSprite && state.spriteSourceAssetPath === gameSprite.asset ? (
         <div
           data-testid="artstudio-game-sprite"
@@ -4303,8 +4316,22 @@ export default function ArtStudioPanel() {
       ) : null}
 
       {artMode === "pixel" ? (
-        <div className="min-h-0 flex-1 px-3 pb-3">
+        <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
+          {selectedEntity && !importedPixelPath && <label className="flex flex-wrap items-center gap-2 p-1 text-xs">
+            <span>{getEntityDisplayName(selectedEntity)} · sem documento de pixels vinculado</span>
+            <select aria-label="Abrir arte vinculada da cena" value="" onChange={event => {
+              if (event.target.value) useEditorStore.getState().openStudioEditor({ focus: { task: "pixels", entityId: event.target.value } });
+            }}>
+              <option value="">Arte vinculada da cena…</option>
+              {activeScene?.entities.filter(entity => resolveLinkedPixelAsset(entity)).map(entity =>
+                <option key={entity.entity_id} value={entity.entity_id}>{getEntityDisplayName(entity)} · {resolveLinkedPixelAsset(entity)}</option>)}
+            </select>
+            <span>Use Novo para começar um documento.</span>
+          </label>}
           <PixelEditor
+            binding={importedPixelPath && selectedEntitySprite ? { animations: selectedEntitySprite.animations ?? {},
+              animation: focusedPixelAnimation ? studio.focus.animation ?? undefined : undefined,
+              occurrence: focusedPixelAnimation ? studio.focus.occurrenceId ?? undefined : undefined } : undefined}
             key={activeProjectDir ?? ""}
             projectDir={activeProjectDir}
             source={
@@ -4312,6 +4339,7 @@ export default function ArtStudioPanel() {
                 url: "", sourcePath: `${activeProjectDir}/${importedPixelPath}`, name: importedPixelPath,
                 frameWidth: selectedEntitySprite?.frame_width ?? 8, frameHeight: selectedEntitySprite?.frame_height ?? 8,
                 frames: selectedEntitySprite?.animations?.idle?.frames ?? [0], autoOpen: true,
+                initialFrame: focusedImage,
                 originalPath: imageOriginalRelative && /^\.rds\/art-sources\/[a-f0-9]{64}\.[a-z0-9]+$/.test(imageOriginalRelative) ? `${activeProjectDir}/${imageOriginalRelative}` : undefined,
               } : state.spriteSheetUrl
                 ? gameSprite && state.spriteSourceAssetPath === gameSprite.asset
@@ -4335,14 +4363,30 @@ export default function ArtStudioPanel() {
                 : null
             }
             log={logMessage}
-            onSaved={(pngAbsolute, doc) => {
+            beforeSave={importedPixelPath && selectedEntityId ? (doc, previous) => {
+              const current = useEditorStore.getState();
+              if (!current.activeScene || current.activeProjectDir !== activeProjectDir || current.projectSessionId !== projectSessionId
+                  || current.activeScenePath !== activeScenePath || current.selectedEntityId !== selectedEntityId) {
+                throw new Error("A seleção mudou. Volte à instância para salvar a arte.");
+              }
+              validateImageBinding(current.activeScene, selectedEntityId, doc, previous);
+            } : undefined}
+            onSaved={async (pngAbsolute, doc, previous, saved) => {
               if (importedPixelPath && doc && selectedEntityId && activeProjectDir) {
                 const s = useEditorStore.getState();
-                if (!s.activeScene || !s.activeSceneSource || s.activeProjectDir !== activeProjectDir || s.projectSessionId !== projectSessionId || s.activeScenePath !== activeScenePath || s.selectedEntityId !== selectedEntityId) return;
-                const prefix = `${normalizeFsPath(activeProjectDir).replace(/\/$/, "")}/`;
-                const asset = normalizeFsPath(pngAbsolute).slice(prefix.length);
-                s.replaceScenesWithHistory(applyImageEdits(s.activeScene,selectedEntityId,asset,doc),applyImageEdits(s.activeSceneSource,selectedEntityId,asset,doc));
-                void persistActiveScene(activeProjectDir,"Imagem");
+                if (!s.activeScene || !s.activeSceneSource || s.activeProjectDir !== activeProjectDir || s.projectSessionId !== projectSessionId || s.activeScenePath !== activeScenePath || s.selectedEntityId !== selectedEntityId) {
+                  throw new Error("A arte foi gravada. Volte à instância para vinculá-la à cena.");
+                }
+                const asset = saved?.png_relative;
+                const document = saved?.doc_relative;
+                if (!asset || !document) throw new Error("O gravador não retornou os caminhos relativos da arte.");
+                s.replaceScenesWithHistory(
+                  applyImageEdits(s.activeScene, selectedEntityId, asset, doc, previous, document),
+                  applyImageEdits(s.activeSceneSource, selectedEntityId, asset, doc, previous, document),
+                );
+                if (!await persistActiveScene(activeProjectDir, "Imagem")) {
+                  throw new Error("A arte foi gravada. Salve a cena para confirmar o vínculo.");
+                }
               } else if (!importedPixelPath) void ingestSpriteSheet({ sourcePath: pngAbsolute });
             }}
           />
@@ -4528,6 +4572,7 @@ export default function ArtStudioPanel() {
         <ArtStudioInspectorSection />
       </div>
       )}
+      </>}
       </div>
     </ArtStudioContext.Provider>
   );

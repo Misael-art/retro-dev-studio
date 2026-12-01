@@ -33,10 +33,19 @@
 - `serde` / `serde_json` para schema UGDM
 - Rascunhos desktop: `scenePersistence.ts` mantém formato/contexto/revisão e usa IPC `scene_draft_storage`, no backend existente, para escrita atômica + sincronização + leitura de confirmação em `<projeto>/.rds/scene-drafts/<SHA256(scenePath)>.json`. `localStorage` é entrada legada de migração; sua leitura não comprova durabilidade após matar WebKit. Sem novo banco, dependência ou autosave paralelo; a cena editável só muda pelo save canônico. Falha antes do recibo deixa o rascunho não confirmado. Isso não garante sobrevivência a perda do disco ou falha de energia em qualquer filesystem.
 
+### Master System com SMSForge (Experimental, Linux)
+
+O adaptador Tauri abre projetos com `.mddev/project.json` da plataforma `sega_master_system` no shell comum do editor. O build usa SDCC/devkitSMS e o wrapper da instalação externa em `SMSFORGE_ROOT` (padrão em `~/Projects/SMSForge`). Requer Bash e Bubblewrap com suporte a overlay. As saídas da compilação ficam em `$RDS_WORK_ROOT/sessions/smsforge`, com padrão em `~/RetroDevStudio-work`. O botão Testar carrega o cartucho no emulador interno do Studio (Libretro, abaixo). O Emulicious e o Java da instalação local do SMSForge ficam como abertura externa opcional. No Deck o build exige admissão do Fôlego. A conservação dos fluxos de Mega Drive e SNES é conferida nos gates e nos ensaios do [aceite por plataforma](06_AI_MEMORY_BANK.md#aceite-atual-md-sms).
+
+O modelo de luta materializa as entradas locais da receita Alis Guardiões G6e. O canvas apresenta o tilemap e os sprites extraídos dos bancos e tabelas do modelo. As posições iniciais são constantes inteiras do manifesto, consumidas pelo C do novo projeto. O recibo do build desse modelo exige a assinatura SEGA e um código de região de Master System no cartucho. O seletor **Portar…** guarda a preferência local por projeto para a futura conversão entre plataformas.
+
+A área Teste recebe amostras do emulador interno pelo IPC `emulator_sms_sample`: quadro do core, os 8 KiB de RAM do Z80 expostos pela API de memória e, lidos do savestate do Genesis Plus GX 1.7 (`emulator/vdp_snapshot.rs`, modo 4), os 16 KiB de VRAM, as 32 cores da CRAM e os registradores do VDP. O parser recusa o estado quando a RAM do savestate não confere com a exposta pelo core ou quando o VDP não está no modo 4; o FPS do painel usa a diferença de quadros do core entre amostras. Na abertura externa opcional, o painel volta a ler o processo do Emulicious. O adaptador Java usa a versão local de SHA-256 `db185a1ed0af3bdab5ebdeb254612d02d3848bac155dbc89333d1b04e21c371d` e conta os eventos de quadro concluído do depurador. FPS usa a diferença entre contagens e o tempo monotônico. O painel decodifica os padrões SMS 4 bpp diretamente dos 16 KiB de VRAM e permite percorrer os 8 KiB de RAM. O Rust rejeita amostras antigas e identificadores de outra execução. Uma versão desconhecida do JAR pode executar o jogo com telemetria indisponível.
+
 ### Emulacao
 - Libretro API via FFI no Rust
 - Cores oficiais consumidos como binarios externos
 - Mega Drive: Genesis Plus GX ou Picodrive
+- Master System (Experimental, 30/11/2026): o mesmo Genesis Plus GX fixado em `libretro_md`, sem dependência nova; `.sms` e cabeçalho `TMR SEGA` de região SMS selecionam o modo do core
 - SNES: Snes9x ou bsnes
 
 ### Toolchains Alvo
@@ -56,6 +65,11 @@
 - Launcher Linux pós-reboot (correção2026-10-30): boot_id do kernel identifica leases de outra inicialização; mutex do host-manager e arquivo/recibo preservados. Notificação opcional `notify-send` já fornecida pelo host para `RDS_DESKTOP_LAUNCH=1`, sem pacote/dependência do app nem shell para o conteúdo. Sem boot confiável, a recuperação automática é recusada. Validação/limites no Memory Bank.
 - QA nativo da entrada de imagens: o roteiro Tauri existente usa `scripts/image-clipboard-fixture.py` como produtor GTK3/PyGObject de clipboard e arraste do host Linux, com ImageMagick para uma representação HTML+PNG. Receita versionada, sem dependência Python/ImageMagick no aplicativo e sem um segundo harness de produto; imagens, projetos, ROMs e evidências permanecem no runtime privado.
 - `tree-sitter` 0.25 + `tree-sitter-c` 0.24 (aprovado pelo operador em 2026-10-27) para o grafo C sem perdas de projetos SGDK importados (`core/sgdk_c_graph.rs`, Experimental): parser C real, round-trip byte-a-byte e build do C editado nos nodes
+
+### Editor de codigo C/SGDK (Experimental, em execucao desde 2026-11-10)
+
+- **Incremento 1 (vinculos e sincronizacao): nenhuma dependencia nova.** Reutiliza `tree-sitter`/`tree-sitter-c` ja aprovados (checagem de texto completo), `serde_json`, o emissor SGDK e o `editorStore`. O source map de build passou ao schema 2 (vinculos por instancia), lendo mapas e delimitadores v1; o arquivo continua `rds-node-source-map.v1.json`.
+- **Incremento 2 (pendente, ainda NAO instalado): Monaco Editor e clangd.** So entram com versao fixada no lock npm, `npm run security:licenses`/`security:audit` verdes, workers empacotados localmente sob a CSP atual (`script-src 'self'`, sem CDN) e clangd provisionado pelo host-manager via `toolchains/host-requirements.lock.json` (pin + SHA-256), nunca baixado ad hoc. O editor deve continuar utilizavel sem clangd.
 
 ### Entrada de ROM compactada (Experimental, 2026-10-31)
 

@@ -1,3 +1,4 @@
+import { studioFrame, type StudioVideoTarget } from "./studioVideoMode";
 import type { CameraAdvancedConfig, CameraArea, CameraComponent, CameraPattern, Entity, Scene, VisualCameraConfig } from "./ipc/sceneService";
 
 export const CAMERA_PATTERNS: { id: CameraPattern; name: string; description: string; motion: string }[] = [
@@ -25,12 +26,10 @@ export function reusableCameraConfig(config: VisualCameraConfig, scene: Scene): 
 export const cameraFollows = (v: VisualCameraConfig) => ["platformer","exploration","rooms","beat_em_up"].includes(v.pattern) || (v.pattern==="sequence" && cameraAdvanced(v).return_to_target);
 export function compareCameraIds(a:string,b:string){const aa=Array.from(a),bb=Array.from(b);for(let i=0;i<Math.min(aa.length,bb.length);i++){const d=aa[i].codePointAt(0)!-bb[i].codePointAt(0)!;if(d)return d;}return aa.length-bb.length;}
 
-export function cameraFrame(target: "megadrive" | "snes") {
-  return { width: target === "snes" ? 256 : 320, height: 224 };
-}
+export const cameraFrame = studioFrame;
 
 /** Camera/HUD/guide positions cannot enlarge navigable geometry. */
-export function cameraWorldArea(scene: Scene, target: "megadrive" | "snes"): CameraArea {
+export function cameraWorldArea(scene: Scene, target: StudioVideoTarget): CameraArea {
   const frame = cameraFrame(target);
   const boxes: CameraArea[] = [];
   if (scene.collision_map) {
@@ -50,7 +49,7 @@ export function cameraWorldArea(scene: Scene, target: "megadrive" | "snes"): Cam
     height: Math.max(...boxes.map(b => b.y + b.height)) - y };
 }
 
-export function cameraPreset(pattern: CameraPattern, bounds: CameraArea, target: "megadrive" | "snes"): VisualCameraConfig {
+export function cameraPreset(pattern: CameraPattern, bounds: CameraArea, target: StudioVideoTarget): VisualCameraConfig {
   const frame = cameraFrame(target);
   const side=pattern==="platformer"||pattern==="beat_em_up";
   return { version: 1, active: true, pattern, anchor_x: 0, anchor_y: 0,
@@ -104,7 +103,7 @@ export function cameraPointerPoint(client: { x: number; y: number }, rect: { lef
     y: Math.round(area.y + Math.max(0, Math.min(area.height, (client.y - top) / scale))) };
 }
 
-export function cameraValidation(camera: CameraComponent, scene: Scene, target: "megadrive" | "snes", origin?:{x:number;y:number}, ownerId?:string): string[] {
+export function cameraValidation(camera: CameraComponent, scene: Scene, target: StudioVideoTarget, origin?:{x:number;y:number}, ownerId?:string): string[] {
   const v = camera.visual;
   if (!v) return [];
   const errors: string[] = [];
@@ -160,7 +159,7 @@ function approach(current: number, desired: number, dead: number, response: numb
 
 /** Integer formula also emitted by compiler/camera_runtime.rs. No entity mutations. */
 export function sampleCamera(camera: CameraComponent, origin: { x: number; y: number },
-  targetPoint: { x: number; y: number } | null, target: "megadrive" | "snes", previous = initialCameraSample(), fps = 60,
+  targetPoint: { x: number; y: number } | null, target: StudioVideoTarget, previous = initialCameraSample(), fps = 60,
   targets:Record<string,{x:number;y:number}>={}): CameraSample {
   const v = camera.visual;
   if (!v) return previous;

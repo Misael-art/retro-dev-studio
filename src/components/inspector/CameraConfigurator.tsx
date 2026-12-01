@@ -34,7 +34,8 @@ function CameraNumberField({ label, value, onChange, min, max }: {
 }
 
 export default function CameraConfigurator({ entityId }: { entityId?: string }) {
-  const { activeScene: scene, activeTarget: target, projectSessionId, sceneRevision, activeProjectDir } = useEditorStore();
+  const { activeScene: scene, activeTarget: target, projectSessionId, sceneRevision, activeProjectDir, projectSourceKind } = useEditorStore();
+  const cameraRestriction = projectSourceKind === "sms_fighter" ? "A receita do round usa enquadramento fixo." : undefined;
   const [fps,setFps]=useState(60),[clockError,setClockError]=useState("");
   const [clockReady,setClockReady]=useState(!activeProjectDir);
   const [draft, setDraftSnapshot] = useState<Draft | null>(null);
@@ -149,7 +150,7 @@ export default function CameraConfigurator({ entityId }: { entityId?: string }) 
   function open(id?: string) {
     const { activeScene: scene, sceneRevision } = useEditorStore.getState();
     const selectedCamera = id ? scene?.entities.find(e=>e.entity_id===id&&e.components.camera) : cameraEntity;
-    if (!scene) return;
+    if (!scene || cameraRestriction) return;
     const entity: Entity = selectedCamera ?? { entity_id: `camera_${crypto.randomUUID()}`, display_name: "Câmera do jogador",
       prefab: null, transform: { x: 0, y: 0 }, components: { camera: {} } };
     const camera = structuredClone(entity.components.camera ?? {});
@@ -240,7 +241,7 @@ export default function CameraConfigurator({ entityId }: { entityId?: string }) 
         </div>
   ) : null;
   return <>
-    <button type="button" className={button} disabled={!scene} onClick={()=>open()} data-testid="configure-camera">Configurar câmera</button>
+    <button type="button" className={button} disabled={!scene || !!cameraRestriction} title={cameraRestriction} onClick={()=>open()} data-testid="configure-camera">Configurar câmera</button>
     <Dialog open={Boolean(draft)} title="Configurar câmera · Experimental" onClose={()=>{setDraft(null);setPlaying(false);}}
       className="!w-[min(1120px,96vw)] max-h-[92vh]" testId="camera-configurator" footer={actions}>
       {draft && config && scene && <div className="space-y-4 text-[var(--rds-text-primary)]" onFocusCapture={e => {

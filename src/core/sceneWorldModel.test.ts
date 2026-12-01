@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { clampViewportPan, getSceneEntityBounds, resolveSceneWorldMetrics, sceneArtworkEntities } from "./sceneWorldModel";
+import { smsApronScroll, smsFightScene, validSmsRoundProfile } from "./smsFightScene";
+import { deserializeNodeGraph } from "./nodegraph/nodeDefinitions";
 import type { Entity, Scene } from "./ipc/sceneService";
 
 function buildSpriteEntity(
@@ -28,6 +30,32 @@ function buildSpriteEntity(
 }
 
 describe("sceneWorldModel", () => {
+  it("places the SMS fighting template in the same scene coordinates as the artwork preview", () => {
+    const scene = smsFightScene({ p1: 79, p2: 176 });
+    const world = resolveSceneWorldMetrics(scene, "sms");
+    expect(world.frame).toEqual({ width: 256, height: 192 });
+    expect([world.worldWidth, world.worldHeight]).toEqual([256, 192]);
+    expect(sceneArtworkEntities(scene, "sms").map(entity => entity.entity_id)).toEqual(["arena", "p1", "p2"]);
+    expect(getSceneEntityBounds(scene.entities[1], "sms")).toMatchObject({ x: 47, y: 0, width: 64, height: 192 });
+    expect(getSceneEntityBounds(scene.entities[2], "sms").x).toBe(144);
+  });
+
+  it("projects the native settings into the same graphs that show both fighter positions", () => {
+    const positions = { p1: 79, p2: 176 };
+    const profile = { impact_ticks: 8, shake_pixels: 2, apron_offset: 20, apron_shift: 2 };
+    const scene = smsFightScene(positions, profile);
+    expect(scene.sms_round_profile).toEqual(profile);
+    for (const entity of scene.entities.slice(1)) {
+      const graph = deserializeNodeGraph(entity.components.logic?.graph);
+      expect(graph.nodes.find(node => node.id === "round_impact_ticks")?.params).toEqual({
+        var_name: "RDS_SMS_IMPACT_TICKS", value: 8,
+      });
+      expect(graph.edges.some(edge => edge.toNode === "round_apron_shift")).toBe(true);
+    }
+    expect(smsApronScroll(profile, positions)).toBe(-11);
+    expect(validSmsRoundProfile({ ...profile, impact_ticks: 3 })).toBe(false);
+  });
+
   it("previews effective A/B planes and sprite priority in VDP composition order", () => {
     const low = buildSpriteEntity("low", 0, 0, 16, 16);
     low.components.sprite!.priority = "background";

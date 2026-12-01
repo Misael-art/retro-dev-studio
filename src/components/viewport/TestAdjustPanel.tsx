@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
+import Icon from "../common/Icon";
 
 import { getEntityDisplayName } from "../../core/entityDisplay";
 import { emulatorReadMemory } from "../../core/ipc/emulatorService";
@@ -151,7 +152,7 @@ export default function TestAdjustPanel({ paused, renderedFrames }: { paused: bo
       </ul>
       {live.length > 0 ? (
         <div data-testid="test-adjust-banner" role="status" className="mt-2 rounded border border-[#fbbf24]/60 bg-[#fbbf24]/10 p-1.5 text-[#fde68a]">
-          <p className="font-semibold">⚠ Alterações do teste são temporárias</p>
+          <p className="flex items-center gap-1 font-semibold"><Icon name="warning-triangle" size={13} /> Alterações do teste são temporárias</p>
           <p>{live.length} ajuste(s) só nesta execução; não foram salvos no projeto.</p>
           <div className="mt-1 flex gap-1">
             <button

@@ -14,8 +14,13 @@ import Icon from "../common/Icon";
 export type CanvasPathTool = "edit" | "line" | "curve" | "ellipse" | "append";
 
 /** Access to existing authoring commands, never another source of scene data. */
-export function CanvasAuthoringBar({ pathTool, onPathToolChange }: {
+export function CanvasAuthoringBar({ onRoundPalette, pathTool, onPathToolChange, onInspectPoint, choosingPoint = false, compact = false, onDrawPriorityRegion }: {
+  onRoundPalette?: () => void;
   pathTool: CanvasPathTool; onPathToolChange: (tool: CanvasPathTool) => void;
+  onInspectPoint?: () => void;
+  choosingPoint?: boolean;
+  compact?: boolean;
+  onDrawPriorityRegion?: (high: boolean) => void;
 }) {
   const state = useEditorStore();
   const { activeScene: scene, activeProjectDir: project, activeScenePath: scenePath, selectedEntityId, activeTarget: target, editorMode } = state;
@@ -36,21 +41,24 @@ export function CanvasAuthoringBar({ pathTool, onPathToolChange }: {
   };
   const button = "inline-flex shrink-0 items-center gap-1 rounded border border-[#45475a] px-2 py-1 text-[11px] font-semibold text-[#cdd6f4] hover:bg-[#313244] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#89b4fa] aria-pressed:border-[#89b4fa] aria-pressed:bg-[#89b4fa]/15";
   return <div className="shrink-0 border-b border-[#313244] bg-[#181825]" data-testid="canvas-authoring-tools">
-    <div className="flex flex-wrap items-center gap-1 px-2 py-1" role="group" aria-label="Autoria no Canvas">
-      <button type="button" className={button} aria-pressed={editorMode === "path"} data-testid="viewport-tool-path"
+    <div className={`flex items-center gap-1 px-2 py-1 ${compact ? "overflow-x-auto whitespace-nowrap" : "flex-wrap"}`} role="group" aria-label="Autoria no Canvas">
+      <button type="button" className={button} aria-pressed={editorMode === "path"} disabled={!!onRoundPalette} title={onRoundPalette ? "A receita do round fixa os trajetos." : undefined} data-testid="viewport-tool-path"
         onClick={() => { setPanel(null); onPathToolChange(entity?.components.path ? "edit" : "line"); state.setEditorMode(editorMode === "path" ? "select" : "path"); }}>
-        <Icon name="fork" size={16} /> Trajeto (P)
+        <Icon name="path" size={16} /> Trajeto (P)
       </button>
-      <button type="button" className={button} aria-pressed={panel === "composition" && editorMode !== "path"} onClick={() => choosePanel("composition")} data-testid="viewport-tool-composition">
+      <button type="button" className={button} aria-pressed={panel === "composition" && editorMode !== "path"} disabled={!!onRoundPalette} title={onRoundPalette ? "A receita do round fixa a composição dos planos." : undefined} onClick={() => choosePanel("composition")} data-testid="viewport-tool-composition">
         <Icon name="layers" size={16} /> Composição
       </button>
-      <button type="button" className={button} aria-pressed={panel === "palette" && editorMode !== "path"} onClick={() => choosePanel("palette")} data-testid="viewport-tool-palette">
+      <button type="button" className={button} aria-pressed={panel === "palette" && editorMode !== "path"} onClick={onRoundPalette ?? (() => choosePanel("palette"))} data-testid="viewport-tool-palette">
         <Icon name="palette" size={16} /> Paletas
       </button>
+      {onInspectPoint ? <button type="button" className={button} aria-pressed={choosingPoint} data-testid="viewport-inspect-point" onClick={onInspectPoint}>
+        <Icon name="color-picker" size={16} /> {choosingPoint ? "Cancelar inspeção" : "Inspecionar ponto"}
+      </button> : null}
       {entity ? <span className="min-w-0 truncate px-1 text-[11px] text-[#a6adc8]" title={getEntityDisplayName(entity)}>{getEntityDisplayName(entity)}{lock.locked ? ` · ${describeEntityEditLock(lock)}` : ""}</span> : <span className="text-[11px] text-[#a6adc8]">Selecione um objeto na cena ou na árvore.</span>}
       {(editorMode === "path" || panel) ? <button type="button" className={button} aria-label="Fechar ferramenta do Canvas" onClick={() => { setPanel(null); state.setEditorMode("select"); }}>Fechar</button> : null}
     </div>
-    {editorMode === "path" ? <div className="max-h-[min(32vh,220px)] overflow-auto" data-testid="canvas-path-context">
+    {onRoundPalette ? null : editorMode === "path" ? <div className="max-h-[min(32vh,220px)] overflow-auto" data-testid="canvas-path-context">
       <div className="flex flex-wrap items-center gap-1 px-2 py-1" role="group" aria-label="Geometria do trajeto">
         {([ ["edit", "Editar alças"], ["line", "Reta"], ["curve", "Curva"], ["ellipse", "Elipse"], ["append", "+ Ponto"] ] as const).map(([tool, label]) => <button key={tool} type="button" className={button} disabled={Boolean(blocked)} aria-pressed={pathTool === tool} onClick={() => onPathToolChange(tool)} data-testid={`canvas-path-${tool}`}>{label}</button>)}
       </div>
@@ -63,6 +71,7 @@ export function CanvasAuthoringBar({ pathTool, onPathToolChange }: {
       {entity?.components.tilemap ? <TilemapPlaneControls key={context} tilemap={entity.components.tilemap} entities={scene?.entities ?? []} entityId={entity.entity_id}
         implicitPlane={resolvedTilemapPlanes((scene?.entities ?? []).map((item) => item.entity_id === entity.entity_id ? { ...item, components: { ...item.components, tilemap: { ...entity.components.tilemap!, plane: null } } } : item)).find((item) => item.entityId === entity.entity_id)?.plane ?? "desconhecido"}
         blockedReason={lock.locked ? describeEntityEditLock(lock) : target !== "megadrive" ? "Planos/prioridade de tilemap disponíveis somente no Mega Drive (Experimental)." : null}
+        onDrawRegion={onDrawPriorityRegion ? (high) => { setPanel(null); onDrawPriorityRegion(high); } : undefined}
         onChange={(patch) => { state.updateEntity(entity.entity_id, { components: { tilemap: { ...entity.components.tilemap!, ...patch } } }); save(); }} /> : null}
       {entity?.components.sprite ? <SpritePriorityControls value={entity.components.sprite.priority ?? "foreground"} target={target} disabled={lock.locked}
         onChange={(priority) => { state.updateEntity(entity.entity_id, { components: { sprite: { ...entity.components.sprite!, priority } } }); save(); }} /> : null}

@@ -111,6 +111,30 @@ describe("CharacterTimelinePanel", () => {
     expect(q("character-occurrence-o2").getAttribute("aria-label")).toContain("imagem 2");
   });
 
+  it("shares occurrence focus in an atlas inspection without creating duration edits", async () => {
+    const state = useEditorStore.getState();
+    const entity = state.activeScene!.entities[0];
+    const inspection = {
+      animation: "Estocada forte",
+      poses: [
+        { id: "prepare", label: "Preparação", image: 21 },
+        { id: "thrust", label: "Estocada", image: 22 },
+      ],
+      preview: (pose: { label: string }) => <span>{pose.label}</span>,
+      reason: "A duração é definida no C da receita.",
+    };
+    await act(async () => { root!.render(<CharacterTimelinePanel entity={entity} inspection={inspection} />); });
+    expect((q("character-duration") as HTMLInputElement).disabled).toBe(true);
+    await act(async () => q("character-step").click());
+    expect(q("character-preview").textContent).toBe("Estocada");
+    expect(useEditorStore.getState().studio.focus).toMatchObject({
+      entityId: entity.entity_id, animation: "Estocada forte", occurrenceId: "thrust",
+    });
+    await act(async () => { root!.render(<CharacterTimelinePanel key="dock" entity={entity} inspection={inspection} />); });
+    expect(q("character-occurrence-thrust").getAttribute("aria-pressed")).toBe("true");
+    expect(useEditorStore.getState().undoStack).toHaveLength(0);
+  });
+
   it("edits one occurrence across all model users in a single undo step", async () => {
     await act(async () => q("character-occurrence-o3").click());
     await render();
