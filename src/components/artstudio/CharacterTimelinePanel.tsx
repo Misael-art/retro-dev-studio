@@ -960,7 +960,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
               <ul className="space-y-1" data-testid="character-events">
                 {selected.events.map((event) => (
                   <li key={event.id} data-testid={`character-event-${event.id}`} className="flex items-center gap-1">
-                    <span aria-hidden="true">🔊</span>
+                    <Icon name="sound" size={12} className="text-[#fab387]" />
                     <span>
                       Som “{event.sound}” no tick {event.tick}
                     </span>
@@ -969,9 +969,9 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                       aria-label={`Remover evento ${event.id}`}
                       data-testid={`character-event-remove-${event.id}`}
                       onClick={() => commit({ ok: true, def: removeEvent(def, event.id) }, `evento ${event.id} removido`)}
-                      className="ml-auto rounded border border-[#334155] px-1"
+                      className="ml-auto inline-flex items-center justify-center rounded border border-[#334155] p-0.5 text-[#94a3b8] hover:text-[#f38ba8]"
                     >
-                      ✕
+                      <Icon name="close" size={11} />
                     </button>
                   </li>
                 ))}
@@ -1023,10 +1023,10 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                     disabled={!eventSound}
                     title={eventSound ? `Ouvir ${sfxSources.get(eventSound)} (prévia no editor; não prova o som na ROM)` : "Escolha um som"}
                     onClick={() => void previewSound(eventSound)}
-                    className="rounded border border-[#334155] px-2 py-0.5 disabled:opacity-40"
+                    className="inline-flex items-center justify-center rounded border border-[#334155] px-2 py-0.5 disabled:opacity-40"
                     aria-label="Ouvir som"
                   >
-                    ▶
+                    <Icon name="play" size={12} />
                   </button>
                   <button
                     type="button"
@@ -1092,10 +1092,10 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                 <span className="font-mono text-[10px]">
                   {durationPreview?.id === occ.id ? `${durationPreview.ticks}t` : occ.ticks <= 0 ? "parado" : `${occ.ticks}t`}
                 </span>
-                <span className="flex gap-0.5 text-[9px]">
-                  {occ.attackBoxes > 0 ? <span title="Tem caixa de ataque" className="text-[#f97316]">⚔</span> : null}
+                <span className="flex items-center gap-0.5 text-[9px]">
+                  {occ.attackBoxes > 0 ? <span title="Tem caixa de ataque" className="inline-flex text-[#f97316]"><Icon name="sword" size={11} /></span> : null}
                   {occ.events.map((event) => (
-                    <span key={event.id} title={`Som ${event.sound} no tick ${event.tick}`}>🔊</span>
+                    <span key={event.id} title={`Som ${event.sound} no tick ${event.tick}`} className="inline-flex text-[#fab387]"><Icon name="sound" size={11} /></span>
                   ))}
                 </span>
               </button>

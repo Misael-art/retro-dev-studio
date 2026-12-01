@@ -78,8 +78,8 @@ export const PIXEL_TOOLS: { id: PixelTool; key: string; icon: IconName; label: s
   { id: "pencil", key: "P", icon: "brush", label: "Lápis", hint: "Esquerdo: cor primária · direito: secundária" },
   { id: "eraser", key: "E", icon: "eraser", label: "Borracha", hint: "Torna o pixel transparente (índice 0)" },
   { id: "bucket", key: "B", icon: "fill-color", label: "Balde", hint: "Preenche a área contígua da mesma cor" },
-  { id: "replace", key: "A", icon: "arrows", label: "Trocar cor", hint: "Troca os pixels da mesma cor na camada, respeitando a seleção" },
-  { id: "line", key: "L", icon: "minus", label: "Reta", hint: "Shift: 0/45/90 graus" },
+  { id: "replace", key: "A", icon: "swap", label: "Trocar cor", hint: "Troca os pixels da mesma cor na camada, respeitando a seleção" },
+  { id: "line", key: "L", icon: "line", label: "Reta", hint: "Shift: 0/45/90 graus" },
   { id: "rect", key: "R", icon: "square", label: "Retângulo", hint: "Shift: quadrado" },
   { id: "ellipse", key: "C", icon: "circle", label: "Círculo", hint: "Shift: círculo perfeito" },
   { id: "dither", key: "D", icon: "grid", label: "Pontilhado", hint: "Alterna as duas cores para simular tons intermediários" },
@@ -922,9 +922,9 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
             data-testid="pixel-save"
             disabled={saving || imagePreview !== null}
             onClick={() => void save()}
-            className="rounded border border-[#a6e3a1]/50 bg-[#a6e3a1]/15 px-3 py-1 font-semibold text-[#a6e3a1] hover:bg-[#a6e3a1]/25"
+            className="inline-flex items-center gap-1 rounded border border-[#a6e3a1]/50 bg-[#a6e3a1]/15 px-3 py-1 font-semibold text-[#a6e3a1] hover:bg-[#a6e3a1]/25"
           >
-            {imagePreview ? "Prévia em aberto" : saving ? "Salvando…" : isSaved ? "Salvo ✓" : sharedResource ? "Salvar recurso" : "Salvar no projeto"}
+            {imagePreview ? "Prévia em aberto" : saving ? "Salvando…" : isSaved ? <><Icon name="check-circle" size={13} /> Salvo</> : sharedResource ? "Salvar recurso" : "Salvar no projeto"}
           </button>
         </span>
       </div>
@@ -954,15 +954,15 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
               aria-pressed={tool === t.id}
               className={`flex min-h-8 shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7dd3fc] ${tool === t.id ? "bg-[#7dd3fc]/20 text-[#7dd3fc] ring-1 ring-[#7dd3fc]/60" : "text-[#cdd6f4] hover:bg-[#1f2937]"}`}
             >
-              <Icon name={t.icon} size={21} className={`shrink-0 ${t.id === "line" ? "-rotate-45" : ""}`} />
+              <Icon name={t.icon} size={21} className="shrink-0" />
               <span className="flex-1 text-left">{t.label}</span><kbd className="text-[9px] text-[#a6adc8]">{t.key}</kbd>
             </button>
           ))}
           <div className="mt-1 border-t border-[#313244] pt-1 text-center text-[9px] text-[#94a3b8]">
             <div className="mx-auto h-7 w-7 rounded border border-[#45475a]" style={{ background: swatch(primary) ?? "transparent" }} title="Primária (clique esquerdo)" />
             <div className="mx-auto -mt-2 ml-5 h-5 w-5 rounded border border-[#45475a]" style={{ background: swatch(secondary) ?? "transparent" }} title="Secundária (clique direito)" />
-            <button type="button" onClick={() => { setPrimary(secondary); setSecondary(primary); }} className="mt-1 text-[#94a3b8] hover:text-white" title="Trocar (X)">
-              ⇅ X
+            <button type="button" onClick={() => { setPrimary(secondary); setSecondary(primary); }} className="mt-1 inline-flex items-center gap-1 text-[#94a3b8] hover:text-white" title="Trocar (X)">
+              <Icon name="swap" size={12} /> X
             </button>
           </div>
         </div>
@@ -1069,7 +1069,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
                 <button type="button" data-testid="pixel-frame-move-left" onClick={() => { commit(moveFrame(doc, frame, frame - 1)); setFrameIndex(Math.max(0, frame - 1)); }} className="rounded border border-[#313244] px-1.5" aria-label="Mover quadro para a esquerda">◀</button>
                 <button type="button" data-testid="pixel-frame-move-right" onClick={() => { commit(moveFrame(doc, frame, frame + 1)); setFrameIndex(Math.min(doc.frames.length - 1, frame + 1)); }} className="rounded border border-[#313244] px-1.5" aria-label="Mover quadro para a direita">▶</button>
               </span>
-              <button type="button" data-testid="pixel-frame-remove" disabled={doc.frames.length <= 1} onClick={() => { commit(removeFrame(doc, frame)); setFrameIndex(Math.max(0, frame - 1)); }} className="rounded border border-[#f38ba8]/40 px-2 py-0.5 text-[#f38ba8] disabled:opacity-40">✕ Excluir</button>
+              <button type="button" data-testid="pixel-frame-remove" disabled={doc.frames.length <= 1} onClick={() => { commit(removeFrame(doc, frame)); setFrameIndex(Math.max(0, frame - 1)); }} className="inline-flex items-center justify-center gap-1 rounded border border-[#f38ba8]/40 px-2 py-0.5 text-[#f38ba8] disabled:opacity-40"><Icon name="close" size={11} /> Excluir</button>
             </div>
           </div>
         </div>
@@ -1089,7 +1089,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
             </div>
             {doc.target === "plane" && doc.frames.length === 1 ? <p className="mt-2 text-[#a6adc8]">Fundo estático · um quadro</p> : <>
             <div className="mt-1 flex items-center gap-2">
-              <button type="button" onClick={() => setPlaying((p) => !p)} className="rounded border border-[#313244] px-2">{playing ? "❚❚" : "▶"}</button>
+              <button type="button" onClick={() => setPlaying((p) => !p)} aria-label={playing ? "Pausar prévia" : "Reproduzir prévia"} className="inline-flex items-center justify-center rounded border border-[#313244] px-2 py-1"><Icon name={playing ? "pause" : "play"} size={13} /></button>
               <input type="range" min={1} max={24} value={fps} onChange={(e) => setFps(Number(e.target.value))} className="flex-1" />
               <span className="w-12 text-right">{fps} FPS</span>
             </div>
@@ -1230,7 +1230,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
                 {report.warnings.map((w) => <li key={w}>{w}</li>)}
               </ul>
             ) : (
-              <p className="mt-1 text-[#a6e3a1]" data-testid="pixel-hardware-ok">✓ Nenhum conflito de pixels detectado</p>
+              <p className="mt-1 flex items-center gap-1 text-[#a6e3a1]" data-testid="pixel-hardware-ok"><Icon name="check-circle" size={12} /> Nenhum conflito de pixels detectado</p>
             )}
           </Section>
 
@@ -1245,9 +1245,9 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
                     onClick={() => commit({ ...doc, layers: doc.layers.map((l, li) => (li === i ? { ...l, visible: !l.visible } : l)) })}
                     title={meta.visible ? "Ocultar" : "Mostrar"}
                     aria-label={`${meta.visible ? "Ocultar" : "Mostrar"} camada ${meta.name}`}
-                    className="min-h-7 w-7"
+                    className={`inline-flex min-h-7 w-7 items-center justify-center ${meta.visible ? "text-[#7dd3fc]" : "text-[#6c7086]"}`}
                   >
-                    {meta.visible ? "◉" : "○"}
+                    <Icon name={meta.visible ? "eye" : "eye-off"} size={14} />
                   </button>
                   <input
                     value={meta.name}
@@ -1256,8 +1256,8 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
                     onChange={(e) => commit({ ...doc, layers: doc.layers.map((l, li) => (li === i ? { ...l, name: e.target.value } : l)) })}
                     className="min-w-0 flex-1 bg-transparent"
                   />
-                  <button type="button" disabled={i === doc.layers.length - 1} className="min-h-7 min-w-7 disabled:opacity-40" aria-label={`Subir camada ${meta.name}`} onClick={() => { commit(moveLayer(doc, i, i + 1)); setLayerIndex(Math.min(doc.layers.length - 1, i + 1)); }} title="Subir">▲</button>
-                  <button type="button" disabled={i === 0} className="min-h-7 min-w-7 disabled:opacity-40" aria-label={`Descer camada ${meta.name}`} onClick={() => { commit(moveLayer(doc, i, i - 1)); setLayerIndex(Math.max(0, i - 1)); }} title="Descer">▼</button>
+                  <button type="button" disabled={i === doc.layers.length - 1} className="inline-flex min-h-7 min-w-7 items-center justify-center disabled:opacity-40" aria-label={`Subir camada ${meta.name}`} onClick={() => { commit(moveLayer(doc, i, i + 1)); setLayerIndex(Math.min(doc.layers.length - 1, i + 1)); }} title="Subir"><Icon name="chevron-up" size={12} /></button>
+                  <button type="button" disabled={i === 0} className="inline-flex min-h-7 min-w-7 items-center justify-center disabled:opacity-40" aria-label={`Descer camada ${meta.name}`} onClick={() => { commit(moveLayer(doc, i, i - 1)); setLayerIndex(Math.max(0, i - 1)); }} title="Descer"><Icon name="chevron-down" size={12} /></button>
                 </div>
               ))}
             </div>
@@ -1334,7 +1334,7 @@ function ColorEditor({ color, label, onChange, onClose }: { color: MdColor; labe
       <div className="flex items-center gap-2">
         <span className="h-5 w-5 rounded border border-black/40" style={{ background: mdColorToCss(color) }} />
         <span className="font-mono">{label} · {mdColorToCss(color)}</span>
-        <button type="button" onClick={onClose} className="ml-auto text-[#94a3b8]">✕</button>
+        <button type="button" onClick={onClose} aria-label="Fechar editor de cor" className="ml-auto inline-flex items-center text-[#94a3b8] hover:text-[#cdd6f4]"><Icon name="close" size={13} /></button>
       </div>
       {(["R", "G", "B"] as const).map((channel, i) => (
         <label key={channel} className="mt-0.5 flex items-center gap-1">

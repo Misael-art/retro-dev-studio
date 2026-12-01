@@ -5773,24 +5773,30 @@ export default function App() {
         menuSections={topBarMenuSections}
         primaryContent={
           <>
-            <select
-              aria-label="Target de build"
-              title={`Target atual: ${sms.project ? "Master System · SDCC" : getTargetLabel(activeTarget)}`}
-              value={sms.project ? "sms" : activeTarget}
-              disabled={!activeProjectDir}
-              onChange={(event) => void handleSwitchTarget(event.target.value as "megadrive" | "snes")}
-              className={`h-7 shrink-0 rounded-full border px-2 text-[10px] font-bold uppercase transition-colors ${
-                activeTarget === "megadrive"
-                  ? "border-[#a6e3a1]/40 bg-[#a6e3a1] text-[#1e1e2e]"
-                  : "border-[#89b4fa]/40 bg-[#89b4fa] text-[#1e1e2e]"
-              } disabled:cursor-not-allowed disabled:opacity-40`}
-            >
-              {sms.project && <option value="sms">SMS</option>}
-              <option value="megadrive">MD</option>
-              <option value="snes">SNES</option>
-            </select>
+            <span className="inline-flex shrink-0 items-center gap-1">
+              <Icon
+                name={sms.project ? "console-sms" : activeTarget === "snes" ? "console-snes" : "console-megadrive"}
+                size={18}
+              />
+              <select
+                aria-label="Target de build"
+                title={`Target atual: ${sms.project ? "Master System · SDCC" : getTargetLabel(activeTarget)}`}
+                value={sms.project ? "sms" : activeTarget}
+                disabled={!activeProjectDir}
+                onChange={(event) => void handleSwitchTarget(event.target.value as "megadrive" | "snes")}
+                className={`h-7 shrink-0 rounded-full border px-2 text-[10px] font-bold uppercase transition-colors ${
+                  activeTarget === "megadrive"
+                    ? "border-[#a6e3a1]/40 bg-[#a6e3a1] text-[#1e1e2e]"
+                    : "border-[#89b4fa]/40 bg-[#89b4fa] text-[#1e1e2e]"
+                } disabled:cursor-not-allowed disabled:opacity-40`}
+              >
+                {sms.project && <option value="sms">SMS</option>}
+                <option value="megadrive">MD</option>
+                <option value="snes">SNES</option>
+              </select>
+            </span>
             <ToolbarButton
-              icon="studio-game"
+              icon="playtest"
               label={building ? "Compilando…" : "Testar projeto"}
               onClick={() => void handleBuildAndRun()}
               disabled={sms.project ? !sms.canBuild : building || !activeProjectDir || liveBuildBlocked}
@@ -5811,7 +5817,7 @@ export default function App() {
           <>
             {activeScenePath && projectEntryScenePath && activeScenePath !== projectEntryScenePath ? (
               <ToolbarButton
-                icon="studio-game"
+                icon="playtest"
                 label="Testar esta cena"
                 onClick={() => void handleBuildAndRun({ testScene: activeScenePath })}
                 disabled={sms.project ? !sms.canBuild : building || !activeProjectDir || liveBuildBlocked}
@@ -5820,7 +5826,7 @@ export default function App() {
               />
             ) : null}
             {!transportAtGame && <div role="group" aria-label="Sessão de emulação" className="rds-command-group">
-            <ToolbarButton icon="studio-game" iconOnly title={getShortcutTitle("emulator.play", "Abrir a sessão de teste atual", shortcuts)}
+            <ToolbarButton icon="gamepad" iconOnly title={getShortcutTitle("emulator.play", "Abrir a sessão de teste atual", shortcuts)}
               label="Continuar teste"
               onClick={() => void handlePlay()}
               disabled={!emulatorLoaded || building}

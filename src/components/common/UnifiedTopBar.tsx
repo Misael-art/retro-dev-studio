@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import Icon from "./Icon";
 
 export interface UnifiedTopBarAction {
   label: string;
@@ -91,9 +92,10 @@ export default function UnifiedTopBar({
             aria-controls="studio-main-menu"
             data-testid="unified-topbar-menu-trigger"
             onClick={() => setMenuOpen((current) => !current)}
-            className="flex h-8 items-center justify-center rounded border border-[#3f3f46] bg-[#111827] px-2 text-[10px] font-semibold uppercase text-[#e2e8f0] transition-colors hover:border-[#6366f1]/30 hover:bg-[#1f2937]"
+            className="inline-flex h-8 items-center justify-center gap-1.5 rounded border border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)] px-2.5 text-[10px] font-semibold uppercase text-[var(--rds-text-primary)] transition-colors hover:border-[var(--rds-studio-accent)] hover:bg-[var(--rds-surface-hover)]"
           >
-            Menu
+            <Icon name="menu" size={14} />
+            <span>Menu</span>
           </button>
 
           {menuOpen && (

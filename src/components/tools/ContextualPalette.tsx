@@ -11,6 +11,7 @@ import {
 } from "../../core/ipc/toolsService";
 import { resolveProjectAssetPath } from "../../core/pathUtils";
 import type { ActiveBrush, EditorMode, TilePaintTool } from "../../core/store/editorStore";
+import Icon from "../common/Icon";
 import TileSeamPreview from "./TileSeamPreview";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -656,7 +657,7 @@ export default function ContextualPalette() {
                 : "border border-[#313244] bg-[#181825] text-[#a6adc8] hover:border-[#45475a] hover:bg-[#313244]/50"
             }`}
           >
-            <span className="text-[12px]">{editorMode === "collision" ? "\u25a0" : "\u25a1"}</span>
+            <Icon name="collision" size={13} />
             <span>{editorMode === "collision" ? "Sair do modo colisão" : "Modo colisão"}</span>
           </button>
           <div className="pointer-events-none absolute left-1/2 top-full z-20 mt-1 -translate-x-1/2 whitespace-nowrap rounded border border-[#313244] bg-[#11111b] px-2 py-1.5 text-[9px] text-[#a6adc8] opacity-0 shadow-lg transition-opacity duration-150 group-hover/toggle:opacity-100">
@@ -664,8 +665,8 @@ export default function ContextualPalette() {
           </div>
         </div>
         {editorMode === "collision" && (
-          <p className="text-[9px] text-[#f38ba8]/70 mt-1 leading-snug">
-            👉 Esq: sólido · Dir: livre · Esc: sair
+          <p className="mt-1 flex items-center gap-1 text-[9px] leading-snug text-[#f38ba8]/70">
+            <Icon name="info-circle" size={11} /> Esq: sólido · Dir: livre · Esc: sair
           </p>
         )}
       </div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Icon from "../common/Icon";
 
 import { getEntityDisplayName } from "../../core/entityDisplay";
 import { readRuntimeWord, sampleRuntimeEntities } from "../../core/runtimeSample";
@@ -333,9 +334,12 @@ export default function RuntimeInspectOverlay({
             >
               {sample.audio.length === 0 ? <li>Nenhum evento sonoro no build.</li> : null}
               {sample.audio.map((row) => (
-                <li key={row.entity_id} data-testid={`inspect-audio-${row.entity_id}`} data-fired={row.fired} data-last={row.last?.id ?? ""}>
-                  🔊 {name(row.entity_id)}: {row.fired} disparo(s)
-                  {row.last ? ` · último “${row.last.sound}” em ${row.last.occurrence}, tick ${row.last.tick}` : ""}
+                <li key={row.entity_id} data-testid={`inspect-audio-${row.entity_id}`} data-fired={row.fired} data-last={row.last?.id ?? ""} className="flex items-center gap-1">
+                  <Icon name="sound" size={11} className="shrink-0" />
+                  <span>
+                    {name(row.entity_id)}: {row.fired} disparo(s)
+                    {row.last ? ` · último “${row.last.sound}” em ${row.last.occurrence}, tick ${row.last.tick}` : ""}
+                  </span>
                 </li>
               ))}
             </ul>

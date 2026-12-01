@@ -2,12 +2,27 @@ import { useState } from "react";
 import { useEditorStore } from "../../core/store/editorStore";
 import { persistActiveScene } from "../../core/scenePersistence";
 import type { SceneLayer } from "../../core/ipc/sceneService";
+import Icon, { type IconName } from "../common/Icon";
 
 const KIND_LABELS: Record<string, string> = {
   sprite: "◈ Sprite",
   tile: "▦ Tile",
   background: "▬ Fundo",
   object: "○ Objeto",
+};
+
+const KIND_TEXT_LABELS: Record<string, string> = {
+  sprite: "Sprite",
+  tile: "Tile",
+  background: "Fundo",
+  object: "Objeto",
+};
+
+const KIND_ICONS: Record<string, IconName> = {
+  sprite: "studio-art",
+  tile: "tilemap",
+  background: "layers",
+  object: "square",
 };
 
 const KIND_OPTIONS: Array<{ value: string; label: string }> = [
@@ -260,36 +275,44 @@ export default function LayerPanel() {
             {/* Reorder buttons */}
             <div className="flex flex-col gap-0.5 mr-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
               <button
+                type="button"
                 onClick={(e) => handleMoveUp(e, layer.id)}
-                className="text-[8px] hover:text-[#89b4fa]"
+                className="text-[#a6adc8] hover:text-[#89b4fa]"
                 title="Mover para cima (Frente)"
+                aria-label="Mover camada para cima"
               >
-                ▲
+                <Icon name="chevron-up" size={11} />
               </button>
               <button
+                type="button"
                 onClick={(e) => handleMoveDown(e, layer.id)}
-                className="text-[8px] hover:text-[#89b4fa]"
+                className="text-[#a6adc8] hover:text-[#89b4fa]"
                 title="Mover para baixo (Trás)"
+                aria-label="Mover camada para baixo"
               >
-                ▼
+                <Icon name="chevron-down" size={11} />
               </button>
             </div>
             {/* Visible toggle */}
             <button
+              type="button"
               onClick={(e) => { e.stopPropagation(); handleToggleVisible(layer); }}
               title={layer.visible ? "Ocultar camada" : "Mostrar camada"}
-              className="shrink-0 text-[13px] leading-none"
+              aria-label={layer.visible ? "Ocultar camada" : "Mostrar camada"}
+              className={`shrink-0 leading-none ${layer.visible ? "text-[#94e2d5]" : "text-[#6c7086]"}`}
             >
-              {layer.visible ? "👁" : "🚫"}
+              <Icon name={layer.visible ? "eye" : "eye-off"} size={13} />
             </button>
 
             {/* Locked toggle */}
             <button
+              type="button"
               onClick={(e) => { e.stopPropagation(); handleToggleLocked(layer); }}
               title={layer.locked ? "Desbloquear camada" : "Bloquear camada"}
-              className="shrink-0 text-[11px] leading-none"
+              aria-label={layer.locked ? "Desbloquear camada" : "Bloquear camada"}
+              className={`shrink-0 leading-none ${layer.locked ? "text-[#f9e2af]" : "text-[#7f849c]"}`}
             >
-              {layer.locked ? "🔒" : "🔓"}
+              <Icon name={layer.locked ? "lock" : "unlock"} size={12} />
             </button>
 
             {/* Name / rename */}
@@ -309,12 +332,13 @@ export default function LayerPanel() {
             ) : (
               <span
                 onDoubleClick={(e) => { e.stopPropagation(); handleStartRename(layer); }}
-                className={`min-w-0 flex-1 truncate text-[11px] ${
+                className={`flex min-w-0 flex-1 items-center gap-1 truncate text-[11px] ${
                   layer.visible ? "text-[#cdd6f4]" : "text-[#45475a] line-through"
                 }`}
                 title={`${layer.name} (duplo-clique para renomear)`}
               >
-                {KIND_LABELS[layer.kind] ?? layer.kind} {layer.name}
+                <Icon name={KIND_ICONS[layer.kind] ?? "square"} size={12} className="shrink-0 opacity-80" />
+                <span className="truncate">{KIND_TEXT_LABELS[layer.kind] ?? layer.kind} {layer.name}</span>
               </span>
             )}
 
@@ -325,11 +349,13 @@ export default function LayerPanel() {
 
             {/* Delete */}
             <button
+              type="button"
               onClick={(e) => { e.stopPropagation(); handleDeleteLayer(layer.id); }}
               title="Remover camada"
-              className="hidden shrink-0 text-[10px] text-[#f38ba8] group-hover:block"
+              aria-label="Remover camada"
+              className="hidden shrink-0 text-[#f38ba8] group-hover:block"
             >
-              ✕
+              <Icon name="close" size={11} />
             </button>
           </div>
         ))}

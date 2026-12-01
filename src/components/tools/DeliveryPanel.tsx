@@ -2,6 +2,7 @@ import { usePalettePlanStore } from "../../core/palettePlanStore";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Dialog from "../common/Dialog";
+import Icon from "../common/Icon";
 
 import { describeBuildFreshness } from "../../core/buildFreshness";
 import { inspectRomMastering } from "../../core/ipc/projectCapabilityService";
@@ -190,15 +191,24 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
         </p> : null}
         <div className="grid grid-cols-3 gap-2 px-4 py-3">
           <div data-testid="delivery-errors" data-count={review.errors} className={`rounded border p-2 ${review.errors > 0 ? "border-[#f38ba8]/50" : "border-[#a6e3a1]/50"}`}>
-            <p className={`text-base font-semibold ${review.errors > 0 ? "text-[#f38ba8]" : "text-[#a6e3a1]"}`}>{review.errors > 0 ? "✖" : "✓"} {review.errors} erro(s)</p>
+            <p className={`flex items-center gap-1.5 text-base font-semibold ${review.errors > 0 ? "text-[#f38ba8]" : "text-[#a6e3a1]"}`}>
+              <Icon name={review.errors > 0 ? "close" : "check-circle"} size={16} />
+              <span>{review.errors} erro(s)</span>
+            </p>
             <p className="text-[#a6adc8]">Impedem a exportação</p>
           </div>
           <div data-testid="delivery-warnings" data-count={review.warnings} className="rounded border border-[#fbbf24]/50 p-2">
-            <p className="text-base font-semibold text-[#fbbf24]">⚠ {review.warnings} aviso(s)</p>
+            <p className="flex items-center gap-1.5 text-base font-semibold text-[#fbbf24]">
+              <Icon name="warning-triangle" size={16} />
+              <span>{review.warnings} aviso(s)</span>
+            </p>
             <p className="text-[#a6adc8]">Recomendado corrigir</p>
           </div>
           <div data-testid="delivery-passed" data-count={review.passed} className="rounded border border-[#a6e3a1]/50 p-2">
-            <p className="text-base font-semibold text-[#a6e3a1]">✓ {review.passed} verificação(ões) OK</p>
+            <p className="flex items-center gap-1.5 text-base font-semibold text-[#a6e3a1]">
+              <Icon name="check-circle" size={16} />
+              <span>{review.passed} verificação(ões) OK</span>
+            </p>
           </div>
         </div>
         <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4" data-testid="delivery-items">
@@ -210,7 +220,11 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
               className={`rounded border p-2 ${item.severity === "error" ? "border-[#f38ba8]/60" : "border-[#fbbf24]/60"}`}
             >
               <div className="flex items-start gap-2">
-                <span aria-hidden="true">{item.severity === "error" ? "✖" : "⚠"}</span>
+                <Icon
+                  name={item.severity === "error" ? "close" : "warning-triangle"}
+                  size={15}
+                  className={`mt-0.5 ${item.severity === "error" ? "text-[#f38ba8]" : "text-[#fbbf24]"}`}
+                />
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold">
                     <span className="sr-only">{item.severity === "error" ? "Erro: " : "Aviso: "}</span>

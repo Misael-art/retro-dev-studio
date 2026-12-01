@@ -6163,11 +6163,11 @@ export default function ViewportPanel({
                     gameViewLight
                       ? " | Game View Light"
                       : editorMode === "paint"
-                      ? ` | ✏️ Pintar${activeBrush ? ` (${activeBrush.id})` : " — selecione um brush"}`
+                      ? ` | Pintar${activeBrush ? ` (${activeBrush.id})` : " — selecione um brush"}`
                       : editorMode === "erase"
-                        ? " | 🧹 Apagar — clique/arraste para remover"
+                        ? " | Apagar — clique/arraste para remover"
                         : editorMode === "collision"
-                          ? ` | 🛡️ Colisão — clique: ${collisionPaintValue === 1 ? "sólido" : "livre"} · botão direito: livre · Esc: sair`
+                          ? ` | Colisão — clique: ${collisionPaintValue === 1 ? "sólido" : "livre"} · botão direito: livre · Esc: sair`
                           : smsArt ? " | Arraste o lutador na horizontal ou use as setas"
                           : ` | arraste para mover${selectedEntityId && !selectedEntityId.startsWith("layer::") ? " / handles para resize" : ""}`
                   }`

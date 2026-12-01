@@ -4,6 +4,7 @@ import { getEntityDisplayName } from "../../core/entityDisplay";
 import { describeBuildFreshness, type BuildFreshness } from "../../core/buildFreshness";
 import { requestCameraConfiguration } from "../../core/cameraWorkflow";
 import { STUDIO_TASK_LABEL, STUDIO_TASK_WORKSPACE, type StudioTask, workspaceToStudioTask } from "../../core/studioContext";
+import Icon from "./Icon";
 
 type FlowEntity = { components: { sprite?: unknown; hud?: unknown; camera?: unknown } };
 
@@ -166,9 +167,9 @@ export function StudioContextBar({ compact = false, buildFreshness }: { compact?
         data-testid="studio-build-freshness"
         data-kind={freshness.kind}
         title="Estado da última mudança em relação à ROM"
-        className={`text-[10px] ${compact ? "shrink-0 whitespace-nowrap" : ""} ${freshness.kind === "confirmed" || freshness.kind === "tested" ? "text-[#a6e3a1]" : "text-[#fbbf24]"}`}
+        className={`inline-flex items-center gap-1 text-[10px] ${compact ? "shrink-0 whitespace-nowrap" : ""} ${freshness.kind === "confirmed" || freshness.kind === "tested" ? "text-[#a6e3a1]" : "text-[#fbbf24]"}`}
       >
-        {freshness.kind === "confirmed" ? "✓ " : "◷ "}
+        <Icon name={freshness.kind === "confirmed" ? "check-circle" : "clock"} size={12} />
         {freshness.label}
       </span>
       {origin ? (

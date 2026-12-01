@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 
+import Icon from "../common/Icon";
 import { hudMaxValue, hudProblems, hudSampleText, strikeIds, MD_TEXT_COLUMNS, MD_TEXT_ROWS } from "../../core/hudText";
 import type { Entity, HudTextComponent } from "../../core/ipc/sceneService";
 import { useEditorStore } from "../../core/store/editorStore";
@@ -109,11 +110,17 @@ export default function HudTextInspector({ entity }: { entity: Entity }) {
       {problems.length > 0 ? (
         <ul role="alert" data-testid="inspector-hud-problems" className="space-y-0.5 text-[#f38ba8]">
           {problems.map((problem) => (
-            <li key={problem}>⚠ {problem}</li>
+            <li key={problem} className="flex items-start gap-1">
+              <Icon name="warning-triangle" size={12} className="mt-0.5" />
+              <span>{problem}</span>
+            </li>
           ))}
         </ul>
       ) : (
-        <p data-testid="inspector-hud-ok" className="text-[#a6e3a1]">✓ Cabe na tela e usa a fonte do destino.</p>
+        <p data-testid="inspector-hud-ok" className="flex items-center gap-1 text-[#a6e3a1]">
+          <Icon name="check-circle" size={12} />
+          <span>Cabe na tela e usa a fonte do destino.</span>
+        </p>
       )}
     </section>
   );

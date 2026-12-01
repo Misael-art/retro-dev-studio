@@ -2,6 +2,7 @@
 // objeto selecionado. O plano exibido é o do build (IPC `scene_palette_plan`); cada ação calcula
 // o plano proposto antes e só aplica sem erro novo, numa transação de desfazer.
 import { useEffect, useMemo, useRef, useState } from "react";
+import Icon from "../common/Icon";
 
 import {
   affectedBy,
@@ -262,8 +263,8 @@ function PaletteMap({ plan }: { plan: PalettePlan }) {
                 <span className="font-semibold">{bankLetter(b.bank)}</span>
                 <span className="text-[#7f849c]">PAL{b.bank}</span>
               </label>
-              <span data-testid={`palette-map-check-${b.bank}`} aria-label={conflict ? "em conflito" : "sem conflito"} className={conflict ? "text-[#f38ba8]" : "text-[#a6e3a1]"}>
-                {conflict ? "!" : "✓"}
+              <span data-testid={`palette-map-check-${b.bank}`} aria-label={conflict ? "em conflito" : "sem conflito"} className={`inline-flex items-center ${conflict ? "text-[#f38ba8]" : "text-[#a6e3a1]"}`}>
+                <Icon name={conflict ? "warning-triangle" : "check-circle"} size={12} />
               </span>
               <span data-testid={`palette-map-count-${b.bank}`} className={`ml-auto shrink-0 ${used >= slots ? "text-[#f9e2af]" : "text-[#a6adc8]"}`}>
                 {used}/{slots} usados · restam {Math.max(0, slots - used)}

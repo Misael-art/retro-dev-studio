@@ -45,7 +45,7 @@ const INTENTS: { id: Intent; icon: IconName; title: string; detail: string }[] =
   { id: "new", icon: "spawn", title: "Criar do zero", detail: "Uma cena vazia para construir seu próprio jogo." },
   { id: "template", icon: "studio-scene", title: "Começar com um modelo", detail: "Escolha uma base pronta e transforme em seu jogo." },
   { id: "open", icon: "studio-files", title: "Abrir projeto", detail: "Continue um projeto RetroDev ou SMSForge." },
-  { id: "import", icon: "export", title: "Importar projeto", detail: "Traga um projeto Mega Drive, MUGEN ou outro formato disponível." },
+  { id: "import", icon: "import", title: "Importar projeto", detail: "Traga um projeto Mega Drive, MUGEN ou outro formato disponível." },
 ];
 const platformName = (target: "megadrive" | "snes") => target === "megadrive" ? "Mega Drive" : "Super Nintendo";
 
@@ -80,7 +80,7 @@ export default function ProjectStartWizard(p: ProjectStartWizardProps) {
   const profileCard = (profile: ExternalImportProfileSummary) => <button type="button" key={profile.id}
     data-testid={`external-import-profile-${profile.id}`} disabled={!profile.importable || p.busy}
     className="rds-start-card" onClick={() => chooseProfile(profile.id)}>
-    <Icon name={profile.id === "sgdk" ? "chip" : "studio-game"} size={34} />
+    <Icon name={profile.id === "sgdk" ? "console-megadrive" : "studio-game"} size={36} />
     <strong>{profile.id === "sgdk" ? "Mega Drive / SGDK" : profile.name}</strong>
     <span>{profile.id === "sgdk" ? "Código e recursos de um projeto Mega Drive existente." : profile.description}</span>
     <small>{profile.importable ? profile.experimental ? "Experimental" : "Disponível" : "Ainda indisponível"}</small>
@@ -106,10 +106,17 @@ export default function ProjectStartWizard(p: ProjectStartWizardProps) {
         {step === "platform" && <div className="rds-start-grid" data-testid="wizard-platforms">
           {(["megadrive", "snes"] as const).map(target => <button type="button" key={target} className="rds-start-card rds-console-card"
             data-testid={`wizard-target-${target}`} onClick={() => platform(target)}>
-            <span className={`rds-console-drawing rds-console-drawing--${target}`} aria-hidden="true"><i /><b /><em /><u /></span>
+            <span className="rds-console-badge" aria-hidden="true">
+              <Icon name={target === "megadrive" ? "console-megadrive" : "console-snes"} size={60} />
+            </span>
             <strong>{platformName(target)}</strong><span>{target === "megadrive" ? "Crie para o console de 16 bits da Sega." : "Crie para o console de 16 bits da Nintendo."}</span>
           </button>)}
-          {p.onNewSmsFighter && <button type="button" className="rds-start-card" data-testid="wizard-target-sms" onClick={p.onNewSmsFighter}><Icon name="studio-game" size={34} /><strong>Sega Master System</strong><span>Jogo de luta · modelo Alis × Eco</span></button>}
+          {p.onNewSmsFighter && <button type="button" className="rds-start-card rds-console-card" data-testid="wizard-target-sms" onClick={p.onNewSmsFighter}>
+            <span className="rds-console-badge" aria-hidden="true">
+              <Icon name="console-sms" size={60} />
+            </span>
+            <strong>Sega Master System</strong><span>Jogo de luta · modelo Alis × Eco</span>
+          </button>}
           <p className="rds-start-note">Outras plataformas serão apresentadas aqui quando estiverem disponíveis.</p>
         </div>}
         {step === "templates" && <>
@@ -146,7 +153,7 @@ export default function ProjectStartWizard(p: ProjectStartWizardProps) {
           <button type="button" data-testid="wizard-open-smsforge" disabled={p.busy} onClick={p.onOpenSmsForge}>Abrir Master System (SMSForge)</button>
         </div>}
         {step === "details" && <form id="project-start-form" onSubmit={event => { event.preventDefault(); if (!p.busy) { if (intent === "import") p.onImport(); else p.onCreate(); } }}>
-          <div className="rds-start-summary"><Icon name={intent === "import" ? "studio-files" : "studio-game"} size={30} />
+          <div className="rds-start-summary"><Icon name={intent === "import" ? "import" : p.target === "megadrive" ? "console-megadrive" : "console-snes"} size={34} />
             <div><strong>{intent === "import" ? p.selectedProfile?.name : intent === "new" ? "Projeto do zero" : p.selectedTemplate?.name}</strong>
               <p>{intent === "import" ? "Uma cópia será preparada no formato do RetroDev." : platformName(p.target)}</p></div>
           </div>

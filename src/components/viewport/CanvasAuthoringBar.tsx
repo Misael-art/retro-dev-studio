@@ -44,7 +44,7 @@ export function CanvasAuthoringBar({ onRoundPalette, pathTool, onPathToolChange,
     <div className={`flex items-center gap-1 px-2 py-1 ${compact ? "overflow-x-auto whitespace-nowrap" : "flex-wrap"}`} role="group" aria-label="Autoria no Canvas">
       <button type="button" className={button} aria-pressed={editorMode === "path"} disabled={!!onRoundPalette} title={onRoundPalette ? "A receita do round fixa os trajetos." : undefined} data-testid="viewport-tool-path"
         onClick={() => { setPanel(null); onPathToolChange(entity?.components.path ? "edit" : "line"); state.setEditorMode(editorMode === "path" ? "select" : "path"); }}>
-        <Icon name="fork" size={16} /> Trajeto (P)
+        <Icon name="path" size={16} /> Trajeto (P)
       </button>
       <button type="button" className={button} aria-pressed={panel === "composition" && editorMode !== "path"} disabled={!!onRoundPalette} title={onRoundPalette ? "A receita do round fixa a composição dos planos." : undefined} onClick={() => choosePanel("composition")} data-testid="viewport-tool-composition">
         <Icon name="layers" size={16} /> Composição

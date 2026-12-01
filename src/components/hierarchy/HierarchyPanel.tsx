@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { chooseAndImportImage } from "../../core/sceneryImport";
 import { createTilemapEntityFromAsset } from "../../core/editorEntityFactory";
 import EmptyState from "../common/EmptyState";
+import Icon, { type IconName } from "../common/Icon";
 import Panel from "../common/Panel";
 import SceneWorkspaceNotice from "../common/SceneWorkspaceNotice";
 import { useEditorStore } from "../../core/store/editorStore";
@@ -39,13 +40,13 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const TYPE_ICON: Record<string, string> = {
-  sprite: "◈",
-  tilemap: "▦",
-  camera: "⊙",
-  audio: "♫",
-  layer: "▬",
-  object: "○",
+const TYPE_ICON: Record<string, IconName> = {
+  sprite: "studio-art",
+  tilemap: "tilemap",
+  camera: "camera",
+  audio: "music",
+  layer: "layers",
+  object: "square",
 };
 
 const GROUP_ORDER: string[] = ["camera", "sprite", "tilemap", "audio", "object"];
@@ -812,7 +813,7 @@ export default function HierarchyPanel({
                     : "text-[#a6adc8] hover:bg-[#24243a] hover:text-[#cdd6f4]",
                 ].join(" ")}
               >
-                <span className="text-[#7f849c]">{TYPE_ICON.layer}</span>
+                <span className="text-[#7f849c]"><Icon name={TYPE_ICON.layer} size={13} /></span>
                 <span>{layer.layer_id}</span>
                 <span className="ml-auto text-[#45475a]">layer</span>
               </li>
@@ -849,7 +850,7 @@ export default function HierarchyPanel({
                   className="flex w-full items-center gap-1.5 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--rds-text-secondary)] transition-colors hover:text-[var(--rds-text-primary)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--rds-focus-ring)]"
                 >
                   <span className="text-[8px]">{isCollapsed ? "▸" : "▾"}</span>
-                  <span>{TYPE_ICON[group.type] ?? "○"}</span>
+                  <Icon name={TYPE_ICON[group.type] ?? "square"} size={12} />
                   <span>{GROUP_LABELS[group.type] ?? group.type}</span>
                   <span className="ml-auto font-mono text-[#45475a]">{group.entities.length}</span>
                 </button>
@@ -890,7 +891,7 @@ export default function HierarchyPanel({
                             className="flex min-w-[4.5rem] shrink items-center gap-1 rounded text-left focus-visible:ring-2 focus-visible:ring-[var(--rds-focus-ring)]"
                             title={`${name} · ${entity.entity_id}${entity.prefab ? ` · Prefab: ${entity.prefab}` : ""}`}
                           >
-                            <span aria-hidden="true" className="text-[#7f849c]">{TYPE_ICON[type] ?? "○"}</span>
+                            <span aria-hidden="true" className="text-[#7f849c]"><Icon name={TYPE_ICON[type] ?? "square"} size={13} /></span>
                             <span className="min-w-0">
                               <span className="block truncate">{name}</span>
                               {sharedName ? <span className="block truncate font-mono text-[9px] text-[#a6adc8]">{entity.entity_id}</span> : null}
@@ -1122,11 +1123,11 @@ function EntityLockToggle({ entityId }: { entityId: string }) {
       onClick={(event) => { event.stopPropagation(); toggleEntityLock(scenePath, entityId); }}
       onDoubleClick={(event) => event.stopPropagation()}
       className={[
-        "-ml-5 w-4 shrink-0 rounded text-[10px] leading-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[#89b4fa]",
+        "-ml-5 inline-flex w-4 shrink-0 items-center justify-center rounded leading-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[#89b4fa]",
         lock.locked ? "opacity-100 text-[#f9e2af]" : "opacity-0 text-[#7f849c] group-hover:opacity-100 focus-visible:opacity-100",
       ].join(" ")}
     >
-      {lock.locked ? "🔒" : "🔓"}
+      <Icon name={lock.locked ? "lock" : "unlock"} size={12} />
     </button>
   );
 }

@@ -6,6 +6,7 @@ import { ObjectPathSection } from "./ObjectPathSection";
 import { TilemapPlaneControls } from "./TilemapPlaneControls";
 import { type ChangeEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import AssetPreview from "../common/AssetPreview";
+import Icon from "../common/Icon";
 import EditScopeBadge from "./EditScopeBadge";
 import { EntityPaletteSection, PaletteSummary } from "./PalettePanel";
 import { EntitySpriteCodeLink } from "./SpriteCodeLink";
@@ -2016,10 +2017,11 @@ export default function InspectorPanel({ round }: {
                       <button
                         type="button"
                         data-testid="inspector-normalize-sprite-target"
-                        className="rounded border border-[#89b4fa]/40 bg-[#89b4fa]/10 px-2 py-1.5 text-[10px] font-mono text-[#89b4fa] transition-colors hover:border-[#89b4fa] hover:bg-[#89b4fa]/20 hover:text-[#cdd6f4]"
+                        className="inline-flex items-center justify-center gap-1.5 rounded border border-[#89b4fa]/40 bg-[#89b4fa]/10 px-2 py-1.5 text-[10px] font-mono text-[#89b4fa] transition-colors hover:border-[#89b4fa] hover:bg-[#89b4fa]/20 hover:text-[#cdd6f4]"
                         onClick={() => handleNormalizeSpriteTarget(entity)}
                       >
-                        {`📐 Normalizar Sprite para ${targetDisplayName(activeTarget)}`}
+                        <Icon name="ruler" size={13} />
+                        <span>{`Normalizar Sprite para ${targetDisplayName(activeTarget)}`}</span>
                       </button>
                     </div>
                   </div>
@@ -2169,9 +2171,10 @@ export default function InspectorPanel({ round }: {
                         <button
                           type="button"
                           disabled
-                          className="cursor-not-allowed rounded border border-[#45475a] bg-slate-800/50 px-2 py-1.5 text-[10px] font-mono text-[#6c7086] opacity-60"
+                          className="inline-flex cursor-not-allowed items-center justify-center gap-1.5 rounded border border-[#45475a] bg-slate-800/50 px-2 py-1.5 text-[10px] font-mono text-[#6c7086] opacity-60"
                         >
-                          🧩 Extrair Tilemap/Tileset
+                          <Icon name="puzzle" size={13} />
+                          <span>Extrair Tilemap/Tileset</span>
                         </button>
                       </div>
                     </div>

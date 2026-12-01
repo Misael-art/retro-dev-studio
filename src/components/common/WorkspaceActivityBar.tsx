@@ -76,7 +76,7 @@ function WorkspaceRailButton({
       {badge ? (
         <span
           aria-hidden="true"
-          className="text-[8px] font-semibold uppercase tracking-[0.18em] text-[#fab387]"
+          className="rounded border border-[#fab387]/35 bg-[#fab387]/10 px-1 py-px text-[9px] font-semibold uppercase tracking-[0.1em] text-[#fab387]"
         >
           {badge}
         </span>
@@ -97,9 +97,9 @@ export default function WorkspaceActivityBar({ activeWorkspace, handleWorkspaceS
         <aside
           data-testid="workspace-activity-bar"
           aria-label="Áreas do projeto"
-          className="flex w-[88px] shrink-0 flex-col border-r border-[#27272a] bg-[#09090b]"
+          className="flex w-[88px] shrink-0 flex-col border-r border-[var(--rds-border-subtle)] bg-[var(--rds-surface-base)]"
         >
-          <div className="flex flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto px-1.5 py-3">
+          <div className="flex flex-1 flex-col gap-3.5 overflow-x-hidden overflow-y-auto px-1.5 py-3">
             {WORKSPACE_GROUPS.map((group) => {
               const groupItems = WORKSPACE_ITEMS.filter(
                 (workspace) =>
@@ -113,10 +113,10 @@ export default function WorkspaceActivityBar({ activeWorkspace, handleWorkspaceS
                 <div
                   key={group.id}
                   data-testid={`workspace-rail-group-${group.id}`}
-                  className="shrink-0 overflow-hidden rounded-2xl border border-[#18181b] bg-[#0b1120] px-1 py-1.5"
+                  className="shrink-0 overflow-hidden rounded-2xl border border-[var(--rds-border-subtle)] bg-[var(--rds-surface-panel-strong)] px-1 py-1.5"
                 >
                   <p
-                    className="truncate px-1 text-center text-[8px] font-semibold uppercase text-[#475569]"
+                    className="truncate px-1 text-center text-[9px] font-semibold uppercase tracking-[0.08em] text-[var(--rds-text-muted)]"
                     title={group.label}
                   >
                     {group.label}
