@@ -35,16 +35,17 @@
 
 ### Master System com SMSForge (Experimental, Linux)
 
-O adaptador Tauri abre projetos com `.mddev/project.json` da plataforma `sega_master_system` no shell comum do editor. O build usa SDCC/devkitSMS e o wrapper da instalação externa em `SMSFORGE_ROOT` (padrão em `~/Projects/SMSForge`). Requer Bash e Bubblewrap com suporte a overlay. As saídas da compilação ficam em `$RDS_WORK_ROOT/sessions/smsforge`, com padrão em `~/RetroDevStudio-work`. O Emulicious e o Java vêm da instalação local do SMSForge. No Deck o build exige admissão do Fôlego. A conservação dos fluxos de Mega Drive e SNES é conferida nos gates e nos ensaios do [aceite por plataforma](06_AI_MEMORY_BANK.md#aceite-atual-md-sms).
+O adaptador Tauri abre projetos com `.mddev/project.json` da plataforma `sega_master_system` no shell comum do editor. O build usa SDCC/devkitSMS e o wrapper da instalação externa em `SMSFORGE_ROOT` (padrão em `~/Projects/SMSForge`). Requer Bash e Bubblewrap com suporte a overlay. As saídas da compilação ficam em `$RDS_WORK_ROOT/sessions/smsforge`, com padrão em `~/RetroDevStudio-work`. O botão Testar carrega o cartucho no emulador interno do Studio (Libretro, abaixo). O Emulicious e o Java da instalação local do SMSForge ficam como abertura externa opcional. No Deck o build exige admissão do Fôlego. A conservação dos fluxos de Mega Drive e SNES é conferida nos gates e nos ensaios do [aceite por plataforma](06_AI_MEMORY_BANK.md#aceite-atual-md-sms).
 
 O modelo de luta materializa as entradas locais da receita Alis Guardiões G6e. O canvas apresenta o tilemap e os sprites extraídos dos bancos e tabelas do modelo. As posições iniciais são constantes inteiras do manifesto, consumidas pelo C do novo projeto. O recibo do build desse modelo exige a assinatura SEGA e um código de região de Master System no cartucho. O seletor **Portar…** guarda a preferência local por projeto para a futura conversão entre plataformas.
 
-A área Teste recebe amostras do processo do Emulicious que abriu o cartucho verificado. O adaptador Java usa a versão local de SHA-256 `db185a1ed0af3bdab5ebdeb254612d02d3848bac155dbc89333d1b04e21c371d` e conta os eventos de quadro concluído do depurador. FPS usa a diferença entre contagens e o tempo monotônico. O painel decodifica os padrões SMS 4 bpp diretamente dos 16 KiB de VRAM e permite percorrer os 8 KiB de RAM. O Rust rejeita amostras antigas e identificadores de outra execução. Uma versão desconhecida do JAR pode executar o jogo com telemetria indisponível.
+A área Teste recebe amostras do emulador interno pelo IPC `emulator_sms_sample`: quadro do core, os 8 KiB de RAM do Z80 expostos pela API de memória e, lidos do savestate do Genesis Plus GX 1.7 (`emulator/vdp_snapshot.rs`, modo 4), os 16 KiB de VRAM, as 32 cores da CRAM e os registradores do VDP. O parser recusa o estado quando a RAM do savestate não confere com a exposta pelo core ou quando o VDP não está no modo 4; o FPS do painel usa a diferença de quadros do core entre amostras. Na abertura externa opcional, o painel volta a ler o processo do Emulicious. O adaptador Java usa a versão local de SHA-256 `db185a1ed0af3bdab5ebdeb254612d02d3848bac155dbc89333d1b04e21c371d` e conta os eventos de quadro concluído do depurador. FPS usa a diferença entre contagens e o tempo monotônico. O painel decodifica os padrões SMS 4 bpp diretamente dos 16 KiB de VRAM e permite percorrer os 8 KiB de RAM. O Rust rejeita amostras antigas e identificadores de outra execução. Uma versão desconhecida do JAR pode executar o jogo com telemetria indisponível.
 
 ### Emulacao
 - Libretro API via FFI no Rust
 - Cores oficiais consumidos como binarios externos
 - Mega Drive: Genesis Plus GX ou Picodrive
+- Master System (Experimental, 30/11/2026): o mesmo Genesis Plus GX fixado em `libretro_md`, sem dependência nova; `.sms` e cabeçalho `TMR SEGA` de região SMS selecionam o modo do core
 - SNES: Snes9x ou bsnes
 
 ### Toolchains Alvo

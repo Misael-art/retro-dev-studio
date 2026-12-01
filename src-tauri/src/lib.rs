@@ -2444,6 +2444,39 @@ fn emulator_send_input_command(
     emu.send_input_if_current(session_epoch, joypad)
 }
 
+/// Amostra do Master System em execucao no emulador interno: quadro, RAM do Z80 (8 KiB),
+/// VRAM (16 KiB) e CRAM (32 cores) em base64, com a identidade da ROM carregada.
+#[derive(serde::Serialize)]
+pub struct SmsRuntimeSample {
+    pub frame: u64,
+    pub running: bool,
+    pub ram: String,
+    pub vram: String,
+    pub palette: String,
+    /// Registradores 0..15 do VDP no modo 4.
+    pub vdp_registers: Vec<u8>,
+    pub rom_sha256: String,
+}
+
+#[tauri::command]
+fn emulator_sms_sample(emu: State<EmulatorCoreState>) -> Result<SmsRuntimeSample, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let core = emu.0.lock().map_err(|e| e.to_string())?;
+    let (snapshot, ram) = core.master_system_snapshot()?;
+    Ok(SmsRuntimeSample {
+        frame: core.frame_index(),
+        running: core.is_running(),
+        ram: STANDARD.encode(ram),
+        vram: STANDARD.encode(&snapshot.vram),
+        palette: STANDARD.encode(snapshot.cram),
+        vdp_registers: snapshot.regs.to_vec(),
+        rom_sha256: core
+            .loaded_rom_identity()
+            .map(|(sha256, _)| sha256)
+            .unwrap_or_default(),
+    })
+}
+
 /// Época corrente do core (incrementa a cada carga de ROM).
 #[tauri::command]
 fn emulator_get_core_epoch() -> u64 {
@@ -7040,6 +7073,7 @@ pub fn run() {
             read_legacy_project_file,
             sgdk_c_graph_index,
             emulator_vram_usage,
+            emulator_sms_sample,
             capture_rom_scene,
             rom_capture_links,
             sgdk_sprite_catalog,

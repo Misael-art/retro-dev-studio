@@ -1896,6 +1896,7 @@ export default function App() {
       setLastSgdkImportSummary(null); setShowProjectWizard(false); openSms(null);
     },
     onCancel: () => { openSms(null); if (!activeProjectDir && !useEditorStore.getState().projectSourceKind.startsWith("sms_")) setShowProjectWizard(true); },
+    runInStudio: (rom, sourceLabel) => loadRomIntoEmulator(rom, { sourceLabel }),
   });
   const smsRef = useRef(sms);
   smsRef.current = sms;
@@ -2803,7 +2804,7 @@ export default function App() {
         {
           label: "Abrir Master System (SMSForge)",
           onClick: () => setSmsMode("open"),
-          title: "Selecionar projeto, compilar a variante e testar no Emulicious",
+          title: "Selecionar projeto, compilar a variante e testar no emulador do Studio",
           testId: "menu-action-smsforge",
         },
         {
@@ -3700,7 +3701,7 @@ export default function App() {
     try {
       const selected = await open({
         title: "Carregar ROM",
-        filters: [{ name: "ROM", extensions: ["md", "bin", "gen", "smc", "sfc", "rom"] }],
+        filters: [{ name: "ROM", extensions: ["md", "bin", "gen", "sms", "smc", "sfc", "rom"] }],
       });
       if (!selected) return;
 
@@ -3722,13 +3723,13 @@ export default function App() {
   async function loadRomIntoEmulator(
     romPath: string,
     options?: { startPaused?: boolean; sourceLabel?: string }
-  ) {
+  ): Promise<boolean> {
     // Invalidação ANTES de qualquer await: durante a carga em voo a época
     // antiga já não existe — inputs da sessão velha são bloqueados (e
     // contados), nunca aceitos na janela de transição.
     useEditorStore.getState().beginJoypadSessionHold();
     try {
-      await loadRomIntoEmulatorInner(romPath, options);
+      return await loadRomIntoEmulatorInner(romPath, options);
     } finally {
       useEditorStore.getState().releaseJoypadSessionHold();
     }
@@ -3737,14 +3738,14 @@ export default function App() {
   async function loadRomIntoEmulatorInner(
     romPath: string,
     options?: { startPaused?: boolean; sourceLabel?: string }
-  ) {
+  ): Promise<boolean> {
     const romDependency = await detectRomDependency(romPath);
     if (romDependency.dependency_id) {
       const ready = await ensureDependencies(
         [romDependency.dependency_id],
         "Carregar esta ROM requer o core Libretro correspondente."
       );
-      if (!ready) return;
+      if (!ready) return false;
     }
 
     const result = await emulatorLoadRom(romPath);
@@ -3763,7 +3764,7 @@ export default function App() {
             technicalDetail: failureMessage,
           })
       );
-      return;
+      return false;
     }
 
     // Publish the paused state before exposing the loaded core to the render
@@ -3794,6 +3795,7 @@ export default function App() {
     if (!options?.startPaused) {
       setEmulPaused(false);
     }
+    return true;
   }
 
   useEffect(() => {
@@ -6273,7 +6275,7 @@ export default function App() {
       <ProductionStatusBar
         buildStatus={sms.project ? sms.busy ? "em andamento" : sms.currentCartridge ? "ROM compilada" : "pronto para compilar" : buildStatus}
         importStatus={sms.project ? "Master System · SDCC" : importStatus}
-        emulationStatus={sms.project ? sms.session ? "Emulicious" : "idle" : emulationStatus}
+        emulationStatus={sms.project && sms.session?.source.kind === "emulicious" ? "Emulicious" : emulationStatus}
         hardwareSummary={sms.project ? "Master System · 256 × 192 · 2 paletas" : hardwareSummary}
         lastMessage={sms.project ? sms.error || sms.status : lastConsoleMessage}
         onOpenDetails={() => {

@@ -6303,8 +6303,9 @@ export default function ViewportPanel({
           </div>
         )}
 
-        {activeViewportTab === "game" && (adapterTest ? <div className="min-h-0 flex-1 overflow-auto">{adapterTest}</div> :
+        {activeViewportTab === "game" && (
           <div className="flex min-h-0 flex-1 flex-col gap-2">
+            {adapterTest && <div data-testid="viewport-adapter-test" className="max-h-[45%] shrink-0 overflow-auto">{adapterTest}</div>}
             {assetHotReloadNotice && (
               <div
                 data-testid="viewport-asset-hot-reload"

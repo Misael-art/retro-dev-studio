@@ -4,9 +4,10 @@ import { expect, it, vi } from "vitest";
 import { useSmsProject } from "./SmsForgeProject";
 import { useEditorStore, type EditorWorkspace } from "../../core/store/editorStore";
 
-function SmsProjectHarness() {
+const runInStudio = vi.fn<(rom: string, label: string) => Promise<boolean>>(async () => true);
+function SmsProjectHarness({ internal = false }: { internal?: boolean }) {
   const [, setArea] = useState<EditorWorkspace>("scene");
-  const sms = useSmsProject({ mode: "open", setArea, onOpened: () => {}, onCancel: () => {} });
+  const sms = useSmsProject({ mode: "open", setArea, onOpened: () => {}, onCancel: () => {}, ...(internal ? { runInStudio } : {}) });
   return sms.project ? sms.test : sms.chooser;
 }
 
@@ -46,6 +47,39 @@ it("only plays the receipt for the selected SMSForge build and clears it on a fa
     select("base.json");
     expect(button("play").disabled).toBe(true);
   } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("tests the compiled ROM in the Studio emulator and keeps Emulicious as an optional external path", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const button = (id: string) => document.querySelector<HTMLButtonElement>(`[data-testid="smsforge-${id}"]`)!;
+  try {
+    invoke.mockClear();
+    open.mockResolvedValue("/games/duel");
+    invoke.mockResolvedValueOnce({ name: "duel", directory: "/games/duel", variants: [{ path: "fight.json", label: "Duelo" }] });
+    act(() => root.render(<SmsProjectHarness internal />));
+    await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent === "Selecionar pasta…")!.click());
+    expect(button("play").textContent).toBe("Testar no Studio");
+    invoke.mockResolvedValueOnce({ name: "duel", session: "built", bytes: 1024, sha256: "abc", rom: "/built/duel.sms", log: "/log" });
+    await act(async () => button("build").click());
+    invoke.mockResolvedValue({ frame: 10, running: true, ram: btoa("\0".repeat(8192)), vram: btoa("\0".repeat(16384)), palette: btoa("\0".repeat(32)), rom_sha256: "abc" });
+    await act(async () => button("play").click());
+    expect(runInStudio).toHaveBeenLastCalledWith("/built/duel.sms", "Master System · duel");
+    expect(invoke).not.toHaveBeenCalledWith("smsforge_play", expect.anything());
+    expect(invoke).toHaveBeenLastCalledWith("emulator_sms_sample");
+    expect(document.querySelector("[data-testid=smsforge-status]")?.textContent).toContain("emulador do Studio");
+    runInStudio.mockResolvedValueOnce(false);
+    await act(async () => button("play").click());
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("não carregou a ROM");
+    invoke.mockResolvedValueOnce("emulicious/1");
+    await act(async () => button("play-external").click());
+    expect(invoke).toHaveBeenCalledWith("smsforge_play", { session: "built" });
+  } finally {
+    invoke.mockReset();
     act(() => root.unmount());
     host.remove();
   }
@@ -100,6 +134,35 @@ it("remembers the chosen port destination per game and keeps the SMS build avail
   } finally { act(() => root.unmount()); host.remove(); localStorage.removeItem("rds.port-target.v1:/games/port"); }
 });
 
+it("samples the Studio emulator, derives FPS from core frames and flags a foreign ROM", async () => {
+  const { default: SmsRuntimePanel } = await import("./SmsRuntimePanel");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.useFakeTimers();
+  const raw = (frame: number, rom_sha256 = "rom-a") => ({ frame, running: true, rom_sha256,
+    ram: btoa("\x34" + "\0".repeat(8191)), vram: btoa("\0".repeat(16384)), palette: btoa("\0".repeat(32)),
+    vdp_registers: [0x04, 0x60, 0xff, 0xff, 0xff, 0xff, 0xfb, 0, 0, 0, 0xff, 0, 0, 0, 0, 0] });
+  try {
+    invoke.mockResolvedValueOnce(raw(100));
+    await act(async () => root.render(<SmsRuntimePanel source={{ kind: "studio" }} sha256="rom-a" />));
+    expect(invoke).toHaveBeenLastCalledWith("emulator_sms_sample");
+    expect(host.querySelector("[data-testid=sms-frame]")?.textContent).toBe("100");
+    expect(host.querySelector("[data-testid=sms-fps]")?.textContent).toBe("…");
+    expect(host.querySelector("[data-testid=sms-ram]")?.textContent).toContain("C000   34");
+    expect(host.querySelector("[data-testid=sms-vdp-registers]")?.textContent).toContain("R0=04 R1=60");
+    invoke.mockResolvedValueOnce(raw(139));
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    expect(Number(host.querySelector("[data-testid=sms-fps]")?.textContent)).toBeGreaterThan(0);
+    expect(host.querySelector("[data-testid=sms-foreign-rom]")).toBeNull();
+    invoke.mockResolvedValueOnce(raw(140, "rom-b"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(650); });
+    expect(host.querySelector("[data-testid=sms-foreign-rom]")?.textContent).toContain("rom-b");
+  } finally {
+    act(() => root.unmount()); host.remove(); vi.useRealTimers(); invoke.mockReset();
+  }
+});
+
 it("reads the selected emulator session and removes stale telemetry when the session ends", async () => {
   const { default: SmsRuntimePanel } = await import("./SmsRuntimePanel");
   const host = document.createElement("div");
@@ -109,7 +172,7 @@ it("reads the selected emulator session and removes stale telemetry when the ses
   try {
     invoke.mockResolvedValueOnce({ frame: 120, fps: 59.8, running: true,
       ram: btoa("\x12" + "\0".repeat(8191)), vram: btoa("\0".repeat(16384)), palette: btoa("\0".repeat(32)) });
-    await act(async () => root.render(<SmsRuntimePanel play="build/run" sha256="test-rom" />));
+    await act(async () => root.render(<SmsRuntimePanel source={{ kind: "emulicious", play: "build/run" }} sha256="test-rom" />));
     expect(invoke).toHaveBeenLastCalledWith("smsforge_sample", {play: "build/run"});
     expect(host.querySelector("[data-testid=sms-frame]")?.textContent).toBe("120");
     expect(host.querySelector("[data-testid=sms-ram]")?.textContent).toContain("C000   12");

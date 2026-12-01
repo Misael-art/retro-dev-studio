@@ -234,11 +234,7 @@ fn new_session(project: &Path) -> Result<(String, PathBuf), String> {
 }
 
 fn has_sms_header(data: &[u8]) -> bool {
-    [0x7ff0, 0x3ff0, 0x1ff0].into_iter().any(|offset| {
-        data.get(offset..offset + 16).is_some_and(|header| {
-            header.starts_with(b"TMR SEGA") && matches!(header[15] >> 4, 3 | 4)
-        })
-    })
+    crate::emulator::libretro_ffi::has_master_system_header(data)
 }
 
 fn build(directory: String, variant: String) -> Result<Cartridge, String> {

@@ -1,4 +1,4 @@
-//! Snapshot do VDP do Mega Drive a partir do savestate do Genesis Plus GX (Experimental).
+//! Snapshot do VDP do Mega Drive (modo 5) e do Master System (modo 4) a partir do savestate do Genesis Plus GX (Experimental).
 //!
 //! O core nao expoe VRAM/CRAM pela API de memoria do Libretro (`RETRO_MEMORY_VIDEO_RAM`
 //! tem tamanho 0), mas o savestate carrega o contexto completo do VDP. O layout lido aqui
@@ -79,6 +79,203 @@ pub fn parse_gpgx_state(state: &[u8], wram: &[u8]) -> Result<VdpSnapshot, String
         vsram,
         regs,
     })
+}
+
+/// Contexto do VDP do Master System (modo 4) lido do savestate do Genesis Plus GX 1.7.
+///
+/// Em `state.c`, fora do modo Mega Drive o GPGX grava somente os 8 KiB da WRAM do Z80 e
+/// nao grava ZRAM/zstate/zbank: versao (16) | WRAM (0x2000) | io_reg (0x10) | SAT (0x400) |
+/// VRAM (0x10000, o modo 4 usa os primeiros 16 KiB, sem troca de bytes) | CRAM (0x80, 32
+/// palavras LE com cor `--BBGGRR`) | VSRAM (0x80) | regs (0x20). Como no Mega Drive, o
+/// cabecalho, a WRAM exposta pelo core e o bit M4 tem de conferir; senao a leitura e recusada.
+#[derive(Debug, Clone)]
+pub struct SmsVdpSnapshot {
+    pub vram: Vec<u8>,
+    /// 32 cores `--BBGGRR`: 0..15 cenario, 16..31 sprites.
+    pub cram: [u8; 32],
+    pub regs: [u8; 16],
+}
+
+const SMS_WRAM_SIZE: usize = 0x2000;
+const SMS_VRAM_SIZE: usize = 0x4000;
+const SMS_VDP_OFFSET: usize = WRAM_OFFSET + SMS_WRAM_SIZE + 0x10;
+
+pub fn parse_gpgx_sms_state(state: &[u8], wram: &[u8]) -> Result<SmsVdpSnapshot, String> {
+    if !state.starts_with(HEADER) {
+        return Err(format!(
+            "Savestate nao e do Genesis Plus GX 1.7 (cabecalho {:?}); captura do VDP recusada.",
+            String::from_utf8_lossy(&state[..state.len().min(16)])
+        ));
+    }
+    let vram_at = SMS_VDP_OFFSET + SAT_CACHE;
+    let cram_at = vram_at + VRAM_SIZE;
+    let regs_at = cram_at + 0x80 + 0x80;
+    if state.len() < regs_at + 0x20 {
+        return Err("Savestate menor que o layout esperado do VDP do Master System.".to_string());
+    }
+    if wram.len() != SMS_WRAM_SIZE || state[WRAM_OFFSET..WRAM_OFFSET + SMS_WRAM_SIZE] != *wram {
+        return Err(
+            "RAM do savestate nao confere com os 8 KiB expostos pelo core; layout do Master System nao reconhecido, captura recusada."
+                .to_string(),
+        );
+    }
+    let mut regs = [0u8; 16];
+    regs.copy_from_slice(&state[regs_at..regs_at + 16]);
+    if regs[0] & 0x04 == 0 {
+        return Err("Registradores do VDP fora do modo 4; captura recusada.".to_string());
+    }
+    let mut cram = [0u8; 32];
+    for (index, color) in cram.iter_mut().enumerate() {
+        let word = u16::from_le_bytes([state[cram_at + index * 2], state[cram_at + index * 2 + 1]]);
+        if word > 0x3F {
+            return Err(
+                "CRAM fora do formato de 6 bits do Master System; captura recusada.".to_string(),
+            );
+        }
+        *color = word as u8;
+    }
+    Ok(SmsVdpSnapshot {
+        vram: state[vram_at..vram_at + SMS_VRAM_SIZE].to_vec(),
+        cram,
+        regs,
+    })
+}
+
+/// Recomposicao de referencia usada para conferir o parser contra o framebuffer do core;
+/// o Game View exibe o quadro do proprio core.
+#[cfg(test)]
+impl SmsVdpSnapshot {
+    pub fn name_table_base(&self) -> usize {
+        ((self.regs[2] as usize) & 0x0E) << 10
+    }
+
+    pub fn sat_base(&self) -> usize {
+        ((self.regs[5] as usize) & 0x7E) << 7
+    }
+
+    fn rgba(color: u8) -> Rgba<u8> {
+        Rgba([
+            (color & 3) * 85,
+            ((color >> 2) & 3) * 85,
+            ((color >> 4) & 3) * 85,
+            255,
+        ])
+    }
+
+    fn tile_pixel(&self, tile: usize, x: usize, y: usize) -> u8 {
+        let row = (tile & 0x1FF) * 32 + y * 4;
+        let bit = 7 - x;
+        (0..4).fold(0u8, |index, plane| {
+            index | (((self.vram[(row + plane) & 0x3FFF] >> bit) & 1) << plane)
+        })
+    }
+
+    /// Recompoe a tela 256 x 192 como o modo 4: cenario com scroll, travas de linha/coluna,
+    /// flips e prioridade; sprites pela SAT (8 x 8 ou 8 x 16, limite de 8 por linha).
+    /// Ampliacao de sprites e modos de 224/240 linhas nao sao modelados.
+    pub fn compose_screen(&self) -> RgbaImage {
+        let backdrop = Self::rgba(self.cram[16 + (self.regs[7] as usize & 0x0F)]);
+        let mut image = RgbaImage::from_pixel(256, 192, backdrop);
+        let mut bg_index = vec![0u8; 256 * 192];
+        let mut bg_priority = vec![false; 256 * 192];
+        let base = self.name_table_base();
+        for y in 0..192usize {
+            for x in 0..256usize {
+                let hscroll = if self.regs[0] & 0x40 != 0 && y < 16 {
+                    0
+                } else {
+                    self.regs[8] as usize
+                };
+                let vscroll = if self.regs[0] & 0x80 != 0 && x >= 192 {
+                    0
+                } else {
+                    self.regs[9] as usize
+                };
+                let sx = (x + 256 - hscroll) & 0xFF;
+                let sy = (y + vscroll) % 224;
+                let at = base + ((sy / 8) * 32 + sx / 8) * 2;
+                let entry =
+                    u16::from_le_bytes([self.vram[at & 0x3FFF], self.vram[(at + 1) & 0x3FFF]]);
+                let px = if entry & 0x200 != 0 {
+                    7 - sx % 8
+                } else {
+                    sx % 8
+                };
+                let py = if entry & 0x400 != 0 {
+                    7 - sy % 8
+                } else {
+                    sy % 8
+                };
+                let index = self.tile_pixel((entry & 0x1FF) as usize, px, py);
+                let palette = if entry & 0x800 != 0 { 16 } else { 0 };
+                bg_index[y * 256 + x] = index;
+                bg_priority[y * 256 + x] = entry & 0x1000 != 0;
+                image.put_pixel(
+                    x as u32,
+                    y as u32,
+                    Self::rgba(self.cram[palette + index as usize]),
+                );
+            }
+        }
+        let tall = self.regs[1] & 0x02 != 0;
+        let height = if tall { 16 } else { 8 };
+        let sat = self.sat_base();
+        let shift = if self.regs[0] & 0x08 != 0 { 8 } else { 0 };
+        let pattern = if self.regs[6] & 0x04 != 0 { 256 } else { 0 };
+        let mut drawn = vec![false; 256 * 192];
+        let mut per_line = [0u8; 192];
+        for sprite in 0..64usize {
+            let raw_y = self.vram[(sat + sprite) & 0x3FFF];
+            if raw_y == 0xD0 {
+                break;
+            }
+            let top = (raw_y as i32 + 1) & 0xFF;
+            let top = if top > 0xF0 { top - 256 } else { top };
+            let x0 = self.vram[(sat + 0x80 + sprite * 2) & 0x3FFF] as i32 - shift;
+            let mut tile = self.vram[(sat + 0x81 + sprite * 2) & 0x3FFF] as usize + pattern;
+            if tall {
+                tile &= !1;
+            }
+            for row in 0..height {
+                let y = top + row as i32;
+                if !(0..192).contains(&y) {
+                    continue;
+                }
+                if per_line[y as usize] >= 8 {
+                    continue;
+                }
+                per_line[y as usize] += 1;
+                for column in 0..8 {
+                    let x = x0 + column as i32;
+                    if !(0..256).contains(&x) {
+                        continue;
+                    }
+                    let index = self.tile_pixel(tile + row / 8, column, row % 8);
+                    let at = y as usize * 256 + x as usize;
+                    if index == 0 || drawn[at] {
+                        continue;
+                    }
+                    drawn[at] = true;
+                    if bg_priority[at] && bg_index[at] != 0 {
+                        continue;
+                    }
+                    image.put_pixel(
+                        x as u32,
+                        y as u32,
+                        Self::rgba(self.cram[16 + index as usize]),
+                    );
+                }
+            }
+        }
+        if self.regs[0] & 0x20 != 0 {
+            for y in 0..192 {
+                for x in 0..8 {
+                    image.put_pixel(x, y, backdrop);
+                }
+            }
+        }
+        image
+    }
 }
 
 impl VdpSnapshot {
@@ -496,6 +693,95 @@ mod tests {
             snapshot.plane_a_base(),
             snapshot.plane_b_base()
         );
+    }
+
+    fn synthetic_sms_state() -> (Vec<u8>, Vec<u8>) {
+        let mut state = vec![0u8; SMS_VDP_OFFSET + SAT_CACHE + VRAM_SIZE + 0x80 + 0x80 + 0x20 + 64];
+        state[..16].copy_from_slice(b"GENPLUS-GX 1.7.5");
+        let wram: Vec<u8> = (0..SMS_WRAM_SIZE).map(|i| (i * 7 % 251) as u8).collect();
+        state[WRAM_OFFSET..WRAM_OFFSET + SMS_WRAM_SIZE].copy_from_slice(&wram);
+        let vram_at = SMS_VDP_OFFSET + SAT_CACHE;
+        let cram_at = vram_at + VRAM_SIZE;
+        let regs_at = cram_at + 0x100;
+        // Tile 1: linha 0 com o pixel mais a esquerda na cor 1 (plano 0).
+        state[vram_at + 32] = 0x80;
+        // Nome (0,0) na tabela em 0x3800 aponta para o tile 1, paleta de cenario.
+        state[vram_at + 0x3800] = 0x01;
+        // SAT em 0x3F00: sprite 0 em X=16, Y=9 (linha 10), tile 1; depois terminador.
+        state[vram_at + 0x3F00] = 9;
+        state[vram_at + 0x3F01] = 0xD0;
+        state[vram_at + 0x3F80] = 16;
+        state[vram_at + 0x3F81] = 1;
+        state[cram_at + 2] = 0x03; // cenario cor 1 = vermelho
+        state[cram_at + 34] = 0x0C; // sprite cor 1 = verde
+        let regs = [
+            0x06u8, 0xA0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFB, 0x00, 0, 0, 0xFF, 0, 0, 0, 0, 0,
+        ];
+        state[regs_at..regs_at + 16].copy_from_slice(&regs);
+        (state, wram)
+    }
+
+    #[test]
+    fn parses_gpgx_master_system_layout_and_composes_mode_4() {
+        let (state, wram) = synthetic_sms_state();
+        let snapshot = parse_gpgx_sms_state(&state, &wram).expect("parse");
+        assert_eq!(snapshot.name_table_base(), 0x3800);
+        assert_eq!(snapshot.sat_base(), 0x3F00);
+        assert_eq!(snapshot.cram[1], 0x03);
+        let screen = snapshot.compose_screen();
+        assert_eq!(screen.dimensions(), (256, 192));
+        assert_eq!(*screen.get_pixel(0, 0), Rgba([255, 0, 0, 255]));
+        assert_eq!(*screen.get_pixel(16, 10), Rgba([0, 255, 0, 255]));
+    }
+
+    #[test]
+    fn refuses_master_system_state_outside_mode_4_or_with_other_ram() {
+        let (mut state, wram) = synthetic_sms_state();
+        let mut other = wram.clone();
+        other[3] ^= 0xFF;
+        assert!(parse_gpgx_sms_state(&state, &other)
+            .unwrap_err()
+            .contains("RAM"));
+        assert!(parse_gpgx_sms_state(&state, &wram[..0x1000]).is_err());
+        let regs_at = SMS_VDP_OFFSET + SAT_CACHE + VRAM_SIZE + 0x100;
+        state[regs_at] = 0x02;
+        assert!(parse_gpgx_sms_state(&state, &wram)
+            .unwrap_err()
+            .contains("modo 4"));
+    }
+
+    /// Recompoe a tela de um savestate real de Master System (`RDS_PROBE_OUT`).
+    #[test]
+    #[ignore]
+    fn compose_real_sms_state_dump() {
+        let dir = std::env::var("RDS_PROBE_OUT").expect("dir");
+        let state = std::fs::read(format!("{dir}/state.bin")).unwrap();
+        let wram = std::fs::read(format!("{dir}/wram.bin")).unwrap();
+        let snapshot = parse_gpgx_sms_state(&state, &wram).expect("parse real");
+        let composed = snapshot.compose_screen();
+        composed.save(format!("{dir}/compose-sms.png")).unwrap();
+        let frame = image::open(format!("{dir}/framebuffer.png"))
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(
+            frame.dimensions(),
+            composed.dimensions(),
+            "dimensoes do quadro"
+        );
+        let mut differing = 0usize;
+        let mut worst = 0u8;
+        for (a, b) in composed.pixels().zip(frame.pixels()) {
+            let diff = (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap();
+            worst = worst.max(diff);
+            if diff > 8 {
+                differing += 1;
+            }
+        }
+        println!(
+            "SMS regs={:02x?} cram={:02x?} differing={differing}/49152 max_channel_diff={worst}",
+            snapshot.regs, snapshot.cram
+        );
+        assert_eq!(differing, 0, "recomposicao diverge do framebuffer do core");
     }
 
     #[test]
