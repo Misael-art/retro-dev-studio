@@ -1,4 +1,11 @@
 import {
+  predictScanlineFlicker,
+  scanlinePixelLimit,
+  spriteSpansFromScene,
+  VISIBLE_NTSC_LINES,
+  type ScanlineFlickerPrediction,
+} from "../../core/scanlineSpriteMap";
+import {
   useEditorStore,
   type HwStatus,
   type HwValidationState,
@@ -115,6 +122,34 @@ function fallbackHwStatus(target: "megadrive" | "snes"): HwStatus {
   };
 }
 
+function ScanlineFlickerMap({ prediction, spriteLimit, pixelLimit }: { prediction: ScanlineFlickerPrediction; spriteLimit: number; pixelLimit: number }) {
+  const shown = prediction.overflows.slice(0, 8);
+  const rest = prediction.overflows.length - shown.length;
+  return (
+    <div data-testid="scanline-flicker-map" className="border-b border-[#313244] px-3 py-1.5 text-[10px] text-[#a6adc8]">
+      <div className="font-semibold uppercase tracking-[0.12em] text-[#bac2de]">Mapa de scanline · Experimental</div>
+      <p className="text-[#6c7086]">Previsão do editor nas {VISIBLE_NTSC_LINES} linhas NTSC. O core ainda não confirmou estas linhas.</p>
+      {prediction.peakLine === null ? (
+        <p>Nenhum sprite na cena.</p>
+      ) : prediction.overflows.length === 0 ? (
+        <p data-testid="scanline-flicker-clear">Nenhuma linha acima do limite. Pico {prediction.peakSprites} na linha {prediction.peakLine}.</p>
+      ) : (
+        <ul className="mt-1 space-y-0.5">
+          {shown.map((row) => (
+            <li key={row.line} data-testid="scanline-flicker-row" data-line={row.line} className="font-mono text-[#f38ba8]">
+              Linha {row.line} · {row.sprites}/{spriteLimit} sprites · {row.pixels}/{pixelLimit} px · flicker previsto
+            </li>
+          ))}
+          {rest > 0 ? <li data-testid="scanline-flicker-more">e mais {rest} linhas</li> : null}
+        </ul>
+      )}
+      {prediction.metaSpriteCount > 0 ? (
+        <p data-testid="scanline-flicker-meta">Metasprite conta como um sprite neste mapa. O corte em células ainda não entra na previsão.</p>
+      ) : null}
+    </div>
+  );
+}
+
 export default function HardwareLimitsPanel({ compact = false }: { compact?: boolean }) {
   const {
     hwStatus,
@@ -123,9 +158,20 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
     hwValidatedRevision,
     sceneRevision,
     activeTarget,
+    activeScene,
   } = useEditorStore();
 
   const status: HwStatus = hwStatus ?? fallbackHwStatus(activeTarget);
+  const collected = spriteSpansFromScene(activeScene);
+  const flicker = predictScanlineFlicker(
+    collected.spans,
+    {
+      spriteLimit: status.scanline_sprite_limit,
+      pixelLimit: scanlinePixelLimit(activeTarget),
+      visibleLines: VISIBLE_NTSC_LINES,
+    },
+    collected.metaSpriteCount,
+  );
 
   const hasErrors = status.errors.length > 0;
   const hasWarnings = status.warnings.length > 0;
@@ -180,6 +226,11 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
               <GaugeRow label="Sprites" used={status.sprite_count} limit={status.sprite_limit} />
             </>
           )}
+          {flicker.overflows.length > 0 ? (
+            <p data-testid="scanline-flicker-compact" className="px-3 pb-2 text-[9px] text-[#f38ba8]">
+              {flicker.overflows.length} linhas com flicker previsto
+            </p>
+          ) : null}
           {(status.errors[0] || status.warnings[0]) && (
             <p
               className="px-3 pb-2 text-[9px] text-[#fab387]"
@@ -252,6 +303,11 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
         label="Sprites / scanline"
         used={status.scanline_sprite_peak}
         limit={status.scanline_sprite_limit}
+      />
+      <ScanlineFlickerMap
+        prediction={flicker}
+        spriteLimit={status.scanline_sprite_limit}
+        pixelLimit={scanlinePixelLimit(activeTarget)}
       />
       <GaugeRow
         label="DMA / frame"

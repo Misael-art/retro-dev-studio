@@ -1,6 +1,6 @@
 ### Publicação 2026-12-06 — `d91f197f`
 
-PR #113 recebeu `4133694c` (bancada FRAME, Experimental), `3919916d` (plano SMS com SDCC/devkitSMS no lock; aceite de reconstruir as ROMs aberto) e `d91f197f` (histórico de salvamento do emulador). Binário local não compilado: RAM livre cerca de 4,4 GiB. Em seguida, TPL-13: o campo numérico do grafo preserva o `-` e grava `-2` com um Undo. Vitest focado, 3 testes. Sem Tauri nem ROM. Detalhe no [Memory Bank](06_AI_MEMORY_BANK.md).
+PR #113 recebeu `4133694c` (bancada FRAME, Experimental), `3919916d` (plano SMS com SDCC/devkitSMS no lock; aceite de reconstruir as ROMs aberto) e `d91f197f` (histórico de salvamento do emulador). Binário local não compilado: RAM livre cerca de 4,4 GiB. Em seguida, TPL-13: o campo numérico do grafo preserva o `-` e grava `-2` com um Undo. PROD23: o painel de hardware prevê as linhas com flicker a partir da cena; o core não confirmou. Vitest focado do mapa: 7 testes. Sem Tauri nem ROM. Detalhe no [Memory Bank](06_AI_MEMORY_BANK.md).
 
 ### Bancada de frame data — registro 2026-12-05
 

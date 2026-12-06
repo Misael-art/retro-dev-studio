@@ -411,7 +411,7 @@ Executar conforme prioridade da frente sequencial e o [handoff](handoffs/PROMPT_
 <a id="ferramentas-producao-r8"></a>
 ### Ferramentas de produção R8 — propostas registradas em 2026-12-01 (PROD01–PROD30)
 
-**Registro por pedido do operador; nenhuma implementação nem mudança de maturidade.** Complementam R5, R6 e R7 sem substituí-las. VIS03, VIS05, VIS06, VIS07 e PLAY01–06 continuam com os IDs e aceites próprios; o Fantasma atual é a transparência por pixels alternados do editor de pixels, e shadow/highlight, color math e composição por software seguem em VIS06. Cada item, quando entrar em execução, deve integrar o owner existente indicado, declarar suporte por alvo (MD, SMS, SNES) e fechar uma jornada observável no Tauri com efeito medido na ROM e no core.
+**Registro por pedido do operador; sem mudança de maturidade.** Complementam R5, R6 e R7 sem substituí-las. Em 06/12/2026 o PROD23 passou a mostrar, no painel de hardware, as linhas da cena que passariam do teto de sprites ou de largura. Essa previsão é do editor. A confirmação no core continua aberta, e PROD01–PROD22 e PROD24–PROD30 seguem sem implementação. VIS03, VIS05, VIS06, VIS07 e PLAY01–06 continuam com os IDs e aceites próprios; o Fantasma atual é a transparência por pixels alternados do editor de pixels, e shadow/highlight, color math e composição por software seguem em VIS06. Cada item, quando entrar em execução, deve integrar o owner existente indicado, declarar suporte por alvo (MD, SMS, SNES) e fechar uma jornada observável no Tauri com efeito medido na ROM e no core.
 
 | ID | Ferramenta | Owner existente a reaproveitar | Aceite observável |
 | --- | --- | --- | --- |
@@ -437,7 +437,7 @@ Executar conforme prioridade da frente sequencial e o [handoff](handoffs/PROMPT_
 | PROD20 | Modelos de telas: título, menu, opções, pausa, game over | Templates pela interface, `load_scene` | Navegação completa na ROM pelo controle |
 | PROD21 | Save por SRAM ou senha | Runtime contracts, save RAM do core | Progresso restaurado após reiniciar o core |
 | PROD22 | Designer de efeitos PSG e prévia/importação de trilhas com relatório de canais | `action_sound`, `action_music` | Som não silencioso no core com canais declarados |
-| PROD23 | Mapa de sprites por scanline com previsão de flicker | `hardware_budget_check`, perfis de hardware | Linhas acima do limite do alvo destacadas e confirmadas no core |
+| PROD23 | Mapa de sprites por scanline com previsão de flicker | `HardwareLimitsPanel`, `scanlineSpriteMap` | **Editor em 06/12, Experimental.** Linhas acima de 20 sprites ou 320 px (Mega Drive) e de 32 sprites ou 272 px (SNES) aparecem no painel. Metasprite conta como um. Confirmação no core ainda aberta |
 | PROD24 | Multiplexador de flicker com rotação de prioridade | Runtime de sprites | Nenhum sprite some por completo acima do limite; alternância medida |
 | PROD25 | Linha do tempo de VRAM/DMA por quadro | Deep Profiler, VRAM Viewer | Cargas por quadro identificadas por recurso |
 | PROD26 | Prévia de TV: overscan, filtro CRT/NTSC e diferença 50/60 Hz | Game View | Área segura e diferença de tempo visíveis sem alterar a ROM |

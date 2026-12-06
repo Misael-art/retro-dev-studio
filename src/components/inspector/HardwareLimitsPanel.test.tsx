@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Scene } from "../../core/ipc/sceneService";
 import HardwareLimitsPanel from "./HardwareLimitsPanel";
 import { useEditorStore } from "../../core/store/editorStore";
 
@@ -51,5 +52,47 @@ describe("HardwareLimitsPanel", () => {
     expect(text).toContain("DMA / frame0.0 KB / 8 KB");
     expect(text).toContain("Palette Banks0 / 8");
     expect(text).toContain("BG Layers0 / 4");
+    expect(container.querySelector("[data-testid='scanline-flicker-map']")?.textContent).toContain("Nenhum sprite na cena");
+  });
+
+  it("highlights the authored lines that would flicker on Mega Drive", async () => {
+    const scene = {
+      scene_id: "crowd",
+      entities: Array.from({ length: 21 }, (_, index) => ({
+        entity_id: `s${index}`,
+        transform: { x: index * 8, y: 40 },
+        components: { sprite: { asset: "hero", frame_width: 8, frame_height: 8 } },
+      })),
+      background_layers: [],
+    } as Scene;
+    useEditorStore.setState({
+      activeTarget: "megadrive",
+      activeScene: scene,
+      hwStatus: {
+        vram_used: 0,
+        vram_limit: 65536,
+        sprite_count: 21,
+        sprite_limit: 80,
+        scanline_sprite_peak: 21,
+        scanline_sprite_limit: 20,
+        dma_used: 0,
+        dma_limit: 7372,
+        palette_banks_used: 0,
+        palette_banks_limit: 4,
+        bg_layers: 0,
+        bg_layers_limit: 3,
+        errors: [],
+        warnings: [],
+      },
+    });
+    await act(async () => {
+      root.render(<HardwareLimitsPanel />);
+      await flush();
+    });
+    const rows = [...container.querySelectorAll("[data-testid='scanline-flicker-row']")];
+    expect(rows[0]?.getAttribute("data-line")).toBe("40");
+    expect(rows[0]?.textContent).toContain("21/20 sprites");
+    expect(rows[0]?.textContent).toContain("flicker previsto");
+    expect(container.textContent).toContain("O core ainda não confirmou");
   });
 });
