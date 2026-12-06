@@ -1,3 +1,7 @@
+### Publicação 2026-12-06 — `d91f197f`
+
+PR #113 recebeu `4133694c` (bancada FRAME, Experimental), `3919916d` (plano SMS com SDCC/devkitSMS no lock; aceite de reconstruir as ROMs aberto) e `d91f197f` (histórico de salvamento do emulador). Binário local não compilado: RAM livre cerca de 4,4 GiB. Em seguida, TPL-13: o campo numérico do grafo preserva o `-` e grava `-2` com um Undo. Vitest focado, 3 testes. Sem Tauri nem ROM. Detalhe no [Memory Bank](06_AI_MEMORY_BANK.md).
+
 ### Bancada de frame data — registro 2026-12-05
 
 Diagnóstico do operador, inspirado no Anim Debug 2.0, registrado no [Memory Bank](06_AI_MEMORY_BANK.md) e em [FRAME01–FRAME06](03_ROADMAP_MVP.md#bancada-frame-data). Em 2026-12-05 a bancada foi implementada nos owners existentes e permanece Experimental. A fase e a caixa de ataque ainda não foram provadas no C emitido nem no quadro do emulador. Os registros abaixo continuam históricos.

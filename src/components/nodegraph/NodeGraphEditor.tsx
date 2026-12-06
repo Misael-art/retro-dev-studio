@@ -104,7 +104,7 @@ import Icon from "../common/Icon";
 import BehaviorPanel from "./BehaviorPanel";
 import { valueParam } from "../../core/nodegraph/profileGraphBridge";
 import ProfileGraphBridgePanel from "./ProfileGraphBridgePanel";
-import RomValueInput from "./RomValueInput";
+import RomValueInput, { IntegerParamInput } from "./RomValueInput";
 import { behaviorOwnerOfNode, buildBehaviorSceneContext, needsManualConversion, nodeSignature } from "../../core/nodegraph/behaviorLibrary";
 import AssetPreview from "../common/AssetPreview";
 
@@ -1403,6 +1403,15 @@ export function isCardEditableParam(node: GraphNode, key: string): boolean {
   return cardEditableParam(node, key) !== null;
 }
 
+/** Faixa do antigo `type=number`. O rascunho pode sair dela; o commit é que aplica o limite. */
+function integerParamBounds(node: GraphNode, key: string): { min: number; max: number } {
+  if (node.type === "camera_control") {
+    return key === "frames" ? { min: 0, max: 36000 } : { min: -1024, max: 1024 };
+  }
+  if (node.type === "set_velocity" || node.type === "sprite_move") return { min: -32768, max: 32767 };
+  return { min: 0, max: 32767 };
+}
+
 function estimatedPortAnchor(node: GraphNode, portId: string, output: boolean, width: number): { x: number; y: number } {
   const ports = output ? node.outputs : node.inputs;
   const index = Math.max(0, ports.findIndex((port) => port.id === portId));
@@ -1645,15 +1654,15 @@ function NodeCard({
       );
     }
     if (mode === "number") {
+      const bounds = integerParamBounds(node, key);
       return (
-        <input
-          data-testid={`node-param-${node.id}-${key}`}
-          type="number"
-          min={node.type==="camera_control"&&key!=="frames"?-1024:node.type === "set_velocity" || node.type === "sprite_move" ? -32768 : 0}
-          max={node.type==="camera_control"?(key==="frames"?36000:1024):32767}
-          value={String(value)}
-          onMouseDown={(event) => event.stopPropagation()}
-          onChange={(event) => onParamChange(node.id, key, Number.parseInt(event.target.value, 10) || 0)}
+        <IntegerParamInput
+          testId={`node-param-${node.id}-${key}`}
+          label={getNodeParamDisplayName(key)}
+          value={value}
+          min={bounds.min}
+          max={bounds.max}
+          onCommit={(next) => onParamChange(node.id, key, next)}
           className="w-16 rounded border border-[#cba6f7]/50 bg-[#11111b] px-1 py-0.5 text-right font-mono text-[#cdd6f4] outline-none focus:border-[#f9e2af]"
         />
       );
@@ -2144,12 +2153,12 @@ function RuleItemEditor({
         ) : (
           <label key={key} className="inline-flex items-center gap-0.5 text-[10px] text-[#a6adc8]">
             {getNodeParamDisplayName(key)}
-            <input
-              data-testid={`rule-edit-${node.id}-${key}`}
-              type="number"
-              value={String(node.params[key])}
-              onClick={stop}
-              onChange={(event) => onParamChange(node.id, key, Number.parseInt(event.target.value, 10) || 0)}
+            <IntegerParamInput
+              testId={`rule-edit-${node.id}-${key}`}
+              value={node.params[key] ?? 0}
+              min={integerParamBounds(node, key).min}
+              max={integerParamBounds(node, key).max}
+              onCommit={(next) => onParamChange(node.id, key, next)}
               className="w-14 rounded border border-[#cba6f7]/50 bg-[#11111b] px-1 text-right font-mono text-[10px]"
             />
           </label>
