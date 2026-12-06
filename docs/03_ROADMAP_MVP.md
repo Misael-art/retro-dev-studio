@@ -251,6 +251,7 @@ A coluna `Certificacao` usa exclusivamente o vocabulario travado deste roadmap:
 | Fase 4 - Camada Pro             | Local         | Patching, profiling, reverse e utilitarios existem, mas nem tudo e criterio de fechamento |
 | Fase 5 - Release                | Institucional | PR #2 mergeado e readiness de promocao verde em `main`; repetir quando escopo mudar       |
 | Fase 6 - Decompilacao Pareada   | Nenhuma       | **Experimental.** Spikes versionados fora do shell (`scripts/decomp/`: build-duplo M68K reproduzivel, fingerprint v2, holdout Tier 0, boundary benchmark Ghidra) + **Fase 0 Sprint 1 iniciada sob GO formal do operador (2026-09-09)**: nucleo estatico testado em `src-tauri/src/tools/reverse/decomp/` (triage/symbols/ledger BYOR/ghidra bridge/fingerprint/object_diff/orchestrator) com Etapa A medida em 3 pares Tier 0 e revalidacao em andamento apos corrigir contagem de objetos e persistencia do ledger. **Sem LLM e sem UI** (Bloqueados; Etapa B exige GO especifico). Plano e metricas em `docs/12_DECOMPILACAO_PAREADA_PLANO.md` |
+| Fase 7 - Master System          | Local         | **Experimental.** Adaptador de uma receita de luta do SMSForge no shell comum, com build SDCC pelo wrapper externo e emulação interna Libretro (Genesis Plus GX) desde 30/11. Sem perfil de hardware, emissor, toolchain própria nem criação do zero; plano S2–S4 em [Master System](#master-system-s2-s4) |
 
 
 ---
@@ -273,10 +274,10 @@ Capacidades nao visuais, importadores e itens legados continuam nas secoes propr
 | Explorer workspace                     | Core MVP     | Em codigo     | Local         | Workspace real na rail, lazy-load no shell e cobertura em `ExplorerWorkspace.test.tsx`                                                                                                     | Falta prova institucional dedicada no fluxo de projeto                                  | Nao                           |
 | Logic workspace / NodeGraph canonico   | Core MVP     | Em codigo     | Em hardening  | `NodeGraphEditor.test.tsx`, `nodeCompiler.test.ts`, emissao SGDK/SNES reais, prova `qa-rc` rodada 29 `G-logic-authoring`, validador rodada 36 e rodada 49 com badges SGDK import (`Converted`/`Bridge`/`Gap`/`Source mapped`), Source Mapping e Import Gaps | Refinamento continuo de UX do canvas; sem vender heuristica Phase D como AST/FSM completo | Nao                           |
 | Editor de codigo em texto SGDK         | Experimental | Parcial       | Nenhuma       | Decisao do operador em 2026-11-10 trouxe a frente para execucao em quatro incrementos (ver secao abaixo). Incremento 1 (vinculos e sincronizacao por instancia) em implementacao; editor textual, clangd e blocos por dominio ainda ausentes. | Fechar incremento 1 com gates e jornada Tauri; depois incrementos 2–4. Aceite exige Linux e Windows no mesmo commit | Nao |
-| ArtStudio workspace                    | Experimental | Em codigo     | Em hardening  | `ArtStudioPanel.test.ts`, backend `photo2sgdk`, prova local de runtime em `build_orch.rs` e prova `qa-rc` rodada 29 `G-art-workspace` com ponte Scene -> Art -> Scene                       | Falta prova institucional `ArtStudio -> build -> runtime`; segue Experimental           | Nao                           |
+| ArtStudio workspace                    | Experimental | Em codigo     | Em hardening  | `ArtStudioPanel.test.ts`, backend `photo2sgdk`, prova local de runtime em `build_orch.rs` e prova `qa-rc` rodada 29 `G-art-workspace` com ponte Scene -> Art -> Scene                       | Falta prova institucional `ArtStudio -> build -> runtime`; segue Experimental. Bancada FRAME01–06 no editor desde 2026-12-05, sem prova de ROM | Nao                           |
 | Editor de pixels Mega Drive na Arte | Experimental | Em codigo | Parcial | PNG 4-bit/frames/layers/CRAM; base de ingresso821d172a validada. Proposta2026-10-30: ferramentas nomeadas, tarefas, prévias, imagem/cores/filtros/colagem/texto/camadas/tiles e três conversões SGDKForge/SMSForge; relatório/recibos no Memory Bank | Nova proposta somente frontend/preview; Rust, fidelidade, Tauri/save/build/core e atalho pendentes por lease do operador. Segmentação complexa tipo Remove.bg ausente; quatro bancos após cópia/edição, humano e Windows não demonstrados | Nao |
 | Revisão/exportação e identidade da ROM | Experimental | Em codigo | Em hardening | Artefato verificado por SHA independente do mapa opcional de nodes; revisão de cena para autoria e escopo C nativo separados; mastering/expectedSha256 preservados | Qualificar cada jornada no executável identificado no Memory Bank; export não certifica a semântica C nem mudanças externas | Nao |
-| Studio Personagem / timeline por ocorrência | Experimental | Em codigo | Local | E1 integra seleção, modelo compartilhado, duração, caixas/eventos, Undo/Redo e retorno da inspeção; repetição no host atual indexada em `data/studio_grafico/ui-cohesion-20261027.json` | Atlas 103/417 validado localmente na configuração declarada; manter o subset autoral explícito, CNS geral e aceite humano/Windows pendentes | Nao |
+| Studio Personagem / timeline por ocorrência | Experimental | Em codigo | Local | E1 integra seleção, modelo compartilhado, duração, caixas/eventos, Undo/Redo e retorno da inspeção; repetição no host atual indexada em `data/studio_grafico/ui-cohesion-20261027.json` | Atlas 103/417 validado localmente na configuração declarada; manter o subset autoral explícito, CNS geral e aceite humano/Windows pendentes. Frame data FRAME01–06 no editor desde 2026-12-05, sem prova de ROM | Nao |
 | Contexto do Studio / retorno entre editores | Experimental | Em codigo | Local | `editorStore`/`studioContext` preservam seleção e câmera; barra oferece Cena/Arte e animação/Lógica/Interface no contexto existente | Regressões completas no binário final e observação humana | Nao |
 | Gestão visual de câmeras | Experimental | Em codigo | Local | Nove padrões nos owners existentes; rascunho recuperável, arte real, composição/limites, biblioteca da cena e eventos. App29b9b21f:39casos de câmera MD20/SNES19,445estados; UI30/mapa3 e QA-RC32, sete gates completos verdes. Detalhes/SHA no Memory Bank e CAM01–11 | Aceite leigo/leitor de tela/Windows GUI/entrada física/console/desempenho pendentes; HUD fixo SNES indisponível, mapas residentes e biblioteca da cena | Nao |
 | Revisão do projeto / Entrega | Experimental | Em codigo | Local | Problemas navegáveis, auditoria de arquivos com estado explícito, mastering ligado ao SHA/revisão, recibo preservado em Stop e exportação byte-idêntica na jornada básica | Repetir no binário final; não equivale a usabilidade humana nem publicação do jogo | Nao |
@@ -298,6 +299,7 @@ Capacidades nao visuais, importadores e itens legados continuam nas secoes propr
 | Shell adaptativo por densidade         | Experimental | Em codigo     | Local         | Fatia 1 UI: `data-density` no shell, corte compacto 1440 (Deck 1280/notebook 1366), layout salvo por perfil de densidade com fallback legado; cobertura em `workspaceLayout.test.ts`        | Falta bloco H estendido com asserts por resolucao e drawers overlay no perfil compacto  | Nao                           |
 | Autosave de rascunho local             | Experimental | Validado localmente | Local    | Rascunho v2 por projeto/cena/revisao no mecanismo existente, backing nativo atomico confirmado, migracao legada, estados/retentativa e decisao de conflito; recuperar/Undo/Redo mantem edicao pendente sem gravar a cena. Tres partidas frias com SIGKILL completo, salvar/reabrir/build/core/export no mesmo app 826e2553; provas e falhas no indice UI, secao draft_recovery_hardening. | Debounce de 2 s + I/O ate confirmacao; aceite humano e Windows operacional pendentes, sem garantia universal de perda zero. | Nao |
 | Metricas locais de produto             | Experimental | Em codigo     | Local         | Fatia 1 UI: contadores 100% locais (builds ok/fail, budget blocks, visitas, TTFR) sem rede, opt-out via storage; alimentam sugestao de persona; cobertura em `productMetrics.test.ts`       | Falta UI de opt-out e validacao dos gatilhos em uso real                                | Nao                           |
+| Master System · projeto SMSForge e template de luta | Experimental | Parcial | Local | Duelo Aurora no shell comum: posições, impacto, paralaxe, paletas e poses na timeline ligadas à ROM; Compilar ROM .sms e Testar no Studio pelo Genesis Plus GX com telemetria de RAM/VRAM/CRAM/VDP; jornada Tauri do build ao round em 30/11 (`3a70588f`). Os nós editam 6 constantes da receita; comportamento continua no C do doador; build só no Linux | [Plano S2–S4](#master-system-s2-s4): toolchain própria, perfil/emissor SMS, template do Studio e importador |
 
 
 ---
@@ -318,6 +320,7 @@ Uma linha por importador descreve o estado atual; as rodadas históricas continu
 | `rpg_maker`      | Experimental   | Em codigo     | Local        | Registry `importable: true`, `import_rpg_maker_project` e smoke idempotente em `smoke_import_rpg_maker_project_builds_scene_and_is_idempotent`                                                                                          | Falta prova institucional dedicada e QA manual com projetos RPG Maker reais                                                   | Nao                           |
 | `gamemaker`      | Fora do MVP/Q2 | Experimental  | Local        | Registry `importable: true`; adapter GMX/GMZ/GMEZ/YYP/YY importa rooms/instances/sprites/objects/views/tile layers/collision masks/eventos, agrega paredes em `collision_map`, converte subset GML ampliado para nodes oficiais (`gml_to_nodes.rs`) e expoe harness vertical (`compatibility_harness.rs`). Prova host-local: `Basic_platform_game_example.gmez` -> ROM -> Libretro (`non_black_pixels>0`, relatorio em `target-test/validation/gamemaker-vertical/`). | Falta GML completo, CI institucional do harness, sprites MD para todos os props, paridade gameplay 1:1 e promocao governada em destino canonico. | Nao                           |
 | `openbor`        | Experimental   | Em codigo     | Local        | Subset beat'em up funcional: `models.txt`/`levels.txt`, chars e levels com `anim`, `offset`, `bbox`, `attack`, `delay`, `loop`, `jumpframe`, `landframe`, `spawn`, `at`, `music`, `panel`, `background` e scroll; conversao para animacoes, hitboxes/collision metadata, timeline `spawn_entity`, nodes `set_velocity`/`set_animation_state`/`scroll_tilemap`/`move_camera` e bridges para scripts nao suportados. Smoke idempotente permanece em `smoke_import_openbor_project_builds_scene_and_is_idempotent`. | Falta prova institucional dedicada com projetos OpenBOR reais/BYOR, validacao manual ampla dos dialetos e evidencia repetida de SGDK C/ROM/Libretro para amostras oficiais; subset nao e compatibilidade total de OpenBOR | Nao                           |
+| `smsforge` (`.mddev/project.json`) | Experimental | Parcial | Local | Abre variantes de manifesto e compila pelo wrapper Python/Bubblewrap do SMSForge (`SMSFORGE_ROOT`), só no Linux; autoria visual apenas na receita de luta G6e. Não converte o projeto para `project.rds` nem preserva o C como overlay do Studio | S4: importador que preserva o C original e compila pela toolchain própria (S2) |
 | `unity_2d`       | Fora do MVP/Q2 | Ausente       | Nenhuma      | Presente apenas como perfil nao suportado no registry                                                                                                                                                                                   | Falta adapter e escopo aprovado                                                                                               | Nao                           |
 | `paper2d_bridge` | Fora do MVP/Q2 | Ausente       | Nenhuma      | Presente apenas como perfil nao suportado no registry                                                                                                                                                                                   | Falta adapter e escopo aprovado                                                                                               | Nao                           |
 
@@ -405,6 +408,88 @@ Executar conforme prioridade da frente sequencial e o [handoff](handoffs/PROMPT_
 
 **Prompt integral solicitado pelo operador em 2026-11-06:** o [contrato de execução](handoffs/PROMPT_IMPLEMENTACAO_UX_CONTEXTUAL_R3_2026-11-05.md#contrato-execucao-integral) reúne R2/R3, R5, PLAY01–06, VIS01–08 e as sete famílias complementares VIS07. O agente que receber a missão deve executar e comprovar toda a cobertura, sem encerrar por lote ou pedir confirmações rotineiras. A ordem é ajustável por dependências; omissão não é priorização. Permanecem os limites de plataformas futuras e das autorizações de merge/release/deploy. Preparar esse prompt não implementou os recursos nem mudou a maturidade.
 
+<a id="ferramentas-producao-r8"></a>
+### Ferramentas de produção R8 — propostas registradas em 2026-12-01 (PROD01–PROD30)
+
+**Registro por pedido do operador; nenhuma implementação nem mudança de maturidade.** Complementam R5, R6 e R7 sem substituí-las. VIS03, VIS05, VIS06, VIS07 e PLAY01–06 continuam com os IDs e aceites próprios; o Fantasma atual é a transparência por pixels alternados do editor de pixels, e shadow/highlight, color math e composição por software seguem em VIS06. Cada item, quando entrar em execução, deve integrar o owner existente indicado, declarar suporte por alvo (MD, SMS, SNES) e fechar uma jornada observável no Tauri com efeito medido na ROM e no core.
+
+| ID | Ferramenta | Owner existente a reaproveitar | Aceite observável |
+| --- | --- | --- | --- |
+| PROD01 | Onion skin com quadros vizinhos e destaque dos pixels alterados | `PixelEditor`, `CharacterTimelinePanel` | Quadro anterior/seguinte visíveis sem alterar o documento; Undo/Redo intactos |
+| PROD02 | Pré-rotação de sprites em N ângulos com limpeza de pixels | Deformação de pixels (`PixelDeformationPanel`) | Quadros gerados respeitam paleta e transparência; custo de tiles exibido antes de aplicar |
+| PROD03 | Contorno de 1 px e sombra projetada com cor da paleta | `PixelEditor`, plano de paletas | Resultado sem cor fora do banco; prévia e Undo |
+| PROD04 | Gerador de rampas de cor e hue shift quantizados por alvo | `PaletteBankManager`, perfis de hardware | Rampa em RGB333/RGB222/BGR555 sem cores repetidas indevidas |
+| PROD05 | Paletas alternativas por personagem (P2, variações de inimigos) | `palette_swap`, `PaletteBankManager` | Prévia lado a lado e troca observada na ROM |
+| PROD06 | Fatiador de metasprites para sprites de hardware | Atlas, orçamento de sprites | Menos sprites por linha e tiles repetidos que o corte ingênuo, medido no core |
+| PROD07 | Deduplicação de tiles com flip H/V e relatório de VRAM | `palette_plan`, VRAM Viewer | Bytes economizados por recurso; imagem idêntica na ROM |
+| PROD08 | Tiles animados por troca de tiles (DMA/VRAM) | `set_tile`, RetroFX | Ciclo observado no core com custo por quadro dentro do orçamento |
+| PROD09 | Editor de hitbox/hurtbox por quadro | Caixas do golpe autoral, PROD01 | Caixas por quadro persistem, chegam ao C e acertam no core |
+| PROD10 | Metatiles e chunks (16×16, 32×32) | Tilemap e Canvas | Nível montado por blocos com menos RAM/ROM que o tilemap direto |
+| PROD11 | Autotile com regras de borda e canto | Pincel de materiais, VIS07 carimbos/terrenos | Pintura gera bordas corretas e Undo único |
+| PROD12 | Colisão avançada: rampas com ângulo, plataforma de uma via, escada, água, gelo | `MaterialBrushPanel`, `condition_on_ground` | Cada tipo comprovado por posição/velocidade na RAM do core |
+| PROD13 | Spawns e despawns por distância da câmera | `spawn_entity`, câmera | Entidades fora da tela não consomem sprites; contagem medida no core |
+| PROD14 | Presets de raster: chão em perspectiva, reflexo na água, céu em degradê por linha | RetroFX, `effect_raster`, `event_hblank` | Efeito por alvo com custo de linha medido; recusa explícita onde o hardware não suporta |
+| PROD15 | Biblioteca de comportamentos de inimigos parametrizados | NodeGraph, trajetos, FSM | Patrulhar, perseguir, pular, voar em seno, mergulhar e atirar geram nós e C provados na ROM |
+| PROD16 | Editor de padrões de projéteis (leque, espiral, mira) | `spawn_entity`, `timeline_sequence` | Padrão reproduzido no core dentro do limite de sprites |
+| PROD17 | Visualizador de física do pulo (arco, coyote time, buffer) | `MovementTuningPanel` | Arco previsto coincide com a trajetória medida no core |
+| PROD18 | Dano, knockback e invencibilidade com piscar | `authored_strike`, FSM | Sequência de dano observada na RAM e no quadro |
+| PROD19 | Diálogo e texto: fonte bitmap, caixas, compressão e tabela de idiomas | `HudTextInspector` | Texto PT/EN na ROM com custo de VRAM e ROM informado |
+| PROD20 | Modelos de telas: título, menu, opções, pausa, game over | Templates pela interface, `load_scene` | Navegação completa na ROM pelo controle |
+| PROD21 | Save por SRAM ou senha | Runtime contracts, save RAM do core | Progresso restaurado após reiniciar o core |
+| PROD22 | Designer de efeitos PSG e prévia/importação de trilhas com relatório de canais | `action_sound`, `action_music` | Som não silencioso no core com canais declarados |
+| PROD23 | Mapa de sprites por scanline com previsão de flicker | `hardware_budget_check`, perfis de hardware | Linhas acima do limite do alvo destacadas e confirmadas no core |
+| PROD24 | Multiplexador de flicker com rotação de prioridade | Runtime de sprites | Nenhum sprite some por completo acima do limite; alternância medida |
+| PROD25 | Linha do tempo de VRAM/DMA por quadro | Deep Profiler, VRAM Viewer | Cargas por quadro identificadas por recurso |
+| PROD26 | Prévia de TV: overscan, filtro CRT/NTSC e diferença 50/60 Hz | Game View | Área segura e diferença de tempo visíveis sem alterar a ROM |
+| PROD27 | Planejador visual de bancos de ROM (mapper SMS, banking SNES) | `sms_toolchain`, build SNES | Ocupação por banco confere com o mapa do linker |
+| PROD28 | Testes de regressão por replay (quadros e RAM por build) | Replay do emulador | Divergência entre builds apontada por quadro |
+| PROD29 | Exportação de GIF/vídeo a partir da emulação | Game View, gravação | Arquivo exportado com a identidade da ROM |
+| PROD30 | Assistente de port entre MD, SMS e SNES | **Portar…**, perfis de hardware | Relatório de paleta, resolução e sprites por linha antes da conversão |
+
+Prioridade sugerida, sujeita à frente sequencial e à decisão do operador: PROD23, PROD13, PROD06, PROD15, PROD01 com PROD09, PROD12, PROD08 com a animação de paleta da VIS07, e PROD28.
+
+A bancada de animação pedida em 2026-12-05 está em [FRAME01–FRAME06](#bancada-frame-data). PROD01 e PROD09 continuam os aceites de onion skin e de caixa por quadro. PROD18 continua o aceite de dano, knockback e invencibilidade, fora das fatias FRAME.
+
+<a id="bancada-frame-data"></a>
+### Bancada de frame data — no editor em 2026-12-05 (FRAME01–FRAME06, Experimental)
+
+**Implementada nos owners atuais em 2026-12-05; maturidade continua Experimental.** A referência é a organização do Anim Debug 2.0: biblioteca de ações com contagem e tempo, palco pixel-perfect, pivô, chão e partição Startup / Active / Recovery. A mesa Animar e o Art Studio passaram a operar essa bancada sobre o `AnimationDef`. O portão de ataque está em `authored_pose_animations`: com alguma fase preenchida, a caixa de ataque só sai no Active. Sem fases, ou com todos os slots vazios, a emissão antiga permanece. Esta entrada não prova o C no disco nem o quadro do emulador.
+
+Donos: `CharacterTimelinePanel` (mesa Animar), `ArtStudioPanel` (folha e fatiamento), `PixelEditor` (desenho; a grade e o onion de pixels permanecem lá), `AnimationDef` em `sceneService` / UGDM e `pose_runtime` para a emissão. A gravação continua a cena, pelo `editorStore` e pelo histórico já existentes. Sem store, motor, janela flutuante ou manifesto TypeScript paralelo. A navegação global à esquerda permanece; a faixa horizontal desta bancada é contexto da mesa Animar, não um segundo shell.
+
+O tempo autoritativo é o tick de 1/60 s do alvo NTSC. O milissegundo exibido é `ticks × 1000/60`. A escala 1x | 2x é só inspeção. No Mega Drive a célula de sprite continua em múltiplos de 8, com teto de 80 sprites na tela e 20 por linha. O orçamento que o Art Studio já mostra fica visível na bancada.
+
+O `pose_runtime` emite ticks, deslocamento e caixas de ataque e de corpo. A fase nova restringe essa emissão: caixa de ataque só em ocorrência Active; hurtbox em todas. Dano, hitstop, knockback e janela de cancelamento não entram nestas fatias. Eles seguem PROD18 e só ganham campo depois de o emissor e a ROM os honrarem. Nomes no UGDM, quando isso ocorrer, permanecem genéricos.
+
+Contrato persistido, extensão do `AnimationDef` já gravado na cena. O JSON de referência colado em 2026-12-05 chegou incompleto; este formato é o que o compilador consegue cumprir:
+
+```ts
+{
+  frames: number[],
+  fps: number,
+  loop: boolean,
+  frame_durations?: number[],
+  occurrence_ids?: string[],
+  occurrence_phases?: ("startup" | "active" | "recovery" | "")[],
+  aerial?: boolean,
+  pose_alignment?: Record<string, { anchor: { x: number, y: number }, offset: { x: number, y: number } }>,
+  hitboxes?: { frame: number, occurrence_id?: string, kind: "attack" | "hurt", x: number, y: number, width: number, height: number }[]
+}
+```
+
+`sprite.pivot` continua no `SpriteComponent`. `aerial` é o flag que dispensa o aviso de flutuação. Slot sem fase, dentro de um array presente, é `""`. Cores da faixa: Startup `#F59E0B`, Active `#EF4444`, Recovery `#3B82F6`, chão e pivô `#10B981`.
+
+| ID | Entrega, no owner existente | Aceite observável |
+| --- | --- | --- |
+| FRAME01 | Faixa de transporte e palco da mesa Animar: quadro anterior/seguinte, play, FPS base, multiplicador, grade de pixels, pivô, chão, silhueta e onion (anterior em vermelho, seguinte em ciano). Card do quadro atual com índice, ms, ciclo, célula, pivô, bounding box e distância ao chão. Atalhos com nenhum campo de texto focado: Espaço, setas ou `,` / `.`, cima/baixo, `G`, `O`. | A prévia usa nearest-neighbor. O ms acompanha o tick. A escala 1x ou 2x não muda a célula de hardware. Undo da cena conserva o restante do sprite. |
+| FRAME02 | Lista da cena com busca e resumo `nome · Nq · fps` efetivo. Breadcrumb `entidade / animação / variante`. | Trocar de ação conserva a ocorrência quando ela existe. Autoria Mega Drive edita a instância. Animação MUGEN importada continua no modelo. |
+| FRAME03 | Fase por ocorrência, faixa colorida na filmstrip e resumo `Startup Nq (ms) \| Active Nq (ms) \| Recovery Nq (ms) \| Total`. Atalhos `1`, `2` e `3`. Hitbox de ataque só na fase Active. | Ataque sem quadro Active, ou Active sem caixa, aparece no diagnóstico. O C emitido omite a caixa de ataque fora de Active. A hurtbox permanece nas três fases. |
+| FRAME04 | No Art Studio, duração, duplicar e remover passam a valer para o quadro selecionado. A grade de célula mostra o tamanho. A lista da sequência mostra `Nq` e FPS. Reordenar, duplicar e remover acompanham `occurrence_ids`, caixas, eventos e alinhamento. | O primeiro quadro deixa de ser o alvo implícito. A contagem declarada e as células da folha divergentes ficam visíveis antes de aplicar. |
+| FRAME05 | Diagnóstico antes de Aplicar: ataque sem Active ou sem hitbox; salto de pivô; base acima do chão em animação que não é aérea; contagem diferente da folha. Aplicar grava a cena pelo histórico existente. | Um Undo restaura a animação. Não surge arquivo de manifesto ao lado da cena. |
+| FRAME06 | Seleção múltipla com ΔX, ΔY, duração e fase. O encaixe no chão grava `pose_alignment.offset` até a base da célula coincidir com o pivô. Candidato troca o quadro por outra célula da folha ou por imagem já importada, com onion dos vizinhos. Comparação 1x ao lado do tamanho nativo. | O lote é um único passo de Undo. Animação aérea marcada não é acusada de flutuar. Candidato não gera imagem por IA nem adiciona dependência. |
+
+Ordem cumprida no editor: FRAME01, FRAME02, FRAME03, FRAME04, FRAME05, FRAME06. Cada fatia permanece Experimental até a fase e a caixa de ataque aparecerem no C emitido e no quadro do emulador. Em 2026-12-05 o Vitest focado cobriu fases, diagnóstico, permuta e a duração do quadro selecionado (64 testes). Não rodaram `tsc`, lint, `cargo test`, clippy, Tauri nem emulador: o host estava com cerca de 4,4 GiB livres e outra carga Python em memória. Esta bancada não antecipa Fase 4, não promove Art Studio nem a timeline, e não altera o fechamento do MVP.
+
 ### Editor de codigo em texto SGDK — em execucao (EC01–EC06; Experimental)
 
 **Mudanca de escopo (2026-11-10, decisao expressa do operador):** a frente saiu de `Fora do MVP/Q2` e entrou em execucao, sempre rotulada `Experimental` ate haver prova. Primeira prioridade: edicao bidirecional por bloco com identidade de instancia. Decisoes confirmadas: edicao aberta pela cena afeta a instancia selecionada por padrao; codigo sem equivalente visual permanece em um no de codigo vinculado (`code_block`); o aceite exige Linux e Windows; C++, Godot, RPG Maker, outras linguagens e debugger ficam fora. Esta decisao **substitui**, para projetos autorais, a regra anterior de que o C emitido e somente leitura: ele passa a ser projecao editavel do modelo canonico (cena/grafo continuam a unica fonte de verdade; nenhuma heuristica silenciosa — toda alteracao representavel e comprovada por reemissao). Em importados a arvore C sem perdas continua preservando o texto.
@@ -462,6 +547,34 @@ Sequência selecionada conforme o suporte exercitado:
 | Arena / nave | Arena com sprites comuns recusada no build de Golpe autoral (TPL-16); caminho exige dados MUGEN. Entrada/animação/áudio e nodes de criação/movimento não provam spawn/projéteis/dano/reinício no compilador. Nenhum novo modelo dessa classe entregue; transição/replay também limitados por TPL-15. |
 
 Ferramentas exercitadas: PixelEditor → recurso/sprite/instâncias → paleta compartilhada → camadas → Comportamentos/NodeGraph → HUD → pintura → build/core/export. Câmera fixa/SFX reutilizados; fundos e quadros de Nalu originais nesta continuação, raposa/portão/bandeira preservados do builtin. Parallax, transições, prefabs novos e composição musical não ganharam nova prova autoral: aplicações futuras são profundidade/segunda área da exploração, itens reutilizáveis e trilhas por área. Os modelos externos RPG/ação/luta/corrida exigem doador SGDK escolhido; não são jogos originais prontos nem autorização para distribuir seus assets.
+
+<a id="master-system-s2-s4"></a>
+### Master System — diagnóstico de paridade e plano S2–S4 (registrado em 2026-12-01, Experimental)
+
+Direção do operador: o Master System é uma plataforma do Studio, capaz de importar projetos existentes e de criar jogos do zero com a mesma estrutura de autoria do Mega Drive, sem depender do SMSForge nem de emulador externo.
+
+**Diagnóstico em `3a70588f`.** A emulação interna está entregue (S1). O restante ainda é um adaptador de uma receita:
+
+| Camada | Mega Drive | Master System |
+| --- | --- | --- |
+| Perfil de hardware e restrições | `md_profile.rs`, `constraint_engine.rs` | ausente |
+| Geração a partir dos nós | `ast_generator.rs` + `sgdk_emitter.rs`, 46 tipos de nó | ausente; `fighterGraph` usa `event_start`, `set_position` e `var_set` como editores de 6 constantes, aplicadas por `-D` e substituição ancorada no C doador |
+| Runtime de autoria | câmera, HUD, trajetos, poses, MUGEN | nenhum; entrada, física, golpes, estados, projéteis, sons e ciclo do round ficam no C |
+| Alvo no editor | `activeTarget` e UGDM | `projectSourceKind: "sms_fighter"`, 73 desvios no frontend; Depurar indisponível |
+| Toolchain | SGDK no lock pelo host-manager | SDCC/devkitSMS do checkout externo, wrapper Python, só Linux |
+| Criar do zero | templates do Studio | cópia do doador `SMS_projects/master_of_fighters` |
+| Emulação | Libretro interno | Libretro interno (S1) |
+
+O template de luta é prova de integração, não base para edição futura: depende do doador e da receita gerada no checkout do SMSForge, fixa dois lutadores e Y = 0, deixa o comportamento no C, mantém pendentes o piso de 58 FPS e a equivalência com V3/R6b e exige confirmar o direito de redistribuir o conteúdo do doador.
+
+| Etapa | Entrega | Aceite |
+| --- | --- | --- |
+| S1 · Emulação interna | **Entregue em 30/11** (`3a70588f`) | Sonda 49.152/49.152 pixels; jornada Tauri do build ao round sem Emulicious |
+| S2 · Toolchain própria | SDCC e devkitSMS fixados em `toolchains/host-requirements.lock.json` e provisionados pelo host-manager; build em Rust chamando `sdcc`, `ihx2sms`/`makesms` e ferramentas de assets, sem Python e sem Bubblewrap obrigatório | Reconstruir Duelo Aurora (`15f8a9b7…`) e V3/R6b com os SHAs registrados, no Linux e no Windows, com `SMSFORGE_ROOT` ausente |
+| S3 · Plataforma de primeira classe | `hardware/sms_profile.rs` (modo 4, 256 × 192, 64 sprites/8 por linha, 2 paletas RGB222, um plano com travas de scroll, PSG); `compiler/sms_emitter.rs` reutilizando os nós existentes que o hardware comporta e recusando explicitamente `bga`/`bgb`, `window` e `event_dma_done`; `activeTarget` com `sms`; conversores em RGB222; template de luta do Studio com runtime C sem `malloc` e ganchos para estados, caixas, comandos e eventos | Criar um jogo SMS do zero pela interface, editar um comportamento pelo grafo (não uma constante) e medir o efeito na ROM no emulador interno |
+| S4 · Importação | `smsforge` e projetos devkitSMS genéricos como formato de importação para `project.rds`, preservando o C original como overlay, no padrão do `legacy_sgdk_overlay` | Corpus de homebrews SMS com relatório por capacidade; Duelo Aurora reaberto como projeto do Studio |
+
+Decisões pendentes do operador antes de S2/S3: aprovar SDCC e devkitSMS como dependências (refletir em `02_TECH_STACK.md`); ordem expressa para a seção SMS em `04_HARDWARE_SPECS.md`; decidir se o Gearsystem entra como segundo core de paridade; confirmar a procedência do conteúdo do Master of Fighters antes de distribuí-lo como template.
 
 ### Fora do MVP/Q2
 

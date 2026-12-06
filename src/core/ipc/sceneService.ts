@@ -35,6 +35,14 @@ export interface AnimationDef {
   pose_code_drafts?: Record<string, string | null>;
   /** Eventos autorais ancorados em ocorrência + tick local. */
   frame_events?: FrameEvent[];
+  /**
+   * Fase de combate por ocorrência, paralela a `frames`.
+   * `startup` | `active` | `recovery` ou `""` (slot ainda sem fase).
+   * Ausente: a emissão de caixas de ataque permanece a de projetos antigos.
+   */
+  occurrence_phases?: string[];
+  /** Movimento aéreo: o diagnóstico de base flutuando não se aplica. */
+  aerial?: boolean;
 }
 
 export type FrameEventKind = "sound";

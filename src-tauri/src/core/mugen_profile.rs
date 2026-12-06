@@ -621,6 +621,8 @@ pub(crate) fn convert_character_v1_with_review(
                 ),
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
     }

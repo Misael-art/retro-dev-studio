@@ -848,6 +848,8 @@ mod tests {
                     mugen_frames: None,
                     onion_skin: None,
                     hitboxes: Vec::new(),
+                    occurrence_phases: None,
+                    aerial: false,
                 },
             );
         }
@@ -879,6 +881,8 @@ mod tests {
                     mugen_frames: None,
                     onion_skin: None,
                     hitboxes: Vec::new(),
+                    occurrence_phases: None,
+                    aerial: false,
                 },
             );
         }
@@ -1139,6 +1143,8 @@ mod tests {
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
         scene.entities.push(ken);

@@ -5,13 +5,27 @@ import {
   addOccurrenceBox,
   addSoundEvent,
   alignPoseSupport,
-  moveBoxBy,
-  removeOccurrenceBox,
-  setOccurrenceBox,
-  type BoxKind,
+  assignPhases,
+  describeAnimationRate,
   describeOccurrences,
+  frameDataDiagnostics,
+  groundGapPx,
+  moveBoxBy,
+  nudgeOccurrenceOffsets,
+  occurrencePhases,
+  phaseInUse,
+  phaseSummary,
+  removeOccurrenceBox,
+  replaceOccurrenceImage,
+  setAerial,
+  setOccurrenceBox,
+  setOccurrencesDuration,
+  snapBasesToPivot,
+  type BoxKind,
+  type CombatPhase,
   moveOccurrence,
   occurrenceBoxes,
+  occurrenceIds,
   occurrenceSocket,
   removeEvent,
   retimeEventsToFit,
@@ -20,6 +34,7 @@ import {
   type TimelineOccurrence,
   type TimelineResult,
 } from "../../core/characterTimeline";
+import { isEditableTarget } from "../../core/keyboardFocus";
 import { getEntityDisplayName } from "../../core/entityDisplay";
 import { resolveLinkedPixelAsset } from "../../core/entityAuthoring";
 import { useCodeFocusStore } from "../../core/codeFocusStore";
@@ -39,6 +54,13 @@ export function modelUsers(entities: Entity[], sprite: SpriteComponent): Entity[
 type SheetGeometry = { width: number; height: number } | null;
 
 const TICK_PIXELS = 12;
+/** Célula de sprite do Mega Drive é múltiplo de 8 px. A grade da bancada usa esse passo. */
+const MD_CELL = 8;
+const PHASE_COLOR: Record<string, string> = {
+  startup: "#F59E0B",
+  active: "#EF4444",
+  recovery: "#3B82F6",
+};
 
 function useSheetGeometry(src: string | null): SheetGeometry {
   const [size, setSize] = useState<SheetGeometry>(null);
@@ -307,6 +329,17 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
   } | null>(null);
   const [boxDraft, setBoxDraft] = useState<Record<string, string>>({});
   const [onion, setOnion] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1);
+  const [showGrid, setShowGrid] = useState(false);
+  const [showPivot, setShowPivot] = useState(true);
+  const [showGround, setShowGround] = useState(true);
+  const [showSilhouette, setShowSilhouette] = useState(false);
+  const [animQuery, setAnimQuery] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [batchDx, setBatchDx] = useState("0");
+  const [batchDy, setBatchDy] = useState("0");
+  const [batchTicks, setBatchTicks] = useState("");
+  const [candidateCell, setCandidateCell] = useState("");
   const playTick = useRef(0);
   const [, forceRender] = useState(0);
 
@@ -320,9 +353,10 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
     const step = (now: number) => {
       acc += now - last;
       last = now;
-      const elapsed = Math.floor(acc / (1000 / tickRate));
+      // Velocidade só inspeciona. O tick gravado continua 1/tickRate s.
+      const elapsed = Math.floor((acc * playbackSpeed) / (1000 / tickRate));
       if (elapsed) {
-        acc -= elapsed * (1000 / tickRate);
+        acc -= (elapsed * (1000 / tickRate)) / playbackSpeed;
         playTick.current += elapsed;
         if (end !== null && !def.loop && playTick.current >= end) {
           setPausedPreviewTick(end);
@@ -335,7 +369,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [playing, def, tickRate]);
+  }, [playing, def, tickRate, playbackSpeed]);
 
   async function addSound() {
     try {
@@ -416,10 +450,21 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
     setReference(null);
     setAnchorDraft({ x: "", y: "" });
     setMessage(null);
-    refineStudioFocus({ entityId: entity.entity_id, animation: name, occurrenceId: null, eventId: null });
+    const nextIds = sprite.animations?.[name] ? occurrenceIds(sprite.animations[name]) : [];
+    const keep = selected && nextIds.includes(selected.id) ? selected.id : null;
+    setPicked(keep ? [keep] : []);
+    refineStudioFocus({ entityId: entity.entity_id, animation: name, occurrenceId: keep, eventId: null });
   }
 
-  function selectOccurrence(occ: TimelineOccurrence) {
+  function selectOccurrence(occ: TimelineOccurrence, event?: { ctrlKey?: boolean; metaKey?: boolean }) {
+    if (event?.ctrlKey || event?.metaKey) {
+      setPicked((current) => {
+        const base = current.length > 0 ? current : selected ? [selected.id] : [];
+        return base.includes(occ.id) ? base.filter((id) => id !== occ.id) : [...base, occ.id];
+      });
+      return;
+    }
+    setPicked([occ.id]);
     setPlaying(false);
     setPausedPreviewTick(null);
     setDurationDraft(null);
@@ -432,6 +477,35 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
     const mark = def?.pose_alignment?.[occ.id]?.anchor;
     setAnchorDraft(mark ? { x: String(mark.x), y: String(mark.y) } : { x: "", y: "" });
     refineStudioFocus({ entityId: entity.entity_id, animation: animationName, occurrenceId: occ.id, boxKey: null, eventId: null });
+  }
+
+  function stepOccurrence(delta: number) {
+    if (!occurrences.length) return;
+    setPlaying(false);
+    setPausedPreviewTick(null);
+    const index = (((selected?.index ?? 0) + delta) % occurrences.length + occurrences.length) % occurrences.length;
+    const next = occurrences[index];
+    if (next) selectOccurrence(next);
+  }
+
+  function togglePlay() {
+    if (!def) return;
+    const end = totalTicks(def, tickRate);
+    if (playing) {
+      setPausedPreviewTick(playTick.current);
+    } else {
+      playTick.current = pausedPreviewTick !== null && (def.loop || end === null || pausedPreviewTick < end)
+        ? pausedPreviewTick
+        : selected?.startTick ?? 0;
+    }
+    setPlaying(!playing);
+  }
+
+  function applyPhase(phase: CombatPhase | "") {
+    if (!def) return;
+    const targets = picked.length > 0 ? picked : selected ? [selected.id] : [];
+    if (!targets.length) return;
+    commit(assignPhases(def, targets, phase), phase ? `Fase ${phase} nas ocorrências selecionadas.` : "Fase removida das ocorrências selecionadas.");
   }
 
   /** Aplica a nova animação no alcance mostrado, numa só entrada de desfazer. */
@@ -455,6 +529,55 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
     logMessage("info", `[Personagem] ${description}${authored ? "" : ` (${users.length} uso(s) do modelo)`}`);
     return true;
   }
+
+  useEffect(() => {
+    if (!def || !animationName) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditableTarget(event.target)) return;
+      if (event.key === " " || event.code === "Space") {
+        event.preventDefault();
+        togglePlay();
+        return;
+      }
+      if (event.key === "ArrowLeft" || event.key === ",") {
+        event.preventDefault();
+        stepOccurrence(-1);
+        return;
+      }
+      if (event.key === "ArrowRight" || event.key === ".") {
+        event.preventDefault();
+        stepOccurrence(1);
+        return;
+      }
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        setPlaybackSpeed((speed) => {
+          const next = event.key === "ArrowUp" ? speed * 2 : speed / 2;
+          return Math.min(4, Math.max(0.25, next));
+        });
+        return;
+      }
+      if (event.key === "g" || event.key === "G") {
+        event.preventDefault();
+        setShowGrid((value) => !value);
+        return;
+      }
+      if (event.key === "o" || event.key === "O") {
+        event.preventDefault();
+        setOnion((value) => !value);
+        return;
+      }
+      const phaseKey: Record<string, CombatPhase> = { "1": "startup", "2": "active", "3": "recovery" };
+      const phase = phaseKey[event.key];
+      if (phase) {
+        event.preventDefault();
+        applyPhase(phase);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   if (!def || !animationName) {
     return (
@@ -499,6 +622,19 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
     };
   };
   const previous = shown && shown.index > 0 ? occurrences[shown.index - 1] : null;
+  const nextOccurrence = shown && shown.index + 1 < occurrences.length ? occurrences[shown.index + 1] : null;
+  const phases = occurrencePhases(def);
+  const summary = phaseSummary(def, tickRate);
+  const sheetCells = sheet
+    ? Math.ceil(sheet.width / sprite.frame_width) * Math.ceil(sheet.height / sprite.frame_height)
+    : undefined;
+  const diagnostics = frameDataDiagnostics(def, {
+    pivotY: pivot.y,
+    frameHeight: sprite.frame_height,
+    sheetFrames: sheetCells,
+  });
+  const shownPhase = shown ? phases[shown.index] ?? "" : "";
+  const attackGated = phaseInUse(def);
   const savedAnchor = authored && shown ? def.pose_alignment?.[shown.id]?.anchor : null;
   const boxOrigin = authored && shown ? imageAt(shownFrame, shown) : { left: axis.x, top: axis.y };
   const selectedBoxData = selected && selectedBox ? occurrenceBoxes(def, selected.id, selectedBox.kind)[selectedBox.index] : null;
@@ -516,9 +652,20 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
           <h2 className="text-xs font-semibold text-[color:var(--rds-text-primary)]">Animações</h2>
           <span className="rounded bg-[#1e293b] px-1 text-[9px] uppercase text-[#94a3b8]">Experimental</span>
         </div>
-        <p className="mb-2 text-[10px] text-[#94a3b8]">{getEntityDisplayName(entity)}{authored ? "" : " · MUGEN importado"}</p>
+        <p className="mb-2 text-[10px] text-[#94a3b8]" data-testid="character-breadcrumb">
+          {getEntityDisplayName(entity)} · {animationName} · ocorrência {selected ? selected.index + 1 : "—"}
+          {authored ? "" : " · MUGEN importado"}
+        </p>
+        <input
+          data-testid="character-anim-search"
+          type="search"
+          value={animQuery}
+          placeholder="Buscar animação"
+          onChange={(event) => setAnimQuery(event.target.value)}
+          className="mb-2 w-full rounded border border-[#334155] bg-[#11111b] px-1 py-0.5"
+        />
         <ul className="space-y-1">
-          {animations.map(([name, anim]) => (
+          {animations.filter(([name]) => name.toLowerCase().includes(animQuery.trim().toLowerCase())).map(([name, anim]) => (
             <li key={name}>
               <button
                 type="button"
@@ -528,7 +675,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                 className={`w-full rounded px-2 py-1 text-left ${name === animationName ? "bg-[#312e81] text-white" : "hover:bg-[#1e293b]"}`}
               >
                 {name}
-                <span className="ml-1 text-[10px]">{anim.frames.length} oc.</span>
+                <span className="ml-1 text-[10px]">{describeAnimationRate(anim, tickRate)}</span>
               </button>
             </li>
           ))}
@@ -544,17 +691,18 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
         <div className="flex flex-wrap items-center gap-2 border-b border-[#27272a] px-2 py-1">
           <button
             type="button"
+            data-testid="character-step-back"
+            title="Ocorrência anterior"
+            onClick={() => stepOccurrence(-1)}
+            className="rounded border border-[#334155] px-2 py-0.5"
+          >
+            ◂
+          </button>
+          <button
+            type="button"
             data-testid="character-play" aria-pressed={playing}
             data-tool-hint={playing ? "Pausar animação" : "Reproduzir animação"}
-            onClick={() => {
-              if (playing) {
-                setPausedPreviewTick(playTick.current);
-              } else {
-                playTick.current = pausedPreviewTick !== null && (def.loop || total === null || pausedPreviewTick < total)
-                  ? pausedPreviewTick : selected?.startTick ?? 0;
-              }
-              setPlaying(!playing);
-            }}
+            onClick={togglePlay}
             className="rounded border border-[#334155] px-2 py-0.5"
           >
             <Icon name={playing ? "pause" : "play"} size={16} />
@@ -564,18 +712,33 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             type="button"
             data-testid="character-step"
             title="Avançar para a próxima ocorrência"
-            onClick={() => {
-              setPlaying(false);
-              const next = occurrences[((selected?.index ?? 0) + 1) % occurrences.length];
-              if (next) selectOccurrence(next);
-            }}
+            onClick={() => stepOccurrence(1)}
             className="rounded border border-[#334155] px-2 py-0.5"
           >
             Próximo quadro ▸
           </button>
+          <span data-testid="character-speed" className="font-mono text-[10px] text-[#94a3b8]" title="Velocidade só da inspeção. O tick gravado não muda.">
+            {playbackSpeed}×
+          </span>
           <label className="flex items-center gap-1">
             <input type="checkbox" data-testid="character-onion" checked={onion} onChange={(e) => setOnion(e.target.checked)} />
-            Onion skin
+            Onion
+          </label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" data-testid="character-grid" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} />
+            Grade
+          </label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" data-testid="character-pivot-toggle" checked={showPivot} onChange={(e) => setShowPivot(e.target.checked)} />
+            Pivô
+          </label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" data-testid="character-ground-toggle" checked={showGround} onChange={(e) => setShowGround(e.target.checked)} />
+            Chão
+          </label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" data-testid="character-silhouette" checked={showSilhouette} onChange={(e) => setShowSilhouette(e.target.checked)} />
+            Silhueta
           </label>
           {authored ? (
             <label className="flex items-center gap-1">
@@ -585,6 +748,9 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             </label>
           ) : null}
           <div className="flex items-center gap-1" role="group" aria-label="Zoom da prévia">
+            <button type="button" data-testid="character-scale-1x" title={`${sprite.frame_width}×${sprite.frame_height} px nativos`}
+              onClick={() => setPreviewZoom(1)} className="rounded border border-[#45475a] px-1 py-0.5">1×</button>
+            <span className="font-mono text-[10px] text-[#94a3b8]">{sprite.frame_width}×{sprite.frame_height}</span>
             <button type="button" aria-label="Reduzir zoom da prévia" disabled={previewZoom <= 1}
               onClick={() => setPreviewZoom((zoom) => zoom - 1)} className="min-h-6 min-w-6 rounded border border-[#45475a] disabled:opacity-45">−</button>
             <span className="font-mono">{previewZoom}×</span>
@@ -606,19 +772,59 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             className="relative mx-auto mb-1 mt-auto shrink-0 bg-[repeating-conic-gradient(#1e293b_0_25%,#0f172a_0_50%)] [background-size:16px_16px]"
             style={{ width: stage.w, height: stage.h }}
           >
+            {showGround ? (
+              <div data-testid="character-ground" aria-hidden="true" className="absolute right-0 left-0 h-px bg-[#10B981]" style={{ top: axis.y }} />
+            ) : null}
             {onion && previous ? (
               <div
                 aria-hidden="true"
-                className="absolute opacity-30"
+                data-testid="character-onion-previous"
+                className="absolute opacity-45 outline outline-1 outline-[#EF4444]"
                 style={{ ...imageAt(def.mugen_frames?.[previous.index], previous), ...cellStyle(src, sheet, sprite, previous.image, scale) }}
+              />
+            ) : null}
+            {onion && nextOccurrence ? (
+              <div
+                aria-hidden="true"
+                data-testid="character-onion-next"
+                className="absolute opacity-45 outline outline-1 outline-[#22D3EE]"
+                style={{ ...imageAt(def.mugen_frames?.[nextOccurrence.index], nextOccurrence), ...cellStyle(src, sheet, sprite, nextOccurrence.image, scale) }}
+              />
+            ) : null}
+            {showSilhouette && shown ? (
+              <div
+                aria-hidden="true"
+                data-testid="character-silhouette-image"
+                className="absolute"
+                style={{
+                  ...imageAt(shownFrame, shown),
+                  left: imageAt(shownFrame, shown).left - 4,
+                  ...cellStyle(src, sheet, sprite, shown.image, scale),
+                  filter: "brightness(0)",
+                }}
               />
             ) : null}
             {shown ? (
               <div
                 data-testid="character-preview-image"
                 data-image={shown.image}
+                data-phase={shownPhase}
                 className="absolute"
                 style={{ ...imageAt(shownFrame, shown), ...cellStyle(src, sheet, sprite, shown.image, scale) }}
+              />
+            ) : null}
+            {showGrid && shown ? (
+              <div
+                data-testid="character-pixel-grid"
+                aria-hidden="true"
+                className="pointer-events-none absolute"
+                style={{
+                  ...imageAt(shownFrame, shown),
+                  width: sprite.frame_width * scale,
+                  height: sprite.frame_height * scale,
+                  backgroundImage: "linear-gradient(to right, rgba(148,163,184,0.45) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.45) 1px, transparent 1px)",
+                  backgroundSize: `${MD_CELL * scale}px ${MD_CELL * scale}px`,
+                }}
               />
             ) : null}
             {authored && shown && activeScene?.entities.map((accessory) => {
@@ -680,6 +886,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                 const r = boxRect(box);
                 if (!r) return null;
                 const attack = kind === "clsn1";
+                if (attack && attackGated && phases[shown.index] !== "active") return null;
                 const isSelected = selectedBox?.kind === kind && selectedBox.index === i;
                 const editable = !playing && shown?.id === selected?.id;
                 const origin = authored ? "desta ocorrência" : shownFrame?.clsn_edited ? "editada" : "importada";
@@ -730,7 +937,23 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                 );
               })
             ) : null}
-            <div aria-hidden="true" className="absolute h-2 w-2 -translate-x-1 -translate-y-1 rounded-full bg-white" style={{ left: axis.x, top: axis.y }} title="Eixo" />
+            {showPivot ? (
+              <div data-testid="character-pivot" aria-hidden="true" className="absolute h-2 w-2 -translate-x-1 -translate-y-1 rounded-full bg-[#10B981]" style={{ left: axis.x, top: axis.y }} title="Pivô" />
+            ) : null}
+            <div
+              data-testid="character-telemetry"
+              className="absolute top-1 left-1 max-w-[220px] rounded bg-black/70 p-1 text-[9px] leading-4 text-white"
+            >
+              <div>{getEntityDisplayName(entity)} · {animationName}</div>
+              <div>Ocorrência {shown ? shown.index + 1 : "—"}/{occurrences.length} · {shownPhase || "sem fase"} · {shown?.ticks ?? 0}q</div>
+              <div>{shown ? `${Math.round(((shown.ticks > 0 ? shown.ticks : 0) * 1000) / 60)} ms a 60 Hz` : ""} · {describeAnimationRate(def, tickRate)}</div>
+              <div>
+                Célula {shown?.image ?? "—"} · pivô {pivot.x},{pivot.y} · chão {shown ? `${groundGapPx(def, shown.id, pivot.y, sprite.frame_height) ?? "—"} px` : "—"}
+                · caixas {shown?.attackBoxes ?? 0} ataque / {shown?.bodyBoxes ?? 0} corpo
+              </div>
+              <div>S {summary.startup}q/{summary.startupMs} ms · A {summary.active}q/{summary.activeMs} ms · R {summary.recovery}q/{summary.recoveryMs} ms</div>
+              <div>Inspeção {playbackSpeed}× · prévia {previewZoom}× · nativo {sprite.frame_width}×{sprite.frame_height}</div>
+            </div>
             {!authored ? <ul className="absolute right-1 top-1 space-y-0.5 rounded bg-black/60 p-1 text-[9px] text-white">
               <li><span className="mr-1 inline-block h-2 w-2 border border-[#3b82f6]" />Corpo (Clsn2)</li>
               <li><span className="mr-1 inline-block h-2 w-2 border border-dashed border-[#f97316]" />Ataque (Clsn1)</li>
@@ -788,6 +1011,77 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
               />
               <span className="ml-1 text-[10px] text-[#94a3b8]">{describeTicks(selected.ticks, tickRate)}</span>
             </label>
+            <label className="block">
+              <span className="mb-0.5 block">Fase (1 startup, 2 active, 3 recovery)</span>
+              <select
+                data-testid="character-phase"
+                value={phases[selected.index] && PHASE_COLOR[phases[selected.index]] ? phases[selected.index] : ""}
+                onChange={(event) => applyPhase(event.target.value as CombatPhase | "")}
+                className="rounded border border-[#45475a] bg-[#11111b] px-1"
+                style={{ borderColor: PHASE_COLOR[phases[selected.index]] ?? undefined }}
+              >
+                <option value="">Sem fase</option>
+                <option value="startup">Startup</option>
+                <option value="active">Active</option>
+                <option value="recovery">Recovery</option>
+              </select>
+            </label>
+            {picked.length > 1 ? (
+              <div data-testid="character-batch" className="space-y-1 rounded border border-[#334155] p-1">
+                <p className="text-[10px]">{picked.length} ocorrências no lote. Um desfazer.</p>
+                <div className="flex flex-wrap gap-1">
+                  <label>ΔX
+                    <input data-testid="character-batch-dx" value={batchDx} onChange={(event) => setBatchDx(event.target.value)}
+                      className="ml-1 w-10 rounded border border-[#45475a] bg-[#11111b] px-1 font-mono" />
+                  </label>
+                  <label>ΔY
+                    <input data-testid="character-batch-dy" value={batchDy} onChange={(event) => setBatchDy(event.target.value)}
+                      className="ml-1 w-10 rounded border border-[#45475a] bg-[#11111b] px-1 font-mono" />
+                  </label>
+                  <button type="button" className="rounded border border-[#334155] px-1"
+                    onClick={() => commit(nudgeOccurrenceOffsets(def, picked, Number(batchDx), Number(batchDy)), `Lote deslocado ${batchDx},${batchDy} px.`)}>
+                    Mover
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  <input data-testid="character-batch-ticks" value={batchTicks} placeholder="ticks" onChange={(event) => setBatchTicks(event.target.value)}
+                    className="w-14 rounded border border-[#45475a] bg-[#11111b] px-1 font-mono" />
+                  <button type="button" className="rounded border border-[#334155] px-1"
+                    onClick={() => commit(setOccurrencesDuration(def, picked, batchTicks, tickRate), `Duração do lote: ${batchTicks} ticks.`)}>
+                    Duração
+                  </button>
+                  {(["startup", "active", "recovery"] as const).map((phase) => (
+                    <button key={phase} type="button" className="rounded border px-1" style={{ borderColor: PHASE_COLOR[phase] }}
+                      onClick={() => applyPhase(phase)}>{phase}</button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-1">
+              <button type="button" data-testid="character-snap-ground" className="rounded border border-[#10B981] px-1 py-0.5"
+                onClick={() => {
+                  const targets = picked.length > 0 ? picked : [selected.id];
+                  commit(snapBasesToPivot(def, targets, pivot.y, sprite.frame_height), "Bases encaixadas no pivô.");
+                }}>
+                Encaixar no chão
+              </button>
+              <label className="flex items-center gap-1">
+                <input data-testid="character-aerial" type="checkbox" checked={Boolean(def.aerial)}
+                  onChange={(event) => commit({ ok: true, def: setAerial(def, event.target.checked) }, event.target.checked ? "Marcada como aérea." : "Marcada como no chão.")} />
+                Aérea
+              </label>
+            </div>
+            <div className="flex flex-wrap items-end gap-1">
+              <label className="flex flex-col text-[10px]">Célula da folha
+                <input data-testid="character-candidate-cell" value={candidateCell} inputMode="numeric"
+                  onChange={(event) => setCandidateCell(event.target.value)}
+                  className="w-16 rounded border border-[#45475a] bg-[#11111b] px-1 font-mono" />
+              </label>
+              <button type="button" data-testid="character-candidate-apply" className="rounded border border-[#334155] px-1 py-0.5"
+                onClick={() => commit(replaceOccurrenceImage(def, selected.id, Number(candidateCell)), `Ocorrência ${selected.index + 1} usa a célula ${candidateCell}.`)}>
+                Trocar célula
+              </button>
+            </div>
             {authored ? (
               <div className="space-y-1">
                 <button type="button" data-testid="character-open-duration-code"
@@ -857,6 +1151,8 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                     key={kind}
                     type="button"
                     data-testid={`character-box-add-${kind}`}
+                    disabled={kind === "clsn1" && attackGated && phases[selected.index] !== "active"}
+                    title={kind === "clsn1" && attackGated && phases[selected.index] !== "active" ? "A caixa de ataque só entra no quadro Active." : undefined}
                     onClick={() => {
                       const initial = authored ? {
                         x1: kind === "clsn1" ? Math.floor(sprite.frame_width / 2) : 0, y1: 0,
@@ -1046,6 +1342,12 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             </div>
           </>
         ) : null}
+        <ul data-testid="character-diagnostics" className="space-y-1 text-[10px] text-[#fbbf24]">
+          {diagnostics.map((item) => <li key={item.code + item.message}>{item.message}</li>)}
+        </ul>
+        <p data-testid="character-shortcuts" className="text-[9px] text-[#64748b]">
+          Espaço reproduz. Setas ou , . andam 1 quadro. Cima/baixo mudam a velocidade. G grade, O onion, 1/2/3 fase.
+        </p>
         {message ? (
           <div
             role={message.tone === "error" ? "alert" : "status"}
@@ -1081,11 +1383,17 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                 data-testid={`character-occurrence-${occ.id}`}
                 data-index={occ.index}
                 data-ticks={occ.ticks}
+                data-phase={phases[occ.index] || ""}
+                data-picked={picked.includes(occ.id) ? "true" : "false"}
                 aria-pressed={occ.id === selected?.id}
                 aria-label={`Ocorrência ${occ.index + 1}, imagem ${occ.image}, ${occ.ticks} ticks`}
-                onClick={() => selectOccurrence(occ)}
-                style={authored ? { minWidth: Math.min(240, Math.max(48, (durationPreview?.id === occ.id ? durationPreview.ticks : occ.ticks) * TICK_PIXELS)) } : undefined}
-                className={`flex flex-col items-center rounded border p-1 ${occ.id === selected?.id ? "border-[#a78bfa] bg-[#312e81]/40" : "border-[#27272a]"}`}
+                onClick={(event) => selectOccurrence(occ, event)}
+                style={{
+                  ...(authored ? { minWidth: Math.min(240, Math.max(48, (durationPreview?.id === occ.id ? durationPreview.ticks : occ.ticks) * TICK_PIXELS)) } : {}),
+                  borderTopColor: PHASE_COLOR[phases[occ.index]] ?? undefined,
+                  borderTopWidth: PHASE_COLOR[phases[occ.index]] ? 3 : undefined,
+                }}
+                className={`flex flex-col items-center rounded border p-1 ${occ.id === selected?.id ? "border-[#a78bfa] bg-[#312e81]/40" : "border-[#27272a]"} ${picked.includes(occ.id) ? "ring-1 ring-[#10B981]" : ""}`}
               >
                 <span className="text-[9px] text-[#94a3b8]">{occ.index + 1}</span>
                 <span style={cellStyle(src, sheet, sprite, occ.image, 1)} className="block min-h-6 min-w-6" />

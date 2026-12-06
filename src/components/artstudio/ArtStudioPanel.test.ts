@@ -21,6 +21,7 @@ import ArtStudioPanel, {
   getSuggestedFrameIndex,
   moveArtStudioSequenceFrame,
   removeArtStudioSequenceFrame,
+  setArtStudioOccurrenceDuration,
   resolveArtStudioSpriteAssetPath,
   type SpriteSequence,
 } from "./ArtStudioPanel";
@@ -232,6 +233,27 @@ describe("ArtStudioPanel helpers", () => {
     expect(removed.hitboxes).toEqual([]);
     expect(removed.pose_alignment).toEqual({});
     expect(removed.pose_code_drafts).toEqual({});
+  });
+
+  it("keeps combat phases on the occurrence and retimes only the selected frame", () => {
+    const passo = {
+      frames: [0, 1, 2],
+      fps: 12,
+      loop: false,
+      occurrence_ids: ["o1", "o2", "o3"],
+      occurrence_phases: ["startup", "active", "recovery"],
+      frame_durations: [2, 3, 4],
+    };
+    const sequences = buildArtStudioSequencesFromSpriteMetadata({ animations: { passo } });
+    const selected = sequences.find((sequence) => sequence.name === "Passo")!;
+    const moved = moveArtStudioSequenceFrame(selected, 0, 2);
+    expect(buildArtStudioAnimations([moved]).animations.passo.occurrence_phases).toEqual(["active", "recovery", "startup"]);
+    const duplicated = duplicateArtStudioSequenceFrame(selected, 1);
+    expect(buildArtStudioAnimations([duplicated]).animations.passo.occurrence_phases).toEqual(["startup", "active", "", "recovery"]);
+    const retimed = setArtStudioOccurrenceDuration(selected, 2, 9, 60);
+    expect(retimed.error).toBeNull();
+    expect(retimed.sequence.sourceAnimation?.frame_durations).toEqual([2, 3, 9]);
+    expect(selected.sourceAnimation?.frame_durations).toEqual([2, 3, 4]);
   });
 
   it("builds sprite command bindings against animation keys without dropping unsupported tokens", () => {

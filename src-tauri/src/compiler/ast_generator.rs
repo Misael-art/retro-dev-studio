@@ -1407,6 +1407,30 @@ fn authored_pose_animations(
             }
         };
         let events = resolve_frame_events(def, &times.iter().map(|&ticks| i32::from(ticks)).collect::<Vec<_>>())?;
+        let phases = match &def.occurrence_phases {
+            Some(phases) if phases.len() != ids.len() => {
+                return Err(format!(
+                    "animação '{}': occurrence_phases ({}) e ocorrências ({}) com tamanhos diferentes",
+                    projected.name,
+                    phases.len(),
+                    ids.len()
+                ));
+            }
+            Some(phases)
+                if phases.iter().any(|phase| {
+                    !phase.is_empty() && phase != "startup" && phase != "active" && phase != "recovery"
+                }) =>
+            {
+                return Err(format!(
+                    "animação '{}': fase desconhecida (use startup, active, recovery ou vazio)",
+                    projected.name
+                ));
+            }
+            other => other.clone(),
+        };
+        // Com alguma fase preenchida, o ataque só existe no Active. Hurt permanece em todas.
+        // Campo ausente ou slots todos vazios: projetos antigos continuam a emitir o ataque.
+        let phase_gate = phases.as_ref().is_some_and(|list| list.iter().any(|phase| !phase.is_empty()));
         let frames = ids.into_iter().zip(times).enumerate().map(|(index, (occurrence_id, ticks))| {
             let offset = if let Some(pose) = def.pose_alignment.get(&occurrence_id) {
                 let in_cell = pose.anchor.x >= 0 && pose.anchor.y >= 0
@@ -1432,7 +1456,10 @@ fn authored_pose_animations(
                 }
                 Ok(boxes)
             };
-            let attack_boxes = boxes("attack")?;
+            let mut attack_boxes = boxes("attack")?;
+            if phase_gate && phases.as_ref().and_then(|list| list.get(index)).map(String::as_str) != Some("active") {
+                attack_boxes.clear();
+            }
             let body_boxes = boxes("hurt")?;
             Ok(AuthoredPoseFrame { occurrence_id, ticks, offset, attack_boxes, body_boxes })
         }).collect::<Result<_, String>>()?;
@@ -4278,6 +4305,89 @@ pub fn collect_input_actions(ast: &AstOutput) -> Vec<InputActionBinding> {
 mod tests {
     use super::*;
 
+    fn phase_pose(phases: Option<Vec<String>>) -> (crate::ugdm::components::SpriteComponent, Vec<SpriteAnimation>) {
+        use crate::ugdm::components::{AnimationDef, SpriteAnimationHitbox, SpriteComponent};
+        let attack = |occurrence: &str, frame: u32| SpriteAnimationHitbox {
+            occurrence_id: Some(occurrence.to_string()),
+            frame,
+            kind: "attack".to_string(),
+            x: 1,
+            y: 1,
+            width: 4,
+            height: 4,
+        };
+        let def = AnimationDef {
+            occurrence_ids: Some(vec!["o1".into(), "o2".into(), "o3".into()]),
+            pose_alignment: Default::default(),
+            pose_sockets: Default::default(),
+            pose_code_drafts: Default::default(),
+            frame_events: Vec::new(),
+            frames: vec![0, 1, 2],
+            fps: 60,
+            looping: false,
+            frame_durations: Some(vec![2, 2, 2]),
+            loop_start: None,
+            mugen_frames: None,
+            onion_skin: None,
+            hitboxes: vec![
+                attack("o1", 0),
+                attack("o2", 1),
+                attack("o3", 2),
+                SpriteAnimationHitbox {
+                    occurrence_id: Some("o1".into()),
+                    frame: 0,
+                    kind: "hurt".to_string(),
+                    x: 0,
+                    y: 0,
+                    width: 8,
+                    height: 8,
+                },
+            ],
+            occurrence_phases: phases,
+            aerial: false,
+        };
+        let mut animations = std::collections::BTreeMap::new();
+        animations.insert("jab".to_string(), def);
+        let sprite = SpriteComponent {
+            asset: "assets/sprites/jab.png".to_string(),
+            frame_width: 16,
+            frame_height: 16,
+            pivot: None,
+            palette_slot: 0,
+            animations,
+            priority: "low".to_string(),
+            meta_sprite: false,
+            commands: Vec::new(),
+        };
+        let ordered = sprite_animations(60, &sprite);
+        (sprite, ordered)
+    }
+
+    #[test]
+    fn occurrence_phases_emit_attack_boxes_only_while_active() {
+        let (sprite, ordered) = phase_pose(Some(vec!["startup".into(), "active".into(), "recovery".into()]));
+        let authored = authored_pose_animations(60, &sprite, &ordered).expect("fases válidas");
+        let frames = &authored[0].frames;
+        assert!(frames[0].attack_boxes.is_empty(), "startup omite o ataque");
+        assert_eq!(frames[0].body_boxes.len(), 1, "hurt permanece no startup");
+        assert_eq!(frames[1].attack_boxes.len(), 1, "active emite o ataque");
+        assert!(frames[2].attack_boxes.is_empty(), "recovery omite o ataque");
+
+        let (legacy, legacy_order) = phase_pose(None);
+        let legacy_authored = authored_pose_animations(60, &legacy, &legacy_order).expect("sem fases");
+        assert_eq!(legacy_authored[0].frames[0].attack_boxes.len(), 1, "projeto sem fases continua a emitir o ataque");
+
+        let (empty, empty_order) = phase_pose(Some(vec!["".into(), "".into(), "".into()]));
+        let empty_authored = authored_pose_animations(60, &empty, &empty_order).expect("slots vazios");
+        assert_eq!(empty_authored[0].frames[2].attack_boxes.len(), 1, "slots todos vazios não ligam o portão");
+
+        let (mut mismatch, mismatch_order) = phase_pose(Some(vec!["startup".into()]));
+        assert!(authored_pose_animations(60, &mismatch, &mismatch_order).is_err());
+        mismatch.animations.get_mut("jab").unwrap().occurrence_phases =
+            Some(vec!["windup".into(), "".into(), "".into()]);
+        assert!(authored_pose_animations(60, &mismatch, &mismatch_order).is_err());
+    }
+
     #[test]
     fn self_targets_resolve_to_the_graph_owner() {
         let graph: StoredNodeGraph = serde_json::from_str(
@@ -4396,6 +4506,8 @@ mod tests {
             ),
             onion_skin: None,
             hitboxes: Vec::new(),
+            occurrence_phases: None,
+            aerial: false,
         };
         let sprite = SpriteComponent {
             asset: "assets/sprites/x.png".to_string(),
@@ -4564,6 +4676,8 @@ mod tests {
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
 
@@ -5533,6 +5647,8 @@ mod tests {
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
         animations.insert(
@@ -5551,6 +5667,8 @@ mod tests {
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
         let logic_graph = json!({
@@ -6879,6 +6997,8 @@ mod tests {
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
         animations.insert(
@@ -6897,6 +7017,8 @@ mod tests {
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
         let mut sfx = HashMap::new();
@@ -7618,6 +7740,8 @@ mod tests {
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
         animations.insert(
@@ -7636,6 +7760,8 @@ mod tests {
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
 

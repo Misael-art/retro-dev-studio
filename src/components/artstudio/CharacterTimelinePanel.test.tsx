@@ -194,6 +194,20 @@ describe("CharacterTimelinePanel", () => {
     expect(anim("ken").frame_events?.[0].tick).toBe(0);
   });
 
+  it("assigns Active to the focused occurrence and keeps the other slots empty", async () => {
+    const select = q("character-phase") as HTMLSelectElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(select, "active");
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await render();
+    expect(anim("ken").occurrence_phases).toEqual(["active", "", ""]);
+    expect(anim("dummy").occurrence_phases).toEqual(["active", "", ""]);
+    expect(useEditorStore.getState().undoStack).toHaveLength(1);
+    await act(async () => useEditorStore.getState().undo());
+    expect(anim("ken").occurrence_phases).toBeUndefined();
+  });
+
   it("reorders occurrences carrying identity and boxes", async () => {
     await act(async () => q("character-occurrence-o2").click());
     await render();

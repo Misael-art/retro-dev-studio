@@ -2626,6 +2626,8 @@ fn derive_sgdk_sprite_sheet_from_rescomp_png(
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
     }
@@ -8591,6 +8593,8 @@ fn mugen_actions_to_animation_defs(
                 mugen_frames: Some(mugen_frames),
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
     }
@@ -10677,6 +10681,8 @@ fn gamemaker_player_animations(frame_count: u32) -> BTreeMap<String, AnimationDe
             mugen_frames: None,
             onion_skin: None,
             hitboxes: Vec::new(),
+            occurrence_phases: None,
+            aerial: false,
         },
     );
     if frame_count > 1 {
@@ -10697,6 +10703,8 @@ fn gamemaker_player_animations(frame_count: u32) -> BTreeMap<String, AnimationDe
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
     }
@@ -12232,6 +12240,8 @@ fn godot_animation_defs<'a>(
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
     }
@@ -13895,6 +13905,8 @@ fn openbor_animation_to_def(block: &OpenBorAnimationBlock) -> AnimationDef {
         mugen_frames,
         onion_skin: None,
         hitboxes: Vec::new(),
+        occurrence_phases: None,
+        aerial: false,
     }
 }
 
@@ -16097,6 +16109,8 @@ fn reference_player_prefab() -> Entity {
             mugen_frames: None,
             onion_skin: None,
             hitboxes: Vec::new(),
+            occurrence_phases: None,
+            aerial: false,
         },
     );
     animations.insert(
@@ -16115,6 +16129,8 @@ fn reference_player_prefab() -> Entity {
             mugen_frames: None,
             onion_skin: None,
             hitboxes: Vec::new(),
+            occurrence_phases: None,
+            aerial: false,
         },
     );
     animations.insert(
@@ -16133,6 +16149,8 @@ fn reference_player_prefab() -> Entity {
             mugen_frames: None,
             onion_skin: None,
             hitboxes: Vec::new(),
+            occurrence_phases: None,
+            aerial: false,
         },
     );
 
@@ -16275,6 +16293,8 @@ fn reference_goal_prefab() -> Entity {
                         mugen_frames: None,
                         onion_skin: None,
                         hitboxes: Vec::new(),
+                        occurrence_phases: None,
+                        aerial: false,
                     },
                 )]),
                 priority: "foreground".to_string(),
@@ -16315,6 +16335,8 @@ fn reference_passage_prefab() -> Entity {
                         mugen_frames: None,
                         onion_skin: None,
                         hitboxes: Vec::new(),
+                        occurrence_phases: None,
+                        aerial: false,
                     },
                 )]),
                 priority: "foreground".to_string(),
@@ -23869,6 +23891,8 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                                 mugen_frames: None,
                                 onion_skin: None,
                                 hitboxes: Vec::new(),
+                                occurrence_phases: None,
+                                aerial: false,
                             },
                         ),
                         (
@@ -23887,6 +23911,8 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                                 mugen_frames: None,
                                 onion_skin: None,
                                 hitboxes: Vec::new(),
+                                occurrence_phases: None,
+                                aerial: false,
                             },
                         ),
                     ]),
@@ -23945,6 +23971,8 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             })
         );
         assert_eq!(
@@ -23963,6 +23991,8 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             })
         );
         assert_eq!(sprite.commands.len(), 1);

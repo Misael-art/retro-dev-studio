@@ -112,6 +112,13 @@ pub struct AnimationDef {
     #[serde(default)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub frame_events: Vec<FrameEvent>,
+    /// Fase de combate por ocorrencia (`startup`, `active`, `recovery` ou vazio), paralela a `frames`.
+    /// Ausente, ou todos os slots vazios: a caixa de ataque continua a ser emitida como hoje.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence_phases: Option<Vec<String>>,
+    /// Movimento aereo. O diagnostico de base acima do chao nao se aplica.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aerial: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -269,6 +276,8 @@ mod sprite_command_tests {
                     height: 14,
                 },
             ],
+            occurrence_phases: Some(vec!["startup".to_string(), "active".to_string()]),
+            aerial: true,
         };
 
         let json = serde_json::to_string(&animation).expect("animation serializes");
@@ -279,6 +288,16 @@ mod sprite_command_tests {
         assert_eq!(restored.onion_skin.as_ref().unwrap().opacity, 0.35);
         assert_eq!(restored.hitboxes[0].kind, "attack");
         assert_eq!(restored.hitboxes[1].kind, "collision");
+        assert_eq!(
+            restored.occurrence_phases.as_deref(),
+            Some(["startup".to_string(), "active".to_string()].as_slice())
+        );
+        assert!(restored.aerial);
+
+        let legacy: AnimationDef = serde_json::from_str(r#"{"frames":[0],"fps":12,"loop":false}"#)
+            .expect("projeto antigo sem fases");
+        assert!(legacy.occurrence_phases.is_none());
+        assert!(!legacy.aerial);
     }
 }
 

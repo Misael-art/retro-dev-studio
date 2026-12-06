@@ -58,7 +58,7 @@ import { constrainSpriteFrameSize } from "../../core/sceneConstraints";
 import { useSpriteAnimator } from "./useSpriteAnimator";
 import { getEntityDisplayName } from "../../core/entityDisplay";
 import { buildTilemapAuthoringBrush, resolveLinkedPixelAsset, resolvePrimaryAuthoringSurface } from "../../core/entityAuthoring";
-import { occurrenceDurations, occurrenceIds, setOccurrenceDuration } from "../../core/characterTimeline";
+import { describeAnimationRate, frameDataDiagnostics, occurrenceDurations, occurrenceIds, setOccurrenceDuration } from "../../core/characterTimeline";
 
 const ARTSTUDIO_SUPPORTED_FORMATS_LABEL = "PNG, BMP, JPG/JPEG, GIF, WebP e PPM";
 const ARTSTUDIO_CANVAS_MIN_ZOOM = 0.2;
@@ -420,6 +420,10 @@ function withArtStudioFrameOrder(sequence: SpriteSequence, frames: number[], ord
     ...(source.pose_alignment ? { pose_alignment: Object.fromEntries(Object.entries(source.pose_alignment).filter(([id]) => keep.has(id))) } : {}),
     ...(source.pose_sockets ? { pose_sockets: Object.fromEntries(Object.entries(source.pose_sockets).filter(([id]) => keep.has(id))) } : {}),
     ...(source.pose_code_drafts ? { pose_code_drafts: Object.fromEntries(Object.entries(source.pose_code_drafts).filter(([id]) => keep.has(id))) } : {}),
+    // Índice -1 é quadro novo (duplicata): ainda sem fase, para não herdar a fase do vizinho.
+    ...(source.occurrence_phases
+      ? { occurrence_phases: order.map((index) => (index < 0 ? "" : source.occurrence_phases?.[index] ?? "")) }
+      : {}),
     ...(loopStart !== undefined ? { loop_start: loopStart } : {}),
   };
   return { ...sequence, frames, sourceAnimation, loopStart, ...(hitboxes ? { hitboxes } : {}) };
@@ -496,6 +500,39 @@ export function removeArtStudioSequenceFrame(
     nextSequence.hitboxes = hitboxes;
   }
   return nextSequence;
+}
+
+/** Duração de UMA ocorrência da sequência. `order` é a posição na fita, não o índice da imagem. */
+export function setArtStudioOccurrenceDuration(
+  sequence: SpriteSequence,
+  order: number,
+  duration: number,
+  projectFps = 60,
+): { sequence: SpriteSequence; error: string | null } {
+  if (!Number.isInteger(order) || order < 0 || order >= sequence.frames.length) {
+    return { sequence, error: "Quadro inexistente nesta sequência." };
+  }
+  const ticks = normalizeFrameDuration(duration);
+  const frame = sequence.frames[order];
+  const source = sequence.sourceAnimation;
+  if (!source) {
+    return {
+      sequence: { ...sequence, frameDurations: { ...sequence.frameDurations, [frame]: ticks } },
+      error: null,
+    };
+  }
+  const id = occurrenceIds(source)[order];
+  if (!id) return { sequence, error: "Ocorrência inexistente nesta sequência." };
+  const changed = setOccurrenceDuration(source, id, String(ticks), projectFps);
+  if (!changed.ok) return { sequence, error: changed.message };
+  return {
+    sequence: {
+      ...sequence,
+      sourceAnimation: changed.def,
+      frameDurations: { ...sequence.frameDurations, [frame]: ticks },
+    },
+    error: null,
+  };
 }
 
 export function buildArtStudioHitboxCMetadata(
@@ -949,6 +986,8 @@ interface ArtStudioState {
   commandImportSource: string;
   commandButtonProfile: CommandButtonProfile;
   activeSequenceId: string | null;
+  /** Posição na fita da sequência ativa. Duração, duplicar e remover usam este quadro. */
+  activeFrameOrder: number;
   playing: boolean;
   compression: string;
   spriteName: string;
@@ -1046,12 +1085,13 @@ type ArtStudioAction =
   | { type: "DELETE_SEQUENCE"; id: string }
   | { type: "RENAME_SEQUENCE"; id: string; name: string }
   | { type: "SELECT_SEQUENCE"; id: string | null }
+  | { type: "SELECT_SEQUENCE_FRAME"; id: string; index: number }
   | { type: "TOGGLE_FRAME"; cellIndex: number }
   | { type: "SET_SEQUENCE_FRAMES"; id: string; frames: number[] }
   | { type: "MOVE_SEQUENCE_FRAME"; id: string; fromIndex: number; toIndex: number }
   | { type: "DUPLICATE_SEQUENCE_FRAME"; id: string; index: number }
   | { type: "REMOVE_SEQUENCE_FRAME"; id: string; index: number }
-  | { type: "SET_SEQUENCE_FRAME_DURATION"; id: string; frame: number; duration: number; projectFps?: number }
+  | { type: "SET_SEQUENCE_FRAME_DURATION"; id: string; frame: number; duration: number; projectFps?: number; order?: number }
   | { type: "SET_SEQUENCE_LOOP_START"; id: string; loopStart: number }
   | { type: "SET_SEQUENCE_ONION_SKIN"; id: string; onionSkin: SpriteAnimationOnionSkin }
   | { type: "UPSERT_SEQUENCE_HITBOX"; id: string; hitbox: SpriteAnimationHitbox }
@@ -1196,7 +1236,16 @@ function artStudioReducer(state: ArtStudioState, action: ArtStudioAction): ArtSt
         ),
       };
     case "SELECT_SEQUENCE":
-      return { ...state, activeSequenceId: action.id };
+      return { ...state, activeSequenceId: action.id, activeFrameOrder: 0 };
+    case "SELECT_SEQUENCE_FRAME": {
+      const sequence = state.sequences.find((item) => item.id === action.id);
+      const last = Math.max(0, (sequence?.frames.length ?? 1) - 1);
+      return {
+        ...state,
+        activeSequenceId: action.id,
+        activeFrameOrder: Math.max(0, Math.min(last, Math.trunc(action.index))),
+      };
+    }
     case "TOGGLE_FRAME": {
       const active = state.sequences.find((sequence) => sequence.id === state.activeSequenceId);
       if (!active) {
@@ -1206,14 +1255,21 @@ function artStudioReducer(state: ArtStudioState, action: ArtStudioAction): ArtSt
       if (active.sourceAnimation) {
         const next = frameIndex >= 0 ? removeArtStudioSequenceFrame(active, frameIndex)
           : withArtStudioFrameOrder(active, [...active.frames, action.cellIndex], [...active.frames.map((_, index) => index), -1]);
-        return { ...state, sequences: state.sequences.map((sequence) => sequence.id === active.id ? next : sequence) };
+        const activeFrameOrder = frameIndex >= 0
+          ? Math.max(0, Math.min(next.frames.length - 1, state.activeFrameOrder > frameIndex ? state.activeFrameOrder - 1 : state.activeFrameOrder))
+          : next.frames.length - 1;
+        return { ...state, activeFrameOrder, sequences: state.sequences.map((sequence) => sequence.id === active.id ? next : sequence) };
       }
       const frames =
         frameIndex >= 0
           ? active.frames.filter((_, index) => index !== frameIndex)
           : [...active.frames, action.cellIndex].sort((left, right) => left - right);
+      const activeFrameOrder = frameIndex >= 0
+        ? Math.max(0, Math.min(Math.max(frames.length - 1, 0), state.activeFrameOrder > frameIndex ? state.activeFrameOrder - 1 : state.activeFrameOrder))
+        : Math.max(0, frames.indexOf(action.cellIndex));
       return {
         ...state,
+        activeFrameOrder,
         sequences: state.sequences.map((sequence) =>
           sequence.id === state.activeSequenceId ? { ...sequence, frames } : sequence
         ),
@@ -1238,6 +1294,9 @@ function artStudioReducer(state: ArtStudioState, action: ArtStudioAction): ArtSt
     case "MOVE_SEQUENCE_FRAME":
       return {
         ...state,
+        activeFrameOrder: state.activeSequenceId === action.id && state.activeFrameOrder === action.fromIndex
+          ? action.toIndex
+          : state.activeFrameOrder,
         sequences: state.sequences.map((sequence) =>
           sequence.id === action.id
             ? moveArtStudioSequenceFrame(sequence, action.fromIndex, action.toIndex)
@@ -1247,6 +1306,9 @@ function artStudioReducer(state: ArtStudioState, action: ArtStudioAction): ArtSt
     case "DUPLICATE_SEQUENCE_FRAME":
       return {
         ...state,
+        activeFrameOrder: state.activeSequenceId === action.id && state.activeFrameOrder === action.index
+          ? action.index + 1
+          : state.activeFrameOrder,
         sequences: state.sequences.map((sequence) =>
           sequence.id === action.id
             ? duplicateArtStudioSequenceFrame(sequence, action.index)
@@ -1256,6 +1318,9 @@ function artStudioReducer(state: ArtStudioState, action: ArtStudioAction): ArtSt
     case "REMOVE_SEQUENCE_FRAME":
       return {
         ...state,
+        activeFrameOrder: state.activeSequenceId === action.id
+          ? Math.max(0, state.activeFrameOrder > action.index ? state.activeFrameOrder - 1 : Math.min(state.activeFrameOrder, Math.max(0, (state.sequences.find((item) => item.id === action.id)?.frames.length ?? 1) - 2)))
+          : state.activeFrameOrder,
         sequences: state.sequences.map((sequence) =>
           sequence.id === action.id
             ? removeArtStudioSequenceFrame(sequence, action.index)
@@ -1265,6 +1330,15 @@ function artStudioReducer(state: ArtStudioState, action: ArtStudioAction): ArtSt
     case "SET_SEQUENCE_FRAME_DURATION": {
       const sequence = state.sequences.find((item) => item.id === action.id);
       if (!sequence) return state;
+      if (Number.isInteger(action.order)) {
+        const changed = setArtStudioOccurrenceDuration(sequence, action.order ?? 0, action.duration, action.projectFps);
+        if (changed.error) return { ...state, validationError: changed.error };
+        return {
+          ...state,
+          validationError: null,
+          sequences: state.sequences.map((item) => item.id === sequence.id ? changed.sequence : item),
+        };
+      }
       const duration = normalizeFrameDuration(action.duration);
       let sourceAnimation = sequence.sourceAnimation;
       if (sourceAnimation) {
@@ -1382,6 +1456,7 @@ function artStudioReducer(state: ArtStudioState, action: ArtStudioAction): ArtSt
         ...state,
         sequences: [...state.sequences, seq],
         activeSequenceId: action.id,
+        activeFrameOrder: 0,
         validationError: null,
       };
     }
@@ -1402,6 +1477,7 @@ function artStudioReducer(state: ArtStudioState, action: ArtStudioAction): ArtSt
         ...state,
         sequences: action.sequences,
         activeSequenceId: action.sequences.find(sequence => sequence.frames.length > 0)?.id ?? null,
+        activeFrameOrder: 0,
         validationError: null,
       };
     case "SET_PLAYING":
@@ -1446,6 +1522,7 @@ const INITIAL_STATE: ArtStudioState = {
   commandImportSource: "",
   commandButtonProfile: "megadrive",
   activeSequenceId: null,
+  activeFrameOrder: 0,
   playing: false,
   compression: "NONE",
   spriteName: "sprite",
@@ -1548,6 +1625,7 @@ function useArtStudioContext() {
 
 function ArtStudioTimelineSection() {
   const { state, dispatch, usedFrameCount, handleAddSequence } = useArtStudioContext();
+  const projectFps = useEditorStore((editor) => editor.projectFps);
   const [manualCommandName, setManualCommandName] = useState("Manual command");
   const [manualCommandNotation, setManualCommandNotation] = useState("");
   const [manualCommandWindow, setManualCommandWindow] = useState(20);
@@ -1579,6 +1657,9 @@ function ArtStudioTimelineSection() {
             </span>
             <span className="rounded-full border border-[#313244] bg-[#0b1220] px-2.5 py-1 text-[10px] font-semibold text-[#94a3b8]">
               Frames usados {usedFrameCount}
+            </span>
+            <span data-testid="artstudio-cell-size" className="rounded-full border border-[#313244] bg-[#0b1220] px-2.5 py-1 text-[10px] font-semibold text-[#94a3b8]">
+              Célula {state.frameWidth}×{state.frameHeight} px
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -1653,7 +1734,11 @@ function ArtStudioTimelineSection() {
                     </button>
                   </div>
                   <div className="flex items-center justify-between text-[11px] text-[#94a3b8]">
-                    <span>{sequence.frames.length} frame(s)</span>
+                    <span>
+                      {sequence.sourceAnimation
+                        ? describeAnimationRate({ ...sequence.sourceAnimation, fps: sequence.fps }, projectFps)
+                        : `${sequence.frames.length}q · ${sequence.fps} fps`}
+                    </span>
                     <span>{sequence.loop ? "Loop" : "One shot"}</span>
                   </div>
                   <div className="truncate rounded-xl border border-[#1f2937] bg-[#111827] px-2.5 py-2 text-[11px] text-[#94a3b8]">
@@ -1672,9 +1757,10 @@ function ArtStudioTimelineSection() {
                           type="button"
                           draggable
                           data-testid={`artstudio-frame-chip-${sequence.id}-${frameIndex}`}
+                          aria-pressed={isActive && frameIndex === state.activeFrameOrder}
                           onClick={(event) => {
                             event.stopPropagation();
-                            dispatch({ type: "SELECT_SEQUENCE", id: sequence.id });
+                            dispatch({ type: "SELECT_SEQUENCE_FRAME", id: sequence.id, index: frameIndex });
                           }}
                           onDragStart={(event) => {
                             event.stopPropagation();
@@ -1701,7 +1787,7 @@ function ArtStudioTimelineSection() {
                               });
                             }
                           }}
-                          className="rounded-lg border border-[#334155] bg-[#111827] px-2 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors hover:border-[#cba6f7] hover:text-[#e9d5ff]"
+                          className={`rounded-lg border px-2 py-1 font-mono text-[10px] transition-colors hover:border-[#cba6f7] hover:text-[#e9d5ff] ${isActive && frameIndex === state.activeFrameOrder ? "border-[#10B981] bg-[#064e3b] text-[#d1fae5]" : "border-[#334155] bg-[#111827] text-[#cbd5e1]"}`}
                           title="Arraste para reordenar este frame na timeline"
                         >
                           {frame}
@@ -1930,16 +2016,23 @@ function ArtStudioInspectorSection() {
         : hardwareBudgetSummary.tone === "ok"
           ? "border-[#a6e3a1]/35 bg-[#a6e3a1]/10 text-[#bbf7d0]"
           : "border-[#334155] bg-[#111827] text-[#94a3b8]";
-  const activeFrame = activeSequence?.frames[0] ?? 0;
+  const frameOrder = activeSequence
+    ? Math.max(0, Math.min(Math.max(activeSequence.frames.length - 1, 0), state.activeFrameOrder))
+    : 0;
+  const activeFrame = activeSequence?.frames[frameOrder] ?? 0;
   const projectFps = useEditorStore((editor) => editor.projectFps);
   const activeTarget = useEditorStore((editor) => editor.activeTarget);
   const occurrenceAnimation = activeSequence?.sourceAnimation;
-  const imageDurations = occurrenceAnimation
-    ? new Set(occurrenceDurations({ ...occurrenceAnimation, fps: activeSequence?.fps ?? occurrenceAnimation.fps }, projectFps)
-      .filter((_, index) => occurrenceAnimation.frames[index] === activeFrame))
-    : null;
-  const activeFrameDuration = imageDurations && imageDurations.size > 1
-    ? "" : imageDurations?.values().next().value ?? activeSequence?.frameDurations?.[activeFrame] ?? 1;
+  const occurrenceTicks = occurrenceAnimation
+    ? occurrenceDurations({ ...occurrenceAnimation, fps: activeSequence?.fps ?? occurrenceAnimation.fps }, projectFps)[frameOrder]
+    : undefined;
+  const activeFrameDuration = occurrenceTicks ?? activeSequence?.frameDurations?.[activeFrame] ?? 1;
+  const frameDiagnostics = occurrenceAnimation
+    ? frameDataDiagnostics(
+      { ...occurrenceAnimation, fps: activeSequence?.fps ?? occurrenceAnimation.fps },
+      { pivotY: state.frameHeight, frameHeight: state.frameHeight, sheetFrames: state.suggestedFrames.length || undefined },
+    )
+    : [];
   const activeHitbox = activeSequence?.hitboxes?.find((hitbox) => !hitbox.occurrence_id && hitbox.frame === activeFrame) ?? {
     frame: activeFrame,
     kind: "attack" as SpriteAnimationHitboxKind,
@@ -2097,11 +2190,11 @@ function ArtStudioInspectorSection() {
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <label className="space-y-1 text-[11px] text-[#94a3b8]">
-                    <span>{activeSequence.sourceAnimation ? "Duração da imagem" : "Duração"}</span>
+                    <span>{activeSequence.sourceAnimation ? "Duração desta ocorrência" : "Duração"}</span>
                     <input
                       type="number"
                       min={1}
-                      title={activeSequence.sourceAnimation ? "Afeta as ocorrências desta imagem. Use a timeline para ajustar uma só ocorrência." : undefined}
+                      title={activeSequence.sourceAnimation ? "Altera só o quadro selecionado na fita." : undefined}
                       value={activeFrameDuration}
                       placeholder="Varia"
                       disabled={activeSequence.frames.length === 0}
@@ -2111,6 +2204,7 @@ function ArtStudioInspectorSection() {
                           type: "SET_SEQUENCE_FRAME_DURATION",
                           id: activeSequence.id,
                           frame: activeFrame,
+                          order: frameOrder,
                           duration: Number(event.target.value) || 1,
                           projectFps,
                         });
@@ -2146,7 +2240,7 @@ function ArtStudioInspectorSection() {
                       dispatch({
                         type: "MOVE_SEQUENCE_FRAME",
                         id: activeSequence.id,
-                        fromIndex: 0,
+                        fromIndex: frameOrder,
                         toIndex: activeSequence.frames.length - 1,
                       })
                     }
@@ -2158,7 +2252,7 @@ function ArtStudioInspectorSection() {
                     type="button"
                     disabled={activeSequence.frames.length === 0}
                     onClick={() =>
-                      dispatch({ type: "DUPLICATE_SEQUENCE_FRAME", id: activeSequence.id, index: 0 })
+                      dispatch({ type: "DUPLICATE_SEQUENCE_FRAME", id: activeSequence.id, index: frameOrder })
                     }
                     className="rounded-lg border border-[#334155] px-2 py-1 text-[10px] font-semibold text-[#cbd5e1] disabled:opacity-40"
                   >
@@ -2168,13 +2262,18 @@ function ArtStudioInspectorSection() {
                     type="button"
                     disabled={activeSequence.frames.length === 0}
                     onClick={() =>
-                      dispatch({ type: "REMOVE_SEQUENCE_FRAME", id: activeSequence.id, index: 0 })
+                      dispatch({ type: "REMOVE_SEQUENCE_FRAME", id: activeSequence.id, index: frameOrder })
                     }
                     className="rounded-lg border border-[#f38ba8]/35 bg-[#f38ba8]/10 px-2 py-1 text-[10px] font-semibold text-[#fecdd3] disabled:opacity-40"
                   >
                     Remover frame
                   </button>
                 </div>
+                {frameDiagnostics.length > 0 ? (
+                  <ul data-testid="artstudio-frame-diagnostics" className="mt-2 space-y-1 text-[10px] text-[#fbbf24]">
+                    {frameDiagnostics.map((item) => <li key={item.code + item.message}>{item.message}</li>)}
+                  </ul>
+                ) : null}
               </div>
               <div
                 data-testid="artstudio-onion-skin"
@@ -3935,9 +4034,14 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
           frame.x + frame.width / 2,
           frame.y + frame.height / 2
         );
+        if (order === state.activeFrameOrder) {
+          ctx.strokeStyle = "#10B981";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(frame.x + 0.5, frame.y + 0.5, frame.width - 1, frame.height - 1);
+        }
       }
 
-      const activeFrameIndex = activeSequence.frames[0] ?? -1;
+      const activeFrameIndex = activeSequence.frames[Math.max(0, Math.min(activeSequence.frames.length - 1, state.activeFrameOrder))] ?? -1;
       const activeFrame = state.suggestedFrames.find((frame) => frame.index === activeFrameIndex);
       const overlays = buildArtStudioPreviewOverlays(
         activeSequence,
@@ -3957,7 +4061,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
         }
       }
     }
-  }, [state.spriteSheetSize, state.frameWidth, state.frameHeight, state.suggestedFrames, activeSequence]);
+  }, [state.spriteSheetSize, state.frameWidth, state.frameHeight, state.suggestedFrames, state.activeFrameOrder, activeSequence]);
 
   useEffect(() => {
     const canvas = previewCanvasRef.current;
@@ -3979,7 +4083,10 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
     }
 
     const image = imageRef.current;
-    const cellIndex = state.playing ? currentPreviewCell : activeSequence?.frames[0] ?? -1;
+    const stoppedOrder = activeSequence
+      ? Math.max(0, Math.min(activeSequence.frames.length - 1, state.activeFrameOrder))
+      : 0;
+    const cellIndex = state.playing ? currentPreviewCell : activeSequence?.frames[stoppedOrder] ?? -1;
     const frame = state.suggestedFrames.find((candidate) => candidate.index === cellIndex);
 
     if (cellIndex < 0 || !frame) {
@@ -4042,6 +4149,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
     state.frameHeight,
     currentPreviewCell,
     state.playing,
+    state.activeFrameOrder,
     activeSequence,
     state.suggestedFrames,
   ]);

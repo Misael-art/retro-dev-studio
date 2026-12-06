@@ -5,8 +5,18 @@ import {
   addSoundEvent,
   addOccurrenceBox,
   alignPoseSupport,
+  assignPhases,
+  describeAnimationRate,
   describeOccurrences,
+  frameDataDiagnostics,
+  groundGapPx,
   moveOccurrence,
+  nudgeOccurrenceOffsets,
+  occurrencePhases,
+  phaseSummary,
+  replaceOccurrenceImage,
+  setOccurrencesDuration,
+  snapBasesToPivot,
   occurrenceBoxes,
   occurrenceIds,
   removeEvent,
@@ -162,6 +172,59 @@ describe("characterTimeline", () => {
     const event = ok.def.frame_events![0];
     expect(event).toMatchObject({ occurrence: "o3", tick: 0, kind: "sound", origin: "authored" });
     expect(removeEvent(ok.def, event.id).frame_events).toEqual([]);
+  });
+
+  it("keeps combat phases with the occurrence and derives milliseconds from 1/60 s", () => {
+    const assigned = assignPhases(kenLike(), ["o2"], "active");
+    expect(assigned.ok).toBe(true);
+    if (!assigned.ok) return;
+    expect(assigned.def.occurrence_phases).toEqual(["", "active", ""]);
+    const moved = moveOccurrence(assigned.def, "o2", 0);
+    expect(moved.ok && moved.def.occurrence_phases).toEqual(["active", "", ""]);
+    expect(phaseSummary(assigned.def).activeMs).toBe(Math.round((2 * 1000) / 60));
+    expect(describeAnimationRate(kenLike(), 60)).toBe("3q · 30 fps");
+    const cleared = assignPhases(assigned.def, ["o2"], "");
+    expect(cleared.ok && cleared.def.occurrence_phases).toBeUndefined();
+  });
+
+  it("snaps the cell base onto the pivot and warns when the base floats", () => {
+    const def: AnimationDef = { frames: [0, 1], fps: 60, loop: false, occurrence_ids: ["o1", "o2"] };
+    expect(groundGapPx(def, "o1", 32, 32)).toBe(0);
+    expect(groundGapPx({ ...def, pose_alignment: { o1: { anchor: { x: 0, y: 31 }, offset: { x: 0, y: -4 } } } }, "o1", 32, 32)).toBe(4);
+    const snapped = snapBasesToPivot(def, ["o1"], 0, 32);
+    expect(snapped.ok && snapped.def.pose_alignment?.o1.offset).toEqual({ x: 0, y: -32 });
+    const floating = frameDataDiagnostics(def, { pivotY: 32, frameHeight: 32 });
+    expect(floating.some((item) => item.code === "float")).toBe(false);
+    const lifted = frameDataDiagnostics({
+      ...def,
+      pose_alignment: { o2: { anchor: { x: 0, y: 31 }, offset: { x: 0, y: -8 } } },
+    }, { pivotY: 32, frameHeight: 32 });
+    expect(lifted.some((item) => item.message.includes("flutua 8 px"))).toBe(true);
+    const aerial = frameDataDiagnostics({ ...def, aerial: true, pose_alignment: { o2: { anchor: { x: 0, y: 31 }, offset: { x: 0, y: -8 } } } }, { pivotY: 32, frameHeight: 32 });
+    expect(aerial.some((item) => item.code === "float")).toBe(false);
+  });
+
+  it("diagnoses combat phases, pivot jumps and sheet cells without writing the animation", () => {
+    const attack = assignPhases(kenLike(), ["o1"], "startup");
+    if (!attack.ok) throw new Error(attack.message);
+    expect(frameDataDiagnostics(attack.def, { pivotY: 0, frameHeight: 1 }).map((item) => item.code)).toContain("attack-without-active");
+    const active = assignPhases(attack.def, ["o1"], "active");
+    if (!active.ok) throw new Error(active.message);
+    expect(frameDataDiagnostics(active.def, { pivotY: 104, frameHeight: 112 }).some((item) => item.code === "active-without-hitbox")).toBe(true);
+    const jumped = nudgeOccurrenceOffsets(kenLike(), ["o2"], 0, 12);
+    if (!jumped.ok) throw new Error(jumped.message);
+    expect(frameDataDiagnostics(jumped.def, { pivotY: 0, frameHeight: 1 }).some((item) => item.code === "pivot-jump")).toBe(true);
+    expect(frameDataDiagnostics(kenLike(), { pivotY: 0, frameHeight: 1 }).some((item) => item.code === "pivot-jump")).toBe(false);
+    const outside = frameDataDiagnostics({ frames: [9], fps: 60, loop: false }, { pivotY: 0, frameHeight: 8, sheetFrames: 4 });
+    expect(outside.some((item) => item.code === "sheet")).toBe(true);
+    const batch = setOccurrencesDuration(kenLike(), ["o1", "o3"], "4");
+    expect(batch.ok && batch.def.frame_durations).toEqual([4, 2, 4]);
+    expect(setOccurrencesDuration(kenLike(), ["o1", "nope"], "4").ok).toBe(false);
+    expect(kenLike().frame_durations).toEqual([2, 2, 2]);
+    const swapped = replaceOccurrenceImage(kenLike(), "o1", 7);
+    expect(swapped.ok && swapped.def.frames).toEqual([7, 2, 1]);
+    expect(replaceOccurrenceImage(kenLike(), "o1", 4096).ok).toBe(false);
+    expect(occurrencePhases({ frames: [0], fps: 1, loop: false })).toEqual([""]);
   });
 });
 

@@ -188,6 +188,10 @@ export function moveOccurrence(def: AnimationDef, occurrence: string, toIndex: n
     occurrence_ids: order.map((index) => ids[index]),
     ...(def.frame_durations || def.mugen_frames ? { frame_durations: permute(occurrenceDurations(def)) } : {}),
     ...(def.mugen_frames ? { mugen_frames: permute(def.mugen_frames) } : {}),
+    // A fase viaja com a identidade da ocorrência. Slot novo não existe neste movimento.
+    ...(def.occurrence_phases
+      ? { occurrence_phases: order.map((index) => def.occurrence_phases?.[index] ?? "") }
+      : {}),
   };
   return { ok: true, def: next };
 }
@@ -337,4 +341,227 @@ export function removeOccurrenceBox(def: AnimationDef, occurrence: string, kind:
 
 export function moveBoxBy(box: MugenCollisionBox, dx: number, dy: number): MugenCollisionBox {
   return { x1: box.x1 + dx, y1: box.y1 + dy, x2: box.x2 + dx, y2: box.y2 + dy };
+}
+
+// ── Frame data (Experimental, FRAME01–FRAME06) ────────────────────────────────
+// O tick de 1/60 s continua a unidade. O milissegundo mostrado é só ticks × 1000/60.
+
+export const COMBAT_PHASES = ["startup", "active", "recovery"] as const;
+export type CombatPhase = (typeof COMBAT_PHASES)[number];
+
+const PHASE_NAMES = new Set<string>(["", ...COMBAT_PHASES]);
+
+/** Slots efetivos. Sem o campo, cada ocorrência fica sem fase e a emissão antiga se mantém. */
+export function occurrencePhases(def: AnimationDef): string[] {
+  const phases = def.occurrence_phases;
+  if (!phases) return def.frames.map(() => "");
+  return def.frames.map((_, index) => phases[index] ?? "");
+}
+
+/** Há fase atribuída: a caixa de ataque só vale no Active. */
+export function phaseInUse(def: AnimationDef): boolean {
+  return (def.occurrence_phases ?? []).some((phase) => phase !== "");
+}
+
+export function assignPhases(def: AnimationDef, ids: readonly string[], phase: CombatPhase | ""): TimelineResult {
+  if (phase !== "" && !COMBAT_PHASES.includes(phase)) {
+    return { ok: false, message: "Fase desconhecida. Use startup, active ou recovery." };
+  }
+  const occurrence = occurrenceIds(def);
+  if (ids.length === 0 || ids.some((id) => !occurrence.includes(id))) {
+    return { ok: false, message: "Uma das ocorrências selecionadas não existe nesta animação." };
+  }
+  const next = occurrencePhases(def);
+  for (const id of ids) next[occurrence.indexOf(id)] = phase;
+  // Todos vazios: apaga o campo para o projeto antigo continuar a emitir o ataque.
+  const stored = next.every((slot) => slot === "") ? undefined : next;
+  const migrated = withOccurrenceIds(def);
+  if (stored) return { ok: true, def: { ...migrated, occurrence_phases: stored } };
+  const cleared = { ...migrated };
+  delete cleared.occurrence_phases;
+  return { ok: true, def: cleared };
+}
+
+export function phaseSummary(def: AnimationDef, projectFps = 60) {
+  const durations = occurrenceDurations(def, projectFps);
+  const ticks = { startup: 0, active: 0, recovery: 0 };
+  occurrencePhases(def).forEach((phase, index) => {
+    if (phase === "startup" || phase === "active" || phase === "recovery") {
+      const value = durations[index] ?? 0;
+      if (value > 0) ticks[phase] += value;
+    }
+  });
+  const ms = (value: number) => Math.round((value * 1000) / 60);
+  return {
+    ...ticks,
+    startupMs: ms(ticks.startup),
+    activeMs: ms(ticks.active),
+    recoveryMs: ms(ticks.recovery),
+  };
+}
+
+/** `Nq · fps` a partir da soma dos ticks. Quadro parado (-1) mostra "parado". */
+export function describeAnimationRate(def: AnimationDef, projectFps = 60): string {
+  const count = def.frames.length;
+  const durations = occurrenceDurations(def, projectFps);
+  if (durations.some((ticks) => ticks < 0)) return `${count}q · parado`;
+  const sum = durations.reduce((total, ticks) => total + Math.max(0, ticks), 0);
+  if (sum <= 0 || projectFps <= 0) return `${count}q`;
+  const fps = (projectFps * count) / sum;
+  const label = Number.isInteger(fps) ? String(fps) : fps.toFixed(1).replace(/\.0$/, "");
+  return `${count}q · ${label} fps`;
+}
+
+/**
+ * Folga da base da célula em relação ao pivô/chão, em px.
+ * Positivo = a base está acima do chão. O eixo Y da prévia autoral cresce para baixo,
+ * então `offset.y` positivo desce a imagem: folga = pivô.y − altura − offset.y.
+ */
+export function groundGapPx(def: AnimationDef, occurrence: string, pivotY: number, frameHeight: number): number | null {
+  const index = occurrenceIds(def).indexOf(occurrence);
+  if (index < 0) return null;
+  const offsetY = def.pose_alignment?.[occurrence]?.offset.y ?? 0;
+  return pivotY - frameHeight - offsetY;
+}
+
+/** Encosta a base da célula no pivô: offset.y = pivô.y − altura. O X do deslocamento fica. */
+export function snapBasesToPivot(def: AnimationDef, ids: readonly string[], pivotY: number, frameHeight: number): TimelineResult {
+  const known = occurrenceIds(def);
+  if (ids.length === 0 || ids.some((id) => !known.includes(id))) {
+    return { ok: false, message: "Uma das ocorrências selecionadas não existe nesta animação." };
+  }
+  const poseAlignment = { ...def.pose_alignment };
+  for (const id of ids) {
+    const current = poseAlignment[id];
+    const anchor = current?.anchor ?? { x: 0, y: Math.max(0, frameHeight - 1) };
+    const offset = { x: current?.offset.x ?? 0, y: pivotY - frameHeight };
+    if (![offset.x, offset.y, anchor.x, anchor.y].every((pixel) => Number.isSafeInteger(pixel) && Math.abs(pixel) <= BOX_LIMIT)) {
+      return { ok: false, message: `O deslocamento precisa ficar entre -${BOX_LIMIT} e ${BOX_LIMIT} px em cada eixo.` };
+    }
+    poseAlignment[id] = { anchor, offset };
+  }
+  return { ok: true, def: { ...withOccurrenceIds(def), pose_alignment: poseAlignment } };
+}
+
+/** Um deslocamento para várias ocorrências. Uma chamada, um desfazer. */
+export function nudgeOccurrenceOffsets(def: AnimationDef, ids: readonly string[], dx: number, dy: number): TimelineResult {
+  if (!Number.isInteger(dx) || !Number.isInteger(dy)) return { ok: false, message: "Use deslocamentos inteiros em pixels." };
+  const known = occurrenceIds(def);
+  if (ids.length === 0 || ids.some((id) => !known.includes(id))) {
+    return { ok: false, message: "Uma das ocorrências selecionadas não existe nesta animação." };
+  }
+  const poseAlignment = { ...def.pose_alignment };
+  for (const id of ids) {
+    const current = poseAlignment[id];
+    const anchor = current?.anchor ?? { x: 0, y: 0 };
+    const offset = { x: (current?.offset.x ?? 0) + dx, y: (current?.offset.y ?? 0) + dy };
+    if (![offset.x, offset.y].every((pixel) => Number.isSafeInteger(pixel) && Math.abs(pixel) <= BOX_LIMIT)) {
+      return { ok: false, message: `O deslocamento precisa ficar entre -${BOX_LIMIT} e ${BOX_LIMIT} px em cada eixo.` };
+    }
+    poseAlignment[id] = { anchor, offset };
+  }
+  return { ok: true, def: { ...withOccurrenceIds(def), pose_alignment: poseAlignment } };
+}
+
+/** Falha fechada: se uma ocorrência recusar a duração, nenhuma do lote é gravada. */
+export function setOccurrencesDuration(def: AnimationDef, ids: readonly string[], raw: string, projectFps = 60): TimelineResult {
+  if (ids.length === 0) return { ok: false, message: "Selecione ao menos uma ocorrência." };
+  let next = def;
+  for (const id of ids) {
+    const result = setOccurrenceDuration(next, id, raw, projectFps);
+    if (!result.ok) return result;
+    next = result.def;
+  }
+  return { ok: true, def: next };
+}
+
+/** Troca a célula da folha desta ocorrência. Índice já importado, não geração de imagem. */
+export function replaceOccurrenceImage(def: AnimationDef, occurrence: string, image: number): TimelineResult {
+  if (!Number.isInteger(image) || image < 0 || image > 4095) {
+    return { ok: false, message: "A célula precisa ser um índice inteiro de 0 a 4095." };
+  }
+  const index = occurrenceIds(def).indexOf(occurrence);
+  if (index < 0) return { ok: false, message: `Ocorrência '${occurrence}' não existe nesta animação.` };
+  return {
+    ok: true,
+    def: {
+      ...withOccurrenceIds(def),
+      frames: def.frames.map((frame, position) => (position === index ? image : frame)),
+    },
+  };
+}
+
+export function setAerial(def: AnimationDef, aerial: boolean): AnimationDef {
+  if (aerial) return { ...def, aerial: true };
+  const next = { ...def };
+  delete next.aerial;
+  return next;
+}
+
+export interface FrameDiagnostic {
+  code: string;
+  message: string;
+}
+
+/** Avisos antes de gravar. Não altera a animação. */
+export function frameDataDiagnostics(
+  def: AnimationDef,
+  options: { pivotY: number; frameHeight: number; sheetFrames?: number },
+): FrameDiagnostic[] {
+  const messages: FrameDiagnostic[] = [];
+  const phases = def.occurrence_phases;
+  if (phases && phases.length !== def.frames.length) {
+    messages.push({
+      code: "phase-length",
+      message: `Fases (${phases.length}) e ocorrências (${def.frames.length}) com tamanhos diferentes.`,
+    });
+  }
+  (phases ?? []).forEach((phase, index) => {
+    if (!PHASE_NAMES.has(phase)) {
+      messages.push({ code: "phase-name", message: `Ocorrência ${index + 1} tem fase desconhecida “${phase}”.` });
+    }
+  });
+  const slots = occurrencePhases(def);
+  const ids = occurrenceIds(def);
+  const hasAttack = ids.some((id) => occurrenceBoxes(def, id, "clsn1").length > 0);
+  const hasPhase = slots.some((phase) => phase !== "");
+  const combat = hasAttack || hasPhase || slots.includes("active");
+  if (combat && !slots.includes("active")) {
+    messages.push({ code: "attack-without-active", message: "Ataque sem quadro Active." });
+  }
+  slots.forEach((phase, index) => {
+    if (phase === "active" && occurrenceBoxes(def, ids[index], "clsn1").length === 0) {
+      messages.push({ code: "active-without-hitbox", message: `Ocorrência ${index + 1} está Active e não tem hitbox.` });
+    }
+  });
+  if (!def.aerial) {
+    ids.forEach((id, index) => {
+      const gap = groundGapPx(def, id, options.pivotY, options.frameHeight);
+      if (gap !== null && gap > 0) {
+        messages.push({ code: "float", message: `Ocorrência ${index + 1} flutua ${gap} px acima do chão.` });
+      }
+    });
+  }
+  for (let index = 1; index < ids.length; index += 1) {
+    const previous = def.pose_alignment?.[ids[index - 1]]?.offset ?? { x: 0, y: 0 };
+    const next = def.pose_alignment?.[ids[index]]?.offset ?? { x: 0, y: 0 };
+    const jump = Math.hypot(next.x - previous.x, next.y - previous.y);
+    if (jump > 8) {
+      messages.push({
+        code: "pivot-jump",
+        message: `O pivô salta ${Math.round(jump)} px entre as ocorrências ${index} e ${index + 1}.`,
+      });
+    }
+  }
+  if (options.sheetFrames !== undefined) {
+    def.frames.forEach((frame, index) => {
+      if (!Number.isInteger(frame) || frame < 0 || frame >= options.sheetFrames!) {
+        messages.push({
+          code: "sheet",
+          message: `Ocorrência ${index + 1} aponta para a célula ${frame}, fora da folha (${options.sheetFrames} células).`,
+        });
+      }
+    });
+  }
+  return messages;
 }
