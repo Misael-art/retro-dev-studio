@@ -94,5 +94,41 @@ describe("HardwareLimitsPanel", () => {
     expect(rows[0]?.textContent).toContain("21/20 sprites");
     expect(rows[0]?.textContent).toContain("flicker previsto");
     expect(container.textContent).toContain("O core ainda não confirmou");
+    expect(container.querySelector("[data-testid='scanline-camera-cull']")?.textContent).toContain("Sem câmera");
+  });
+
+  it("keeps an off-camera sprite out of the flicker prediction", async () => {
+    const scene = {
+      scene_id: "room",
+      entities: [
+        {
+          entity_id: "cam",
+          display_name: "Câmera",
+          transform: { x: 0, y: 0 },
+          components: { camera: { offset_x: 0, offset_y: 0 } },
+        },
+        {
+          entity_id: "near",
+          transform: { x: 16, y: 40 },
+          components: { sprite: { asset: "hero", frame_width: 16, frame_height: 16 } },
+        },
+        {
+          entity_id: "far",
+          transform: { x: 400, y: 40 },
+          components: { sprite: { asset: "hero", frame_width: 16, frame_height: 16 } },
+        },
+      ],
+      background_layers: [],
+    } as Scene;
+    useEditorStore.setState({ activeTarget: "megadrive", activeScene: scene, hwStatus: null });
+    await act(async () => {
+      root.render(<HardwareLimitsPanel compact />);
+      await flush();
+    });
+    const cull = container.querySelector("[data-testid='scanline-camera-cull']")?.textContent ?? "";
+    expect(cull).toContain("1 na janela");
+    expect(cull).toContain("1 fora");
+    expect(container.querySelector("[data-testid='scanline-flicker-row']")).toBeNull();
+    expect(container.querySelector("[data-testid='scanline-flicker-clear']")?.textContent).toContain("Pico 1");
   });
 });

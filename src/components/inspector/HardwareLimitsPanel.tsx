@@ -1,4 +1,6 @@
+import { resolveSceneWorldMetrics } from "../../core/sceneWorldModel";
 import {
+  partitionSpritesByView,
   predictScanlineFlicker,
   scanlinePixelLimit,
   spriteSpansFromScene,
@@ -122,13 +124,18 @@ function fallbackHwStatus(target: "megadrive" | "snes"): HwStatus {
   };
 }
 
-function ScanlineFlickerMap({ prediction, spriteLimit, pixelLimit }: { prediction: ScanlineFlickerPrediction; spriteLimit: number; pixelLimit: number }) {
+function ScanlineFlickerMap({ prediction, spriteLimit, pixelLimit, camera }: { prediction: ScanlineFlickerPrediction; spriteLimit: number; pixelLimit: number; camera: { label: string; active: number; outside: number } | null }) {
   const shown = prediction.overflows.slice(0, 8);
   const rest = prediction.overflows.length - shown.length;
   return (
     <div data-testid="scanline-flicker-map" className="border-b border-[#313244] px-3 py-1.5 text-[10px] text-[#a6adc8]">
       <div className="font-semibold uppercase tracking-[0.12em] text-[#bac2de]">Mapa de scanline · Experimental</div>
       <p className="text-[#6c7086]">Previsão do editor nas {VISIBLE_NTSC_LINES} linhas NTSC. O core ainda não confirmou estas linhas.</p>
+      <p data-testid="scanline-camera-cull">
+        {camera
+          ? `Câmera ${camera.label}: ${camera.active} na janela · ${camera.outside} fora, sem sprite nesta previsão.`
+          : "Sem câmera: a previsão conta todos os sprites."}
+      </p>
       {prediction.peakLine === null ? (
         <p>Nenhum sprite na cena.</p>
       ) : prediction.overflows.length === 0 ? (
@@ -163,15 +170,20 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
 
   const status: HwStatus = hwStatus ?? fallbackHwStatus(activeTarget);
   const collected = spriteSpansFromScene(activeScene);
+  const cameraFrame = activeScene ? resolveSceneWorldMetrics(activeScene, activeTarget).camera : null;
+  const windowed = partitionSpritesByView(collected.spans, cameraFrame);
   const flicker = predictScanlineFlicker(
-    collected.spans,
+    windowed.active,
     {
       spriteLimit: status.scanline_sprite_limit,
       pixelLimit: scanlinePixelLimit(activeTarget),
       visibleLines: VISIBLE_NTSC_LINES,
     },
-    collected.metaSpriteCount,
+    windowed.active.filter((span) => span.meta).length,
   );
+  const cameraCull = cameraFrame
+    ? { label: cameraFrame.label, active: windowed.active.length, outside: windowed.outside.length }
+    : null;
 
   const hasErrors = status.errors.length > 0;
   const hasWarnings = status.warnings.length > 0;
@@ -226,11 +238,12 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
               <GaugeRow label="Sprites" used={status.sprite_count} limit={status.sprite_limit} />
             </>
           )}
-          {flicker.overflows.length > 0 ? (
-            <p data-testid="scanline-flicker-compact" className="px-3 pb-2 text-[9px] text-[#f38ba8]">
-              {flicker.overflows.length} linhas com flicker previsto
-            </p>
-          ) : null}
+          <ScanlineFlickerMap
+            prediction={flicker}
+            spriteLimit={status.scanline_sprite_limit}
+            pixelLimit={scanlinePixelLimit(activeTarget)}
+            camera={cameraCull}
+          />
           {(status.errors[0] || status.warnings[0]) && (
             <p
               className="px-3 pb-2 text-[9px] text-[#fab387]"
@@ -308,6 +321,7 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
         prediction={flicker}
         spriteLimit={status.scanline_sprite_limit}
         pixelLimit={scanlinePixelLimit(activeTarget)}
+        camera={cameraCull}
       />
       <GaugeRow
         label="DMA / frame"

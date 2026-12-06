@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { Scene } from "./ipc/sceneService";
-import { predictScanlineFlicker, scanlinePixelLimit, spriteSpansFromScene, VISIBLE_NTSC_LINES } from "./scanlineSpriteMap";
+import { partitionSpritesByView, predictScanlineFlicker, scanlinePixelLimit, spriteSpansFromScene, VISIBLE_NTSC_LINES } from "./scanlineSpriteMap";
 
 const budget = { spriteLimit: 20, pixelLimit: 320, visibleLines: VISIBLE_NTSC_LINES };
 
-function span(id: string, y: number, height = 8, width = 16) {
-  return { id, y, height, width };
+function span(id: string, y: number, height = 8, width = 16, x = 0) {
+  return { id, x, y, height, width };
 }
 
 describe("predictScanlineFlicker", () => {
@@ -35,6 +35,28 @@ describe("predictScanlineFlicker", () => {
   it("uses the spec pixel ceilings", () => {
     expect(scanlinePixelLimit("megadrive")).toBe(320);
     expect(scanlinePixelLimit("snes")).toBe(272);
+  });
+});
+
+describe("partitionSpritesByView", () => {
+  const view = { x: 0, y: 0, width: 320, height: 224 };
+
+  it("keeps a sprite inside the frame and one within the 32 px margin, and parks the rest", () => {
+    const inside = span("in", 40, 16, 16, 10);
+    const margin = span("edge", 40, 16, 16, 320);
+    const far = span("far", 40, 16, 16, 400);
+    const split = partitionSpritesByView([inside, margin, far], view);
+    expect(split.active.map((item) => item.id)).toEqual(["in", "edge"]);
+    expect(split.outside.map((item) => item.id)).toEqual(["far"]);
+    const map = predictScanlineFlicker(split.active, budget);
+    expect(map.peakSprites).toBe(2);
+    expect(map.overflows).toEqual([]);
+  });
+
+  it("counts every sprite when the scene has no camera", () => {
+    const spans = [span("a", 0, 8, 8, 900)];
+    expect(partitionSpritesByView(spans, null).outside).toEqual([]);
+    expect(partitionSpritesByView(spans, null).active).toEqual(spans);
   });
 });
 

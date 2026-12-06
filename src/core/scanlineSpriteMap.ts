@@ -14,9 +14,44 @@ export function scanlinePixelLimit(target: "megadrive" | "snes"): number {
 
 export interface ScanlineSpriteSpan {
   id: string;
+  x: number;
   y: number;
   height: number;
   width: number;
+  meta?: boolean;
+}
+
+/** Uma célula máxima do Mega Drive (32×32) além da moldura visível. */
+export const CAMERA_CULL_MARGIN = 32;
+
+export interface CameraView {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Quem não cruza a janela da câmera, mais a margem, fica de fora da previsão.
+ * A cena não é alterada: isto não emite despawn e o core não foi medido.
+ */
+export function partitionSpritesByView(
+  spans: ScanlineSpriteSpan[],
+  view: CameraView | null,
+  margin = CAMERA_CULL_MARGIN,
+): { active: ScanlineSpriteSpan[]; outside: ScanlineSpriteSpan[] } {
+  if (!view) return { active: spans, outside: [] };
+  const left = view.x - margin;
+  const top = view.y - margin;
+  const right = view.x + view.width + margin;
+  const bottom = view.y + view.height + margin;
+  const active: ScanlineSpriteSpan[] = [];
+  const outside: ScanlineSpriteSpan[] = [];
+  for (const span of spans) {
+    const hits = span.x < right && span.x + span.width > left && span.y < bottom && span.y + span.height > top;
+    (hits ? active : outside).push(span);
+  }
+  return { active, outside };
 }
 
 export interface ScanlineBudget {
@@ -65,7 +100,14 @@ export function spriteSpansFromScene(scene: Scene | null | undefined): { spans: 
     const height = sprite.frame_height;
     const width = sprite.frame_width;
     if (!(height > 0) || !(width > 0)) continue;
-    spans.push({ id: entity.entity_id, y: entity.transform.y, height, width });
+    spans.push({
+      id: entity.entity_id,
+      x: entity.transform.x,
+      y: entity.transform.y,
+      height,
+      width,
+      meta: Boolean(sprite.meta_sprite),
+    });
   }
   return { spans, metaSpriteCount };
 }
