@@ -1,6 +1,8 @@
-//! External SMSForge projects retain their own source, manifest and compiler.
+//! SMSForge projects keep their own source and manifest; the Studio builds them with its
+//! locked SDCC/devkitSMS toolchain (`compiler::sms_toolchain`).
 pub mod fighting;
 pub(crate) mod preview;
+use crate::compiler::sms_toolchain;
 use crate::core::rom_mastering::sha256_hex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -237,50 +239,149 @@ fn has_sms_header(data: &[u8]) -> bool {
     crate::emulator::libretro_ffi::has_master_system_header(data)
 }
 
+/// Working copy of the project for one build: the original stays untouched and the
+/// recipe's staged sources (`session/changes`) replace their originals.
+fn stage_workdir(project: &Path, changes: &Path, work: &Path) -> Result<(), String> {
+    fn copy(from: &Path, to: &Path, root: &Path) -> Result<(), String> {
+        fs::create_dir_all(to).map_err(|e| e.to_string())?;
+        for entry in fs::read_dir(from).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let source = entry.path();
+            let relative = source.strip_prefix(root).unwrap_or(&source);
+            if relative == Path::new(".git") || relative == Path::new("out/candidates") {
+                continue;
+            }
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            if kind.is_symlink() {
+                let resolved = source.canonicalize().map_err(|e| e.to_string())?;
+                if !resolved.starts_with(root) {
+                    return Err(format!("Link fora do projeto: {}", relative.display()));
+                }
+            }
+            let target = to.join(entry.file_name());
+            if source.is_dir() {
+                copy(&source, &target, root)?;
+            } else {
+                fs::copy(&source, &target).map_err(|e| format!("{}: {e}", relative.display()))?;
+            }
+        }
+        Ok(())
+    }
+    copy(project, work, project)?;
+    if changes.is_dir() {
+        copy(changes, work, changes)?;
+    }
+    Ok(())
+}
+
+fn write_plan(plan: &sms_toolchain::SmsBuildPlan, file: &Path) -> Result<(), String> {
+    let mut bytes = Vec::new();
+    for command in &plan.commands {
+        for argument in command {
+            let text = argument
+                .to_str()
+                .ok_or("Argumento de build com codificação inválida.")?;
+            if text.is_empty() || text.contains('\0') {
+                return Err("Argumento de build vazio ou com NUL.".into());
+            }
+            bytes.extend_from_slice(text.as_bytes());
+            bytes.push(0);
+        }
+        bytes.push(0);
+    }
+    fs::write(file, bytes).map_err(|e| e.to_string())
+}
+
+/// Runs the plan. Unix hosts go through the admission script (Fôlego and a bounded
+/// scope on the Deck); other hosts run each argv directly, appending to the log.
+fn run_plan(
+    plan: &sms_toolchain::SmsBuildPlan,
+    session: &Path,
+    log: &Path,
+) -> Result<std::process::ExitStatus, String> {
+    let output = fs::File::create(log).map_err(|e| e.to_string())?;
+    if cfg!(unix) {
+        let plan_file = session.join("build-plan.bin");
+        write_plan(plan, &plan_file)?;
+        return Command::new("bash")
+            .args(["-c", SCRIPT, "retrodev-sms"])
+            .arg(session)
+            .arg(&plan.workdir)
+            .arg(&plan_file)
+            .stdout(output.try_clone().map_err(|e| e.to_string())?)
+            .stderr(output)
+            .status()
+            .map_err(|e| e.to_string());
+    }
+    let mut last = None;
+    for command in &plan.commands {
+        let (program, arguments) = command.split_first().ok_or("Comando de build vazio.")?;
+        let status = Command::new(program)
+            .args(arguments)
+            .current_dir(&plan.workdir)
+            .stdout(output.try_clone().map_err(|e| e.to_string())?)
+            .stderr(output.try_clone().map_err(|e| e.to_string())?)
+            .status()
+            .map_err(|e| format!("{}: {e}", Path::new(program).display()))?;
+        if !status.success() {
+            return Ok(status);
+        }
+        last = Some(status);
+    }
+    last.ok_or_else(|| "Plano de build vazio.".to_string())
+}
+
+#[derive(Serialize)]
+struct BuildRecord<'a> {
+    schema: &'static str,
+    project: &'a str,
+    variant: &'a str,
+    rom_sha256: &'a str,
+    rom_bytes: u64,
+    sms_header_verified: bool,
+    toolchain: sms_toolchain::ToolchainIdentity,
+    manifest_sha256: String,
+    staged_profile: bool,
+    smsforge_quality_gates: &'static str,
+}
+
 fn build(directory: String, variant: String) -> Result<Cartridge, String> {
     let _guard = BUILD
         .try_lock()
-        .map_err(|_| "Já existe uma compilação SMSForge em andamento.")?;
-    if !cfg!(target_os = "linux") {
-        return Err("O build SMSForge com isolamento de arquivos está disponível no Linux.".into());
-    }
+        .map_err(|_| "Já existe uma compilação Master System em andamento.")?;
     let project = inspect(Path::new(&directory))?;
-    let manifest = json(&resolve(&project.directory, Path::new(&variant))?)?;
+    let manifest_path = resolve(&project.directory, Path::new(&variant))?;
+    let manifest = json(&manifest_path)?;
     if manifest["name"] != project.name
         || manifest["platform"] != "sega_master_system"
         || !manifest["toolchain"].is_object()
     {
         return Err("A variante precisa ser um manifesto do mesmo jogo e console.".into());
     }
-    let forge = forge()?;
+    let toolchain = sms_toolchain::SmsToolchain::locate()?;
+    let identity = sms_toolchain::identity(&toolchain)?;
     let (id, session) = new_session(&project.directory)?;
     fighting::stage_profile(&project.directory, &manifest, &session)?;
+    let work = session.join("work");
+    stage_workdir(&project.directory, &session.join("changes"), &work)?;
+    let out = Path::new("out/rds-build");
+    let plan = sms_toolchain::plan(&toolchain, &work, &manifest, &project.name, out)?;
+    for folder in ["obj", "rom"] {
+        fs::create_dir_all(work.join(out).join(folder)).map_err(|e| e.to_string())?;
+    }
     let log = session.join("build.log");
-    let output = fs::File::create(&log).map_err(|e| e.to_string())?;
-    let status = Command::new("bash")
-        .args(["-c", SCRIPT, "retrodev-smsforge"])
-        .arg(forge)
-        .arg(&project.directory)
-        .arg(&variant)
-        .arg(&session)
-        .stdout(output.try_clone().map_err(|e| e.to_string())?)
-        .stderr(output)
-        .status()
-        .map_err(|e| e.to_string())?;
-    let artifact = Path::new("changes/out/candidates").join(&id);
-    if !status.success() {
-        let compiler_log = session.join(&artifact).join("logs_build.txt");
+    let status = run_plan(&plan, &session, &log)?;
+    if !status.success() || !plan.rom.is_file() {
         return Err(format!(
-            "{}\n{}\nLog: {}",
+            "A compilação Master System falhou ({status}).\n{}\nLog: {}",
             log_tail(&log),
-            log_tail(&compiler_log),
             log.display()
         ));
     }
-    let record = json(&resolve(&session, &artifact.join("build_record.json"))?)?;
-    let rom_rel = Path::new("rom").join(format!("{}.sms", project.name));
-    let rom = resolve(&session, &artifact.join(&rom_rel))?;
-    let data = fs::read(&rom).map_err(|e| e.to_string())?;
+    let map = fs::read_to_string(&plan.map).map_err(|e| format!("Mapa do linker: {e}"))?;
+    sms_toolchain::verify_code_bank_map(&map, &plan.code_banks)?;
+    let data = fs::read(&plan.rom).map_err(|e| e.to_string())?;
+    sms_toolchain::verify_padding(data.len() as u64, plan.padding.as_deref())?;
     let sha256 = sha256_hex(&data);
     let sms_header_verified = has_sms_header(&data);
     if project.arena.is_some() && !sms_header_verified {
@@ -289,25 +390,27 @@ fn build(directory: String, variant: String) -> Result<Cartridge, String> {
             log.display()
         ));
     }
-    if data.is_empty()
-        || record["schema"] != "smsforge.candidate_build/v1"
-        || record["project"] != project.name
-        || record["axes"]["build"] != true
-        || record["axes"]["validation_report"] != true
-        || record["rom_path"]
-            != Path::new("out/candidates")
-                .join(&id)
-                .join(&rom_rel)
-                .to_string_lossy()
-                .as_ref()
-        || record["rom_sha256"] != sha256
-        || record["rom_bytes"].as_u64() != Some(data.len() as u64)
-    {
-        return Err(format!(
-            "A ROM e o recibo da compilação divergem. Log: {}",
-            log.display()
-        ));
-    }
+    let rom_dir = session.join("rom");
+    fs::create_dir_all(&rom_dir).map_err(|e| e.to_string())?;
+    let rom = rom_dir.join(format!("{}.sms", project.name));
+    fs::write(&rom, &data).map_err(|e| e.to_string())?;
+    let record = BuildRecord {
+        schema: "retrodev.sms_build/v1",
+        project: &project.name,
+        variant: &variant,
+        rom_sha256: &sha256,
+        rom_bytes: data.len() as u64,
+        sms_header_verified,
+        toolchain: identity,
+        manifest_sha256: sha256_hex(&fs::read(&manifest_path).map_err(|e| e.to_string())?),
+        staged_profile: session.join("round-profile.json").is_file(),
+        smsforge_quality_gates: "not_run",
+    };
+    fs::write(
+        session.join("build_record.json"),
+        serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
     let result = Cartridge {
         sms_header_verified,
         session: id,
@@ -346,10 +449,7 @@ fn resolve_cartridge(root: &Path, id: &str) -> Result<(PathBuf, PathBuf), String
     let result: Cartridge =
         serde_json::from_value(json(&resolve(&dir, Path::new("cartridge.json"))?)?)
             .map_err(|e| e.to_string())?;
-    let rel = Path::new("changes/out/candidates")
-        .join(id)
-        .join("rom")
-        .join(format!("{}.sms", result.name));
+    let rel = Path::new("rom").join(format!("{}.sms", result.name));
     let rom = resolve(&dir, &rel)?;
     if result.session != id
         || rom != result.rom
@@ -541,7 +641,7 @@ mod tests {
         assert!(resolve(&root, Path::new("../wrong.json")).is_err());
         let id = "rds-sms-123-4";
         let session = root.join(id);
-        let rom_dir = session.join("changes/out/candidates").join(id).join("rom");
+        let rom_dir = session.join("rom");
         fs::create_dir_all(&rom_dir).unwrap();
         let rom = rom_dir.join("demo.sms");
         fs::write(&rom, b"original").unwrap();
@@ -565,5 +665,18 @@ mod tests {
         fs::write(&rom, b"changed").unwrap();
         assert!(resolve_cartridge(&root, id).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Prova manual pela cadeia do Studio (SDCC/devkitSMS do host lock):
+    /// `RDS_SMS_BUILD_PROOF=<projeto> cargo test --lib build_project_with_studio_toolchain -- --ignored --nocapture`
+    #[test]
+    #[ignore = "compila um projeto Master System real com SDCC/devkitSMS"]
+    fn build_project_with_studio_toolchain() {
+        let Some(project) = std::env::var_os("RDS_SMS_BUILD_PROOF") else {
+            return;
+        };
+        let variant = std::env::var("RDS_SMS_BUILD_VARIANT").unwrap_or_else(|_| NOMINAL.into());
+        let cartridge = build(project.to_string_lossy().into_owned(), variant).unwrap();
+        println!("{}", serde_json::to_string_pretty(&cartridge).unwrap());
     }
 }

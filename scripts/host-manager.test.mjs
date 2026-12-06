@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -15,8 +15,12 @@ import {
   ensure,
   ensurePortableArtifact,
   expandTokens,
+  adoptInstalledSourceBuilds,
+  adoptSharedCargoTarget,
   installSourceBuild,
   installRequirement,
+  sharedCargoTargetDir,
+  sourceBuildIdentity,
   isSupportedHost,
   pacmanBatchPlan,
   privilegedPacmanCommand,
@@ -321,7 +325,7 @@ describe("host requirements contract", () => {
       hostCache,
       host: { platform: "linux", arch: "x64" },
       pathEnv: process.env.PATH,
-      env: process.env,
+      env: { ...process.env, RDS_HOST_CACHE: directory },
       manifest: { artifacts: [artifact] },
     };
     try {
@@ -337,6 +341,155 @@ describe("host requirements contract", () => {
     } finally {
       rmSync(portablePath, { force: true });
     }
+  });
+});
+
+describe("source builds and Cargo target across lock digests", () => {
+  function sourceFixture(directory, script) {
+    const packageRoot = path.join(directory, "package");
+    const sourceRoot = path.join(packageRoot, "fixture-source");
+    const archivePath = path.join(directory, "fixture.tar.gz");
+    mkdirSync(sourceRoot, { recursive: true });
+    writeFileSync(path.join(sourceRoot, "step.mjs"), script, "utf8");
+    expect(spawnSync("tar", ["-czf", archivePath, "-C", packageRoot, "fixture-source"]).status).toBe(0);
+    const archive = readFileSync(archivePath);
+    const artifact = {
+      id: "reuse-source",
+      platform: "all",
+      version: "1.0.0",
+      format: "tar.gz",
+      sha256: createHash("sha256").update(archive).digest("hex"),
+      size: statSync(archivePath).size,
+      url: "https://example.test/reuse-source.tar.gz",
+    };
+    const portablePath = path.join(repoRoot, "toolchains", ".cache", "artifacts", artifact.sha256);
+    mkdirSync(path.dirname(portablePath), { recursive: true });
+    writeFileSync(portablePath, archive);
+    return { artifact, portablePath };
+  }
+  const requirementFor = (id, artifactId, extraArgs = []) => ({
+    id,
+    install_by_platform: {
+      linux: {
+        kind: "source_build",
+        artifacts: [artifactId],
+        steps: [{ label: "build", program: process.execPath, args: ["step.mjs", ...extraArgs] }],
+        target: `\${hostCache}/toolchains/${id}`,
+      },
+    },
+  });
+  const contextFor = (base, digest, manifest) => ({
+    repo: repoRoot,
+    hostCache: path.join(base, digest),
+    host: { platform: "linux", arch: "x64" },
+    pathEnv: process.env.PATH,
+    env: { ...process.env, RDS_HOST_CACHE: base },
+    manifest,
+  });
+
+  it("keeps a source build identity when unrelated lock entries change", () => {
+    const artifact = { id: "a", platform: "all", sha256: "1".repeat(64) };
+    const first = requirementFor("first", "a");
+    const second = requirementFor("second", "a");
+    const manifest = { artifacts: [artifact], requirements: [first, second] };
+    const base = contextFor("/cache", "d1", manifest);
+    const identity = sourceBuildIdentity(second, base);
+    const unrelated = { id: "sdcc", install_by_platform: { linux: { kind: "artifact", artifact: "x" } } };
+    const grown = contextFor("/other", "d2", {
+      artifacts: [artifact, { id: "x", platform: "linux", sha256: "2".repeat(64) }],
+      requirements: [first, second, unrelated],
+    });
+    expect(sourceBuildIdentity(second, grown)).toBe(identity);
+    const changedEarlier = contextFor("/cache", "d3", { ...manifest, requirements: [requirementFor("first", "a", ["--O3"]), second] });
+    expect(sourceBuildIdentity(second, changedEarlier)).not.toBe(identity);
+    const changedArtifact = contextFor("/cache", "d4", { ...manifest, artifacts: [{ ...artifact, sha256: "3".repeat(64) }] });
+    expect(sourceBuildIdentity(second, changedArtifact)).not.toBe(identity);
+  });
+
+  it("invalidates a source build when a declared dependency changes", () => {
+    const compiler = { id: "sdcc", install_by_platform: { linux: { kind: "artifact", artifact: "sdcc-linux-x64" } } };
+    const libraries = requirementFor("devkitsms", "dk");
+    libraries.install_by_platform.linux.depends_on = ["sdcc"];
+    const artifacts = [
+      { id: "dk", platform: "all", sha256: "7".repeat(64) },
+      { id: "sdcc-linux-x64", platform: "linux", sha256: "8".repeat(64) },
+    ];
+    const identity = sourceBuildIdentity(libraries, contextFor("/c", "d1", { artifacts, requirements: [compiler, libraries] }));
+    const newCompiler = artifacts.map((artifact) => (artifact.id === "dk" ? artifact : { ...artifact, sha256: "9".repeat(64) }));
+    expect(sourceBuildIdentity(libraries, contextFor("/c", "d2", { artifacts: newCompiler, requirements: [compiler, libraries] }))).not.toBe(identity);
+    const manifest = readManifest().manifest;
+    expect(validateManifest(manifest)).toEqual([]);
+    const broken = structuredClone(manifest);
+    broken.requirements.find((item) => item.id === "devkitsms").install_by_platform.linux.depends_on = ["missing"];
+    expect(validateManifest(broken)).toContain("install_dependency_unknown:devkitsms:missing");
+  });
+
+  posixIt("reuses a completed source build under a new lock digest without rebuilding", () => {
+    const directory = tempDir();
+    const { artifact, portablePath } = sourceFixture(
+      directory,
+      'import { writeFileSync } from "node:fs";\nif (process.env.RDS_FIXTURE_FORBID_BUILD) process.exit(9);\nwriteFileSync("built.txt", "ok\\n");\n',
+    );
+    const requirement = requirementFor("reuse-fixture", artifact.id);
+    const manifest = { artifacts: [artifact], requirements: [requirement] };
+    const base = path.join(directory, "cache");
+    try {
+      const first = installSourceBuild(requirement, contextFor(base, "digest-a", manifest), { offline: true });
+      expect(first).toMatchObject({ ok: true, source_build: true });
+      expect(lstatSync(first.target).isSymbolicLink()).toBe(true);
+      expect(realpathSync(first.target)).toBe(realpathSync(path.join(base, "objects", `source-${first.identity}`)));
+
+      const grown = { ...manifest, artifacts: [...manifest.artifacts, { id: "sdcc", platform: "linux", sha256: "4".repeat(64) }] };
+      const context = contextFor(base, "digest-b", grown);
+      context.env = { ...context.env, RDS_FIXTURE_FORBID_BUILD: "1" };
+      const second = installSourceBuild(requirement, context, { offline: true });
+      expect(second).toMatchObject({ ok: true, reused: true, identity: first.identity });
+      expect(readFileSync(path.join(second.target, "built.txt"), "utf8")).toBe("ok\n");
+      expect(existsSync(path.join(second.logs, "build.log"))).toBe(true);
+      expect(readFileSync(path.join(first.target, "built.txt"), "utf8")).toBe("ok\n");
+    } finally {
+      rmSync(portablePath, { force: true });
+    }
+  });
+
+  posixIt("adopts a build installed by the previous marker format and reuses it after a lock change", () => {
+    const directory = tempDir();
+    const artifact = { id: "legacy-source", platform: "all", sha256: "5".repeat(64), format: "tar.gz", url: "https://example.test/x" };
+    const requirement = requirementFor("legacy-fixture", artifact.id);
+    const manifest = { artifacts: [artifact], requirements: [requirement] };
+    const base = path.join(directory, "cache");
+    const current = contextFor(base, "digest-a", manifest);
+    const legacyTarget = path.join(current.hostCache, "toolchains", "legacy-fixture");
+    mkdirSync(legacyTarget, { recursive: true });
+    writeFileSync(path.join(legacyTarget, "tool"), "compiled\n");
+    writeFileSync(
+      path.join(legacyTarget, ".rds-source-build.json"),
+      JSON.stringify({ schema: "rds-host-source-build/v1", id: "legacy-fixture", artifacts: [{ id: artifact.id, sha256: artifact.sha256 }] }),
+    );
+    const [adopted] = adoptInstalledSourceBuilds(current);
+    expect(adopted).toMatchObject({ id: "legacy-fixture", ok: true });
+    expect(lstatSync(legacyTarget).isSymbolicLink()).toBe(true);
+    expect(adoptInstalledSourceBuilds(current)).toEqual([]);
+
+    const next = contextFor(base, "digest-b", { ...manifest, artifacts: [...manifest.artifacts, { id: "new", platform: "linux", sha256: "6".repeat(64) }] });
+    const reused = installSourceBuild(requirement, next, { offline: true });
+    expect(reused).toMatchObject({ ok: true, reused: true, identity: adopted.identity });
+    expect(readFileSync(path.join(reused.target, "tool"), "utf8")).toBe("compiled\n");
+  });
+
+  posixIt("moves the per-digest Cargo target to one shared host location once", () => {
+    const directory = tempDir();
+    const base = path.join(directory, "cache");
+    const context = contextFor(base, "digest-b", { artifacts: [], requirements: [] });
+    const legacy = path.join(base, "digest-a", "cargo-target");
+    mkdirSync(path.join(legacy, "debug"), { recursive: true });
+    writeFileSync(path.join(legacy, "debug", "marker"), "compiled\n");
+    const shared = sharedCargoTargetDir(context.host, context.env);
+    expect(shared).toBe(path.join(base, "cargo-target"));
+    expect(adoptSharedCargoTarget(context)).toMatchObject({ ok: true, from: legacy, target: shared });
+    expect(readFileSync(path.join(shared, "debug", "marker"), "utf8")).toBe("compiled\n");
+    expect(lstatSync(legacy).isSymbolicLink()).toBe(true);
+    expect(adoptSharedCargoTarget(context)).toBeNull();
   });
 });
 

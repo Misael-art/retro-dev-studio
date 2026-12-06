@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Host admission for the two external SMSForge tools. Paths arrive as individual arguments.
+# Host admission for the Master System build plan and the optional external emulator.
+# Paths arrive as individual arguments.
 set -euo pipefail
 run_on_host() {
   local destination=$1 unit=$2 ram=$3 disk=$4 cpu=$5
@@ -26,15 +27,32 @@ if [[ $1 == --play ]]; then
     bash "$session/observe.sh" "$@"
 fi
 
-forge=$1 project=$2 manifest=$3 session=$4
+# Build Master System: the Studio passes a plan of argv lists (fields separated by NUL,
+# commands terminated by an empty field) and a working copy of the project.
+run_plan() {
+  local workdir=$1 plan=$2 field status start
+  local -a cmd=()
+  cd "$workdir" || exit 1
+  while IFS= read -r -d '' field; do
+    if [[ -n $field ]]; then
+      cmd+=("$field")
+      continue
+    fi
+    printf '$'
+    printf ' %q' "${cmd[@]}"
+    printf '\n'
+    start=$SECONDS
+    "${cmd[@]}"
+    status=$?
+    printf '[host] %s %ss exit=%s\n' "${cmd[0]##*/}" "$((SECONDS - start))" "$status"
+    ((status == 0)) || exit "$status"
+    cmd=()
+  done < "$plan"
+}
+
+session=$1 workdir=$2 plan=$3
 id=${session##*/}
-mkdir -m 700 "$session"/{work,tmp}
-mkdir -p -m 700 "$session/changes"
-export PYTHONDONTWRITEBYTECODE=1 MAKEFLAGS=-j1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-export SMS_DEVKITSMS="$forge/sdk/devkitSMS"
-export PATH="$forge/.runtime/bin:$forge/sdk/sdcc-portable/bin:$PATH"
+mkdir -p -m 700 "$session/tmp"
+export MAKEFLAGS=-j1 TMPDIR="$session/tmp"
 run_on_host "$session" "$id" 700 1300 40% \
-  bwrap --die-with-parent --unshare-net --ro-bind / / --dev /dev --proc /proc \
-    --bind "$session" "$session" --overlay-src "$project" --overlay "$session/changes" "$session/work" "$project" \
-    --setenv TMPDIR "$session/tmp" --chdir "$project" -- python3 -E -s -B "$forge/tools/sms_wrapper/build_inner.py" \
-    --project "$project" --manifest "$project/$manifest" --build-dir "$project/out/candidates/$id"
+  bash -c "$(declare -f run_plan); run_plan \"\$@\"" run-plan "$workdir" "$plan"

@@ -56,7 +56,7 @@ export function createPlan({ env = process.env, root = repoRoot, host = detectHo
   return {
     schema: "rds-development-session/v1", supported: isSupportedHost(manifest, host), host,
     pins: { node, npm: manifest.pins.npm, rust }, lock_digest: lockDigest,
-    repo: checkout, cache, work, target: path.join(cache, lockDigest, "cargo-target"),
+    repo: checkout, cache, work, target: path.join(cache, "cargo-target"),
     tmp: path.join(work, "tmp"), sessions: path.join(work, "sessions"),
     jobs, minimum_free_bytes: minimum * GiB,
     installed_by: "scripts/bootstrap.{sh,ps1} -> scripts/host-manager.mjs",

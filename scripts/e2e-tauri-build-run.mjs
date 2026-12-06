@@ -343,7 +343,7 @@ export function applyManagedHostEnvironment() {
   // binario em outro target dir, redirecionar seria mudanca de comportamento.
   if (existsSync(context.hostCache)) {
     process.env.PATH = context.pathEnv;
-    setDefault("CARGO_TARGET_DIR", path.join(context.hostCache, "cargo-target"));
+    setDefault("CARGO_TARGET_DIR", path.join(path.dirname(context.hostCache), "cargo-target"));
   }
   setDefault("SGDK_ROOT", readyPath("sgdk"));
   setDefault("PVSNESLIB_HOME", readyPath("pvsneslib"));

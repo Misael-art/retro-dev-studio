@@ -170,12 +170,15 @@ pub(super) fn stage_profile(root: &Path, manifest: &Value, session: &Path) -> Re
     }
     let profile = RoundProfile::read(manifest)?;
     let sources = profile_sources(root)?;
-    let mut overlay = fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let overlay = {
         use std::os::unix::fs::DirBuilderExt;
-        overlay.mode(0o700);
-    }
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        builder
+    };
+    #[cfg(not(unix))]
+    let overlay = fs::DirBuilder::new();
     overlay
         .create(session.join("changes"))
         .map_err(|error| error.to_string())?;
