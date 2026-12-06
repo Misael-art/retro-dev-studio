@@ -89,6 +89,7 @@ use emulator::frame_buffer::framebuffer_to_rgba;
 use emulator::libretro_ffi::{
     EmulatorCore, JoypadState, ReplayCapture, RuntimeExecutionTraceCapture,
 };
+use emulator::save_journey::{self, EmulatorSaveIdentity, EmulatorSaveRecord};
 use hardware::constraint_engine;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -1132,6 +1133,138 @@ fn emulator_load_state(emu: State<EmulatorCoreState>) -> EmulatorCommandResult {
             ok: false,
             message: error,
         },
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct EmulatorSaveJourneyListResult {
+    ok: bool,
+    message: String,
+    identity: Option<EmulatorSaveIdentity>,
+    records: Vec<EmulatorSaveRecord>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct EmulatorSaveJourneyRecordResult {
+    ok: bool,
+    message: String,
+    record: Option<EmulatorSaveRecord>,
+}
+
+fn emulator_save_journey_root(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|directory| directory.join("emulator").join("save-journey"))
+        .map_err(|error| format!("Não foi possível localizar os dados locais do Studio: {error}"))
+}
+
+#[tauri::command]
+fn emulator_list_save_journey(
+    app: AppHandle,
+    emu: State<EmulatorCoreState>,
+) -> EmulatorSaveJourneyListResult {
+    let core = match emu.0.lock() {
+        Ok(core) => core,
+        Err(error) => return EmulatorSaveJourneyListResult { ok: false, message: error.to_string(), identity: None, records: Vec::new() },
+    };
+    let identity = match core.loaded_save_identity() {
+        Ok(identity) => identity,
+        Err(message) => return EmulatorSaveJourneyListResult { ok: false, message, identity: None, records: Vec::new() },
+    };
+    let root = match emulator_save_journey_root(&app) {
+        Ok(root) => root,
+        Err(message) => return EmulatorSaveJourneyListResult { ok: false, message, identity: Some(identity), records: Vec::new() },
+    };
+    match save_journey::list(&root, &identity) {
+        Ok(list) => EmulatorSaveJourneyListResult { ok: true, message: String::new(), identity: Some(list.identity), records: list.records },
+        Err(message) => EmulatorSaveJourneyListResult { ok: false, message, identity: Some(identity), records: Vec::new() },
+    }
+}
+
+#[tauri::command]
+fn emulator_save_journey_snapshot(
+    app: AppHandle,
+    emu: State<EmulatorCoreState>,
+    title: String,
+    note: String,
+    tags: Vec<String>,
+    favorite: bool,
+) -> EmulatorSaveJourneyRecordResult {
+    let mut core = match emu.0.lock() {
+        Ok(core) => core,
+        Err(error) => return EmulatorSaveJourneyRecordResult { ok: false, message: error.to_string(), record: None },
+    };
+    let identity = match core.loaded_save_identity() {
+        Ok(identity) => identity,
+        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+    };
+    let state = match core.capture_runtime_state_bytes() {
+        Ok(state) => state,
+        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+    };
+    let root = match emulator_save_journey_root(&app) {
+        Ok(root) => root,
+        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+    };
+    match save_journey::save(&root, &identity, core.frame_index(), &state, &title, &note, &tags, favorite) {
+        Ok(record) => EmulatorSaveJourneyRecordResult { ok: true, message: "Salvamento persistente confirmado e verificado.".into(), record: Some(record) },
+        Err(message) => EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+    }
+}
+
+#[tauri::command]
+fn emulator_load_save_journey_snapshot(
+    app: AppHandle,
+    emu: State<EmulatorCoreState>,
+    snapshot_id: String,
+) -> EmulatorSaveJourneyRecordResult {
+    let mut core = match emu.0.lock() {
+        Ok(core) => core,
+        Err(error) => return EmulatorSaveJourneyRecordResult { ok: false, message: error.to_string(), record: None },
+    };
+    let identity = match core.loaded_save_identity() {
+        Ok(identity) => identity,
+        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+    };
+    let root = match emulator_save_journey_root(&app) {
+        Ok(root) => root,
+        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+    };
+    let (record, state) = match save_journey::load(&root, &identity, &snapshot_id) {
+        Ok(result) => result,
+        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+    };
+    match core.restore_runtime_state_bytes(&state) {
+        Ok(()) => EmulatorSaveJourneyRecordResult { ok: true, message: format!("Salvamento '{}' restaurado.", record.title), record: Some(record) },
+        Err(message) => EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+    }
+}
+
+#[tauri::command]
+fn emulator_update_save_journey_metadata(
+    app: AppHandle,
+    emu: State<EmulatorCoreState>,
+    snapshot_id: String,
+    title: String,
+    note: String,
+    tags: Vec<String>,
+    favorite: bool,
+) -> EmulatorSaveJourneyRecordResult {
+    let core = match emu.0.lock() {
+        Ok(core) => core,
+        Err(error) => return EmulatorSaveJourneyRecordResult { ok: false, message: error.to_string(), record: None },
+    };
+    let identity = match core.loaded_save_identity() {
+        Ok(identity) => identity,
+        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+    };
+    let root = match emulator_save_journey_root(&app) {
+        Ok(root) => root,
+        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+    };
+    match save_journey::update_metadata(&root, &identity, &snapshot_id, &title, &note, &tags, favorite) {
+        Ok(record) => EmulatorSaveJourneyRecordResult { ok: true, message: "Personalização adicionada ao histórico.".into(), record: Some(record) },
+        Err(message) => EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
     }
 }
 
@@ -6936,6 +7069,10 @@ pub fn run() {
             emulator_observe,
             emulator_save_state,
             emulator_load_state,
+            emulator_list_save_journey,
+            emulator_save_journey_snapshot,
+            emulator_load_save_journey_snapshot,
+            emulator_update_save_journey_metadata,
             emulator_rewind_step,
             emulator_start_recording,
             emulator_stop_recording,

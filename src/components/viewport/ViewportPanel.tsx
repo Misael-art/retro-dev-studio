@@ -6,6 +6,7 @@ import { loadSceneArtworkAsset, drawRepeatedAsset, drawTilemapArtworkBand, sampl
 import Icon, { type IconName } from "../common/Icon";
 import Dialog from "../common/Dialog";
 import Button from "../common/Button";
+import EmulatorSaveJourneyDialog from "./EmulatorSaveJourneyDialog";
 import CameraConfigurator from "../inspector/CameraConfigurator";
 import { hudBand } from "../../core/hudText";
 import { loadShellPersona } from "../../core/surfaceRegistry";
@@ -604,6 +605,7 @@ export default function ViewportPanel({
   const [guideDragState, setGuideDrag] = useState<GuideDragState | null>(null);
   const [saveStateBusy, setSaveStateBusy] = useState(false);
   const [loadStateBusy, setLoadStateBusy] = useState(false);
+  const [showSaveJourney, setShowSaveJourney] = useState(false);
   const [rewindBusy, setRewindBusy] = useState(false);
   const [stepBusy, setStepBusy] = useState(false);
   const [recordBusy, setRecordBusy] = useState(false);
@@ -5231,6 +5233,11 @@ export default function ViewportPanel({
               data-testid="viewport-scene-toolbar"
               className={`flex min-w-0 shrink-0 items-center gap-1 border-b border-[#313244] bg-[#181825] px-2 py-1.5 [&>button]:shrink-0 [&>div]:shrink-0 [&>span]:shrink-0 ${compactTools ? "overflow-x-auto whitespace-nowrap" : "flex-wrap"}`}
             >
+              <button type="button" onClick={() => setShowSaveJourney(true)} disabled={!hasEmulatorSession}
+                data-testid="viewport-save-journey-open" title="Abrir os salvamentos persistentes da ROM carregada"
+                className="rounded border border-[#a6e3a1]/40 bg-[#a6e3a1]/10 px-2 py-1 text-[10px] font-semibold text-[#a6e3a1] hover:bg-[#a6e3a1]/20 disabled:cursor-not-allowed disabled:opacity-40">
+                Salvamentos
+              </button>
               {([
                 { id: "select" as const, icon: "cursor" as IconName, label: "Selecionar (V)", activeColor: "bg-[#89b4fa]" },
                 { id: "paint" as const, icon: "brush" as IconName, label: "Pintar (B)", activeColor: "bg-[#89b4fa]" },
@@ -6424,6 +6431,11 @@ export default function ViewportPanel({
               >
                 {saveStateBusy ? "Salvando..." : "Salvar state"}
               </button>
+              <button type="button" onClick={() => setShowSaveJourney(true)} disabled={!hasEmulatorSession}
+                data-testid="viewport-save-journey-open-game" title="Histórico persistente por ROM e core"
+                className="rounded border border-[#a6e3a1]/40 bg-[#a6e3a1]/10 px-2 py-1 text-[10px] font-semibold text-[#a6e3a1] hover:bg-[#a6e3a1]/20 disabled:cursor-not-allowed disabled:opacity-40">
+                Histórico
+              </button>
               <button
                 type="button"
                 onClick={() => void handleLoadState()}
@@ -6611,6 +6623,7 @@ export default function ViewportPanel({
           </span>
         )}
       </div>
+      {showSaveJourney ? <EmulatorSaveJourneyDialog onClose={() => setShowSaveJourney(false)} /> : null}
     </div>
   );
 }

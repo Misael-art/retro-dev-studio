@@ -9,6 +9,7 @@ use libloading::Library;
 use crate::core::rom_mastering::sha256_hex;
 use crate::tools::reverse::manifest::SaveRamStatus;
 use crate::tools::reverse::trace::{CpuState, ExecutionTraceLog};
+use super::save_journey::EmulatorSaveIdentity;
 
 const RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: u32 = 10;
 const RETRO_MEMORY_SAVE_RAM: u32 = 0;
@@ -459,6 +460,7 @@ struct LoadedCore {
     sample_rate: u32,
     label: String,
     core_path: PathBuf,
+    core_sha256: String,
     target: CoreTarget,
     trace_backend: Option<TraceBackend>,
     trace_base_pc: u32,
@@ -544,6 +546,10 @@ impl RuntimeExecutionTraceCapture {
 
 impl LoadedCore {
     fn new(core_path: &Path, rom_path: &Path, target: CoreTarget) -> Result<Self, String> {
+        let core_bytes = fs::read(core_path)
+            .map_err(|error| format!("Não foi possível identificar o core '{}': {error}", core_path.display()))?;
+        let core_sha256 = crate::core::rom_mastering::sha256_hex(&core_bytes);
+        drop(core_bytes);
         let library = load_core_library(core_path)?;
         let api = unsafe { CoreApi::load(&library) }?;
 
@@ -667,6 +673,7 @@ impl LoadedCore {
             sample_rate: av_info.timing.sample_rate.round().max(1.0) as u32,
             label: core_label,
             core_path: core_path.to_path_buf(),
+            core_sha256,
             target,
             trace_backend,
             trace_base_pc,
@@ -1279,6 +1286,24 @@ impl EmulatorCore {
             .map(|runtime| runtime.core_path.clone())
     }
 
+    pub fn loaded_save_identity(&self) -> Result<EmulatorSaveIdentity, String> {
+        let runtime = self.runtime.as_ref().ok_or_else(|| {
+            "Nenhum core Libretro carregado. Carregue uma ROM primeiro.".to_string()
+        })?;
+        let rom_path = self.loaded_rom_path().ok_or_else(|| "Nenhuma ROM carregada.".to_string())?;
+        let (rom_sha256, rom_size) = self.loaded_rom_identity()
+            .ok_or_else(|| "A identidade da ROM carregada não está disponível.".to_string())?;
+        Ok(EmulatorSaveIdentity {
+            rom_sha256,
+            rom_name: rom_path.file_name().and_then(|name| name.to_str()).unwrap_or("ROM").to_string(),
+            rom_size: rom_size as u64,
+            core_sha256: runtime.core_sha256.clone(),
+            core_label: runtime.label.clone(),
+            core_name: runtime.core_path.file_name().and_then(|name| name.to_str()).unwrap_or("core").to_string(),
+            target: runtime.target.label().to_string(),
+        })
+    }
+
     pub fn loaded_rom_path(&self) -> Option<PathBuf> {
         self.handle
             .lock()
@@ -1424,6 +1449,13 @@ impl EmulatorCore {
         let size = unsafe { (runtime.api.serialize_size)() };
         if size == 0 {
             return Err("O core Libretro atual nao suporta save states.".to_string());
+        }
+        const MAX_SERIALIZED_STATE_BYTES: usize = 128 * 1024 * 1024;
+        if size > MAX_SERIALIZED_STATE_BYTES {
+            return Err(format!(
+                "O estado do core excede o limite seguro de {} MiB.",
+                MAX_SERIALIZED_STATE_BYTES / (1024 * 1024)
+            ));
         }
 
         let mut buffer = vec![0u8; size];
@@ -1585,7 +1617,7 @@ struct ActiveHostPointer {
     native_cache: PathBuf,
 }
 
-fn active_host_cache_root() -> Option<PathBuf> {
+pub(crate) fn active_host_cache_root() -> Option<PathBuf> {
     let cache_base = std::env::var_os("RDS_HOST_CACHE")
         .map(PathBuf::from)
         .or_else(|| {

@@ -44,6 +44,45 @@ export interface ReplayCommandResult {
   framebuffer_match: boolean | null;
 }
 
+export interface EmulatorSaveIdentity {
+  rom_sha256: string;
+  rom_name: string;
+  rom_size: number;
+  core_sha256: string;
+  core_label: string;
+  core_name: string;
+  target: string;
+}
+
+export interface EmulatorSaveRecord {
+  schema_version: number;
+  id: string;
+  revision: number;
+  title: string;
+  saved_at_ms: number;
+  frame_index: number;
+  state_size_bytes: number;
+  state_sha256: string;
+  identity: EmulatorSaveIdentity;
+  favorite: boolean;
+  tags: string[];
+  note: string;
+  available: boolean;
+}
+
+export interface EmulatorSaveJourneyListResult {
+  ok: boolean;
+  message: string;
+  identity: EmulatorSaveIdentity | null;
+  records: EmulatorSaveRecord[];
+}
+
+export interface EmulatorSaveJourneyRecordResult {
+  ok: boolean;
+  message: string;
+  record: EmulatorSaveRecord | null;
+}
+
 /** Payload do evento `emulator://frame` — pixels RGBA prontos para ImageData */
 export interface FramePayload {
   width: number;
@@ -134,6 +173,33 @@ export function emulatorSaveState(): Promise<EmulatorCommandResult> {
 
 export function emulatorLoadState(): Promise<EmulatorCommandResult> {
   return invoke<EmulatorCommandResult>("emulator_load_state");
+}
+
+export function emulatorListSaveJourney(): Promise<EmulatorSaveJourneyListResult> {
+  return invoke<EmulatorSaveJourneyListResult>("emulator_list_save_journey");
+}
+
+export function emulatorSaveJourneySnapshot(metadata: {
+  title: string;
+  note: string;
+  tags: string[];
+  favorite: boolean;
+}): Promise<EmulatorSaveJourneyRecordResult> {
+  return invoke<EmulatorSaveJourneyRecordResult>("emulator_save_journey_snapshot", metadata);
+}
+
+export function emulatorLoadSaveJourneySnapshot(snapshotId: string): Promise<EmulatorSaveJourneyRecordResult> {
+  return invoke<EmulatorSaveJourneyRecordResult>("emulator_load_save_journey_snapshot", { snapshotId });
+}
+
+export function emulatorUpdateSaveJourneyMetadata(metadata: {
+  snapshotId: string;
+  title: string;
+  note: string;
+  tags: string[];
+  favorite: boolean;
+}): Promise<EmulatorSaveJourneyRecordResult> {
+  return invoke<EmulatorSaveJourneyRecordResult>("emulator_update_save_journey_metadata", metadata);
 }
 
 export function emulatorRewindStep(): Promise<EmulatorCommandResult> {
