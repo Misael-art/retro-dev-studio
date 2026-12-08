@@ -1,11 +1,11 @@
 use crate::compiler::ast_generator::{
     collect_bgm_tracks, collect_collision_checks, collect_logic_sound_names,
     collect_parallax_layers, collect_physics_applications, collect_raster_lines,
-    collect_sfx_resources, collect_tilemap_assets, AabbCollisionCheck, AstNode, AstOutput,
-    CompareOp, GroundProbe, HardwareEventKind, LogicBoolExpr, LogicCollisionTarget, LogicFsmState,
-    LogicFsmTransition, LogicMathExpr, LogicOp, LogicPositionSource, LogicScript,
-    LogicTimelineSlot, ParallaxLayerConfig, PhysicsApplication, RasterLineConfig, SpriteAsset,
-    TilemapAsset,
+    collect_sfx_resources, collect_tilemap_assets, uses_explicit_atlas_layout, AabbCollisionCheck,
+    AstNode, AstOutput, CompareOp, GroundProbe, HardwareEventKind, LogicBoolExpr,
+    LogicCollisionTarget, LogicFsmState, LogicFsmTransition, LogicMathExpr, LogicOp,
+    LogicPositionSource, LogicScript, LogicTimelineSlot, ParallaxLayerConfig, PhysicsApplication,
+    RasterLineConfig, SpriteAsset, TilemapAsset,
 };
 use crate::compiler::build_provenance::{begin_marker, end_marker};
 use crate::core::input_commands::parse_command_notation;
@@ -558,7 +558,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                 if managed_sprites {
                     let background_tiles = tilemap_assets
                         .iter()
-                        .map(|a| format!("{}.tileset->numTile", a.resource_name))
+                        .flat_map(tilemap_resident_terms)
                         .collect::<Vec<_>>()
                         .join(" + ");
                     let background_tiles = if background_tiles.is_empty() {
@@ -673,19 +673,19 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     Some(bank) => (palette_const(bank as u8), "FALSE"),
                     None => ("PAL0".to_string(), "TRUE"),
                 };
-                out.push_str(&format!(
-                    "    VDP_drawImageEx({}, &{}, TILE_ATTR_FULL({}, {}, FALSE, FALSE, {}), {}, {}, {}, TRUE);\n",
-                    plane,
-                    resource_name,
-                    tile_palette,
-                    tile_priority,
-                    base_tile,
-                    origin_x,
-                    origin_y,
-                    load_palette
-                ));
+                let asset = tilemap_assets.iter().find(|asset| asset.resource_name == *resource_name);
+                let explicit = asset.is_some_and(explicit_tilemap_layout);
+                if explicit {
+                    if load_palette == "TRUE" {
+                        out.push_str(&format!("    PAL_setPalette({tile_palette}, {resource_name}.palette->data, CPU);\n"));
+                    }
+                } else {
+                    out.push_str(&format!(
+                        "    VDP_drawImageEx({plane}, &{resource_name}, TILE_ATTR_FULL({tile_palette}, {tile_priority}, FALSE, FALSE, {base_tile}), {origin_x}, {origin_y}, {load_palette}, TRUE);\n"
+                    ));
+                }
                 // Reuse the loaded image tiles. Only the VDP name-table attributes change.
-                for region in priority_regions {
+                for region in priority_regions.iter().filter(|_| !explicit) {
                     let x = region.x;
                     let y = region.y;
                     let width = region.width;
@@ -703,16 +703,17 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
     }}\n"
                     ));
                 }
-                if let Some(asset) = tilemap_assets
-                    .iter()
-                    .find(|asset| asset.resource_name == *resource_name && !asset.cells.is_empty())
-                {
+                if let Some(asset) = asset.filter(|asset| !asset.cells.is_empty()) {
                     // Painted cells override the base picture. Tile N>0 is tile N-1 of the
                     // tileset image in row-major order (TILESET ... NONE NONE, no dedup), so
                     // the ROM shows exactly what the editor palette shows; only the tiles used
                     // are uploaded after the image tiles. TILEMAP_CELL_EMPTY is a blank tile.
                     let used = tilemap_overlay_tiles(asset);
-                    let slot_base = format!("{} + {}.tileset->numTile", base_tile, resource_name);
+                    let slot_base = if explicit {
+                        base_tile
+                    } else {
+                        format!("{base_tile} + {resource_name}.tileset->numTile")
+                    };
                     for (slot, value) in used.iter().enumerate() {
                         out.push_str(&format!(
                             "    if ({index} < {res}_cells.numTile) VDP_loadTileData({res}_cells.tiles + {offset}, {slot_base} + {slot}, 1, DMA);\n",
@@ -3746,13 +3747,30 @@ fn tilemap_base_expression(resource_name: &str, tilemap_assets: &[TilemapAsset])
         if asset.resource_name == resource_name {
             break;
         }
-        terms.push(format!("{}.tileset->numTile", asset.resource_name));
-        let overlay = tilemap_overlay_tiles(asset).len();
-        if overlay > 0 {
-            terms.push(overlay.to_string());
-        }
+        terms.extend(tilemap_resident_terms(asset));
     }
     terms.join(" + ")
+}
+
+fn explicit_tilemap_layout(asset: &TilemapAsset) -> bool {
+    uses_explicit_atlas_layout(
+        &asset.asset_path,
+        asset.map_width,
+        asset.map_height,
+        &asset.cells,
+    )
+}
+
+fn tilemap_resident_terms(asset: &TilemapAsset) -> Vec<String> {
+    let mut terms = Vec::new();
+    if !explicit_tilemap_layout(asset) {
+        terms.push(format!("{}.tileset->numTile", asset.resource_name));
+    }
+    let overlay = tilemap_overlay_tiles(asset).len();
+    if overlay > 0 {
+        terms.push(overlay.to_string());
+    }
+    terms
 }
 
 /// Cell value meaning "no change over the base map".

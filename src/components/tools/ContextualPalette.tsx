@@ -1,5 +1,5 @@
 import { decodePpm } from "../../core/ppmImage";
-import { terrainFromBrush, tilemapEraseCell, tileStampFromAtlas, TILEMAP_CELL_EMPTY } from "../../core/tilemapCells";
+import { terrainFromBrush, tilemapEraseCell, tileStampFromAtlas, TILEMAP_CELL_EMPTY, TILESET_UPDATED_EVENT, type TilesetUpdate } from "../../core/tilemapCells";
 import { countTilemapReferences } from "../../core/tilemapPixelEditing";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -179,6 +179,16 @@ export function TilePalette({
   const url = useMemo(() => convertFileSrc(tilesetAbsolutePath), [tilesetAbsolutePath]);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [tileImageUrl, setTileImageUrl] = useState("");
+  const [tilesetVersion, setTilesetVersion] = useState(0);
+
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      const { project, tileset } = (event as CustomEvent<TilesetUpdate>).detail;
+      if (project === projectDir && tileset === tilesetRelativePath) setTilesetVersion(version => version + 1);
+    };
+    window.addEventListener(TILESET_UPDATED_EVENT, refresh);
+    return () => window.removeEventListener(TILESET_UPDATED_EVENT, refresh);
+  }, [projectDir, tilesetRelativePath]);
 
   useEffect(() => {
     if (!url) {
@@ -281,7 +291,7 @@ export function TilePalette({
     return () => {
       cancelled = true;
     };
-  }, [projectDir, tilesetAbsolutePath, tilesetRelativePath, url]);
+  }, [projectDir, tilesetAbsolutePath, tilesetRelativePath, tilesetVersion, url]);
 
   const grid = useMemo(() => {
     if (!dims || tileSize <= 0) return null;

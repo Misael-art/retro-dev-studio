@@ -1,21 +1,36 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { insertImageEntity } from "../../core/imageIngress";
-import { savePixelArtAsset } from "../../core/ipc/artStudioService";
+import { loadPixelArtDoc, savePixelArtAsset } from "../../core/ipc/artStudioService";
 import type { Entity } from "../../core/ipc/sceneService";
-import { exportSheetPng, serializePixelDoc } from "../../core/pixelEditor";
+import { listProjectAssets, type ProjectAssetEntry } from "../../core/ipc/toolsService";
+import { deserializePixelDoc, exportSheetPng, serializePixelDoc } from "../../core/pixelEditor";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { useEditorStore } from "../../core/store/editorStore";
-import { createEmptyTilemap, newTilemapAtlasName, TILEMAP_AUTHORING_LIMIT } from "../../core/tilemapPixelEditing";
+import { isAuthoredTilemapAtlas } from "../../core/tilemapCells";
+import { createEmptyTilemap, createTilemapPixelDraft, emptyTilemapCells, newTilemapAtlasName, TILEMAP_AUTHORING_LIMIT } from "../../core/tilemapPixelEditing";
 import Icon from "../common/Icon";
 
 const button = "inline-flex min-h-7 items-center gap-1 rounded border border-[var(--rds-border-default)] px-2 text-[11px] disabled:opacity-40";
 const input = "rounded border border-[var(--rds-border-default)] bg-[var(--rds-surface-default)] px-1";
 
-export default function NewTilemapControl({ blocked, onCreated }: { blocked?: string; onCreated: (id: string) => void }) {
+export default function NewTilemapControl({ blocked, onCreated }: { blocked?: string; onCreated: (id: string, reusedTileset?: string) => void }) {
+  const projectDir = useEditorStore(state => state.activeProjectDir);
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [libraries, setLibraries] = useState<ProjectAssetEntry[] | null>(null);
+  const [catalogError, setCatalogError] = useState(false);
   const publishing = useRef(false);
+  useEffect(() => {
+    if (!projectDir || !expanded) return;
+    let cancelled = false;
+    setLibraries(null);
+    setCatalogError(false);
+    void listProjectAssets(projectDir).then(entries => {
+      if (!cancelled) setLibraries(entries.filter(entry => isAuthoredTilemapAtlas(entry.relative_path) && entry.sgdk_resource?.pixel_document));
+    }).catch(() => { if (!cancelled) { setLibraries([]); setCatalogError(true); } });
+    return () => { cancelled = true; };
+  }, [projectDir, expanded]);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -33,32 +48,41 @@ export default function NewTilemapControl({ blocked, onCreated }: { blocked?: st
     const name = String(fields.get("name") ?? "").trim();
     const columns = Number(fields.get("columns"));
     const rows = Number(fields.get("rows"));
+    const reuse = String(fields.get("tileset") ?? "");
     if (!name) { setStatus("Informe um nome para o mapa."); return; }
     publishing.current = true;
     setBusy(true);
     setStatus("");
     try {
-      const { document, cells } = createEmptyTilemap(newTilemapAtlasName(name), columns, rows);
-      const { png } = await exportSheetPng(document);
-      if (!currentScene()) { setStatus("A cena mudou. Abra Novo mapa na cena de destino."); return; }
-      const saved = await savePixelArtAsset(project, document.name, png, serializePixelDoc(document));
+      let tilemap;
+      if (reuse) {
+        const documentPath = libraries?.find(entry => entry.relative_path === reuse)?.sgdk_resource?.pixel_document;
+        if (!documentPath) throw Error("Escolha um tileset da biblioteca deste projeto.");
+        tilemap = { tileset: reuse, map_width: columns, map_height: rows, cells: emptyTilemapCells(columns, rows) };
+        createTilemapPixelDraft(tilemap, deserializePixelDoc(await loadPixelArtDoc(project, documentPath)));
+      } else {
+        const { document, cells } = createEmptyTilemap(newTilemapAtlasName(name), columns, rows);
+        const { png } = await exportSheetPng(document);
+        if (!currentScene()) { setStatus("A cena mudou. Abra Novo mapa na cena de destino."); return; }
+        const saved = await savePixelArtAsset(project, document.name, png, serializePixelDoc(document));
+        tilemap = { tileset: saved.png_relative, map_width: columns, map_height: rows, cells };
+      }
       const current = currentScene();
       const resolved = current?.activeScene;
       const source = current?.activeSceneSource ?? resolved;
       if (!current || !resolved || !source || resolved.scene_id !== activeScene.scene_id
         || source.scene_id !== (activeSceneSource ?? activeScene).scene_id) {
-        setStatus("A cena mudou durante a gravação. O atlas vazio ficou disponível na biblioteca do projeto original.");
+        setStatus(reuse ? "A cena mudou. Abra Novo mapa na cena de destino."
+          : "A cena mudou durante a gravação. O atlas vazio ficou disponível na biblioteca do projeto original.");
         return;
       }
       const id = `tilemap_${crypto.randomUUID().replace(/-/g, "")}`;
-      const entity: Entity = { entity_id: id, display_name: name, transform: { x: 0, y: 0 }, components: {
-        tilemap: { tileset: saved.png_relative, map_width: columns, map_height: rows, cells },
-      } };
+      const entity: Entity = { entity_id: id, display_name: name, transform: { x: 0, y: 0 }, components: { tilemap } };
       current.replaceScenesWithHistory({ ...resolved, entities: insertImageEntity(resolved.entities, entity) },
         { ...source, entities: insertImageEntity(source.entities, entity) });
       current.setSelectedEntityId(id);
       setExpanded(false);
-      onCreated(id);
+      onCreated(id, reuse || undefined);
       if (!await persistActiveScene(project, "Tilemap", "Mapa de tiles criado.")) {
         setStatus("Mapa criado na Cena. Use Salvar para gravar o vínculo.");
       }
@@ -77,7 +101,14 @@ export default function NewTilemapControl({ blocked, onCreated }: { blocked?: st
       <label className="grid gap-0.5">Nome<input autoFocus className={input} name="name" maxLength={80} defaultValue="Novo mapa" required disabled={busy} /></label>
       <label className="grid gap-0.5">Colunas<input className={`${input} w-16`} name="columns" type="number" min={1} max={TILEMAP_AUTHORING_LIMIT} defaultValue={32} required disabled={busy} /></label>
       <label className="grid gap-0.5">Linhas<input className={`${input} w-16`} name="rows" type="number" min={1} max={TILEMAP_AUTHORING_LIMIT} defaultValue={24} required disabled={busy} /></label>
-      <span className="self-end py-1 text-[var(--rds-text-secondary)]">Tiles de 8 × 8 · Biblioteca vazia · Experimental</span>
+      <label className="grid min-w-0 gap-0.5">Tileset<select name="tileset" className={`${input} max-w-60`} disabled={busy || libraries === null}>
+        <option value="">Criar biblioteca vazia</option>
+        {libraries?.map(({ relative_path: path }) => {
+          const [, stem, id] = /([^/]+)_maptile_([a-f0-9]{32})\.png$/.exec(path) ?? [];
+          return <option key={path} value={path} title={path}>{stem?.replace(/_/g, " ")} · {id?.slice(0, 6)}</option>;
+        })}
+      </select></label>
+      <span className="self-end py-1 text-[var(--rds-text-secondary)]">{libraries === null ? "Carregando biblioteca…" : catalogError ? "Biblioteca indisponível" : "Tiles de 8 × 8 · Experimental"}</span>
       <button type="submit" className={button} disabled={busy || Boolean(blocked)}>{busy ? "Criando…" : "Criar mapa"}</button>
     </form>}
     {status && <p role="status" className="text-[11px]">{status}</p>}

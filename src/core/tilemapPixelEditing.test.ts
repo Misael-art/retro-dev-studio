@@ -4,7 +4,7 @@ import { createPixelDoc, deserializePixelDoc, packPixel, serializePixelDoc } fro
 import { stampTilemapCells, tileStampFromAtlas, TILEMAP_CELL_EMPTY } from "./tilemapCells";
 import {
   countTilemapPatterns, countTilemapReferences, createTilemapPixelDraft, drawTilemapPixels, flipTilemapPixels,
-  optimizeTilemapDraft, packTilemapDraft, tilemapDraftPixel, tilemapDraftRgba,
+  optimizeTilemapDraft, packSharedTilemapDraft, packTilemapDraft, tilemapDraftPixel, tilemapDraftRgba,
 } from "./tilemapPixelEditing";
 
 const fixture: TilemapComponent = {
@@ -18,6 +18,23 @@ function floorAtlas() {
 }
 
 describe("tilemap pixel authoring", () => {
+  it("publishes the same tile IDs and atlas geometry to maps with different layouts", () => {
+    const source = floorAtlas();
+    source.frames[0].cels[0][16] = 4;
+    const other = { ...fixture, map_width: 1, map_height: 2, cells: [3, 1] };
+    const initial = createTilemapPixelDraft(fixture, source);
+    const edit = drawTilemapPixels(initial, { x: 1, y: 0 }, { x: 17, y: 0 }, 5, true, true);
+    const shared = packSharedTilemapDraft(edit, initial);
+    expect(edit.cells).toEqual(fixture.cells);
+    expect([shared.width, shared.height]).toEqual([24, 8]);
+    const second = createTilemapPixelDraft(other, shared);
+    expect(tilemapDraftPixel(second, 1, 8)).toBe(5);
+    expect(tilemapDraftPixel(second, 0, 0)).toBe(4);
+    const privateEdit = drawTilemapPixels(second, { x: 1, y: 8 }, { x: 1, y: 8 }, 2, false);
+    const fork = packTilemapDraft(privateEdit);
+    expect(tilemapDraftPixel(createTilemapPixelDraft(other, shared), 1, 8)).toBe(5);
+    expect(tilemapDraftPixel(createTilemapPixelDraft({ ...other, cells: fork.cells }, fork.document), 1, 8)).toBe(2);
+  });
   it("creates an independent variant for one occurrence and a new tile in an empty cell", () => {
     const source = floorAtlas();
     const draft = createTilemapPixelDraft(fixture, source);

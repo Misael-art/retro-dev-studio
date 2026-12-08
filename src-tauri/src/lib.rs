@@ -2318,8 +2318,15 @@ fn save_pixel_art_asset(
     name: String,
     png: Vec<u8>,
     doc_json: String,
+    expected_doc_json: Option<String>,
 ) -> Result<SavedPixelArt, String> {
-    write_pixel_art_asset(Path::new(&project_dir), &name, &png, &doc_json)
+    write_pixel_art_asset(
+        Path::new(&project_dir),
+        &name,
+        &png,
+        &doc_json,
+        expected_doc_json.as_deref(),
+    )
 }
 
 fn write_pixel_art_asset(
@@ -2327,6 +2334,7 @@ fn write_pixel_art_asset(
     name: &str,
     png: &[u8],
     doc_json: &str,
+    expected_doc_json: Option<&str>,
 ) -> Result<SavedPixelArt, String> {
     // Two-file saves are serialized; failed publication restores the previous pair.
     // Each file uses the project manager's synced atomic writer. This is not a
@@ -2395,6 +2403,11 @@ fn write_pixel_art_asset(
     };
     let previous_png = read_previous(&png_path)?;
     let previous_doc = read_previous(&doc_path)?;
+    if let Some(expected) = expected_doc_json {
+        if previous_png.is_none() || previous_doc.as_deref() != Some(expected.as_bytes()) {
+            return Err("O tileset mudou no disco. Reabra a edição antes de publicar.".into());
+        }
+    }
     let publish = || -> Result<(), String> {
         crate::core::project_mgr::write_bytes_atomically_with_retry(&png_path, png)
             .map_err(|e| format!("Falha ao gravar PNG: {e}"))?;
@@ -10001,10 +10014,10 @@ pub extern "C" fn retro_run() {
         let dir = temp_dir("pixel-art-save");
         fs::write(dir.join("project.rds"), "{}").unwrap();
         let png = [137u8, 80, 78, 71, 13, 10, 26, 10, 0];
-        let saved = write_pixel_art_asset(&dir, "../Ken Soco!", &png, "{}").expect("save");
+        let saved = write_pixel_art_asset(&dir, "../Ken Soco!", &png, "{}", None).expect("save");
         assert_eq!(saved.png_relative, "assets/sprites/pixel/ken_soco.png");
         assert!(dir.join(&saved.doc_relative).is_file());
-        assert!(write_pixel_art_asset(&dir, "x", b"GIF89a", "{}").is_err());
+        assert!(write_pixel_art_asset(&dir, "x", b"GIF89a", "{}", None).is_err());
         assert!(load_pixel_art_doc(
             dir.to_string_lossy().to_string(),
             "assets/sprites/pixel/../../x.rdspixel.json".into()
@@ -10023,11 +10036,30 @@ pub extern "C" fn retro_run() {
         fs::write(dir.join("project.rds"), "{}").unwrap();
         let png = [137u8, 80, 78, 71, 13, 10, 26, 10, 0];
         let saved =
-            write_pixel_art_asset(&dir, "landscape", &png, r#"{"target":"plane"}"#).unwrap();
+            write_pixel_art_asset(&dir, "landscape", &png, r#"{"target":"plane"}"#, None).unwrap();
         assert_eq!(saved.png_relative, "assets/tilesets/pixel/landscape.png");
+        let revised = r#"{"target":"plane","name":"Revisado"}"#;
+        assert!(
+            write_pixel_art_asset(&dir, "landscape", &png, revised, Some("{}"))
+                .err()
+                .unwrap()
+                .contains("mudou no disco")
+        );
+        assert_eq!(
+            load_pixel_art_doc(dir.to_string_lossy().into(), saved.doc_relative.clone()).unwrap(),
+            r#"{"target":"plane"}"#
+        );
+        write_pixel_art_asset(
+            &dir,
+            "landscape",
+            &png,
+            revised,
+            Some(r#"{"target":"plane"}"#),
+        )
+        .unwrap();
         assert_eq!(
             load_pixel_art_doc(dir.to_string_lossy().into(), saved.doc_relative).unwrap(),
-            r#"{"target":"plane"}"#
+            revised
         );
         fs::remove_dir_all(dir).unwrap();
     }
@@ -10050,7 +10082,7 @@ pub extern "C" fn retro_run() {
         )
         .is_err());
         let png = [137u8, 80, 78, 71, 13, 10, 26, 10, 0];
-        assert!(write_pixel_art_asset(&dir, "bg", &png, r#"{"target":"plane"}"#).is_err());
+        assert!(write_pixel_art_asset(&dir, "bg", &png, r#"{"target":"plane"}"#, None).is_err());
         assert_eq!(
             fs::read_to_string(outside.join("document.json")).unwrap(),
             "preserve"
@@ -10064,13 +10096,13 @@ pub extern "C" fn retro_run() {
         let dir = temp_dir("pixel-save-preserve");
         fs::write(dir.join("project.rds"), "{}").unwrap();
         let png = [137u8, 80, 78, 71, 13, 10, 26, 10, 1];
-        let saved = write_pixel_art_asset(&dir, "sprite", &png, "{}").unwrap();
+        let saved = write_pixel_art_asset(&dir, "sprite", &png, "{}", None).unwrap();
         let new_png = [137u8, 80, 78, 71, 13, 10, 26, 10, 2];
-        assert!(write_pixel_art_asset(&dir, "sprite", &new_png, "invalid json").is_err());
+        assert!(write_pixel_art_asset(&dir, "sprite", &new_png, "invalid json", None).is_err());
         assert_eq!(fs::read(dir.join(&saved.png_relative)).unwrap(), png);
         fs::remove_file(dir.join(&saved.doc_relative)).unwrap();
         fs::create_dir(dir.join(&saved.doc_relative)).unwrap();
-        let error = write_pixel_art_asset(&dir, "sprite", &new_png, "{}")
+        let error = write_pixel_art_asset(&dir, "sprite", &new_png, "{}", None)
             .err()
             .unwrap();
         assert!(error.contains("preservar"));

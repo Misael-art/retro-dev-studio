@@ -9,7 +9,7 @@ import Button from "../common/Button";
 import EmulatorSaveJourneyDialog from "./EmulatorSaveJourneyDialog";
 import CameraConfigurator from "../inspector/CameraConfigurator";
 import { hudBand } from "../../core/hudText";
-import { cellsOnLine, stampTilemapCells, terrainFromBrush, tilemapEraseCell, type TerrainBrush } from "../../core/tilemapCells";
+import { cellsOnLine, stampTilemapCells, terrainFromBrush, tilemapEraseCell, TILESET_UPDATED_EVENT, type TerrainBrush, type TilesetUpdate } from "../../core/tilemapCells";
 import { defaultPath, dropOffset, ellipsePath, hitPathHandleOrControl, pathBlockedReason, pathIssue, pathWorldPoints, removePoint, sampleSegment, withPoint } from "../../core/objectPath";
 import { describeEntityEditLock, entityEditLock, escapeExitsIsolation, layerCompositionEntities, resolvedTilemapPlanes, restoreTemplateEntityPositions, translateCollisionMap, tilePriorityBands, priorityRegionBetween, type TemplatePositionChange } from "../../core/sceneComposition";
 import { type ReactNode, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1481,8 +1481,12 @@ export default function ViewportPanel({
         return cacheEntry;
       }
       void loadSceneArtworkAsset(activeProjectDir, relativePath, showKeyColor)
-        .then(asset => markLoaded(asset.source!, asset.width!, asset.height!))
+        .then(asset => {
+          if (assetCacheRef.current.get(absolutePath) === cacheEntry) markLoaded(asset.source!, asset.width!, asset.height!);
+          else releaseViewportAsset(asset);
+        })
         .catch(err => {
+          if (assetCacheRef.current.get(absolutePath) !== cacheEntry) return;
           const detail = describeError(err);
           markFailure(/not found|nao encontrad|No such file|os error 2/i.test(detail) ? "missing" : "error", detail);
         });
@@ -1490,6 +1494,20 @@ export default function ViewportPanel({
     },
     [activeProjectDir, logMessage, showKeyColor, preparedArtwork]
   );
+
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      const update = (event as CustomEvent<TilesetUpdate>).detail;
+      if (update.project !== activeProjectDir) return;
+      const path = resolveProjectAssetPath(update.project, update.tileset);
+      const cached = assetCacheRef.current.get(path);
+      if (cached) releaseViewportAsset(cached);
+      assetCacheRef.current.delete(path);
+      setAssetCacheVersion(version => version + 1);
+    };
+    window.addEventListener(TILESET_UPDATED_EVENT, refresh);
+    return () => window.removeEventListener(TILESET_UPDATED_EVENT, refresh);
+  }, [activeProjectDir]);
 
   // Pré-carregamento de assets da cena para garantir WYSIWYG no primeiro frame
   useEffect(() => {
@@ -5636,13 +5654,20 @@ export default function ViewportPanel({
               key={`${projectSessionId}:${activeScenePath}`}
               blocked={activeTarget !== "megadrive" ? "Criação de mapas indexados disponível para Mega Drive."
                 : tileEditing.busy || tileEditing.dirty ? "Finalize a edição de pixels antes de criar outro mapa." : undefined}
-              onCreated={id => {
+              onCreated={(id, tileset) => {
                 tileEditing.close();
-                setEditorMode("select");
                 setActiveTilemapId(id);
                 setShowTilemaps(true);
                 setShowTilemapGrid(true);
-                setNewTilemapId(id);
+                if (tileset) {
+                  setTilePaintSize(8);
+                  setActiveBrush({ kind: "tile", id: "tile:1", assetPath: tileset, tileIndex: 1 });
+                  setEditorMode("paint");
+                  setTilePaletteOpen(true);
+                } else {
+                  setEditorMode("select");
+                  setNewTilemapId(id);
+                }
               }} />}
             {workbenchVisible && workbenchEntity && workbenchMap && <TilemapWorkbench
               name={getEntityDisplayName(workbenchEntity)} map={workbenchMap} editing={tileEditing}

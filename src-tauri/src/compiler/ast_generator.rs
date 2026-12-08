@@ -272,6 +272,34 @@ pub(crate) fn is_mounted_image_cells(map_width: u32, map_height: u32, cells: &[u
     total > 0 && cells.len() == total && cells.iter().enumerate().all(|(i, c)| *c as usize == i + 1)
 }
 
+pub(crate) fn is_authored_tilemap_atlas(path: &str) -> bool {
+    path.strip_prefix("assets/tilesets/pixel/")
+        .and_then(|name| name.strip_suffix(".png"))
+        .and_then(|name| name.rsplit_once("_maptile_"))
+        .is_some_and(|(stem, suffix)| {
+            !stem.is_empty()
+                && stem
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+                && suffix.len() == 32
+                && suffix
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        })
+}
+
+pub(crate) fn uses_explicit_atlas_layout(
+    path: &str,
+    width: u32,
+    height: u32,
+    cells: &[u32],
+) -> bool {
+    is_authored_tilemap_atlas(path)
+        && !cells.is_empty()
+        && cells.len() == (width as usize).saturating_mul(height as usize)
+        && !cells.contains(&0)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TilemapAsset {
     pub resource_name: String,
@@ -764,8 +792,6 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
     let mut sprite_resource_names: HashMap<String, String> = HashMap::new();
     let mut asset_resource_names: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
-    let mut tilemap_resource_names: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
     let mut input_state_vars: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     let authored_pose_assets: std::collections::HashSet<_> = if project.target == "megadrive" {
@@ -839,20 +865,21 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
         }
 
         if let Some(tilemap) = &entity.components.tilemap {
-            let resource_name = tilemap_resource_names
-                .get(&tilemap.tileset)
-                .cloned()
-                .unwrap_or_else(|| sanitize_identifier(&format!("{}_tilemap", entity.entity_id)));
-
-            if !tilemap_assets
-                .iter()
-                .any(|asset| asset.asset_path == tilemap.tileset)
-            {
-                // JV01: a imagem montada (celulas exatamente 1..N, convencao do ImageIngress e
-                // de applyImageEdits) e a propria imagem base; repintar cada celula com o mesmo
-                // tile duplicaria todos os tiles na VRAM. Gera como imagem base.
-                let cells =
-                    effective_tilemap_cells(tilemap.map_width, tilemap.map_height, &tilemap.cells);
+            let cells = if is_authored_tilemap_atlas(&tilemap.tileset) {
+                tilemap.cells.clone()
+            } else {
+                effective_tilemap_cells(tilemap.map_width, tilemap.map_height, &tilemap.cells)
+            };
+            let reusable = tilemap_assets.iter().find(|asset| {
+                asset.asset_path == tilemap.tileset
+                    && asset.map_width == tilemap.map_width
+                    && asset.map_height == tilemap.map_height
+                    && asset.cells == cells
+            });
+            let resource_name = if let Some(asset) = reusable {
+                asset.resource_name.clone()
+            } else {
+                let resource_name = sanitize_identifier(&format!("{}_tilemap", entity.entity_id));
                 tilemap_assets.push(TilemapAsset {
                     resource_name: resource_name.clone(),
                     asset_path: tilemap.tileset.clone(),
@@ -860,8 +887,6 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
                     map_height: tilemap.map_height,
                     cells: cells.clone(),
                 });
-                tilemap_resource_names.insert(tilemap.tileset.clone(), resource_name.clone());
-
                 nodes.push(AstNode::LoadTilemap {
                     resource_name: resource_name.clone(),
                     asset_path: tilemap.tileset.clone(),
@@ -869,7 +894,8 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
                     map_height: tilemap.map_height,
                     cells,
                 });
-            }
+                resource_name
+            };
 
             nodes.push(AstNode::DrawTilemap {
                 resource_name,
@@ -4839,6 +4865,39 @@ mod tests {
                 && *scroll_x == 4
                 && *scroll_y == 8
         )));
+    }
+
+    #[test]
+    fn layouts_sharing_an_authored_atlas_keep_independent_cells_in_sgdk() {
+        let project: Project = serde_json::from_value(serde_json::json!({
+            "rds_version": "1.0", "name": "Shared", "target": "megadrive",
+            "resolution": {"width": 320, "height": 224}, "fps": 60,
+            "palette_mode": "4x16", "entry_scene": "main"
+        }))
+        .unwrap();
+        let atlas = "assets/tilesets/pixel/piso_maptile_abc123abc123abc123abc123abc123ab.png";
+        let scene: Scene = serde_json::from_value(serde_json::json!({
+            "scene_id": "main", "background_layers": [], "entities": [
+                {"entity_id": "first", "transform": {"x": 0, "y": 0}, "components": {
+                    "tilemap": {"tileset": atlas, "map_width": 2, "map_height": 1, "cells": [1, 2]}
+                }},
+                {"entity_id": "second", "transform": {"x": 32, "y": 0}, "components": {
+                    "tilemap": {"tileset": atlas, "map_width": 1, "map_height": 2, "cells": [2, 4294967295_u32]}
+                }}
+            ]
+        })).unwrap();
+        let ast = generate_ast(&project, &scene);
+        let assets = collect_tilemap_assets(&ast);
+        assert_eq!(assets.len(), 2);
+        assert_eq!(assets[0].cells, vec![1, 2]);
+        assert_eq!(assets[1].cells, vec![2, u32::MAX]);
+        assert_eq!(assets[0].asset_path, assets[1].asset_path);
+        let c = crate::compiler::sgdk_emitter::emit_sgdk(&ast, "Shared").main_c;
+        assert!(!c.contains("VDP_drawImageEx(BG_A, &second_tilemap"));
+        assert!(c.contains("second_tilemap_cells.tiles + 8"));
+        assert!(c.contains(
+            "VDP_setTileMapXY(BG_A, TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, 0), 4, 1);"
+        ));
     }
 
     #[test]

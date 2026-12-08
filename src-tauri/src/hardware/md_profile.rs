@@ -236,7 +236,17 @@ fn tilemap_entity_resident_bytes(entity: &Entity) -> u32 {
                 unique_overlay.insert(cell);
             }
         }
-        total_cells
+        let base_tiles = if crate::compiler::ast_generator::uses_explicit_atlas_layout(
+            &tilemap.tileset,
+            tilemap.map_width,
+            tilemap.map_height,
+            &tilemap.cells,
+        ) {
+            0
+        } else {
+            total_cells
+        };
+        base_tiles
             .saturating_add(unique_overlay.len() as u32)
             .saturating_mul(MD_TILE_BYTES)
     };

@@ -47,6 +47,7 @@ export default function TilemapWorkbench({ name, map, editing, tileIndex, refere
         {[1, 2, 4].map(scale => <button type="button" key={scale} className={button} aria-pressed={zoom === scale} onClick={() => onZoom(scale)}>{scale}×</button>)}
       </div>
       <button type="button" data-testid="viewport-tile-flow-exit-paint" className={`${button} ml-auto`} onClick={onClose} disabled={editing.busy || editing.dirty} aria-label="Sair do modo tilemap" title="Sair do modo tilemap"><Icon name="close" size={14} /></button>
+      {editing.canUndoShared && <button type="button" className={button} onClick={() => void editing.undoShared()} disabled={editing.busy}><Icon name="undo" size={14} /> Reverter edição compartilhada</button>}
     </div>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pb-1 text-[var(--rds-text-secondary)]">
       <span>{map.map_width} × {map.map_height} tiles · 8 × 8 px</span>
@@ -60,9 +61,16 @@ export default function TilemapWorkbench({ name, map, editing, tileIndex, refere
     {draft && palette && <div className="flex flex-wrap items-center gap-1 border-t border-[var(--rds-border-subtle)] px-2 py-1">
       {tools.map(tool => <button type="button" key={tool.id} className={button} aria-pressed={editing.tool === tool.id}
         onClick={() => editing.setTool(tool.id)} disabled={editing.busy}><Icon name={tool.icon} size={14} />{tool.label}</button>)}
-      <label className="mx-1 flex min-h-7 items-center gap-1" title="Ligado: todas as células deste mapa que usam o mesmo tile recebem a alteração. Desligado: somente a célula pintada.">
+      <label className="flex min-h-7 items-center gap-1">Alcance <select aria-label="Alcance da edição" value={editing.shared ? "shared" : "map"}
+        disabled={editing.busy || editing.dirty} onChange={event => editing.setShared(event.currentTarget.value === "shared")}
+        className="rounded border border-[var(--rds-border-default)] bg-[var(--rds-surface-default)] px-1 py-0.5">
+        <option value="map">Este mapa</option>
+        <option value="shared" disabled={Boolean(editing.sharedBlocked)}>Todos os mapas que usam o tileset</option>
+      </select></label>
+      {editing.sharedBlocked && <span className="text-[var(--rds-text-secondary)]">{editing.sharedBlocked}</span>}
+      {!editing.shared && <label className="mx-1 flex min-h-7 items-center gap-1" title="Ligado: todas as células deste mapa que usam o mesmo tile recebem a alteração. Desligado: somente a célula pintada.">
         <input type="checkbox" checked={editing.sync} onChange={event => editing.setSync(event.currentTarget.checked)} disabled={editing.busy} /> Sincronizar cópias
-      </label>
+      </label>}
       <div className="flex items-center gap-0.5" role="group" aria-label={`Cores de PAL${draft.line}`}>
         {palette.slice(1).map((color, i) => <button key={i} type="button" aria-label={`Cor ${i + 1} de PAL${draft.line}`} title={`PAL${draft.line} · ${i + 1}`}
           aria-pressed={editing.color === i + 1} disabled={editing.busy} onClick={() => { editing.setColor(i + 1); editing.setTool("pencil"); }}
@@ -74,10 +82,11 @@ export default function TilemapWorkbench({ name, map, editing, tileIndex, refere
       </div>}
       <button type="button" className={button} disabled={!selectedTile || editing.busy} onClick={() => editing.flip(true)} title="Espelhar o desenho da célula horizontalmente">Flip H</button>
       <button type="button" className={button} disabled={!selectedTile || editing.busy} onClick={() => editing.flip(false)} title="Espelhar o desenho da célula verticalmente">Flip V</button>
-      <button type="button" className={button} disabled={editing.busy} onClick={editing.optimize} title="Mantém padrões únicos em uso na cópia. Os índices das famílias de terreno podem mudar.">Otimizar</button>
+      <button type="button" className={button} disabled={editing.busy || editing.shared} onClick={editing.optimize} title={editing.shared
+        ? "Os índices da biblioteca compartilhada precisam ser preservados." : "Mantém padrões únicos em uso na cópia. Os índices das famílias de terreno podem mudar."}>Otimizar</button>
       <button type="button" className={button} onClick={editing.undo} disabled={!editing.canUndo || editing.busy} aria-label="Desfazer no mapa" title="Desfazer traço (Ctrl+Z)"><Icon name="undo" size={14} /></button>
       <button type="button" className={button} onClick={editing.redo} disabled={!editing.canRedo || editing.busy} aria-label="Refazer no mapa" title="Refazer traço (Ctrl+Y)"><Icon name="redo" size={14} /></button>
-      <button type="button" className={button} disabled={!editing.dirty || editing.busy} onClick={() => void editing.apply()}><Icon name="save" size={14} /> Aplicar</button>
+      <button type="button" className={button} disabled={!editing.dirty || editing.busy} onClick={() => void editing.apply()}><Icon name="save" size={14} /> {editing.shared ? "Aplicar a todos os mapas" : "Aplicar"}</button>
       <button type="button" className={button} disabled={editing.busy} onClick={editing.close}>{editing.dirty ? "Cancelar prévia" : "Fechar edição"}</button>
     </div>}
   </section>;

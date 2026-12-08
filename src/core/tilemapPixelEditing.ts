@@ -1,6 +1,7 @@
 import type { TilemapComponent } from "./ipc/sceneService";
 import {
-  buildSheetIndices, compositeFrame, createPixelDoc, enabledPixelPalettes, mdLevelTo8, packPixel, pixelIndex, pixelLine, sameMdColor, sanitizeSymbol,
+  buildSheetIndices, compositeFrame, createPixelDoc, enabledPixelPalettes, isPixelLayerLocked, isPixelLayerVisible, mdLevelTo8,
+  packPixel, pixelIndex, pixelLine, replaceCel, sameMdColor, sanitizeSymbol,
   type PixelDoc,
 } from "./pixelEditor";
 import { cellsOnLine, TILEMAP_CELL_EMPTY } from "./tilemapCells";
@@ -21,11 +22,16 @@ export function newTilemapAtlasName(name: string): string {
 }
 
 export function createEmptyTilemap(name: string, columns: number, rows: number): { document: PixelDoc; cells: number[] } {
-  if (!validMapSize(columns) || !validMapSize(rows)) throw Error("Use dimensões entre 1 e 64 tiles por eixo.");
+  const cells = emptyTilemapCells(columns, rows);
   return {
     document: createPixelDoc(columns * tileSize, rows * tileSize, { name, target: "plane" }),
-    cells: Array<number>(columns * rows).fill(TILEMAP_CELL_EMPTY),
+    cells,
   };
+}
+
+export function emptyTilemapCells(columns: number, rows: number): number[] {
+  if (!validMapSize(columns) || !validMapSize(rows)) throw Error("Use dimensões entre 1 e 64 tiles por eixo.");
+  return Array<number>(columns * rows).fill(TILEMAP_CELL_EMPTY);
 }
 
 export interface TilemapPixelDraft {
@@ -98,7 +104,7 @@ export function createTilemapPixelDraft(map: TilemapComponent, source: PixelDoc)
     const id = explicit || base;
     if (id === TILEMAP_CELL_EMPTY) return id;
     if (!Number.isInteger(id) || id <= 0 || id > tiles.length) throw new Error(`O tile #${id} está fora do atlas do plano.`);
-    return visible[id - 1] ? id : TILEMAP_CELL_EMPTY;
+    return explicit || visible[id - 1] ? id : TILEMAP_CELL_EMPTY;
   });
   return { columns, rows, line: paletteLine, source, cells, tiles };
 }
@@ -108,7 +114,7 @@ export function tilemapDraftPixel(draft: TilemapPixelDraft, x: number, y: number
   return draft.tiles[draft.cells[cell] - 1]?.[(y % tileSize) * tileSize + x % tileSize] ?? 0;
 }
 
-function editTiles(draft: TilemapPixelDraft, sync: boolean, cellTransforms: Map<number, (tile: Uint8Array) => Uint8Array>): TilemapPixelDraft {
+function editTiles(draft: TilemapPixelDraft, sync: boolean, cellTransforms: Map<number, (tile: Uint8Array) => Uint8Array>, existingOnly = false): TilemapPixelDraft {
   const cells = draft.cells.slice();
   const tiles = draft.tiles.slice();
   const uses = new Map<number, number>();
@@ -116,6 +122,7 @@ function editTiles(draft: TilemapPixelDraft, sync: boolean, cellTransforms: Map<
   let changed = false;
   for (const [index, transform] of cellTransforms) {
     const id = cells[index];
+    if (existingOnly && id === TILEMAP_CELL_EMPTY) continue;
     const tile = tiles[id - 1] ?? new Uint8Array(tileArea);
     const next = transform(tile);
     if (next.every((value, pixel) => value === tile[pixel])) continue;
@@ -131,7 +138,7 @@ function editTiles(draft: TilemapPixelDraft, sync: boolean, cellTransforms: Map<
   return changed ? { ...draft, cells, tiles } : draft;
 }
 
-export function drawTilemapPixels(draft: TilemapPixelDraft, from: { x: number; y: number }, to: { x: number; y: number }, value: number, sync: boolean): TilemapPixelDraft {
+export function drawTilemapPixels(draft: TilemapPixelDraft, from: { x: number; y: number }, to: { x: number; y: number }, value: number, sync: boolean, existingOnly = false): TilemapPixelDraft {
   const pixelsByCell = new Map<number, number[]>();
   for (const point of [from, to]) {
     if (![point.x, point.y].every(Number.isInteger) || point.x < 0 || point.y < 0
@@ -149,7 +156,7 @@ export function drawTilemapPixels(draft: TilemapPixelDraft, from: { x: number; y
     const next = tile.slice();
     for (const pixel of pixels) next[pixel] = value;
     return next;
-  }])));
+  }])), existingOnly);
 }
 
 export function flipTilemapPixels(draft: TilemapPixelDraft, cell: number, horizontal: boolean, sync: boolean): TilemapPixelDraft {
@@ -211,26 +218,60 @@ export function tilemapDraftRgba(draft: TilemapPixelDraft): Uint8ClampedArray {
   return output;
 }
 
-/** The resource occupies exactly the map rectangle. Materialized cells place the atlas patterns. */
+export function sharedTilemapEditBlocked(source: PixelDoc): string | undefined {
+  if (source.layers.length !== 1 || !isPixelLayerVisible(source, 0) || isPixelLayerLocked(source, 0)) {
+    return "A edição compartilhada exige uma camada de pixels visível e desbloqueada.";
+  }
+  const used = source.frames[0].cels[0];
+  if (new Set(used.filter(pixelIndex).map(pixelLine)).size > 1) return "A edição compartilhada exige um único banco de cores.";
+}
+
+/** Keep the slot coordinates of every consumer, including transparent referenced slots. */
+export function packSharedTilemapDraft(draft: TilemapPixelDraft, initial: TilemapPixelDraft): PixelDoc {
+  const blocked = sharedTilemapEditBlocked(draft.source);
+  if (blocked) throw Error(blocked);
+  if (draft.tiles.length !== initial.tiles.length || draft.cells.some((cell, index) => cell !== initial.cells[index])) {
+    throw Error("A edição compartilhada precisa preservar os índices e a disposição dos mapas.");
+  }
+  const source = draft.source;
+  const columns = source.width / tileSize;
+  const pixels = source.frames[0].cels[0].slice();
+  draft.tiles.forEach((tile, index) => {
+    if (tile === initial.tiles[index]) return;
+    const left = (index % columns) * tileSize;
+    const top = Math.floor(index / columns) * tileSize;
+    tile.forEach((value, pixel) => {
+      pixels[(top + Math.floor(pixel / tileSize)) * source.width + left + pixel % tileSize] = packPixel(draft.line, value);
+    });
+  });
+  return replaceCel(source, 0, 0, pixels);
+}
+
+/** The private copy retains the source library even when the consuming map is smaller. */
 export function packTilemapDraft(draft: TilemapPixelDraft): { document: PixelDoc; cells: number[] } {
-  const document = createPixelDoc(draft.columns * tileSize, draft.rows * tileSize, { name: draft.source.name, target: "plane" });
+  const columns = Math.max(draft.columns, draft.source.width / tileSize);
+  const occupied = draft.tiles.filter(tile => tile.some(Boolean)).length;
+  const rows = Math.max(draft.rows, draft.source.height / tileSize, Math.ceil(occupied / columns));
+  if (rows > TILEMAP_AUTHORING_LIMIT) throw Error("O atlas está cheio. Otimize a biblioteca para reutilizar os espaços livres.");
+  const capacity = columns * rows;
+  const document = createPixelDoc(columns * tileSize, rows * tileSize, { name: draft.source.name, target: "plane" });
   document.palettes = draft.source.palettes;
   document.paletteLines = [draft.line];
   document.originalSource = draft.source.originalSource;
   const indices = new Map<number, number>();
   const output = document.frames[0].cels[0];
   const spare: number[] = [];
-  for (let slot = 0; slot < draft.cells.length; slot++) {
+  for (let slot = 0; slot < capacity; slot++) {
     if (!draft.tiles[slot]?.some(Boolean)) spare.push(slot);
   }
   let nextSpare = 0;
   draft.tiles.forEach((tile, index) => {
     if (!tile.some(Boolean)) return;
-    const slot = index < draft.cells.length ? index : spare[nextSpare++];
+    const slot = index < capacity ? index : spare[nextSpare++];
     if (slot === undefined) throw new Error("O atlas está cheio. Otimize a biblioteca para remover tiles sem uso e padrões repetidos.");
     indices.set(index + 1, slot + 1);
-    const left = (slot % draft.columns) * tileSize;
-    const top = Math.floor(slot / draft.columns) * tileSize;
+    const left = (slot % columns) * tileSize;
+    const top = Math.floor(slot / columns) * tileSize;
     tile.forEach((value, pixel) => {
       output[(top + Math.floor(pixel / tileSize)) * document.width + left + pixel % tileSize] = packPixel(draft.line, value);
     });

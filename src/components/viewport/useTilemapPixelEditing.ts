@@ -1,26 +1,40 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadPixelArtDoc, savePixelArtAsset } from "../../core/ipc/artStudioService";
 import type { TilemapComponent } from "../../core/ipc/sceneService";
+import { readProjectAssetBytes } from "../../core/ipc/toolsService";
 import { deserializePixelDoc, exportSheetPng, serializePixelDoc } from "../../core/pixelEditor";
 import { entityEditLock, entityLockScopeKey } from "../../core/sceneComposition";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { useEditorStore } from "../../core/store/editorStore";
+import { isAuthoredTilemapAtlas, TILEMAP_CELL_EMPTY, TILESET_UPDATED_EVENT, type TilesetUpdate } from "../../core/tilemapCells";
 import {
   countTilemapPatterns, createTilemapPixelDraft, drawTilemapPixels, flipTilemapPixels, optimizeTilemapDraft,
-  newTilemapAtlasName, packTilemapDraft, tilemapDraftPixel, tilemapDraftRgba, type TilemapPixelDraft,
+  newTilemapAtlasName, packSharedTilemapDraft, packTilemapDraft, sharedTilemapEditBlocked, tilemapDraftPixel, tilemapDraftRgba, type TilemapPixelDraft,
 } from "../../core/tilemapPixelEditing";
 import type { ViewportAssetCacheEntry } from "./sceneArtworkRenderer";
 
 type Point = { x: number; y: number };
 type Session = {
-  key: string; map: TilemapComponent; initial: TilemapPixelDraft; draft: TilemapPixelDraft;
+  key: string; map: TilemapComponent; initial: TilemapPixelDraft; draft: TilemapPixelDraft; rawDoc: string; sharedBlocked?: string;
   past: TilemapPixelDraft[]; future: TilemapPixelDraft[]; editId?: number;
 };
+type SharedEdit = TilesetUpdate & { name: string; previousDoc: string; previousPng: Uint8Array; publishedDoc: string; projectSessionId: number };
+
+function refreshSharedTileset(project: string, tileset: string) {
+  const state = useEditorStore.getState();
+  if (state.activeProjectDir === project) {
+    state.setLastBuildArtifact(null);
+    state.requestHwValidationRefresh();
+  }
+  window.dispatchEvent(new CustomEvent<TilesetUpdate>(TILESET_UPDATED_EVENT, { detail: { project, tileset } }));
+}
 
 export function useTilemapPixelEditing(project: string | null, scenePath: string | null, entityId: string | undefined, map: TilemapComponent | undefined) {
   const key = JSON.stringify([project, scenePath, entityId, map?.tileset]);
   const [session, setSession] = useState<Session | null>(null);
   const [sync, setSync] = useState(false);
+  const [shared, setShared] = useState(false);
+  const [sharedEdit, setSharedEdit] = useState<SharedEdit | null>(null);
   const [color, setColor] = useState(1);
   const [tool, setTool] = useState<"pencil" | "picker" | "eraser">("pencil");
   const [selection, setSelection] = useState<number | null>(null);
@@ -57,11 +71,13 @@ export function useTilemapPixelEditing(project: string | null, scenePath: string
       if (operation !== request.current || currentKey.current !== key || !sameMap(map)) return;
       if (!data) throw new Error("O documento indexado deste PNG não foi encontrado. Abra a arte pelo Editor de pixels e salve o plano.");
       const draft = createTilemapPixelDraft(map, deserializePixelDoc(data));
-      setSession({ key, map, initial: draft, draft, past: [], future: [] });
+      setSession({ key, map, initial: draft, draft, rawDoc: data, past: [], future: [],
+        sharedBlocked: isAuthoredTilemapAtlas(map.tileset) ? sharedTilemapEditBlocked(draft.source) : "Use uma biblioteca criada na Cena para editar em todos os mapas." });
       setSelection(null);
       setTool("pencil");
       setColor(1);
       setSync(false);
+      setShared(false);
     } catch (error) {
       if (operation === request.current && currentKey.current === key) setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -102,12 +118,18 @@ export function useTilemapPixelEditing(project: string | null, scenePath: string
     if (!active || busy || !sameMap(active.map)) return;
     const { x, y } = point;
     if (x < 0 || y < 0 || x >= active.draft.columns * 8 || y >= active.draft.rows * 8) return;
-    setSelection(Math.floor(y / 8) * active.draft.columns + Math.floor(x / 8));
+    const cell = Math.floor(y / 8) * active.draft.columns + Math.floor(x / 8);
+    setSelection(cell);
     if (tool === "picker" && !erase) { setColor(tilemapDraftPixel(active.draft, x, y)); setTool("pencil"); return; }
+    if (shared && active.draft.cells[cell] === TILEMAP_CELL_EMPTY) {
+      setMessage("Posicione um tile da biblioteca nesta célula para editar todas as cópias.");
+      return;
+    }
+    setMessage("");
     const value = erase || tool === "eraser" ? 0 : color;
     const editId = ++editSequence.current;
     stroke.current = { previous: point, value, editId };
-    edit(draft => drawTilemapPixels(draft, point, point, value, sync), editId);
+    edit(draft => drawTilemapPixels(draft, point, point, value, shared || sync, shared), editId);
   };
 
   const move = (point: Point) => {
@@ -115,7 +137,7 @@ export function useTilemapPixelEditing(project: string | null, scenePath: string
     if (!active || !drag || busy || !sameMap(active.map) || (drag.previous.x === point.x && drag.previous.y === point.y)) return;
     const previous = drag.previous;
     drag.previous = point;
-    edit(draft => drawTilemapPixels(draft, previous, point, drag.value, sync), drag.editId);
+    edit(draft => drawTilemapPixels(draft, previous, point, drag.value, shared || sync, shared), drag.editId);
   };
 
   const apply = async () => {
@@ -127,6 +149,22 @@ export function useTilemapPixelEditing(project: string | null, scenePath: string
     setBusy(true);
     setMessage("");
     try {
+      if (shared) {
+        if (active.sharedBlocked) throw Error(active.sharedBlocked);
+        const document = packSharedTilemapDraft(active.draft, active.initial);
+        const name = active.map.tileset.split("/").pop()!.slice(0, -4);
+        const previousPng = Uint8Array.from(await readProjectAssetBytes(project, active.map.tileset));
+        const { png } = await exportSheetPng(document);
+        const publishedDoc = serializePixelDoc(document);
+        if (!stillCurrent()) return;
+        await savePixelArtAsset(project, name, png, publishedDoc, active.rawDoc);
+        setSharedEdit({ project, name, tileset: active.map.tileset, previousDoc: active.rawDoc, previousPng, publishedDoc,
+          projectSessionId: before.projectSessionId });
+        setSession(null);
+        setMessage("Tileset atualizado em todos os mapas vinculados.");
+        refreshSharedTileset(project, active.map.tileset);
+        return;
+      }
       const { document, cells } = packTilemapDraft(active.draft);
       document.name = newTilemapAtlasName(document.name);
       const { png } = await exportSheetPng(document);
@@ -152,6 +190,21 @@ export function useTilemapPixelEditing(project: string | null, scenePath: string
     }
   };
 
+  const canUndoShared = !active && sharedEdit?.project === project && sharedEdit?.tileset === map?.tileset
+    && sharedEdit?.projectSessionId === useEditorStore.getState().projectSessionId;
+  const undoShared = async () => {
+    if (!canUndoShared || !sharedEdit || busy) return;
+    setBusy(true);
+    try {
+      await savePixelArtAsset(sharedEdit.project, sharedEdit.name, sharedEdit.previousPng, sharedEdit.previousDoc, sharedEdit.publishedDoc);
+      refreshSharedTileset(sharedEdit.project, sharedEdit.tileset);
+      setSharedEdit(null);
+      setMessage("Edição compartilhada revertida.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error));
+    } finally { setBusy(false); }
+  };
+
   const draft = active?.draft;
   const preview = useMemo((): ViewportAssetCacheEntry | null => {
     if (!draft) return null;
@@ -169,11 +222,12 @@ export function useTilemapPixelEditing(project: string | null, scenePath: string
 
   return {
     open, close, apply, start, move, finish: () => { stroke.current = null; },
-    draft, preview, unique, sync, setSync, color, setColor, tool, setTool, selection, busy, message,
+    draft, preview, unique, sync, setSync, shared, setShared, sharedBlocked: active?.sharedBlocked,
+    canUndoShared, undoShared, color, setColor, tool, setTool, selection, busy, message,
     dirty: active ? active.initial !== active.draft : false,
     undo: () => restore(false), redo: () => restore(true),
     canUndo: Boolean(active?.past.length), canRedo: Boolean(active?.future.length),
-    flip: (horizontal: boolean) => { if (selection !== null) edit(value => flipTilemapPixels(value, selection, horizontal, sync)); },
-    optimize: () => { edit(optimizeTilemapDraft); setMessage("Biblioteca preparada com os padrões únicos em uso neste mapa."); },
+    flip: (horizontal: boolean) => { if (selection !== null) edit(value => flipTilemapPixels(value, selection, horizontal, shared || sync)); },
+    optimize: () => { if (!shared) { edit(optimizeTilemapDraft); setMessage("Biblioteca preparada com os padrões únicos em uso neste mapa."); } },
   };
 }

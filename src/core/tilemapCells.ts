@@ -9,10 +9,20 @@ import type { TileStampPattern } from "./store/editorStore";
  */
 export const TILEMAP_CELL_BASE = 0;
 export const TILEMAP_CELL_EMPTY = 0xffffffff;
+export const TILESET_UPDATED_EVENT = "rds:tileset-updated";
+
+export interface TilesetUpdate {
+  project: string;
+  tileset: string;
+}
+
+export function isAuthoredTilemapAtlas(tileset: string): boolean {
+  return /^assets\/tilesets\/pixel\/[a-z0-9_]+_maptile_[a-f0-9]{32}\.png$/.test(tileset);
+}
 
 /** A packed map's PNG stores patterns, so its image coordinates aren't a background to restore. */
 export function tilemapEraseCell(tileset: string): number {
-  return /_maptile_[a-f0-9]{32}\.png$/.test(tileset) ? TILEMAP_CELL_EMPTY : TILEMAP_CELL_BASE;
+  return isAuthoredTilemapAtlas(tileset) ? TILEMAP_CELL_EMPTY : TILEMAP_CELL_BASE;
 }
 
 export function isExplicitEmptyCell(value: number): boolean {
