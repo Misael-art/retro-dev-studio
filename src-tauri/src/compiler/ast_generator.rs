@@ -4331,7 +4331,12 @@ pub fn collect_input_actions(ast: &AstOutput) -> Vec<InputActionBinding> {
 mod tests {
     use super::*;
 
-    fn phase_pose(phases: Option<Vec<String>>) -> (crate::ugdm::components::SpriteComponent, Vec<SpriteAnimation>) {
+    fn phase_pose(
+        phases: Option<Vec<String>>,
+    ) -> (
+        crate::ugdm::components::SpriteComponent,
+        Vec<SpriteAnimation>,
+    ) {
         use crate::ugdm::components::{AnimationDef, SpriteAnimationHitbox, SpriteComponent};
         let attack = |occurrence: &str, frame: u32| SpriteAnimationHitbox {
             occurrence_id: Some(occurrence.to_string()),
@@ -4391,7 +4396,11 @@ mod tests {
 
     #[test]
     fn occurrence_phases_emit_attack_boxes_only_while_active() {
-        let (sprite, ordered) = phase_pose(Some(vec!["startup".into(), "active".into(), "recovery".into()]));
+        let (sprite, ordered) = phase_pose(Some(vec![
+            "startup".into(),
+            "active".into(),
+            "recovery".into(),
+        ]));
         let authored = authored_pose_animations(60, &sprite, &ordered).expect("fases válidas");
         let frames = &authored[0].frames;
         assert!(frames[0].attack_boxes.is_empty(), "startup omite o ataque");
@@ -4400,17 +4409,30 @@ mod tests {
         assert!(frames[2].attack_boxes.is_empty(), "recovery omite o ataque");
 
         let (legacy, legacy_order) = phase_pose(None);
-        let legacy_authored = authored_pose_animations(60, &legacy, &legacy_order).expect("sem fases");
-        assert_eq!(legacy_authored[0].frames[0].attack_boxes.len(), 1, "projeto sem fases continua a emitir o ataque");
+        let legacy_authored =
+            authored_pose_animations(60, &legacy, &legacy_order).expect("sem fases");
+        assert_eq!(
+            legacy_authored[0].frames[0].attack_boxes.len(),
+            1,
+            "projeto sem fases continua a emitir o ataque"
+        );
 
         let (empty, empty_order) = phase_pose(Some(vec!["".into(), "".into(), "".into()]));
-        let empty_authored = authored_pose_animations(60, &empty, &empty_order).expect("slots vazios");
-        assert_eq!(empty_authored[0].frames[2].attack_boxes.len(), 1, "slots todos vazios não ligam o portão");
+        let empty_authored =
+            authored_pose_animations(60, &empty, &empty_order).expect("slots vazios");
+        assert_eq!(
+            empty_authored[0].frames[2].attack_boxes.len(),
+            1,
+            "slots todos vazios não ligam o portão"
+        );
 
         let (mut mismatch, mismatch_order) = phase_pose(Some(vec!["startup".into()]));
         assert!(authored_pose_animations(60, &mismatch, &mismatch_order).is_err());
-        mismatch.animations.get_mut("jab").unwrap().occurrence_phases =
-            Some(vec!["windup".into(), "".into(), "".into()]);
+        mismatch
+            .animations
+            .get_mut("jab")
+            .unwrap()
+            .occurrence_phases = Some(vec!["windup".into(), "".into(), "".into()]);
         assert!(authored_pose_animations(60, &mismatch, &mismatch_order).is_err());
     }
 

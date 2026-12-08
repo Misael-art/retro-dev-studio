@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use libloading::Library;
 
+use super::save_journey::EmulatorSaveIdentity;
 use crate::core::rom_mastering::sha256_hex;
 use crate::tools::reverse::manifest::SaveRamStatus;
 use crate::tools::reverse::trace::{CpuState, ExecutionTraceLog};
-use super::save_journey::EmulatorSaveIdentity;
 
 const RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: u32 = 10;
 const RETRO_MEMORY_SAVE_RAM: u32 = 0;
@@ -546,8 +546,12 @@ impl RuntimeExecutionTraceCapture {
 
 impl LoadedCore {
     fn new(core_path: &Path, rom_path: &Path, target: CoreTarget) -> Result<Self, String> {
-        let core_bytes = fs::read(core_path)
-            .map_err(|error| format!("Não foi possível identificar o core '{}': {error}", core_path.display()))?;
+        let core_bytes = fs::read(core_path).map_err(|error| {
+            format!(
+                "Não foi possível identificar o core '{}': {error}",
+                core_path.display()
+            )
+        })?;
         let core_sha256 = crate::core::rom_mastering::sha256_hex(&core_bytes);
         drop(core_bytes);
         let library = load_core_library(core_path)?;
@@ -1290,16 +1294,28 @@ impl EmulatorCore {
         let runtime = self.runtime.as_ref().ok_or_else(|| {
             "Nenhum core Libretro carregado. Carregue uma ROM primeiro.".to_string()
         })?;
-        let rom_path = self.loaded_rom_path().ok_or_else(|| "Nenhuma ROM carregada.".to_string())?;
-        let (rom_sha256, rom_size) = self.loaded_rom_identity()
+        let rom_path = self
+            .loaded_rom_path()
+            .ok_or_else(|| "Nenhuma ROM carregada.".to_string())?;
+        let (rom_sha256, rom_size) = self
+            .loaded_rom_identity()
             .ok_or_else(|| "A identidade da ROM carregada não está disponível.".to_string())?;
         Ok(EmulatorSaveIdentity {
             rom_sha256,
-            rom_name: rom_path.file_name().and_then(|name| name.to_str()).unwrap_or("ROM").to_string(),
+            rom_name: rom_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("ROM")
+                .to_string(),
             rom_size: rom_size as u64,
             core_sha256: runtime.core_sha256.clone(),
             core_label: runtime.label.clone(),
-            core_name: runtime.core_path.file_name().and_then(|name| name.to_str()).unwrap_or("core").to_string(),
+            core_name: runtime
+                .core_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("core")
+                .to_string(),
             target: runtime.target.label().to_string(),
         })
     }

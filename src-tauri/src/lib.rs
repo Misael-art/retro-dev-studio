@@ -1165,19 +1165,50 @@ fn emulator_list_save_journey(
 ) -> EmulatorSaveJourneyListResult {
     let core = match emu.0.lock() {
         Ok(core) => core,
-        Err(error) => return EmulatorSaveJourneyListResult { ok: false, message: error.to_string(), identity: None, records: Vec::new() },
+        Err(error) => {
+            return EmulatorSaveJourneyListResult {
+                ok: false,
+                message: error.to_string(),
+                identity: None,
+                records: Vec::new(),
+            }
+        }
     };
     let identity = match core.loaded_save_identity() {
         Ok(identity) => identity,
-        Err(message) => return EmulatorSaveJourneyListResult { ok: false, message, identity: None, records: Vec::new() },
+        Err(message) => {
+            return EmulatorSaveJourneyListResult {
+                ok: false,
+                message,
+                identity: None,
+                records: Vec::new(),
+            }
+        }
     };
     let root = match emulator_save_journey_root(&app) {
         Ok(root) => root,
-        Err(message) => return EmulatorSaveJourneyListResult { ok: false, message, identity: Some(identity), records: Vec::new() },
+        Err(message) => {
+            return EmulatorSaveJourneyListResult {
+                ok: false,
+                message,
+                identity: Some(identity),
+                records: Vec::new(),
+            }
+        }
     };
     match save_journey::list(&root, &identity) {
-        Ok(list) => EmulatorSaveJourneyListResult { ok: true, message: String::new(), identity: Some(list.identity), records: list.records },
-        Err(message) => EmulatorSaveJourneyListResult { ok: false, message, identity: Some(identity), records: Vec::new() },
+        Ok(list) => EmulatorSaveJourneyListResult {
+            ok: true,
+            message: String::new(),
+            identity: Some(list.identity),
+            records: list.records,
+        },
+        Err(message) => EmulatorSaveJourneyListResult {
+            ok: false,
+            message,
+            identity: Some(identity),
+            records: Vec::new(),
+        },
     }
 }
 
@@ -1192,19 +1223,43 @@ fn emulator_save_journey_snapshot(
 ) -> EmulatorSaveJourneyRecordResult {
     let core = match emu.0.lock() {
         Ok(core) => core,
-        Err(error) => return EmulatorSaveJourneyRecordResult { ok: false, message: error.to_string(), record: None },
+        Err(error) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message: error.to_string(),
+                record: None,
+            }
+        }
     };
     let identity = match core.loaded_save_identity() {
         Ok(identity) => identity,
-        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
     };
     let state = match core.capture_runtime_state_bytes() {
         Ok(state) => state,
-        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
     };
     let root = match emulator_save_journey_root(&app) {
         Ok(root) => root,
-        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
     };
     match save_journey::save(
         &root,
@@ -1218,8 +1273,16 @@ fn emulator_save_journey_snapshot(
             favorite,
         },
     ) {
-        Ok(record) => EmulatorSaveJourneyRecordResult { ok: true, message: "Salvamento persistente confirmado e verificado.".into(), record: Some(record) },
-        Err(message) => EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+        Ok(record) => EmulatorSaveJourneyRecordResult {
+            ok: true,
+            message: "Salvamento persistente confirmado e verificado.".into(),
+            record: Some(record),
+        },
+        Err(message) => EmulatorSaveJourneyRecordResult {
+            ok: false,
+            message,
+            record: None,
+        },
     }
 }
 
@@ -1231,23 +1294,55 @@ fn emulator_load_save_journey_snapshot(
 ) -> EmulatorSaveJourneyRecordResult {
     let mut core = match emu.0.lock() {
         Ok(core) => core,
-        Err(error) => return EmulatorSaveJourneyRecordResult { ok: false, message: error.to_string(), record: None },
+        Err(error) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message: error.to_string(),
+                record: None,
+            }
+        }
     };
     let identity = match core.loaded_save_identity() {
         Ok(identity) => identity,
-        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
     };
     let root = match emulator_save_journey_root(&app) {
         Ok(root) => root,
-        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
     };
     let (record, state) = match save_journey::load(&root, &identity, &snapshot_id) {
         Ok(result) => result,
-        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
     };
     match core.restore_runtime_state_bytes(&state) {
-        Ok(()) => EmulatorSaveJourneyRecordResult { ok: true, message: format!("Salvamento '{}' restaurado.", record.title), record: Some(record) },
-        Err(message) => EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+        Ok(()) => EmulatorSaveJourneyRecordResult {
+            ok: true,
+            message: format!("Salvamento '{}' restaurado.", record.title),
+            record: Some(record),
+        },
+        Err(message) => EmulatorSaveJourneyRecordResult {
+            ok: false,
+            message,
+            record: None,
+        },
     }
 }
 
@@ -1263,19 +1358,53 @@ fn emulator_update_save_journey_metadata(
 ) -> EmulatorSaveJourneyRecordResult {
     let core = match emu.0.lock() {
         Ok(core) => core,
-        Err(error) => return EmulatorSaveJourneyRecordResult { ok: false, message: error.to_string(), record: None },
+        Err(error) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message: error.to_string(),
+                record: None,
+            }
+        }
     };
     let identity = match core.loaded_save_identity() {
         Ok(identity) => identity,
-        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
     };
     let root = match emulator_save_journey_root(&app) {
         Ok(root) => root,
-        Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
     };
-    match save_journey::update_metadata(&root, &identity, &snapshot_id, &title, &note, &tags, favorite) {
-        Ok(record) => EmulatorSaveJourneyRecordResult { ok: true, message: "Personalização adicionada ao histórico.".into(), record: Some(record) },
-        Err(message) => EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
+    match save_journey::update_metadata(
+        &root,
+        &identity,
+        &snapshot_id,
+        &title,
+        &note,
+        &tags,
+        favorite,
+    ) {
+        Ok(record) => EmulatorSaveJourneyRecordResult {
+            ok: true,
+            message: "Personalização adicionada ao histórico.".into(),
+            record: Some(record),
+        },
+        Err(message) => EmulatorSaveJourneyRecordResult {
+            ok: false,
+            message,
+            record: None,
+        },
     }
 }
 

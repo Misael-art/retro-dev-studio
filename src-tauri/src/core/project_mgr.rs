@@ -20166,7 +20166,8 @@ void tick_player(void) {\n\
 
         emulator.stop().expect("stop the emulator before cleanup");
 
-        let mut scene = load_scene(directory, &project.entry_scene).expect("read the preview clips");
+        let mut scene =
+            load_scene(directory, &project.entry_scene).expect("read the preview clips");
         let saci = scene
             .entities
             .iter_mut()
