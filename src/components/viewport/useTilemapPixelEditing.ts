@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { loadPixelArtDoc, savePixelArtAsset } from "../../core/ipc/artStudioService";
 import type { TilemapComponent } from "../../core/ipc/sceneService";
-import { deserializePixelDoc, exportSheetPng, sanitizeSymbol, serializePixelDoc } from "../../core/pixelEditor";
+import { deserializePixelDoc, exportSheetPng, serializePixelDoc } from "../../core/pixelEditor";
 import { entityEditLock, entityLockScopeKey } from "../../core/sceneComposition";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { useEditorStore } from "../../core/store/editorStore";
 import {
   countTilemapPatterns, createTilemapPixelDraft, drawTilemapPixels, flipTilemapPixels, optimizeTilemapDraft,
-  packTilemapDraft, tilemapDraftPixel, tilemapDraftRgba, type TilemapPixelDraft,
+  newTilemapAtlasName, packTilemapDraft, tilemapDraftPixel, tilemapDraftRgba, type TilemapPixelDraft,
 } from "../../core/tilemapPixelEditing";
 import type { ViewportAssetCacheEntry } from "./sceneArtworkRenderer";
 
@@ -128,8 +128,7 @@ export function useTilemapPixelEditing(project: string | null, scenePath: string
     setMessage("");
     try {
       const { document, cells } = packTilemapDraft(active.draft);
-      const baseName = sanitizeSymbol(document.name.split("_maptile_")[0]).slice(0, 38);
-      document.name = `${baseName}_maptile_${crypto.randomUUID().replace(/-/g, "")}`;
+      document.name = newTilemapAtlasName(document.name);
       const { png } = await exportSheetPng(document);
       if (!stillCurrent()) return;
       const written = await savePixelArtAsset(project, document.name, png, serializePixelDoc(document));

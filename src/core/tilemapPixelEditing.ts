@@ -1,6 +1,6 @@
 import type { TilemapComponent } from "./ipc/sceneService";
 import {
-  buildSheetIndices, compositeFrame, createPixelDoc, enabledPixelPalettes, mdLevelTo8, packPixel, pixelIndex, pixelLine, sameMdColor,
+  buildSheetIndices, compositeFrame, createPixelDoc, enabledPixelPalettes, mdLevelTo8, packPixel, pixelIndex, pixelLine, sameMdColor, sanitizeSymbol,
   type PixelDoc,
 } from "./pixelEditor";
 import { cellsOnLine, TILEMAP_CELL_EMPTY } from "./tilemapCells";
@@ -8,6 +8,25 @@ import { cellsOnLine, TILEMAP_CELL_EMPTY } from "./tilemapCells";
 const tileSize = 8;
 const tileArea = tileSize * tileSize;
 export const tilemapPixelAssetPath = /^assets\/tilesets\/pixel\/[^/]+\.png$/;
+
+export const TILEMAP_AUTHORING_LIMIT = 64;
+
+function validMapSize(size: number): boolean {
+  return Number.isInteger(size) && size >= 1 && size <= TILEMAP_AUTHORING_LIMIT;
+}
+
+export function newTilemapAtlasName(name: string): string {
+  const stem = sanitizeSymbol(name.split("_maptile_")[0]).slice(0, 38);
+  return `${stem}_maptile_${crypto.randomUUID().replace(/-/g, "")}`;
+}
+
+export function createEmptyTilemap(name: string, columns: number, rows: number): { document: PixelDoc; cells: number[] } {
+  if (!validMapSize(columns) || !validMapSize(rows)) throw Error("Use dimensões entre 1 e 64 tiles por eixo.");
+  return {
+    document: createPixelDoc(columns * tileSize, rows * tileSize, { name, target: "plane" }),
+    cells: Array<number>(columns * rows).fill(TILEMAP_CELL_EMPTY),
+  };
+}
 
 export interface TilemapPixelDraft {
   columns: number;
@@ -22,7 +41,7 @@ export interface TilemapPixelDraft {
 export function tilemapPixelBlocked(map: TilemapComponent): string | undefined {
   if (!tilemapPixelAssetPath.test(map.tileset)) return "Abra a arte do plano no Editor de pixels e salve um PNG indexado do Studio.";
   if (map.scroll_x || map.scroll_y) return "Zere o deslocamento do plano para editar os pixels nas coordenadas do mapa.";
-  if (![map.map_width, map.map_height].every(size => Number.isInteger(size) && size >= 1 && size <= 64)) {
+  if (![map.map_width, map.map_height].every(validMapSize)) {
     return "A edição de pixels aceita mapas de até 64 × 64 tiles de 8 × 8.";
   }
 }

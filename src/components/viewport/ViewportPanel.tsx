@@ -79,6 +79,7 @@ import { requestAppCommand, useSceneAttentionStore } from "../../core/sceneAtten
 import { TilePalette } from "../tools/ContextualPalette";
 import { countTilemapReferences, tilemapPixelBlocked } from "../../core/tilemapPixelEditing";
 import TilemapWorkbench from "./TilemapWorkbench";
+import NewTilemapControl from "./NewTilemapControl";
 import { useTilemapPixelEditing } from "./useTilemapPixelEditing";
 import { getGameViewportScale } from "./gameViewportScale";
 import { paintGameFrame } from "./gameFramePresentation";
@@ -538,6 +539,7 @@ export default function ViewportPanel({
   const [tilePaletteOpen, setTilePaletteOpen] = useState<boolean | null>(null);
   const [showTilemapGrid, setShowTilemapGrid] = useState(true);
   const [dismissedTilemap, setDismissedTilemap] = useState<string | null>(null);
+  const [newTilemapId, setNewTilemapId] = useState<string | null>(null);
   const [templateCompositionBaseline, setTemplateCompositionBaseline] = useState<Scene | null>(null);
   const [templateCompositionPreview, setTemplateCompositionPreview] = useState<{
     projectDir: string;
@@ -869,6 +871,12 @@ export default function ViewportPanel({
       : tilemapHidden ? "Mostre a camada para desenhar sobre o mapa."
         : activeTarget !== "megadrive" ? "Edição de pixels no mapa disponível para planos indexados do Mega Drive."
           : workbenchMap ? tilemapPixelBlocked(workbenchMap) : undefined;
+  const openTilePixels = tileEditing.open;
+  useEffect(() => {
+    if (!newTilemapId || newTilemapId !== workbenchId) return;
+    setNewTilemapId(null);
+    if (!tilePixelBlock) void openTilePixels();
+  }, [newTilemapId, workbenchId, tilePixelBlock, openTilePixels]);
   const startTilePixelMode = () => {
     if (tilePixelBlock || tileEditing.busy) return;
     setShowTilemaps(true);
@@ -5624,6 +5632,18 @@ export default function ViewportPanel({
                   commitHistoryCapture();
                 }} />
             )}
+            {activeProjectDir && activeScene && !gameViewLight && !smsArt && <NewTilemapControl
+              key={`${projectSessionId}:${activeScenePath}`}
+              blocked={activeTarget !== "megadrive" ? "Criação de mapas indexados disponível para Mega Drive."
+                : tileEditing.busy || tileEditing.dirty ? "Finalize a edição de pixels antes de criar outro mapa." : undefined}
+              onCreated={id => {
+                tileEditing.close();
+                setEditorMode("select");
+                setActiveTilemapId(id);
+                setShowTilemaps(true);
+                setShowTilemapGrid(true);
+                setNewTilemapId(id);
+              }} />}
             {workbenchVisible && workbenchEntity && workbenchMap && <TilemapWorkbench
               name={getEntityDisplayName(workbenchEntity)} map={workbenchMap} editing={tileEditing}
               tileIndex={activeBrush?.kind === "tile" && activeBrush.assetPath === workbenchMap.tileset ? activeBrush.tileIndex : undefined}
