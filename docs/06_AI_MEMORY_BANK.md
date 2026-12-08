@@ -16,6 +16,8 @@ O Tauri no Deck, binário SHA-256 `ad14a5814fcd6006bef3d18f1c29517fe02c8e5f598d1
 
 Estrutura, lint, TypeScript e fmt Rust passaram no host Linux/Deck. A suíte frontend aprovou 1.563 testes e pulou 14. O Clippy reproduziu as mesmas 12 ocorrências do lote anterior, em trechos preexistentes do checkout. A certificação dirigida ao recibo do lote parou nesse gate. Os logs ficam na sessão `2026-12-08T15-57-20-669Z-84064`. A atividade de swap impediu a admissão da suíte Rust pelo Fôlego. O gate pendente é `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture --test-threads=1`, incluindo a regressão de dois layouts no SGDK. As recusas e a telemetria ficam em `~/RetroDevStudio-work/sessions/tilemap-share-CUUldVPm/`.
 
+**Retomada da suíte Rust no Deck, 08/12/2026.** No checkout local sobre `dec859a3`, com as alterações locais preexistentes, o teste `layouts_sharing_an_authored_atlas_keep_independent_cells_in_sgdk` passou isoladamente e voltou a passar na suíte da biblioteca Rust. Ele verifica as duas grades independentes no mesmo atlas e a emissão da célula vazia no segundo mapa. O comando `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture --test-threads=1` aprovou 1.243 testes, com zero falhas e 135 ignorados. O Fôlego admitiu um job com teto de 4.000 MiB e pico medido de cerca de 3.994 MiB. Logs e recibo na sessão `2026-12-08T16-15-59-390Z-104339`.
+
 <a id="aceite-atual-md-sms"></a>
 
 ### Aceite atual da produção Mega Drive e Master System · 28/11/2026
