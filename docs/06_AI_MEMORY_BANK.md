@@ -2,6 +2,8 @@
 
 A coesão entre plataformas é parte do propósito do RetroDev Studio. A mesma interface deve tornar acessível a produção de jogos simples e avançados, inclusive quando uma operação exige técnicas complexas do hardware. Obedecer ao perfil de plataforma no editor, no código gerado e na execução. Modos de criação, seleção, desfazer e refazer, organização das ferramentas e navegação devem continuar familiares ao trocar de console. Um projeto externo pode fornecer uma referência de jogo, um formato de entrada ou ferramentas da cadeia de compilação. A estrutura de autoria pertence ao Studio.
 
+**Cels e camadas, 08/12/2026, Experimental.** O [roadmap de cels e camadas](03_ROADMAP_MVP.md#cels-e-camadas-no-editor-de-pixels--08122026-experimental) registra a proposta da matriz por quadro, compartilhamento explícito e ordem por cel. O editor indexado ganhou grupos recolhíveis de um nível, proteção de pixels por camada ou grupo e recorte não destrutivo pela camada abaixo. Cada quadro conserva um desenho por camada e o catálogo nativo reconhece documentos `.rdspixel.json` v1 e v2. Base do lote `c32f4b9b`, host Linux/Deck `READY`, estrutura, lint, TypeScript, formatação Rust e 77 testes focados aprovados. A sessão `~/RetroDevStudio-work/sessions/pixel-layers-G0fPoOMI` guarda as medições: o Fôlego recusou o lote completo de testes sob carga concorrente e a reserva de 3.900 MiB para o build desktop. Faltam clippy, testes Rust e a jornada nativa de salvar, reabrir e testar a aparência do atlas na ROM.
+
 <a id="aceite-atual-md-sms"></a>
 
 ### Aceite atual da produção Mega Drive e Master System · 28/11/2026

@@ -7,6 +7,7 @@ import {
   compositeFrame,
   constrainLine,
   createPixelDoc,
+  createPixelLayerGroup,
   deserializePixelDoc,
   drawEllipse,
   drawRect,
@@ -16,6 +17,7 @@ import {
   flipCel,
   floodFill,
   mdColorToCram,
+  movePixelLayerGroup,
   packIndexedScanlines,
   packPixel,
   paletteToC,
@@ -28,9 +30,75 @@ import {
   serializePixelDoc,
   shadeValue,
   shiftCel,
+  setPixelLayerGroup,
+  transformDoc,
+  ungroupPixelLayers,
 } from "./pixelEditor";
+import { applyPixelEffect, cropPixelDoc, erasePixelRegion, mergePixelLayerDown } from "./pixelImageOps";
 
 describe("pixelEditor", () => {
+  it("clips indexed pixels through the layer below on each frame without changing the editable drawings", () => {
+    const doc = addLayer(createPixelDoc(8, 8, { frames: 2 }), "Brilho");
+    doc.frames[0].cels[0][0] = 1;
+    doc.frames[1].cels[0][1] = 1;
+    doc.frames.forEach(frame => frame.cels[1].set([2, 2, 2]));
+    doc.layers[1].clipToBelow = true;
+    expect([...compositeFrame(doc, 0).slice(0, 3)]).toEqual([2, 0, 0]);
+    expect([...compositeFrame(doc, 1).slice(0, 3)]).toEqual([0, 2, 0]);
+    expect(buildSheetIndices(doc).indices[8 + 1]).toBe(2);
+    const chain = addLayer(doc, "Reflexo");
+    chain.layers[2].clipToBelow = true;
+    chain.frames[0].cels[2].set([3, 3, 3]);
+    expect([...compositeFrame(chain, 0).slice(0, 3)]).toEqual([3, 0, 0]);
+    doc.layers[0].visible = false;
+    expect(compositeFrame(doc, 1).every(value => value === 0)).toBe(true);
+    expect([...doc.frames[1].cels[1].slice(0, 3)]).toEqual([2, 2, 2]);
+  });
+
+  it("keeps each frame's drawing with its layer when adding, moving and leaving groups", () => {
+    let doc = createPixelLayerGroup(createPixelDoc(8, 8, { frames: 2 }), 0);
+    const group = doc.layerGroups![0];
+    doc = addLayer(doc, "Roupa", group.id);
+    doc = addLayer(doc, "Poeira");
+    doc = addLayer(doc, "Arma");
+    for (const [frame, { cels }] of doc.frames.entries()) cels.forEach((cel, i) => { cel[0] = 4 * frame + i + 1; });
+    doc = setPixelLayerGroup(doc, 3, group.id);
+    expect(doc.layers.map(layer => layer.name)).toEqual(["Sprite", "Roupa", "Arma", "Poeira"]);
+    doc = movePixelLayerGroup(doc, group.id, 1);
+    expect(doc.layers.map(layer => layer.name)).toEqual(["Poeira", "Sprite", "Roupa", "Arma"]);
+    expect(doc.frames.map(frame => frame.cels.map(cel => cel[0]))).toEqual([[3, 1, 2, 4], [7, 5, 6, 8]]);
+    doc = setPixelLayerGroup(doc, 1);
+    expect(doc.layers.map(layer => layer.name)).toEqual(["Poeira", "Roupa", "Arma", "Sprite"]);
+    expect(movePixelLayerGroup(doc, group.id, -1).frames[1].cels.map(cel => cel[0])).toEqual([6, 8, 7, 5]);
+  });
+
+  it("saves and reopens group metadata while protecting the cels of locked groups", () => {
+    const original = createPixelDoc(8, 8);
+    expect(serializePixelDoc(original)).toContain("retrodev.pixel/v1");
+    let doc = createPixelLayerGroup(deserializePixelDoc(serializePixelDoc(original)), 0);
+    const group = doc.layerGroups![0];
+    doc = addLayer(doc, "Detalhes", group.id);
+    doc.frames[0].cels[0][0] = 1;
+    doc.frames[0].cels[1][0] = 2;
+    group.visible = false;
+    group.locked = true;
+    const saved = serializePixelDoc(doc);
+    expect(saved).toContain("retrodev.pixel/v2");
+    const reopened = deserializePixelDoc(saved);
+    expect(compositeFrame(reopened, 0)[0]).toBe(0);
+    expect(replaceCel(reopened, 0, 1, new Uint8Array(64))).toBe(reopened);
+    const scope = { frame: 0, layer: 1, allFrames: true };
+    expect(erasePixelRegion(reopened, scope, 0, 0, 0)).toBe(reopened);
+    expect(applyPixelEffect(reopened, scope, "invert").doc).toBe(reopened);
+    expect(transformDoc(reopened, "all", cel => cel.map(() => 0))).toBe(reopened);
+    expect(() => mergePixelLayerDown(reopened, 1)).toThrow("Desbloqueie");
+    expect(() => cropPixelDoc(reopened, { x: 0, y: 0, w: 4, h: 4 })).toThrow("Desbloqueie");
+    const ungrouped = ungroupPixelLayers(reopened, group.id);
+    expect(ungrouped.layerGroups).toBeUndefined();
+    expect(ungrouped.layers.every(layer => !layer.visible && layer.locked)).toBe(true);
+    expect(ungrouped.frames[0].cels[1][0]).toBe(2);
+  });
+
   it("refuses a PNG that would silently recolor conflicting banks while retaining compatible aliases", async () => {
     const doc = createPixelDoc(8, 8);
     doc.palettes[0][1] = [7, 0, 0]; doc.palettes[2][1] = [0, 0, 7];

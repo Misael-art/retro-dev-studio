@@ -1,7 +1,7 @@
 import { occurrenceIds } from "./characterTimeline";
 import { imageAnimations } from "./imageIngress";
 import type { AnimationDef } from "./ipc/sceneService";
-import { newPixelId, type PixelDoc, type PixelEditScope } from "./pixelEditor";
+import { isPixelLayerLocked, newPixelId, type PixelDoc, type PixelEditScope } from "./pixelEditor";
 
 export interface SpriteSequenceBinding {
   animations: Record<string, AnimationDef>;
@@ -21,6 +21,7 @@ export function deformationOffset(t: number, shear: number, bend = 0) {
  * stays anchored. Shear moves the bottom edge horizontally; the sheet clips overflow. */
 export function deformSpriteArea(doc: PixelDoc, scope: PixelEditScope, size: DeformationSize,
   sequence: boolean, binding?: SpriteSequenceBinding, previous?: PixelDoc) {
+  if (isPixelLayerLocked(doc, scope.layer)) throw new Error("Desbloqueie a camada para deformar a seleção.");
   const rect = scope.rect;
   if (!rect || rect.w < 1 || rect.h < 1 || rect.x < 0 || rect.y < 0 || rect.x + rect.w > doc.width || rect.y + rect.h > doc.height) throw new Error("Marque uma área no sprite.");
   const { width, height, shear, bend = 0 } = size;

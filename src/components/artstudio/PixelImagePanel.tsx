@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { chooseImagePath } from "../../core/sceneryImport";
 import { IMAGE_CONVERSIONS, prepareImage } from "../../core/imageIngress";
-import { addLayer, deserializePixelDoc, mdColorToCss, mdLevelTo8, packPixel, pixelLine, quantizeRgba, removePixelBackground, type PixelHardwareReport, type PixelConversion, type PixelDoc, type PixelRect, type PixelTileReuse } from "../../core/pixelEditor";
+import { addLayer, deserializePixelDoc, isPixelLayerLocked, isPixelLayerVisible, mdColorToCss, mdLevelTo8, packPixel, pixelLine, quantizeRgba, removePixelBackground, type PixelHardwareReport, type PixelConversion, type PixelDoc, type PixelRect, type PixelTileReuse } from "../../core/pixelEditor";
 import { addPixelBorder, applyPixelEffect, collagePixelDoc, cropPixelDoc, ditherTransparency, effectRgb, makeColorTransparent, PIXEL_EFFECTS, rotateIndexedSelection, rotatePixelDoc, scalePixelDoc, unifyPixelPalettes, type PixelEditScope } from "../../core/pixelImageOps";
 import PixelDeformationPanel from "./PixelDeformationPanel";
 import type { SpriteSequenceBinding } from "../../core/pixelDeformation";
@@ -54,6 +54,7 @@ const input = "min-w-0 rounded border border-[#313244] bg-[#0b0f19] px-2 py-1";
 /** Contextual controls use the same document/history/publisher as drawing. */
 export default function PixelImagePanel(p: Props) {
   const { doc, scope, task } = p;
+  const layerLocked = isPixelLayerLocked(doc, scope.layer);
   const [proposal, setProposal] = useState<{ base: PixelDoc; next: PixelDoc; label: string; clearsSelection: boolean; separateResource: boolean } | null>(null);
   const [message, setMessage] = useState("");
   const [brightness, setBrightness] = useState(0), [contrast, setContrast] = useState(0);
@@ -135,13 +136,13 @@ export default function PixelImagePanel(p: Props) {
   const tileMatches = visibleTiles.filter(t => p.tileView === "repeated" ? t.copies > 1 : p.tileView === "mirrored" ? t.flip !== "original" : p.tileView === "exclusive" ? t.exclusiveColors > 0 : t.lines.length > 1).length;
   return <section data-testid="pixel-image-panel" className="order-first rounded-xl border border-[#7dd3fc]/45 bg-[#111827] p-3 text-xs text-[#cdd6f4]">
     <h3 className="mb-2 text-sm font-semibold">{PIXEL_TASKS.find(t => t.id === task)?.label}</h3>
-    <p className="mb-3 text-[#a6adc8]">{doc.layers[scope.layer]?.name}{doc.layers[scope.layer]?.visible ? "" : " (oculta — mostre em Camadas para ver as alterações)"} · {p.allFrames ? "todos os quadros" : `quadro ${scope.frame + 1}`} · {scope.rect ? `seleção ${scope.rect.w}×${scope.rect.h}` : "imagem inteira"}{scope.color != null ? ` · só a cor ${scope.color % 16} da paleta ${pixelLine(scope.color) + 1}` : ""}</p>
+    <p className="mb-3 text-[#a6adc8]">{doc.layers[scope.layer]?.name}{layerLocked ? " · Bloqueada; desbloqueie em Camadas para editar" : ""}{isPixelLayerVisible(doc, scope.layer) ? "" : " · Oculta"} · {p.allFrames ? "todos os quadros" : `quadro ${scope.frame + 1}`} · {scope.rect ? `seleção ${scope.rect.w}×${scope.rect.h}` : "imagem inteira"}{scope.color != null ? ` · só a cor ${scope.color % 16} da paleta ${pixelLine(scope.color) + 1}` : ""}</p>
     {task !== "tiles" && doc.frames.length > 1 && <label className="mb-3 flex items-center gap-2"><input type="checkbox" checked={p.allFrames} onChange={e => p.onAllFrames(e.target.checked)} />Editar esta camada em todos os quadros</label>}
     {task === "image" && <div className="flex flex-col gap-3">
-      <button type="button" className={button} data-testid="pixel-auto-background" onClick={() => run(() => removePixelBackground(doc, p.tolerance, scope), "Remover fundo conectado às bordas")}>Remover fundo automático</button>
+      <button type="button" className={button} data-testid="pixel-auto-background" disabled={layerLocked} onClick={() => run(() => removePixelBackground(doc, p.tolerance, scope), "Remover fundo conectado às bordas")}>Remover fundo automático</button>
       <p className="text-[#a6adc8]">Detecta fundo uniforme nas bordas da região e camada escolhidas. Em fotos com cenários complexos, refine por cor ou seleção; o recorte automático de objetos ainda não está disponível.</p>
       <label>Tolerância de cor: {p.tolerance}<input aria-label="Tolerância do recorte" type="range" min={0} max={110} value={p.tolerance} onChange={e => p.onTolerance(Number(e.target.value))} className="block w-full" /></label>
-      <button type="button" className={button} onClick={() => p.onSelectTool("background")}>Apagar uma região: clicar no fundo</button>
+      <button type="button" className={button} disabled={layerLocked} onClick={() => p.onSelectTool("background")}>Apagar uma região: clicar no fundo</button>
       <div className="grid grid-cols-2 gap-2"><button type="button" className={button} onClick={() => p.onSelectTool("select")}>Selecionar recorte</button><button type="button" className={button} disabled={!scope.rect} data-testid="pixel-crop" onClick={() => run(() => cropPixelDoc(doc, scope.rect!), "Cortar todos os quadros e camadas", true)}>Cortar seleção</button></div>
       <p className="text-[#a6adc8]">Cortar, girar e redimensionar mantêm os quadros/camadas alinhados, em múltiplos de 8. Imagens da cena recebem uma cópia para proteger os outros usos do recurso.</p>
       <button type="button" className={button} data-testid="pixel-rotate-image" onClick={() => run(() => rotatePixelDoc(doc), "Girar imagem 90°", true)}>Girar imagem 90°</button>
@@ -163,7 +164,7 @@ export default function PixelImagePanel(p: Props) {
               defaultValue={(scope.rect?.y ?? 0) + ((scope.rect?.h ?? doc.height) - 1) / 2} className={`${input} w-full`} /></label>
           </div>
           <p className="text-[#a6adc8]">A rotação usa pixels inteiros e recorta o que ultrapassar a área da edição.</p>
-          <button type="submit" className={button} data-testid="pixel-preview-rotation">Visualizar rotação</button>
+          <button type="submit" className={button} data-testid="pixel-preview-rotation" disabled={layerLocked}>Visualizar rotação</button>
         </form>
       </details>
       <div className="grid grid-cols-2 gap-2"><label>Largura<input aria-label="Largura da imagem" type="number" min={8} max={512} value={width} onChange={e => { const n = Number(e.target.value); setWidth(n); if (proportional) setHeight(Math.round(n * doc.height / doc.width)); }} className={`${input} w-full`} /></label><label>Altura<input aria-label="Altura da imagem" type="number" min={8} max={512} value={height} onChange={e => { const n = Number(e.target.value); setHeight(n); if (proportional) setWidth(Math.round(n * doc.width / doc.height)); }} className={`${input} w-full`} /></label></div>
@@ -176,8 +177,8 @@ export default function PixelImagePanel(p: Props) {
     {task === "colors" && <div className="flex flex-col gap-3">
       <fieldset className="grid min-w-0 gap-2"><legend className="font-semibold">Transparência e isolamento</legend>
       <div className="grid grid-cols-2 gap-2" aria-label="Cor transparente" role="group">
-        <button type="button" className={button} data-testid="pixel-transparent-island" onClick={() => p.onSelectTool("transparent")}>Cor transparente · ilha</button>
-        <button type="button" className={button} data-testid="pixel-transparent-color" disabled={p.primary % 16 === 0}
+        <button type="button" className={button} data-testid="pixel-transparent-island" disabled={layerLocked} onClick={() => p.onSelectTool("transparent")}>Cor transparente · ilha</button>
+        <button type="button" className={button} data-testid="pixel-transparent-color" disabled={layerLocked || p.primary % 16 === 0}
           onClick={() => show(makeColorTransparent(doc, scope, p.primary), "Cor transparente na área escolhida", false, true)}>
           Remapear a cor escolhida
         </button>
@@ -189,7 +190,7 @@ export default function PixelImagePanel(p: Props) {
               <option value="0">Par</option><option value="1">Ímpar</option>
             </select>
           </label>
-          <button type="button" data-testid="pixel-preview-ghost" className={button}
+          <button type="button" data-testid="pixel-preview-ghost" disabled={layerLocked} className={button}
             onClick={() => show(ditherTransparency(doc, scope, ghostPhase), "Fantasma por pixels alternados", false, true)}>
             Prévia do Fantasma
           </button>
@@ -202,8 +203,8 @@ export default function PixelImagePanel(p: Props) {
       <fieldset className="grid min-w-0 gap-2"><legend className="font-semibold">Ajustar cor e iluminação</legend>
       <label>Brilho: {brightness}<input type="range" aria-label="Brilho" min={-100} max={100} value={brightness} onChange={e => setBrightness(Number(e.target.value))} className="block w-full" /></label>
       <label>Contraste: {contrast}<input type="range" aria-label="Contraste" min={-100} max={100} value={contrast} onChange={e => setContrast(Number(e.target.value))} className="block w-full" /></label>
-      <button type="button" className={button} data-testid="pixel-preview-adjust" onClick={() => effect("adjust")}>Visualizar ajustes</button>
-      <div className="grid grid-cols-2 gap-2">{PIXEL_EFFECTS.map(f => <button type="button" key={f.id} className={button} title={f.hint} data-testid={`pixel-filter-${f.id}`} onClick={() => effect(f.id)}><span className="mb-1 flex overflow-hidden rounded" aria-hidden>{[0, 64, 128, 192, 255].map(n => <span key={n} className="h-2 flex-1" style={{ backgroundColor: `rgb(${effectRgb([n, n * .7, n * .4], f.id).map(v => Math.round(Math.max(0, Math.min(255, v)))).join(",")})` }} />)}</span>{f.name}</button>)}</div>
+      <button type="button" className={button} data-testid="pixel-preview-adjust" disabled={layerLocked} onClick={() => effect("adjust")}>Visualizar ajustes</button>
+      <div className="grid grid-cols-2 gap-2">{PIXEL_EFFECTS.map(f => <button type="button" key={f.id} className={button} title={f.hint} disabled={layerLocked} data-testid={`pixel-filter-${f.id}`} onClick={() => effect(f.id)}><span className="mb-1 flex overflow-hidden rounded" aria-hidden>{[0, 64, 128, 192, 255].map(n => <span key={n} className="h-2 flex-1" style={{ backgroundColor: `rgb(${effectRgb([n, n * .7, n * .4], f.id).map(v => Math.round(Math.max(0, Math.min(255, v)))).join(",")})` }} />)}</span>{f.name}</button>)}</div>
       <p className="text-[#a6adc8]">Cores e efeitos são adaptados a 15 cores por paleta. Edições locais preservam as cores usadas nas outras regiões, camadas e quadros; a prévia informa aproximações.</p>
       </fieldset>
       <button type="button" className={button} onClick={() => run(() => unifyPixelPalettes(doc), "Unificar paletas do recurso inteiro")}>Unificar paletas</button>
@@ -230,7 +231,7 @@ export default function PixelImagePanel(p: Props) {
       <p>{tileMatches} tiles correspondem ao destaque atual. Amplie para 3× para ver os números no mapa.</p>
       <p className="text-[#a6adc8]">Verde: repetição · roxo: espelho · amarelo: cor exclusiva · vermelho: conflito. Transparência não conta como cor. Clique num tile para inspecionar e editar.</p>
       {p.selectedTile && <div data-testid="pixel-tile-inspector" className="rounded border border-[#313244] p-2">Tile {p.selectedTile.id + 1} · ({p.selectedTile.tx}, {p.selectedTile.ty})<br />Padrão {p.selectedTile.pattern + 1} · {p.selectedTile.copies} usos · {p.selectedTile.flip}<br />{p.selectedTile.colors} cores · {p.selectedTile.exclusiveColors} exclusivas · paleta {p.selectedTile.lines.map(l => l + 1).join(", ") || "vazia"}</div>}
-      <div className="grid grid-cols-3 gap-1">{([['h', 'Espelhar H'], ['v', 'Espelhar V'], ['rotate', 'Girar 90°']] as const).map(([id, label]) => <button type="button" key={id} disabled={!p.selectedTile} className={button} onClick={() => p.onTileTransform(id)}>{label}</button>)}</div>
+      <div className="grid grid-cols-3 gap-1">{([['h', 'Espelhar H'], ['v', 'Espelhar V'], ['rotate', 'Girar 90°']] as const).map(([id, label]) => <button type="button" key={id} disabled={!p.selectedTile || layerLocked} className={button} onClick={() => p.onTileTransform(id)}>{label}</button>)}</div>
       <button type="button" className={button} onClick={() => p.onSelection(null)}>Limpar seleção do tile</button>
       <p className="text-[#a6adc8]">Os botões acima alteram a arte. O compilador SGDK pode compartilhar padrões e espelhos H/V mantendo a imagem. Rotação 90° não é um recurso gratuito do VDP. A estimativa não inclui mapas, sprites, fonte ou reservas da cena; confira o build real.</p>
     </div>}

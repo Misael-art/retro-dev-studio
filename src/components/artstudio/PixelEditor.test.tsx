@@ -318,6 +318,30 @@ describe("PixelEditor", () => {
     key("z"); expect(useEditorStore.getState().pixelEditorSessions["/proj"].doc.layers).toHaveLength(2);
   });
 
+  it("keeps artwork protected when a group is collapsed and restores editing after undo", () => {
+    render();
+    act(() => q("pixel-task-layers").click());
+    const action = (text: string) => [...container.querySelectorAll("button")].find(button => button.textContent === text)!;
+    const named = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    const current = () => useEditorStore.getState().pixelEditorSessions["/proj"].doc;
+    const draw = () => { pointer("pointerdown", 5, 5); pointer("pointerup", 5, 5); };
+
+    act(() => action("Criar grupo").click());
+    const group = current().layerGroups![0];
+    act(() => action("+ Sombra").click());
+    expect(current().layers[1].groupId).toBe(group.id);
+    act(() => named(`Recolher ${group.name}`).click());
+    expect(q("pixel-layer-select-1")).toBeNull();
+    act(() => named(`Bloquear ${group.name}`).click());
+    act(draw);
+    expect(current().frames[0].cels[1][0]).toBe(0);
+    key("z");
+    act(() => named(`Expandir ${group.name}`).click());
+    expect(q("pixel-layer-select-1").getAttribute("aria-pressed")).toBe("true");
+    act(draw);
+    expect(current().frames[0].cels[1][0]).toBe(1);
+  });
+
   it("rejects a delayed collage when the user has continued editing", async () => {
     let resolve!: (value: unknown) => void;
     chooseMock.mockResolvedValue("/inputs/picture.png");

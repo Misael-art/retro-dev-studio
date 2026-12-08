@@ -16,7 +16,17 @@ export interface PixelLayerMeta {
   id: string;
   name: string;
   visible: boolean;
+  locked?: boolean;
+  clipToBelow?: boolean;
+  groupId?: string;
   originalSource?: string;
+}
+
+export interface PixelLayerGroup {
+  id: string;
+  name: string;
+  visible: boolean;
+  locked?: boolean;
 }
 
 export interface PixelFrame {
@@ -39,6 +49,7 @@ export interface PixelDoc {
   /** Editing banks explicitly enabled; legacy documents infer banks from pixels. */
   paletteLines?: number[];
   layers: PixelLayerMeta[];
+  layerGroups?: PixelLayerGroup[];
   frames: PixelFrame[];
 }
 
@@ -169,19 +180,55 @@ export function enabledPixelPalettes(doc: PixelDoc): number[] {
   return [...lines].filter(line => Number.isInteger(line) && line >= 0 && line < 4).sort();
 }
 
+export function pixelLayerGroup(doc: PixelDoc, layer: number): PixelLayerGroup | undefined {
+  const id = doc.layers[layer]?.groupId;
+  return id ? doc.layerGroups?.find(group => group.id === id) : undefined;
+}
+
+export function isPixelLayerVisible(doc: PixelDoc, layer: number): boolean {
+  return Boolean(doc.layers[layer]?.visible && pixelLayerGroup(doc, layer)?.visible !== false);
+}
+
+export function isPixelLayerLocked(doc: PixelDoc, layer: number): boolean {
+  return Boolean(doc.layers[layer]?.locked || pixelLayerGroup(doc, layer)?.locked);
+}
+
+export function requireUnlockedPixelLayers(doc: PixelDoc): void {
+  if (doc.layers.some((_, layer) => isPixelLayerLocked(doc, layer))) {
+    throw new Error("Desbloqueie as camadas para aplicar esta operação ao documento inteiro.");
+  }
+}
+
 export function compositeFrame(doc: PixelDoc, frameIndex: number): Uint8Array {
   const frame = doc.frames[frameIndex];
   const out = new Uint8Array(doc.width * doc.height);
   if (!frame) return out;
+  let below: Uint8Array | undefined;
+  let clipped: Uint8Array | undefined;
   doc.layers.forEach((layer, li) => {
-    if (!layer.visible) return;
+    if (!isPixelLayerVisible(doc, li) || (layer.clipToBelow && !below)) {
+      below = undefined;
+      return;
+    }
     const cel = frame.cels[li];
-    for (let i = 0; i < out.length; i += 1) if (pixelIndex(cel[i]) !== 0) out[i] = cel[i];
+    if (layer.clipToBelow && below) {
+      clipped ??= new Uint8Array(out.length);
+      for (let i = 0; i < out.length; i += 1) {
+        const value = pixelIndex(below[i]) && pixelIndex(cel[i]) ? cel[i] : 0;
+        if (value) out[i] = value;
+        clipped[i] = value;
+      }
+      below = clipped;
+    } else {
+      for (let i = 0; i < out.length; i += 1) if (pixelIndex(cel[i])) out[i] = cel[i];
+      below = cel;
+    }
   });
   return out;
 }
 
 export function replaceCel(doc: PixelDoc, frameIndex: number, layerIndex: number, cel: Uint8Array): PixelDoc {
+  if (isPixelLayerLocked(doc, layerIndex)) return doc;
   return {
     ...doc,
     frames: doc.frames.map((frame, fi) =>
@@ -205,7 +252,7 @@ export function addFrame(doc: PixelDoc, afterIndex: number, duplicate: boolean):
 }
 
 export function removeFrame(doc: PixelDoc, index: number): PixelDoc {
-  if (doc.frames.length <= 1) return doc;
+  if (doc.frames.length <= 1 || doc.layers.some((_, layer) => isPixelLayerLocked(doc, layer))) return doc;
   return { ...doc, frames: doc.frames.filter((_, i) => i !== index) };
 }
 
@@ -217,37 +264,103 @@ export function moveFrame(doc: PixelDoc, from: number, to: number): PixelDoc {
   return { ...doc, frames };
 }
 
-export function addLayer(doc: PixelDoc, name: string): PixelDoc {
+export function addLayer(doc: PixelDoc, name: string, groupId?: string): PixelDoc {
   if (doc.width * doc.height * doc.frames.length * (doc.layers.length + 1) > 64 * 1024 * 1024) throw new Error("A nova camada ultrapassaria 64 milhões de pixels no documento. As camadas atuais foram preservadas.");
-  return {
-    ...doc,
-    layers: [...doc.layers, { id: newPixelId("layer"), name, visible: true }],
-    frames: doc.frames.map((frame) => ({ ...frame, cels: [...frame.cels, new Uint8Array(doc.width * doc.height)] })),
-  };
+  const group = doc.layerGroups?.find(item => item.id === groupId);
+  const at = group ? groupEnd(doc, group.id) + 1 : doc.layers.length;
+  const layer = { id: newPixelId("layer"), name, visible: true, groupId: group?.id };
+  return { ...doc, layers: insertAt(doc.layers, at, layer), frames: doc.frames.map(frame => ({
+    ...frame, cels: insertAt(frame.cels, at, new Uint8Array(doc.width * doc.height)),
+  })) };
 }
 
 export function removeLayer(doc: PixelDoc, index: number): PixelDoc {
-  if (doc.layers.length <= 1) return doc;
+  if (doc.layers.length <= 1 || !doc.layers[index] || isPixelLayerLocked(doc, index)) return doc;
+  const layers = doc.layers.filter((_, i) => i !== index);
   return {
     ...doc,
-    layers: doc.layers.filter((_, i) => i !== index),
+    layers,
+    layerGroups: usedLayerGroups(doc, layers),
     frames: doc.frames.map((frame) => ({ ...frame, cels: frame.cels.filter((_, i) => i !== index) })),
   };
 }
 
+function insertAt<T>(list: T[], index: number, ...items: T[]): T[] {
+  return [...list.slice(0, index), ...items, ...list.slice(index)];
+}
+
+function groupEnd(doc: PixelDoc, groupId: string): number {
+  let index = doc.layers.length - 1;
+  while (index >= 0 && doc.layers[index].groupId !== groupId) index--;
+  return index;
+}
+
+function usedLayerGroups(doc: PixelDoc, layers: PixelLayerMeta[]): PixelLayerGroup[] | undefined {
+  const ids = new Set(layers.map(layer => layer.groupId));
+  const groups = doc.layerGroups?.filter(group => ids.has(group.id));
+  return groups?.length ? groups : undefined;
+}
+
+function moveLayerBlock(doc: PixelDoc, from: number, count: number, to: number): PixelDoc {
+  if (from === to) return doc;
+  const reorder = <T,>(list: T[]) => insertAt([...list.slice(0, from), ...list.slice(from + count)], to, ...list.slice(from, from + count));
+  return { ...doc, layers: reorder(doc.layers), frames: doc.frames.map(frame => ({ ...frame, cels: reorder(frame.cels) })) };
+}
+
 export function moveLayer(doc: PixelDoc, from: number, to: number): PixelDoc {
-  if (to < 0 || to >= doc.layers.length || from === to) return doc;
-  const reorder = <T,>(list: T[]) => {
-    const next = [...list];
-    const [item] = next.splice(from, 1);
-    next.splice(to, 0, item);
-    return next;
-  };
-  return { ...doc, layers: reorder(doc.layers), frames: doc.frames.map((f) => ({ ...f, cels: reorder(f.cels) })) };
+  if (!doc.layers[from] || !doc.layers[to]) return doc;
+  const group = doc.layers[from].groupId;
+  const destGroup = doc.layers[to].groupId;
+  if (group && group !== destGroup) return doc;
+  const destination = destGroup && destGroup !== group
+    ? (to > from ? groupEnd(doc, destGroup) : doc.layers.findIndex(layer => layer.groupId === destGroup))
+    : to;
+  return moveLayerBlock(doc, from, 1, destination);
+}
+
+export function movePixelLayerGroup(doc: PixelDoc, id: string, direction: -1 | 1): PixelDoc {
+  const from = doc.layers.findIndex(layer => layer.groupId === id);
+  const end = groupEnd(doc, id);
+  const neighbor = direction === -1 ? from - 1 : end + 1;
+  if (from < 0 || !doc.layers[neighbor]) return doc;
+  const adjacent = doc.layers[neighbor].groupId;
+  const boundary = adjacent ? (direction === -1
+    ? doc.layers.findIndex(layer => layer.groupId === adjacent)
+    : groupEnd(doc, adjacent)) : neighbor;
+  return moveLayerBlock(doc, from, end - from + 1, direction === -1 ? boundary : from + boundary - end);
+}
+
+export function setPixelLayerGroup(doc: PixelDoc, index: number, groupId?: string): PixelDoc {
+  const layer = doc.layers[index];
+  if (!layer || layer.groupId === groupId || (groupId && !doc.layerGroups?.some(group => group.id === groupId))) return doc;
+  const destinationGroup = groupId ?? layer.groupId;
+  if (!destinationGroup) return doc;
+  const end = groupEnd(doc, destinationGroup);
+  const destination = groupId && index > end ? end + 1 : end;
+  const moved = moveLayerBlock(doc, index, 1, destination);
+  const layers = moved.layers.map(item => item.id === layer.id ? { ...item, groupId } : item);
+  return { ...moved, layers, layerGroups: usedLayerGroups(doc, layers) };
+}
+
+export function createPixelLayerGroup(doc: PixelDoc, index: number): PixelDoc {
+  const layer = doc.layers[index];
+  if (!layer || layer.groupId) return doc;
+  const group: PixelLayerGroup = { id: newPixelId("group"), name: `Grupo ${layer.name}`, visible: true };
+  return { ...doc, layerGroups: [...(doc.layerGroups ?? []), group], layers: doc.layers.map(item => item === layer ? { ...item, groupId: group.id } : item) };
+}
+
+export function ungroupPixelLayers(doc: PixelDoc, id: string): PixelDoc {
+  const group = doc.layerGroups?.find(item => item.id === id);
+  if (!group) return doc;
+  const layers = doc.layers.map(layer => layer.groupId === id ? {
+    ...layer, groupId: undefined, visible: layer.visible && group.visible, locked: layer.locked || group.locked,
+  } : layer);
+  return { ...doc, layers, layerGroups: usedLayerGroups(doc, layers) };
 }
 
 /** Redimensiona o canvas ancorado no canto superior esquerdo (sempre multiplo de 8). */
 export function resizeDoc(doc: PixelDoc, width: number, height: number): PixelDoc {
+  requireUnlockedPixelLayers(doc);
   const w = alignToTile(width);
   const h = alignToTile(height);
   const resize = (cel: Uint8Array) => {
@@ -371,6 +484,9 @@ export function drawEllipse(cel: Uint8Array, width: number, height: number, a: [
 /** Remove a dominant, uniform border color from every frame, preserving holes
  * enclosed by the drawing and retaining at least one visible pixel per frame. */
 export function removePixelBackground(doc: PixelDoc, tolerance = 0, scope?: PixelEditScope): PixelDoc {
+  const editableLayers = doc.layers.map((_, layer) => !isPixelLayerLocked(doc, layer)
+    && (scope ? layer === scope.layer : isPixelLayerVisible(doc, layer)));
+  if (!editableLayers.some(Boolean)) return doc;
   let changed = false;
   const frames = doc.frames.map((frame, frameIndex) => {
     if (scope && !scope.allFrames && scope.frame !== frameIndex) return frame;
@@ -404,10 +520,20 @@ export function removePixelBackground(doc: PixelDoc, tolerance = 0, scope?: Pixe
     }
     const visible = pixels.reduce((n, p, i) => n + (eligible(i) && pixelIndex(p) ? 1 : 0), 0);
     if (!cleared || cleared >= visible) return frame;
-    changed = true;
-    return { ...frame, cels: frame.cels.map((cel, layer) => (scope ? layer === scope.layer : doc.layers[layer].visible)
-      ? Uint8Array.from(cel, (p, i) => seen[i] === 2 && matches(p) ? 0 : p)
-      : cel) };
+    let frameChanged = false;
+    const cels = frame.cels.map((cel, layer) => {
+      if (!editableLayers[layer]) return cel;
+      let output: Uint8Array | undefined;
+      for (let i = 0; i < cel.length; i++) {
+        if (seen[i] !== 2 || !matches(cel[i])) continue;
+        output ??= cel.slice();
+        output[i] = 0;
+      }
+      if (output) frameChanged = true;
+      return output ?? cel;
+    });
+    changed ||= frameChanged;
+    return frameChanged ? { ...frame, cels } : frame;
   });
   return changed ? { ...doc, frames } : doc;
 }
@@ -528,11 +654,13 @@ export function shiftCel(cel: Uint8Array, width: number, height: number, dx: num
 
 /** Aplica uma transformacao de cel a todos os frames e layers (ou so ao atual). */
 export function transformDoc(doc: PixelDoc, scope: { frame: number; layer: number } | "all", fn: (cel: Uint8Array) => Uint8Array): PixelDoc {
+  const locked = doc.layers.map((_, index) => isPixelLayerLocked(doc, index));
+  if (scope === "all" ? locked.every(Boolean) : locked[scope.layer]) return doc;
   return {
     ...doc,
     frames: doc.frames.map((frame, fi) => ({
       ...frame,
-      cels: frame.cels.map((cel, li) => (scope === "all" || (scope.frame === fi && scope.layer === li) ? fn(cel) : cel)),
+      cels: frame.cels.map((cel, li) => (!locked[li] && (scope === "all" || (scope.frame === fi && scope.layer === li)) ? fn(cel) : cel)),
     })),
   };
 }
@@ -924,7 +1052,7 @@ export async function exportSheetPng(doc: PixelDoc): Promise<{ png: Uint8Array; 
 // ── Formato nativo (.rdspixel.json) ────────────────────────────────────────
 
 interface SerializedDoc extends Omit<PixelDoc, "frames"> {
-  schema: "retrodev.pixel/v1";
+  schema: "retrodev.pixel/v1" | "retrodev.pixel/v2";
   frames: (Omit<PixelFrame, "cels"> & { cels: string[] })[];
 }
 
@@ -943,9 +1071,10 @@ function fromBase64(text: string, size: number): Uint8Array {
 }
 
 export function serializePixelDoc(doc: PixelDoc): string {
+  const extendedLayers = doc.layerGroups?.length || doc.layers.some(layer => layer.locked || layer.clipToBelow);
   const data: SerializedDoc = {
     ...doc,
-    schema: "retrodev.pixel/v1",
+    schema: extendedLayers ? "retrodev.pixel/v2" : "retrodev.pixel/v1",
     frames: doc.frames.map((f) => ({ id: f.id, durationMs: f.durationMs, ...(f.variant ? { variant: f.variant } : {}), cels: f.cels.map(toBase64) })),
   };
   return JSON.stringify(data);
@@ -953,7 +1082,7 @@ export function serializePixelDoc(doc: PixelDoc): string {
 
 export function deserializePixelDoc(json: string): PixelDoc {
   const data = JSON.parse(json) as SerializedDoc;
-  if (data.schema !== "retrodev.pixel/v1") throw new Error("Arquivo de pixel art em formato desconhecido.");
+  if (data.schema !== "retrodev.pixel/v1" && data.schema !== "retrodev.pixel/v2") throw new Error("Arquivo de pixel art em formato desconhecido.");
   const size = data.width * data.height;
   if (!Number.isSafeInteger(data.width) || !Number.isSafeInteger(data.height) || data.width < 8 || data.height < 8 || data.width % 8 || data.height % 8 || !Array.isArray(data.frames) || !data.frames.length || !Array.isArray(data.layers) || !data.layers.length || size * data.frames.length * data.layers.length > 64 * 1024 * 1024) throw new Error("O documento de pixels possui medidas inválidas ou excede 64 MP somados.");
   if (typeof data.name !== "string" || !["sprite","plane"].includes(data.target) || !Array.isArray(data.palettes) || data.palettes.length !== 4 || data.palettes.some(p => !Array.isArray(p) || p.length !== 16 || p.some(c => !Array.isArray(c) || c.length !== 3 || c.some(v => !Number.isInteger(v) || v < 0 || v > 7)))) throw new Error("O documento possui uma paleta ou um tipo de imagem inválido.");
@@ -963,6 +1092,7 @@ export function deserializePixelDoc(json: string): PixelDoc {
       || !variant.occurrences.length || variant.occurrences.some(id => typeof id !== "string")))) {
     throw new Error("O vínculo de ocorrência da variante de pixels é inválido.");
   }
+  if (data.schema === "retrodev.pixel/v2") validatePixelLayerGroups(data);
   return {
     name: data.name,
     originalSource: data.originalSource,
@@ -973,6 +1103,32 @@ export function deserializePixelDoc(json: string): PixelDoc {
     palettes: data.palettes,
     paletteLines: Array.isArray(data.paletteLines) ? [...new Set(data.paletteLines.filter(line => Number.isInteger(line) && line >= 0 && line < 4))] : undefined,
     layers: data.layers,
+    layerGroups: data.layerGroups,
     frames: data.frames.map((f) => ({ id: f.id, durationMs: f.durationMs, ...(f.variant ? { variant: f.variant } : {}), cels: f.cels.map((c) => fromBase64(c, size)) })),
   };
+}
+
+function validatePixelLayerGroups(doc: SerializedDoc): void {
+  const groups = doc.layerGroups ?? [];
+  const validMetadata = (item: PixelLayerMeta | PixelLayerGroup) => item && typeof item.id === "string" && item.id.length > 0
+    && typeof item.name === "string" && typeof item.visible === "boolean"
+    && (item.locked === undefined || typeof item.locked === "boolean");
+  if (!Array.isArray(groups) || !groups.every(validMetadata) || !doc.layers.every(layer => validMetadata(layer)
+    && (layer.groupId === undefined || typeof layer.groupId === "string")
+    && (layer.clipToBelow === undefined || typeof layer.clipToBelow === "boolean"))) {
+    throw new Error("O documento contém propriedades de camadas inválidas.");
+  }
+  const positions = new Map(groups.map(group => [group.id, -1]));
+  if (positions.size !== groups.length || new Set(doc.layers.map(layer => layer.id)).size !== doc.layers.length) {
+    throw new Error("O documento contém identificadores de camadas ou grupos repetidos.");
+  }
+  doc.layers.forEach(({ groupId }, index) => {
+    if (groupId === undefined) return;
+    const previous = positions.get(groupId);
+    if (previous === undefined || (previous >= 0 && previous !== index - 1)) {
+      throw new Error("O documento contém camadas fora dos limites de seu grupo.");
+    }
+    positions.set(groupId, index);
+  });
+  if ([...positions.values()].includes(-1)) throw new Error("O documento contém um grupo sem camadas.");
 }

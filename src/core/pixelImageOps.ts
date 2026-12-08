@@ -1,5 +1,5 @@
 /** Image operations over the canonical indexed document. No second editor state. */
-import { addLayer, alignToTile, channelToMd, enabledPixelPalettes, mdLevelTo8, newPixelId, pixelIndex, pixelLine, pixelPaletteUsage, quantizeRgba, type MdColor, type PixelDoc, type PixelRect, type PixelEditScope } from "./pixelEditor";
+import { addLayer, alignToTile, channelToMd, compositeFrame, enabledPixelPalettes, isPixelLayerLocked, isPixelLayerVisible, mdLevelTo8, newPixelId, pixelIndex, pixelLine, pixelPaletteUsage, quantizeRgba, requireUnlockedPixelLayers, type MdColor, type PixelDoc, type PixelRect, type PixelEditScope } from "./pixelEditor";
 export type { PixelEditScope } from "./pixelEditor";
 
 /** Publish through the existing writer under a new name; the prior resource
@@ -34,6 +34,7 @@ export function disablePixelPalette(doc: PixelDoc, line: number): PixelDoc {
 /** Explicit whole-resource conversion, including hidden layers and all frames.
  * The preview makes the 15-color reduction reversible before publishing a PNG. */
 export function unifyPixelPalettes(doc: PixelDoc): PixelDoc {
+  requireUnlockedPixelLayers(doc);
   const counts = new Uint32Array(64);
   doc.frames.forEach(frame => frame.cels.forEach(cel => { for (const value of cel) if (pixelIndex(value)) counts[value]++; }));
   const colors = new Map<string, { rgb: number[]; count: number }>();
@@ -80,6 +81,7 @@ export function inPixelScope(doc: PixelDoc, scope: PixelEditScope, frame: number
 }
 
 function clearScopedPixels(doc: PixelDoc, scope: PixelEditScope, everyOther: 0 | 1 | null): PixelDoc {
+  if (isPixelLayerLocked(doc, scope.layer)) return doc;
   let changed = false;
   const frames = doc.frames.map((frame, fi) => {
     const cel = frame.cels[scope.layer];
@@ -111,6 +113,7 @@ export function makeColorTransparent(doc: PixelDoc, scope: PixelEditScope, value
 }
 
 export function rotateIndexedSelection(doc: PixelDoc, scope: PixelEditScope, degrees: number, pivot: { x: number; y: number }): PixelDoc {
+  if (isPixelLayerLocked(doc, scope.layer)) return doc;
   if (![degrees, pivot.x, pivot.y].every(Number.isFinite)) throw new Error("Informe ângulo e pivô numéricos.");
   const angle = (degrees % 360) * Math.PI / 180;
   if (angle === 0) return doc;
@@ -141,6 +144,7 @@ export function rotateIndexedSelection(doc: PixelDoc, scope: PixelEditScope, deg
 /** Transform in RGB, then allocate only slots unused by pixels OUTSIDE the edit.
  * Hidden layers/other frames count as consumers, so a local filter cannot recolor them. */
 export function applyPixelEffect(doc: PixelDoc, scope: PixelEditScope, effect: PixelEffect, options: { brightness?: number; contrast?: number; block?: number } = {}): { doc: PixelDoc; approximated: number } {
+  if (isPixelLayerLocked(doc, scope.layer)) return { doc, approximated: 0 };
   if (doc.width * doc.height * (scope.allFrames ? doc.frames.length : 1) > 4 * 1024 * 1024)
     throw new Error("O filtro excede 4 milhões de pixels de trabalho. Edite um quadro por vez ou reduza a imagem; o documento foi preservado.");
   const selected: { fi: number; rgba: Uint8ClampedArray; mask: Uint8Array }[] = [];
@@ -227,6 +231,7 @@ export function effectRgb(rgb: number[], effect: PixelEffect, options: { brightn
 }
 
 function dimensions(doc: PixelDoc, width: number, height: number): [number, number] {
+  requireUnlockedPixelLayers(doc);
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width > 512 || height > 512) throw new Error("Use medidas de 1 a 512 pixels. O resultado se alinha a tiles de 8 pixels.");
   const w = alignToTile(width), h = alignToTile(height);
   if (w * h * doc.frames.length * doc.layers.length > 64 * 1024 * 1024) throw new Error("Esta edição ultrapassa 64 milhões de pixels somando quadros e camadas.");
@@ -268,6 +273,7 @@ export function scalePixelDoc(doc: PixelDoc, width: number, height: number): Pix
 }
 
 export function rotatePixelDoc(doc: PixelDoc): PixelDoc {
+  requireUnlockedPixelLayers(doc);
   return { ...doc, width: doc.height, height: doc.width, frames: doc.frames.map(f => ({ ...f, cels: f.cels.map(c => {
     const out = new Uint8Array(c.length);
     for (let y = 0; y < doc.height; y++) for (let x = 0; x < doc.width; x++) out[x * doc.height + doc.height - y - 1] = c[y * doc.width + x];
@@ -278,12 +284,21 @@ export function rotatePixelDoc(doc: PixelDoc): PixelDoc {
 export function duplicatePixelLayer(doc: PixelDoc, layer: number): PixelDoc {
   if (doc.width * doc.height * doc.frames.length * (doc.layers.length + 1) > 64 * 1024 * 1024) throw new Error("A cópia ultrapassaria 64 milhões de pixels no documento. A camada original foi preservada.");
   const meta = doc.layers[layer];
-  return { ...doc, layers: [...doc.layers.slice(0, layer + 1), { ...meta, id: newPixelId("layer"), name: `${meta.name} — cópia` }, ...doc.layers.slice(layer + 1)], frames: doc.frames.map(f => ({ ...f, cels: [...f.cels.slice(0, layer + 1), new Uint8Array(f.cels[layer]), ...f.cels.slice(layer + 1)] })) };
+  return { ...doc, layers: [...doc.layers.slice(0, layer + 1), { ...meta, id: newPixelId("layer"), name: `${meta.name} — cópia`, locked: undefined }, ...doc.layers.slice(layer + 1)], frames: doc.frames.map(f => ({ ...f, cels: [...f.cels.slice(0, layer + 1), new Uint8Array(f.cels[layer]), ...f.cels.slice(layer + 1)] })) };
+}
+
+export function pixelLayerMergeBlocked(doc: PixelDoc, layer: number): string | undefined {
+  if (!doc.layers[layer - 1]) return "Selecione uma camada com outra abaixo.";
+  if (isPixelLayerLocked(doc, layer) || isPixelLayerLocked(doc, layer - 1)) return "Desbloqueie as duas camadas para unir.";
+  if (!isPixelLayerVisible(doc, layer) || !isPixelLayerVisible(doc, layer - 1)) return "Mostre as duas camadas antes de unir. As camadas ocultas foram preservadas.";
+  if (doc.layers[layer].groupId !== doc.layers[layer - 1].groupId) return "Mova as duas camadas para o mesmo grupo ou para fora dos grupos.";
+  if (doc.layers.slice(layer - 1, layer + 2).some(item => item.clipToBelow)) return "Desative os recortes nestas camadas e na camada acima antes de unir.";
 }
 
 export function mergePixelLayerDown(doc: PixelDoc, layer: number): PixelDoc {
   if (layer < 1) return doc;
-  if (!doc.layers[layer].visible || !doc.layers[layer - 1].visible) throw new Error("Mostre as duas camadas antes de unir. As camadas ocultas foram preservadas.");
+  const blocked = pixelLayerMergeBlocked(doc, layer);
+  if (blocked) throw new Error(blocked);
   return { ...doc, layers: doc.layers.filter((_, i) => i !== layer), frames: doc.frames.map(f => ({ ...f, cels: f.cels.filter((_, i) => i !== layer).map((c, i) => i === layer - 1 ? Uint8Array.from(c, (p, index) => pixelIndex(f.cels[layer][index]) ? f.cels[layer][index] : p) : c) })) };
 }
 
@@ -318,12 +333,11 @@ export function collagePixelDoc(doc: PixelDoc, source: PixelDoc, frame: number, 
   const offsetX = Math.floor((doc.width - w) / 2), offsetY = Math.floor((doc.height - h) / 2);
   for (let fi = 0; fi < doc.frames.length; fi++) {
     if (source.frames.length === 1 && fi !== frame) continue;
-    const src = source.frames[source.frames.length === 1 ? 0 : fi];
+    const src = compositeFrame(source, source.frames.length === 1 ? 0 : fi);
     const rgba = new Uint8Array(w * h * 4);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const at = Math.floor(y * source.height / h) * source.width + Math.floor(x * source.width / w);
-      let value = 0;
-      source.layers.forEach((l, li) => { if (l.visible && pixelIndex(src.cels[li][at])) value = src.cels[li][at]; });
+      const value = src[at];
       if (pixelIndex(value)) rgba.set([...rgbOf(source, value), 255], (y * w + x) * 4);
     }
     const converted = quantizeRgba(rgba, w, h, line, doc.palettes[line], { lockedSlots: Array.from({ length: 15 }, (_, i) => i + 1) });
@@ -336,6 +350,7 @@ export function collagePixelDoc(doc: PixelDoc, source: PixelDoc, frame: number, 
 /** Connected color erasure: one click samples the background; enclosed regions
  * of the same color remain untouched. This is a color tool, not neural matting. */
 export function erasePixelRegion(doc: PixelDoc, scope: PixelEditScope, x: number, y: number, tolerance: number): PixelDoc {
+  if (isPixelLayerLocked(doc, scope.layer)) return doc;
   let changed = false;
   const frames = doc.frames.map((frame, fi) => {
     if (!scope.allFrames && fi !== scope.frame) return frame;

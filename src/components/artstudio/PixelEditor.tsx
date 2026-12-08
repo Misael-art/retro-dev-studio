@@ -3,7 +3,6 @@ import {
   MAX_SPRITES_PER_LINE,
   TILE,
   addFrame,
-  addLayer,
   analyzeHardware,
   analyzeTiles,
   analyzeTileReuse,
@@ -20,10 +19,10 @@ import {
   exportSheetPng,
   flipCel,
   floodFill,
+  isPixelLayerLocked,
   masterPalette,
   mdColorToCss,
   moveFrame,
-  moveLayer,
   normalizeRect,
   packPixel,
   paletteToC,
@@ -33,7 +32,6 @@ import {
   pixelPaletteUsage,
   quantizeRgba,
   removeFrame,
-  removeLayer,
   removePixelBackground,
   replaceAllColor,
   replaceCel,
@@ -52,11 +50,18 @@ import {
 import { loadPixelArtDoc, savePixelArtAsset, type SavedPixelArt } from "../../core/ipc/artStudioService";
 import { useEditorStore } from "../../core/store/editorStore";
 import { prepareImage } from "../../core/imageIngress";
-import { clearUnusedPixelColors, copyPixelDoc, disablePixelPalette, duplicatePixelLayer, enablePixelPalette, erasePixelRegion, fitPixelDoc, mergePixelLayerDown, type PixelEditScope } from "../../core/pixelImageOps";
+import { clearUnusedPixelColors, copyPixelDoc, disablePixelPalette, enablePixelPalette, erasePixelRegion, fitPixelDoc, type PixelEditScope } from "../../core/pixelImageOps";
 import Icon, { type IconName } from "../common/Icon";
 import type { SpriteSequenceBinding } from "../../core/pixelDeformation";
 import PixelFrameCanvas from "./PixelFrameCanvas";
+import PixelLayersPanel from "./PixelLayersPanel";
 import PixelImagePanel, { PIXEL_TASKS, type PixelTask, type PixelTileView } from "./PixelImagePanel";
+
+const retainLayer = (current: PixelDoc, next: PixelDoc, index: number) => {
+  const id = current.layers[Math.min(index, current.layers.length - 1)].id;
+  const match = next.layers.findIndex(item => item.id === id);
+  return match >= 0 ? match : Math.min(index, next.layers.length - 1);
+};
 
 export type PixelTool =
   | "pencil"
@@ -104,7 +109,6 @@ const PLANE_PRESETS: { label: string; size: [number, number] }[] = [
   { label: "H40 320×224", size: [320, 224] },
   { label: "H32 256×224", size: [256, 224] },
 ];
-const LAYER_PRESETS = ["Personagem", "Sombra", "Efeito", "Contorno"];
 const HISTORY_LIMIT = 80;
 
 export interface PixelEditorSource {
@@ -266,6 +270,8 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   const frame = Math.min(frameIndex, doc.frames.length - 1);
   const originalPath = source?.originalPath ?? (projectDir && doc.originalSource && /^\.rds\/art-sources\/[a-f0-9]{64}\.[a-z0-9]+$/.test(doc.originalSource) ? `${projectDir}/${doc.originalSource}` : undefined);
   const layer = Math.min(layerIndex, doc.layers.length - 1);
+  const layerLocked = isPixelLayerLocked(doc, layer);
+  const anyLayerLocked = doc.layers.some((_, index) => isPixelLayerLocked(doc, index));
 
   const docRef = useRef(doc);
   const boundDocumentRef = useRef<{ source: string; doc: PixelDoc } | null>(null);
@@ -289,6 +295,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       if (index >= 0) { undoneVariantFocus.current.set(current, selected.id); setFrameIndex(index); }
     }
     setFuture((f) => [current, ...f]);
+    setLayerIndex(index => retainLayer(current, previous, index));
     setDocState(previous);
     setPast(past.slice(0, -1));
   }, [past, frame]);
@@ -299,6 +306,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
     const index = next.frames.findIndex(f => f.id === undoneVariantFocus.current.get(next));
     if (index >= 0) setFrameIndex(index);
     setPast((p) => [...p, current]);
+    setLayerIndex(index => retainLayer(current, next, index));
     setDocState(next);
     setFuture(future.slice(1));
   }, [future]);
@@ -538,6 +546,10 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
     const other = right ? primary : secondary;
     setStatus(null);
     if (tileMap) { setSelection({ x: Math.floor(at[0] / TILE) * TILE, y: Math.floor(at[1] / TILE) * TILE, w: TILE, h: TILE }); return; }
+    if (layerLocked && tool !== "select" && tool !== "picker") {
+      setStatus("Desbloqueie a camada ou o grupo em Camadas para editar os pixels.");
+      return;
+    }
     if (tool === "transparent") {
       const next = erasePixelRegion(doc, editScope, at[0], at[1], 0);
       if (next === doc) setStatus("Escolha um pixel opaco dentro da área e da camada em edição.");
@@ -608,7 +620,11 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
     if (result) commit(replaceCel(doc, frame, layer, guardTiles(result)));
   };
 
-  const applyTransform = (fn: (cel: Uint8Array) => Uint8Array) => commit(transformDoc(doc, moveAll ? "all" : { frame, layer }, fn));
+  const applyTransform = (fn: (cel: Uint8Array) => Uint8Array) => {
+    const next = transformDoc(doc, moveAll ? "all" : { frame, layer }, fn);
+    if (next === doc) setStatus("Desbloqueie uma camada para transformar os pixels.");
+    else commit(next);
+  };
   const flip = (horizontal: boolean) => applyTransform((cel) => flipCel(cel, doc.width, doc.height, horizontal, selection ?? undefined));
   const rotate = () => applyTransform((cel) => rotateCel(cel, doc.width, doc.height, selection ?? undefined));
 
@@ -903,7 +919,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
           <button type="button" data-testid="pixel-remove-background" onClick={() => {
             const next = removePixelBackground(doc);
             commit(next);
-            setStatus(next === doc ? "Nenhum fundo uniforme seguro foi identificado. Use a borracha para refinar." : "Fundo uniforme removido de todos os quadros. Ctrl+Z restaura os pixels.");
+            setStatus(next === doc ? "Nenhum fundo uniforme seguro foi identificado nas camadas visíveis e editáveis." : "Fundo uniforme removido das camadas visíveis e editáveis. Ctrl+Z restaura os pixels.");
           }} className="rounded border border-[#313244] px-2 py-1" title="Remove a cor uniforme conectada às bordas em todos os quadros; permite desfazer">
             Remover fundo
           </button>
@@ -1041,7 +1057,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
                 if (!e.ctrlKey) return;
                 adjustZoom(e.deltaY < 0 ? 1 : -1);
               }}
-              className="cursor-crosshair [image-rendering:pixelated]"
+              className={`${layerLocked && !tileMap && tool !== "select" && tool !== "picker" ? "cursor-not-allowed" : "cursor-crosshair"} [image-rendering:pixelated]`}
             />
             </figure>
           </div></div>
@@ -1069,7 +1085,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
                 <button type="button" data-testid="pixel-frame-move-left" onClick={() => { commit(moveFrame(doc, frame, frame - 1)); setFrameIndex(Math.max(0, frame - 1)); }} className="rounded border border-[#313244] px-1.5" aria-label="Mover quadro para a esquerda">◀</button>
                 <button type="button" data-testid="pixel-frame-move-right" onClick={() => { commit(moveFrame(doc, frame, frame + 1)); setFrameIndex(Math.min(doc.frames.length - 1, frame + 1)); }} className="rounded border border-[#313244] px-1.5" aria-label="Mover quadro para a direita">▶</button>
               </span>
-              <button type="button" data-testid="pixel-frame-remove" disabled={doc.frames.length <= 1} onClick={() => { commit(removeFrame(doc, frame)); setFrameIndex(Math.max(0, frame - 1)); }} className="inline-flex items-center justify-center gap-1 rounded border border-[#f38ba8]/40 px-2 py-0.5 text-[#f38ba8] disabled:opacity-40"><Icon name="close" size={11} /> Excluir</button>
+              <button type="button" data-testid="pixel-frame-remove" title={anyLayerLocked ? "Desbloqueie as camadas para excluir um quadro inteiro" : "Excluir quadro"} disabled={doc.frames.length <= 1 || anyLayerLocked} onClick={() => { commit(removeFrame(doc, frame)); setFrameIndex(Math.max(0, frame - 1)); }} className="inline-flex items-center justify-center gap-1 rounded border border-[#f38ba8]/40 px-2 py-0.5 text-[#f38ba8] disabled:opacity-40"><Icon name="close" size={11} /> Excluir</button>
             </div>
           </div>
         </div>
@@ -1235,44 +1251,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
           </Section>
 
           <Section title="Camadas" priority={task === "layers"}>
-            <p className="mb-2 text-xs text-[#a6adc8]">Editando: <strong>{doc.layers[layer].name}</strong>. Clique no número para escolher outra camada; a superior aparece na frente.</p>
-            <div className="flex flex-col gap-0.5" data-testid="pixel-layers">
-              {[...doc.layers].map((meta, i) => ({ meta, i })).reverse().map(({ meta, i }) => (
-                <div key={meta.id} className={`flex items-center gap-1 rounded px-1 py-0.5 ${i === layer ? "bg-[#7dd3fc]/15" : ""}`}>
-                  <button type="button" data-testid={`pixel-layer-select-${i}`} aria-pressed={i === layer} aria-label={`Editar camada ${meta.name}`} onClick={() => setLayerIndex(i)} className="min-h-7 min-w-7 rounded border border-[#313244]">{i + 1}</button>
-                  <button
-                    type="button"
-                    onClick={() => commit({ ...doc, layers: doc.layers.map((l, li) => (li === i ? { ...l, visible: !l.visible } : l)) })}
-                    title={meta.visible ? "Ocultar" : "Mostrar"}
-                    aria-label={`${meta.visible ? "Ocultar" : "Mostrar"} camada ${meta.name}`}
-                    className={`inline-flex min-h-7 w-7 items-center justify-center ${meta.visible ? "text-[#7dd3fc]" : "text-[#6c7086]"}`}
-                  >
-                    <Icon name={meta.visible ? "eye" : "eye-off"} size={14} />
-                  </button>
-                  <input
-                    value={meta.name}
-                    aria-label={`Nome da camada ${i + 1}`}
-                    onFocus={() => setLayerIndex(i)}
-                    onChange={(e) => commit({ ...doc, layers: doc.layers.map((l, li) => (li === i ? { ...l, name: e.target.value } : l)) })}
-                    className="min-w-0 flex-1 bg-transparent"
-                  />
-                  <button type="button" disabled={i === doc.layers.length - 1} className="inline-flex min-h-7 min-w-7 items-center justify-center disabled:opacity-40" aria-label={`Subir camada ${meta.name}`} onClick={() => { commit(moveLayer(doc, i, i + 1)); setLayerIndex(Math.min(doc.layers.length - 1, i + 1)); }} title="Subir"><Icon name="chevron-up" size={12} /></button>
-                  <button type="button" disabled={i === 0} className="inline-flex min-h-7 min-w-7 items-center justify-center disabled:opacity-40" aria-label={`Descer camada ${meta.name}`} onClick={() => { commit(moveLayer(doc, i, i - 1)); setLayerIndex(Math.max(0, i - 1)); }} title="Descer"><Icon name="chevron-down" size={12} /></button>
-                </div>
-              ))}
-            </div>
-            <div className="mt-1 flex flex-wrap gap-1">
-              {LAYER_PRESETS.map((name) => (
-                <button key={name} type="button" onClick={() => { try { commit(addLayer(doc, name)); setLayerIndex(doc.layers.length); } catch (e) { setStatus(String(e)); } }} className="rounded border border-[#313244] px-1.5 hover:bg-[#1f2937]">
-                  + {name}
-                </button>
-              ))}
-              <button type="button" disabled={doc.layers.length <= 1} onClick={() => { commit(removeLayer(doc, layer)); setLayerIndex(Math.max(0, layer - 1)); }} className="rounded border border-[#f38ba8]/40 px-1.5 text-[#f38ba8] disabled:opacity-40">
-                Excluir camada
-              </button>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1"><button type="button" data-testid="pixel-layer-duplicate" onClick={() => { try { commit(duplicatePixelLayer(doc, layer)); setLayerIndex(layer + 1); } catch (e) { setStatus(String(e)); } }} className="rounded border border-[#313244] p-1.5">Duplicar camada</button><button type="button" data-testid="pixel-layer-merge" disabled={layer === 0} onClick={() => { try { commit(mergePixelLayerDown(doc, layer)); setLayerIndex(layer - 1); } catch (e) { setStatus(String(e)); } }} className="rounded border border-[#313244] p-1.5 disabled:opacity-40">Unir à de baixo</button></div>
-            <p className="mt-1 text-[#a6adc8]">Camadas são editáveis separadamente; o PNG junta as camadas visíveis. Duplicar, unir e excluir permitem Ctrl+Z.</p>
+            <PixelLayersPanel doc={doc} layer={layer} onSelect={setLayerIndex} onCommit={commit} onError={setStatus} />
           </Section>
 
           {task !== "deform" && <Section title="Transformar">
@@ -1281,7 +1260,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
               <button type="button" onClick={() => flip(false)} className="rounded border border-[#313244] px-2 py-0.5" title="Flip vertical (V)">⇵ Flip V</button>
               <button type="button" onClick={rotate} className="rounded border border-[#313244] px-2 py-0.5" title="90° horário (área quadrada)">⟳ 90°</button>
             </div>
-            <label className="mt-1 flex items-center gap-1"><input type="checkbox" checked={moveAll} onChange={(e) => setMoveAll(e.target.checked)} /> Aplicar a todos os frames e layers</label>
+            <label className="mt-1 flex items-center gap-1"><input type="checkbox" checked={moveAll} onChange={(e) => setMoveAll(e.target.checked)} /> Aplicar a todos os quadros e camadas editáveis</label>
             <label className="flex items-center gap-1"><input type="checkbox" checked={wrapMove} onChange={(e) => setWrapMove(e.target.checked)} /> Mover com wrap nas bordas</label>
           </Section>}
 
