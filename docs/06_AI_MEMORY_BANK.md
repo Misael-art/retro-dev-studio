@@ -22,6 +22,10 @@ Estrutura, lint, TypeScript e fmt Rust passaram no host Linux/Deck. A suíte fro
 
 As correções do histórico de salvamentos entram no PR #113. As correções do emissor SNES e dos módulos SMS dependem das alterações locais dessas frentes e estão aplicadas no Deck. O patch de continuidade `~/RetroDevStudio-work/sessions/deck-clippy-O6EcHa/clippy-snes-sms.patch` tem SHA-256 `76e1693a5a0ef7028a6531ffb50eeff5b1cc40e8b61ad421961ee25cc4fe2464`. A mesma pasta guarda a certificação e o recibo das SDKs.
 
+**Integração das correções SNES e SMS, 08/12/2026.** A árvore `f7d9dc326e3c68b10dee12106a100b653cffa139` aplica o patch sobre a base necessária: fatiamento OAM de sprites e validação de hardware SNES, mais o backend SMS de arte, perfil de hardware, geração da ROM e seeding. O modelo Saci do Vento permanece experimental e acessível por ID no backend. A entrada do registro fornece os metadados do projeto e fica fora do catálogo exibido pelo assistente atual. O build mantém as animações de prévia originais no projeto e usa os ciclos do cartucho. Alterar os clipes continua provocando uma recusa explícita.
+
+O Deck validou a árvore Git em uma visão isolada da mesma raiz. Clippy com `-D warnings`, a regressão dos dois mapas no mesmo tileset e a suíte da biblioteca Rust passaram, com 1.242 aprovados, zero falhas e 136 ignorados. O teste oficial adicional do SMS criou o projeto, gerou uma ROM de 32 KiB e executou quadros de 256 × 192 no Genesis Plus GX. A ROM temporária da fixture teve SHA-256 `f08fcd4157225e6e3857c5e4669ce8da950600dbb8ae930249bc6150cb19fbf5`. As sondas Ghidra, PVSnesLib e SGDK passaram em execuções separadas da mesma árvore após ajustar o ambiente Java da sonda isolada. A formatação global ainda aponta quatro arquivos idênticos à revisão-base e fora do pacote. Logs em `~/RetroDevStudio-work/sessions/snes-sms-integration-94R68I/` e no recibo `2026-12-08T17-16-11-023Z-166664`.
+
 <a id="aceite-atual-md-sms"></a>
 
 ### Aceite atual da produção Mega Drive e Master System · 28/11/2026

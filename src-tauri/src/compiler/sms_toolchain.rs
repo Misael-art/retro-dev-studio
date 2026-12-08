@@ -388,6 +388,40 @@ pub fn plan(
     })
 }
 
+/// Roda o plano com argv puro, sem shell. O chamador cria `obj/` e `rom/`.
+pub fn execute(plan: &SmsBuildPlan) -> Result<(), String> {
+    for command in &plan.commands {
+        let (program, args) = command
+            .split_first()
+            .ok_or_else(|| "Comando vazio.".to_string())?;
+        let output = std::process::Command::new(program)
+            .args(args)
+            .current_dir(&plan.workdir)
+            .output()
+            .map_err(|error| format!("{}: {error}", program.to_string_lossy()))?;
+        if !output.status.success() {
+            return Err(format!(
+                "Falha em {}.\n{}\n{}",
+                program.to_string_lossy(),
+                command_tail(&output.stdout),
+                command_tail(&output.stderr)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn command_tail(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim();
+    let count = text.chars().count();
+    if count > 1800 {
+        text.chars().skip(count - 1800).collect()
+    } else {
+        text.to_string()
+    }
+}
+
 /// Confere no `.map` do linker que cada área nomeada começa no banco declarado e cabe em 16 KiB.
 pub fn verify_code_bank_map(map: &str, banks: &[(String, u8)]) -> Result<(), String> {
     for (name, bank) in banks {

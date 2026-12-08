@@ -11,6 +11,7 @@ pub mod platform_support;
 mod pose_runtime;
 pub mod runtime_link;
 pub mod sgdk_emitter;
+pub mod sms_emitter;
 pub mod sms_toolchain;
 pub mod smsforge;
 pub mod snes_emitter;

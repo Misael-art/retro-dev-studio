@@ -659,6 +659,18 @@ where
         )
     );
 
+    if target.target == "sms" {
+        let output = crate::compiler::sms_emitter::build_authored(project_dir, project);
+        for (level, message) in &output.log {
+            emit!(level, message);
+        }
+        return if output.ok {
+            successful_build_result(PathBuf::from(&output.rom_path), log, None, None, None)
+        } else {
+            failed_build_result(target.target, log, Some(project_dir))
+        };
+    }
+
     let legacy_host_root = match legacy_sgdk_host_root(project_dir, project) {
         Ok(root) => root,
         Err(error) => {
@@ -2730,7 +2742,19 @@ fn render_pvsneslib_makefile(project_slug: &str, ast: &AstOutput) -> String {
         let pal_target = format!("src/{}.pal", asset.resource_name);
         let data_target = format!("src/{}_data.as", asset.resource_name);
         let bmp_target = format!("src/{}.bmp", asset.resource_name);
-        let sprite_size = asset.frame_width.max(asset.frame_height);
+        // Retangulo ou cena mista: `-s 8` grava tiles de 8 na ordem da imagem.
+        // O emissor desenha uma celula por tile. Quadrado unico mantem `-s` nativo.
+        let linear = ast.sprite_assets.iter().any(|candidate| {
+            candidate.frame_width > 0
+                && candidate.frame_height > 0
+                && !(candidate.frame_width == candidate.frame_height
+                    && matches!(candidate.frame_width, 8 | 16 | 32 | 64))
+        });
+        let sprite_size = if linear {
+            8
+        } else {
+            asset.frame_width.max(asset.frame_height)
+        };
         bitmap_targets.push(pic_target.clone());
         bitmap_targets.push(pal_target.clone());
         bitmap_targets.push(data_target.clone());

@@ -1,6 +1,6 @@
 use crate::ugdm::entities::Scene;
 
-use super::{md_profile, snes_profile, HwStatus};
+use super::{md_profile, sms_profile, snes_profile, HwStatus};
 
 pub fn hw_status_for_target(target: &str, scene: &Scene) -> Result<HwStatus, String> {
     hw_status_for_target_with_source_kind(target, scene, None)
@@ -14,8 +14,9 @@ pub fn hw_status_for_target_with_source_kind(
     match target {
         "megadrive" => Ok(md_profile::hw_status_with_source_kind(scene, source_kind)),
         "snes" => Ok(snes_profile::hw_status_with_source_kind(scene, source_kind)),
+        "sms" => Ok(sms_profile::hw_status_with_source_kind(scene, source_kind)),
         other => Err(format!(
-            "Target '{}' nao suportado. Use 'megadrive' ou 'snes'.",
+            "Target '{}' nao suportado. Use 'megadrive', 'snes' ou 'sms'.",
             other
         )),
     }

@@ -992,8 +992,15 @@ pub fn target_spec(target: &str) -> Result<TargetSpec, LoadError> {
             palette_mode: "8x16",
             rom_extensions: &["sfc", "smc"],
         }),
+        "sms" => Ok(TargetSpec {
+            target: "sms",
+            resolution_width: crate::hardware::sms_profile::SMS_RESOLUTION_W,
+            resolution_height: crate::hardware::sms_profile::SMS_RESOLUTION_H,
+            palette_mode: "2x16-rgb222",
+            rom_extensions: &["sms"],
+        }),
         other => Err(LoadError(format!(
-            "project.rds: target '{}' nao reconhecido. Valores aceitos: 'megadrive', 'snes'.",
+            "project.rds: target '{}' nao reconhecido. Valores aceitos: 'megadrive', 'snes', 'sms'.",
             other
         ))),
     }
@@ -1093,6 +1100,8 @@ pub fn list_project_templates() -> Result<Vec<ProjectTemplateSummary>, LoadError
     registry
         .templates
         .into_iter()
+        // The current wizard selects only Mega Drive and SNES templates.
+        .filter(|entry| entry.recommended_target != "sms")
         .map(|entry| Ok(project_template_summary(&entry)))
         .collect()
 }
@@ -1131,6 +1140,7 @@ pub fn seed_project_template(
         "empty" => return load_scene(project_dir, DEFAULT_ENTRY_SCENE),
         "starter_guided" => return seed_onboarding_template(project_dir, target),
         "reference_platformer" => return seed_reference_platformer_template(project_dir, target),
+        "saci_do_vento" => return seed_saci_do_vento_template(project_dir),
         _ => {}
     }
 
@@ -1149,12 +1159,212 @@ pub fn seed_project_template(
     }
 }
 
+/// Jogo original de uma tela: o Saci corre, pula e coleta redemoinhos.
+/// A arte vem das imagens convertidas em `sms_art`. Não copia Sonic nem personagens de luta.
+/// A faixa do Saci é ocioso e corrida; cada redemoinho gira.
+fn seed_saci_do_vento_template(project_dir: &Path) -> Result<Scene, LoadError> {
+    let project = load_project(project_dir)?;
+    write_project_bytes(
+        project_dir,
+        "assets/sprites/saci.ppm",
+        &crate::hardware::sms_art::saci_ppm(),
+    )?;
+    write_project_bytes(
+        project_dir,
+        "assets/sprites/redemoinho.ppm",
+        &crate::hardware::sms_art::whirl_ppm(),
+    )?;
+    let scene = saci_do_vento_scene();
+    save_scene(project_dir, &project.entry_scene, &scene)?;
+    Ok(scene)
+}
+
+fn write_project_bytes(project_dir: &Path, relative: &str, bytes: &[u8]) -> Result<(), LoadError> {
+    let path = project_dir.join(relative);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| {
+            LoadError(format!(
+                "Nao foi possivel criar '{}': {error}",
+                parent.display()
+            ))
+        })?;
+    }
+    fs::write(&path, bytes).map_err(|error| {
+        LoadError(format!(
+            "Nao foi possivel gravar '{}': {error}",
+            path.display()
+        ))
+    })
+}
+
+fn sms_palette_hex(palette: &[u8; 16]) -> Vec<String> {
+    palette
+        .iter()
+        .map(|color| {
+            let (red, green, blue) = crate::hardware::sms_color::sms_to_rgb888(*color);
+            format!("#{red:02X}{green:02X}{blue:02X}")
+        })
+        .collect()
+}
+
+fn saci_motion(frames: &[u32], fps: u32) -> AnimationDef {
+    serde_json::from_value(serde_json::json!({
+        "frames": frames,
+        "fps": fps,
+        "loop": true
+    }))
+    .expect("quadro do saci")
+}
+
+pub(crate) fn saci_preview_animations(asset: &str) -> Option<BTreeMap<String, AnimationDef>> {
+    match asset {
+        "assets/sprites/saci.ppm" => Some(BTreeMap::from([
+            ("idle".to_string(), saci_motion(&[0, 1], 4)),
+            ("run".to_string(), saci_motion(&[2, 3], 8)),
+        ])),
+        "assets/sprites/redemoinho.ppm" => Some(BTreeMap::from([(
+            "spin".to_string(),
+            saci_motion(&[0, 1], 8),
+        )])),
+        _ => None,
+    }
+}
+
+fn saci_sprite(
+    id: &str,
+    name: &str,
+    asset: &str,
+    x: i32,
+    y: i32,
+    frame_width: u32,
+    frame_height: u32,
+) -> Entity {
+    Entity {
+        entity_id: id.to_string(),
+        display_name: Some(name.to_string()),
+        prefab: None,
+        transform: Transform { x, y },
+        components: Components {
+            sprite: Some(SpriteComponent {
+                asset: asset.to_string(),
+                frame_width,
+                frame_height,
+                pivot: None,
+                palette_slot: 0,
+                animations: saci_preview_animations(asset).unwrap_or_default(),
+                priority: "foreground".to_string(),
+                meta_sprite: frame_width > 8 || frame_height > 16,
+                commands: Vec::new(),
+            }),
+            ..Components::default()
+        },
+    }
+}
+
+fn saci_do_vento_scene() -> Scene {
+    let graph = serde_json::json!({
+        "version": 1,
+        "nodes": [
+            { "id": "run_r", "type": "event_update", "label": "Correr", "x": 0, "y": 0, "params": {} },
+            { "id": "hold_r", "type": "input_held", "label": "Direita", "x": 160, "y": 0, "params": { "pad": "JOY_1", "button": "BUTTON_RIGHT" } },
+            { "id": "move_r", "type": "sprite_move", "label": "Andar", "x": 320, "y": 0, "params": { "target": "saci", "dx": 2, "dy": 0 } },
+            { "id": "run_l", "type": "event_update", "label": "Voltar", "x": 0, "y": 120, "params": {} },
+            { "id": "hold_l", "type": "input_held", "label": "Esquerda", "x": 160, "y": 120, "params": { "pad": "JOY_1", "button": "BUTTON_LEFT" } },
+            { "id": "move_l", "type": "sprite_move", "label": "Andar", "x": 320, "y": 120, "params": { "target": "saci", "dx": -2, "dy": 0 } },
+            { "id": "hop", "type": "event_update", "label": "Pulo", "x": 0, "y": 240, "params": {} },
+            { "id": "press", "type": "input_pressed", "label": "Botao", "x": 160, "y": 240, "params": { "pad": "JOY_1", "button": "BUTTON_B" } },
+            { "id": "ground", "type": "condition_on_ground", "label": "Chao", "x": 320, "y": 240, "params": { "target": "saci" } },
+            { "id": "jump", "type": "set_velocity", "label": "Saltar", "x": 480, "y": 240, "params": { "target": "saci", "vx": 0, "vy": -6 } }
+        ],
+        "edges": [
+            { "id": "e1", "fromNode": "run_r", "fromPort": "exec", "toNode": "hold_r", "toPort": "exec" },
+            { "id": "e2", "fromNode": "hold_r", "fromPort": "exec", "toNode": "move_r", "toPort": "exec" },
+            { "id": "e3", "fromNode": "run_l", "fromPort": "exec", "toNode": "hold_l", "toPort": "exec" },
+            { "id": "e4", "fromNode": "hold_l", "fromPort": "exec", "toNode": "move_l", "toPort": "exec" },
+            { "id": "e5", "fromNode": "hop", "fromPort": "exec", "toNode": "press", "toPort": "exec" },
+            { "id": "e6", "fromNode": "press", "fromPort": "exec", "toNode": "ground", "toPort": "exec" },
+            { "id": "e7", "fromNode": "ground", "fromPort": "true", "toNode": "jump", "toPort": "exec" }
+        ]
+    })
+    .to_string();
+    let mut saci = saci_sprite(
+        "saci",
+        "Saci",
+        "assets/sprites/saci.ppm",
+        32,
+        crate::hardware::sms_art::GROUND_Y - crate::hardware::sms_art::SACI_HEIGHT,
+        crate::hardware::sms_art::SACI_WIDTH as u32,
+        crate::hardware::sms_art::SACI_HEIGHT as u32,
+    );
+    saci.components.physics = Some(PhysicsComponent {
+        gravity: true,
+        gravity_strength: 1,
+        max_velocity: None,
+        friction: 0,
+        bounce: 0,
+    });
+    saci.components.logic = Some(LogicComponent {
+        graph: Some(graph),
+        ..LogicComponent::default()
+    });
+    let whirl_a = saci_sprite(
+        "redemoinho_1",
+        "Redemoinho",
+        "assets/sprites/redemoinho.ppm",
+        112,
+        crate::hardware::sms_art::GROUND_Y - crate::hardware::sms_art::WHIRL_HEIGHT,
+        crate::hardware::sms_art::WHIRL_WIDTH as u32,
+        crate::hardware::sms_art::WHIRL_HEIGHT as u32,
+    );
+    let whirl_b = saci_sprite(
+        "redemoinho_2",
+        "Redemoinho",
+        "assets/sprites/redemoinho.ppm",
+        196,
+        crate::hardware::sms_art::GROUND_Y - crate::hardware::sms_art::WHIRL_HEIGHT,
+        crate::hardware::sms_art::WHIRL_WIDTH as u32,
+        crate::hardware::sms_art::WHIRL_HEIGHT as u32,
+    );
+    Scene {
+        scene_id: DEFAULT_SCENE_ID.to_string(),
+        schema_version: Some(CURRENT_SCHEMA_VERSION.to_string()),
+        display_name: Some("Saci do Vento".to_string()),
+        background_layers: Vec::new(),
+        entities: vec![saci, whirl_a, whirl_b],
+        palettes: vec![
+            PaletteEntry {
+                slot: 0,
+                colors: sms_palette_hex(&crate::hardware::sms_art::saci_sprite_palette()),
+                ..PaletteEntry::default()
+            },
+            PaletteEntry {
+                slot: 1,
+                colors: sms_palette_hex(&crate::hardware::sms_art::saci_background_palette()),
+                ..PaletteEntry::default()
+            },
+        ],
+        retrofx: None,
+        collision_map: None,
+        layers: None,
+    }
+}
+
 /// Shared by the catalog/UI and creation preflight, before reserving any project directory.
 pub fn validate_project_template_target(template_id: &str, target: &str) -> Result<(), LoadError> {
-    if !matches!(target, "megadrive" | "snes") {
+    if !matches!(target, "megadrive" | "snes" | "sms") {
         return Err(LoadError(format!(
             "Console de projeto nao suportado: '{target}'."
         )));
+    }
+    if template_id == "saci_do_vento" && target != "sms" {
+        return Err(LoadError(
+            "O modelo Saci do Vento é do Master System.".into(),
+        ));
+    }
+    if target == "sms" && !matches!(template_id, "saci_do_vento" | "empty") {
+        return Err(LoadError(
+            "No Master System, crie do zero ou use o modelo Saci do Vento.".into(),
+        ));
     }
     let registry = template_registry()?;
     let entry = registry
@@ -19900,6 +20110,89 @@ void tick_player(void) {\n\
         assert_eq!(project.palette_mode, "4x16");
         assert_eq!(project.entry_scene, DEFAULT_ENTRY_SCENE);
         assert_eq!(project.build, Some(default_build_config()));
+    }
+
+    #[test]
+    #[ignore = "Requires provisioned SDCC, devkitSMS and the Genesis Plus GX core"]
+    fn official_sms_seeded_template_builds_and_runs_with_real_toolchain() {
+        let base = temp_dir("official-sms-saci");
+        let created = crate::create_project_from_template_at_base_dir(
+            &base,
+            "Saci",
+            "sms",
+            "saci_do_vento",
+            None,
+        )
+        .expect("create the experimental SMS project by template ID");
+        let directory = Path::new(&created.path);
+        let project = load_project(directory).expect("reopen the stamped SMS project");
+        assert_eq!(project.target, "sms");
+        assert_eq!(
+            project
+                .template_metadata
+                .expect("template metadata")
+                .template_id,
+            "saci_do_vento"
+        );
+        assert!(directory.join("assets/sprites/saci.ppm").is_file());
+        assert!(list_project_templates()
+            .expect("current wizard catalog")
+            .iter()
+            .all(|entry| entry.id != "saci_do_vento"));
+
+        let build = crate::compiler::build_orch::run_build(directory, |_| {});
+        assert!(build.ok, "{:?}", build.log);
+        let rom = Path::new(&build.rom_path);
+        let bytes = fs::read(rom).expect("read the compiled SMS cartridge");
+        assert_eq!(bytes.get(0x7FF0..0x7FF8), Some(b"TMR SEGA".as_slice()));
+
+        let mut emulator = crate::emulator::libretro_ffi::EmulatorCore::new(None);
+        emulator.load_rom(rom).expect("load the SMS cartridge");
+        for _ in 0..90 {
+            emulator.run_frame().expect("run a frame");
+        }
+        let (frame, size, _) = emulator
+            .get_framebuffer()
+            .expect("read the SMS framebuffer");
+        assert_eq!((size.width, size.height), (256, 192));
+        assert!(frame.windows(2).any(|pair| pair[0] != pair[1]));
+        eprintln!(
+            "SMS ROM SHA-256 {} · {} bytes · {}x{} framebuffer",
+            crate::core::rom_mastering::sha256_hex(&bytes),
+            bytes.len(),
+            size.width,
+            size.height,
+        );
+
+        emulator.stop().expect("stop the emulator before cleanup");
+
+        let mut scene = load_scene(directory, &project.entry_scene).expect("read the preview clips");
+        let saci = scene
+            .entities
+            .iter_mut()
+            .find(|entity| entity.entity_id == "saci")
+            .expect("find Saci");
+        let idle = saci
+            .components
+            .sprite
+            .as_mut()
+            .expect("sprite")
+            .animations
+            .get_mut("idle")
+            .expect("preview clip");
+        assert_eq!(idle.fps, 4);
+        idle.fps = 5;
+        save_scene(directory, &project.entry_scene, &scene).expect("edit the preview clip");
+        let edited = crate::compiler::build_orch::run_build(directory, |_| {});
+        assert!(
+            !edited.ok
+                && edited.log.iter().any(|line| line
+                    .message
+                    .contains("animação de sprite ainda não é emitida")),
+            "{:?}",
+            edited.log
+        );
+        fs::remove_dir_all(&base).expect("remove the temporary SMS project");
     }
 
     #[test]

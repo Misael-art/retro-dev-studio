@@ -35,6 +35,47 @@ const UNSUPPORTED: &[(&str, &str, &str)] = &[
         "camera_bounds",
         "o no legado nao tem runtime; remova-o e desenhe limites em Configurar camera",
     ),
+    (
+        "sms",
+        "event_dma_done",
+        "este emissor nao espera fim de DMA",
+    ),
+    (
+        "sms",
+        "event_hblank",
+        "este emissor nao usa interrupcao horizontal",
+    ),
+    (
+        "sms",
+        "effect_raster",
+        "raster por linha nao entra neste emissor",
+    ),
+    (
+        "sms",
+        "effect_parallax",
+        "ha um plano; um segundo plano de parallax e recusado",
+    ),
+    (
+        "sms",
+        "code_block",
+        "codigo C solto nao entra no cartucho Master System",
+    ),
+    ("sms", "set_tile", "BG_A, BG_B e window sao do Mega Drive"),
+    (
+        "sms",
+        "scroll_tilemap",
+        "scroll de plano A/B/window nao existe no plano unico deste emissor",
+    ),
+    (
+        "sms",
+        "camera_bounds",
+        "o no legado nao tem runtime; remova-o e desenhe limites em Configurar camera",
+    ),
+    (
+        "sms",
+        "condition_crushed",
+        "o sinal de esmagamento por plataforma nao existe neste emissor",
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]

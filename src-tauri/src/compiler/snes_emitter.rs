@@ -30,6 +30,24 @@ struct SpriteSizeConfig {
     sprite_size: &'static str,
 }
 
+/// Uma celula de OBJ. Num quadrado nativo ha uma so, com deslocamento zero,
+/// para o C gerado continuar igual ao caminho antigo.
+#[derive(Debug, Clone, Copy)]
+struct OamCell {
+    dx: i32,
+    dy: i32,
+    index_offset: u16,
+    tile_delta: u16,
+}
+
+#[derive(Clone, Copy)]
+struct OamLayout<'a> {
+    base_index: u16,
+    cells: &'a [OamCell],
+    priority: u8,
+    palette: u8,
+}
+
 #[derive(Debug, Clone)]
 struct SpawnedSprite {
     var_name: String,
@@ -40,6 +58,18 @@ struct SpawnedSprite {
     priority: u8,
     tile_base: u16,
     palette_slot: u8,
+    cells: Vec<OamCell>,
+}
+
+impl SpawnedSprite {
+    fn oam_layout(&self) -> OamLayout<'_> {
+        OamLayout {
+            base_index: self.sprite_index,
+            cells: &self.cells,
+            priority: self.priority,
+            palette: self.palette_slot,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -54,6 +84,7 @@ struct AnimationState {
     frame_tiles: Vec<u16>,
     frame_time: u32,
     looping: bool,
+    cells: Vec<OamCell>,
 }
 
 #[derive(Debug, Clone)]
@@ -123,16 +154,30 @@ fn build_main_c_with_collision(
         });
     }
     let hardware_event_scripts = collect_hardware_event_scripts(ast);
-    let default_size_config = SpriteSizeConfig {
-        oam_size: "OBJ_SIZE16_L32",
-        sprite_size: "OBJ_SMALL",
+    let linear_oam = scene_linear_oam(ast);
+    // Cena mista ou retangular: um OBSEL so. 8 px e o tamanho pequeno, e cada
+    // quadro vira celulas de 8 para o gfx2snes (`-s 8`) e o oamSet concordarem.
+    let default_size_config = if linear_oam {
+        SpriteSizeConfig {
+            oam_size: "OBJ_SIZE8_L16",
+            sprite_size: "OBJ_SMALL",
+        }
+    } else {
+        SpriteSizeConfig {
+            oam_size: "OBJ_SIZE16_L32",
+            sprite_size: "OBJ_SMALL",
+        }
     };
     let asset_size_configs: std::collections::HashMap<String, SpriteSizeConfig> = ast
         .sprite_assets
         .iter()
         .map(|asset| {
-            let config = sprite_size_config(asset.frame_width, asset.frame_height)
-                .unwrap_or(default_size_config);
+            let config = if linear_oam {
+                default_size_config
+            } else {
+                sprite_size_config(asset.frame_width, asset.frame_height)
+                    .unwrap_or(default_size_config)
+            };
             (asset.resource_name.clone(), config)
         })
         .collect();
@@ -320,23 +365,28 @@ fn build_main_c_with_collision(
     for spawn in &context.spawns {
         let x_var = format!("{}_x", spawn.var_name);
         let y_var = format!("{}_y", spawn.var_name);
-        out.push_str(&format!(
-            "    oamSet({index}, {x}, {y}, {priority}, 0, 0, {tile}, {palette});\n",
-            index = spawn.sprite_index,
-            x = x_var,
-            y = y_var,
-            priority = spawn.priority,
-            tile = initial_tile_for_spawn(&context, &spawn.var_name).unwrap_or(spawn.tile_base),
-            palette = spawn.palette_slot
-        ));
+        let tile = initial_tile_for_spawn(&context, &spawn.var_name)
+            .unwrap_or(spawn.tile_base)
+            .to_string();
+        render_entity_oam(&mut out, "    ", spawn.oam_layout(), &x_var, &y_var, &tile);
         let spawn_size_config = asset_size_configs
             .get(&spawn.resource_name)
             .copied()
             .unwrap_or(default_size_config);
-        out.push_str(&format!(
-            "    oamSetEx({}, {}, OBJ_SHOW);\n",
-            spawn.sprite_index, spawn_size_config.sprite_size
-        ));
+        if spawn.cells.is_empty() {
+            out.push_str(&format!(
+                "    oamSetEx({}, {}, OBJ_SHOW);\n",
+                spawn.sprite_index, spawn_size_config.sprite_size
+            ));
+        } else {
+            for cell in &spawn.cells {
+                out.push_str(&format!(
+                    "    oamSetEx({}, {}, OBJ_SHOW);\n",
+                    spawn.sprite_index.saturating_add(cell.index_offset),
+                    spawn_size_config.sprite_size
+                ));
+            }
+        }
     }
 
     for (event, _) in &hardware_event_scripts {
@@ -515,8 +565,15 @@ fn build_main_c_with_collision(
                     }
                     for spawn in &context.spawns {
                         let var = &spawn.var_name;
-                        out.push_str(&format!("        oamSet({index}, {var}_x - rds_camera_x, {var}_y - rds_camera_y, {priority}, 0, 0, {tile}, {palette});\n",
-                            index=spawn.sprite_index,priority=spawn.priority,tile=current_tile_expression(&context,var),palette=spawn.palette_slot));
+                        let tile = current_tile_expression(&context, var);
+                        render_entity_oam(
+                            &mut out,
+                            "        ",
+                            spawn.oam_layout(),
+                            &format!("{var}_x - rds_camera_x"),
+                            &format!("{var}_y - rds_camera_y"),
+                            &tile,
+                        );
                     }
                     // The SDK transfers the prepared OAM shadow during this wait.
                     // Keep arithmetic outside VBlank; write only PPU scroll registers
@@ -560,6 +617,7 @@ fn build_context(
     let mut spawn_lookup: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     let mut next_sprite_index = 0u16;
+    let linear_oam = scene_linear_oam(ast);
     let mut next_bg_number = 0u8;
 
     for node in &ast.nodes {
@@ -587,12 +645,18 @@ fn build_context(
                 y,
                 priority_high,
             } => {
-                let palette_slot = ast
+                let asset = ast
                     .sprite_assets
                     .iter()
-                    .find(|asset| asset.resource_name == *resource_name)
-                    .map(|asset| asset.palette_slot)
-                    .unwrap_or_default();
+                    .find(|asset| asset.resource_name == *resource_name);
+                let palette_slot = asset.map(|asset| asset.palette_slot).unwrap_or_default();
+                let (frame_width, frame_height) = asset
+                    .map(|asset| (asset.frame_width, asset.frame_height))
+                    .unwrap_or((0, 0));
+                let cells = oam_cells(frame_width, frame_height, linear_oam);
+                // PVSnesLib takes an OAM byte offset: sprite number * 4.
+                // Cada celula de um retangulo ocupa uma entrada.
+                let cell_span = (cells.len() as u16).saturating_mul(4);
                 let spawn = SpawnedSprite {
                     var_name: var_name.clone(),
                     resource_name: resource_name.clone(),
@@ -605,11 +669,11 @@ fn build_context(
                         .copied()
                         .unwrap_or_default(),
                     palette_slot,
+                    cells,
                 };
                 spawn_lookup.insert(var_name.clone(), context.spawns.len());
                 context.spawns.push(spawn);
-                // PVSnesLib takes an OAM byte offset: sprite number * 4.
-                next_sprite_index = next_sprite_index.saturating_add(4);
+                next_sprite_index = next_sprite_index.saturating_add(cell_span);
             }
             AstNode::SetAnimation {
                 var_name,
@@ -650,6 +714,7 @@ fn build_context(
                     frame_tiles,
                     frame_time: *frame_time,
                     looping: *looping,
+                    cells: spawn.cells.clone(),
                 });
             }
             _ => {}
@@ -682,15 +747,21 @@ fn render_animation_update(out: &mut String, animation: &AnimationState) {
         "                {}_cursor++;\n",
         animation.state_name
     ));
-    out.push_str(&format!(
-        "                oamSet({index}, {x}, {y}, {priority}, 0, 0, {name}_tiles[{name}_cursor], {palette});\n",
-        index = animation.sprite_index,
-        x = animation.x_var,
-        y = animation.y_var,
-        priority = animation.priority,
-        name = animation.state_name,
-        palette = animation.palette_slot
-    ));
+    let tile_expr = format!("{name}_tiles[{name}_cursor]", name = animation.state_name);
+    let oam = OamLayout {
+        base_index: animation.sprite_index,
+        cells: &animation.cells,
+        priority: animation.priority,
+        palette: animation.palette_slot,
+    };
+    render_entity_oam(
+        out,
+        "                ",
+        oam,
+        &animation.x_var,
+        &animation.y_var,
+        &tile_expr,
+    );
     out.push_str("            }");
     if animation.looping {
         out.push_str(" else {\n");
@@ -698,15 +769,14 @@ fn render_animation_update(out: &mut String, animation: &AnimationState) {
             "                {}_cursor = 0;\n",
             animation.state_name
         ));
-        out.push_str(&format!(
-            "                oamSet({index}, {x}, {y}, {priority}, 0, 0, {name}_tiles[{name}_cursor], {palette});\n",
-            index = animation.sprite_index,
-            x = animation.x_var,
-            y = animation.y_var,
-            priority = animation.priority,
-            name = animation.state_name,
-            palette = animation.palette_slot
-        ));
+        render_entity_oam(
+            out,
+            "                ",
+            oam,
+            &animation.x_var,
+            &animation.y_var,
+            &tile_expr,
+        );
         out.push_str("            }\n");
     } else {
         out.push('\n');
@@ -841,15 +911,8 @@ fn render_apply_physics(out: &mut String, context: &SnesContext, physics: &Physi
         ));
     }
 
-    out.push_str(&format!(
-        "        oamSet({index}, {x_var}, {y_var}, {priority}, 0, 0, {tile}, {palette});\n",
-        index = spawn.sprite_index,
-        x_var = x_var,
-        y_var = y_var,
-        priority = spawn.priority,
-        tile = current_tile_expression(context, &physics.var_name),
-        palette = spawn.palette_slot
-    ));
+    let tile = current_tile_expression(context, &physics.var_name);
+    render_entity_oam(out, "        ", spawn.oam_layout(), &x_var, &y_var, &tile);
 }
 
 fn render_logic_scripts(
@@ -1179,15 +1242,15 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], context: &SnesContext, in
                     target = target_var,
                     dy = dy
                 ));
-                out.push_str(&format!(
-                    "{indent}oamSet({index}, {target}_x, {target}_y, {priority}, 0, 0, {tile}, {palette});\n",
-                    indent = indent_str,
-                    index = spawn.sprite_index,
-                    target = target_var,
-                    priority = spawn.priority,
-                    tile = current_tile_expression(context, target_var),
-                    palette = spawn.palette_slot
-                ));
+                let tile = current_tile_expression(context, target_var);
+                render_entity_oam(
+                    out,
+                    &indent_str,
+                    spawn.oam_layout(),
+                    &format!("{target_var}_x"),
+                    &format!("{target_var}_y"),
+                    &tile,
+                );
             }
             LogicOp::SetSpritePosition { target_var, x, y } => {
                 let x_expr = render_math_expr(x);
@@ -1209,15 +1272,15 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], context: &SnesContext, in
                     .iter()
                     .find(|spawn| spawn.var_name == *target_var)
                 {
-                    out.push_str(&format!(
-                        "{indent}oamSet({index}, {target}_x, {target}_y, {priority}, 0, 0, {tile}, {palette});\n",
-                        indent = indent_str,
-                        index = spawn.sprite_index,
-                        target = target_var,
-                        priority = spawn.priority,
-                        tile = current_tile_expression(context, target_var),
-                        palette = spawn.palette_slot
-                    ));
+                    let tile = current_tile_expression(context, target_var);
+                    render_entity_oam(
+                        out,
+                        &indent_str,
+                        spawn.oam_layout(),
+                        &format!("{target_var}_x"),
+                        &format!("{target_var}_y"),
+                        &tile,
+                    );
                 }
             }
             LogicOp::MugenSetVelocityX { .. } | LogicOp::MugenProgramStep { .. } => {
@@ -2277,6 +2340,90 @@ fn build_resource_manifest(ast: &AstOutput) -> String {
     out
 }
 
+fn scene_linear_oam(ast: &AstOutput) -> bool {
+    ast.sprite_assets.iter().any(|asset| {
+        asset.frame_width > 0
+            && asset.frame_height > 0
+            && !(asset.frame_width == asset.frame_height
+                && matches!(asset.frame_width, 8 | 16 | 32 | 64))
+    })
+}
+
+fn oam_cells(width: u32, height: u32, linear: bool) -> Vec<OamCell> {
+    if !linear || width == 0 || height == 0 {
+        return vec![OamCell {
+            dx: 0,
+            dy: 0,
+            index_offset: 0,
+            tile_delta: 0,
+        }];
+    }
+    let columns = (width / 8).max(1);
+    let rows = (height / 8).max(1);
+    let mut cells = Vec::with_capacity((columns * rows) as usize);
+    for row in 0..rows {
+        for column in 0..columns {
+            let index = row * columns + column;
+            cells.push(OamCell {
+                dx: (column * 8) as i32,
+                dy: (row * 8) as i32,
+                // Cada OBJ ocupa 4 bytes no oamSet da PVSnesLib.
+                index_offset: (index * 4) as u16,
+                tile_delta: index as u16,
+            });
+        }
+    }
+    cells
+}
+
+fn offset_expr(base: &str, delta: i32) -> String {
+    match delta.cmp(&0) {
+        std::cmp::Ordering::Equal => base.to_string(),
+        std::cmp::Ordering::Greater => format!("{base} + {delta}"),
+        std::cmp::Ordering::Less => format!("{base} - {}", -delta),
+    }
+}
+
+fn render_entity_oam(
+    out: &mut String,
+    indent: &str,
+    layout: OamLayout<'_>,
+    x_expr: &str,
+    y_expr: &str,
+    tile_expr: &str,
+) {
+    let OamLayout {
+        base_index,
+        cells,
+        priority,
+        palette,
+    } = layout;
+    let fallback = [OamCell {
+        dx: 0,
+        dy: 0,
+        index_offset: 0,
+        tile_delta: 0,
+    }];
+    let cells = if cells.is_empty() {
+        &fallback[..]
+    } else {
+        cells
+    };
+    for cell in cells {
+        let index = base_index.saturating_add(cell.index_offset);
+        let x = offset_expr(x_expr, cell.dx);
+        let y = offset_expr(y_expr, cell.dy);
+        let tile = if cell.tile_delta == 0 {
+            tile_expr.to_string()
+        } else {
+            format!("{tile_expr} + {}", cell.tile_delta)
+        };
+        out.push_str(&format!(
+            "{indent}oamSet({index}, {x}, {y}, {priority}, 0, 0, {tile}, {palette});\n"
+        ));
+    }
+}
+
 fn sprite_size_config(frame_width: u32, frame_height: u32) -> Option<SpriteSizeConfig> {
     if frame_width != frame_height {
         return None;
@@ -2410,6 +2557,60 @@ fn tilemap_map_address(bg_number: u8) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snes_emitter_slices_rectangles_into_eight_pixel_cells() {
+        let mut saci = sprite_asset();
+        saci.resource_name = "saci".to_string();
+        saci.frame_width = 16;
+        saci.frame_height = 32;
+        saci.animation_count = 1;
+        let mut whirl = sprite_asset();
+        whirl.resource_name = "whirl".to_string();
+        whirl.frame_width = 8;
+        whirl.frame_height = 16;
+        whirl.animation_count = 1;
+        let ast = AstOutput {
+            nodes: vec![
+                AstNode::SpawnSprite {
+                    var_name: "spr_saci".to_string(),
+                    resource_name: "saci".to_string(),
+                    x: 32,
+                    y: 144,
+                    priority_high: true,
+                },
+                AstNode::SpawnSprite {
+                    var_name: "spr_whirl".to_string(),
+                    resource_name: "whirl".to_string(),
+                    x: 96,
+                    y: 160,
+                    priority_high: false,
+                },
+            ],
+            sprite_assets: vec![saci, whirl],
+            logic_scripts: Vec::new(),
+        };
+
+        let output = emit_snes(&ast, "Saci");
+
+        assert!(output.main_c.contains("0, 0x6000, OBJ_SIZE8_L16);"));
+        assert!(output
+            .main_c
+            .contains("oamSet(0, spr_saci_x, spr_saci_y, 3, 0, 0, 0, 0);"));
+        assert!(output
+            .main_c
+            .contains("oamSet(4, spr_saci_x + 8, spr_saci_y, 3, 0, 0, 0 + 1, 0);"));
+        assert!(output
+            .main_c
+            .contains("oamSet(8, spr_saci_x, spr_saci_y + 8, 3, 0, 0, 0 + 2, 0);"));
+        assert!(output
+            .main_c
+            .contains("oamSet(32, spr_whirl_x, spr_whirl_y, 0, 0, 0, 8, 0);"));
+        assert!(output
+            .main_c
+            .contains("oamSet(36, spr_whirl_x, spr_whirl_y + 8, 0, 0, 0, 8 + 1, 0);"));
+        assert!(!output.main_c.contains("oamSet(1,"));
+    }
     use crate::compiler::ast_generator::{
         LogicBoolExpr, LogicCollisionTarget, LogicMathExpr, LogicOp, LogicPositionSource,
         LogicScript, SpriteAnimation,
