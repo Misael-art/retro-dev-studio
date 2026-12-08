@@ -66,6 +66,13 @@ pub struct EmulatorSaveList {
     pub records: Vec<EmulatorSaveRecord>,
 }
 
+pub struct SaveMetadata<'a> {
+    pub title: &'a str,
+    pub note: &'a str,
+    pub tags: &'a [String],
+    pub favorite: bool,
+}
+
 pub fn list(root: &Path, identity: &EmulatorSaveIdentity) -> Result<EmulatorSaveList, String> {
     identity.validate()?;
     let directory = save_directory(root, identity);
@@ -90,7 +97,9 @@ pub fn list(root: &Path, identity: &EmulatorSaveIdentity) -> Result<EmulatorSave
         if record.schema_version != 1 || !valid_id(&record.id) || !identity.same_runtime(&record.identity) {
             continue;
         }
-        let replace = latest.get(&record.id).map_or(true, |current| record.revision > current.revision);
+        let replace = latest
+            .get(&record.id)
+            .is_none_or(|current| record.revision > current.revision);
         if replace {
             record.available = state_path(&directory, &record.id)
                 .metadata()
@@ -112,16 +121,13 @@ pub fn save(
     identity: &EmulatorSaveIdentity,
     frame_index: u64,
     state: &[u8],
-    title: &str,
-    note: &str,
-    tags: &[String],
-    favorite: bool,
+    metadata: SaveMetadata<'_>,
 ) -> Result<EmulatorSaveRecord, String> {
     identity.validate()?;
     if state.is_empty() {
         return Err("O core retornou um estado vazio; nenhum arquivo foi criado.".into());
     }
-    let (title, note, tags) = normalize_metadata(title, note, tags)?;
+    let (title, note, tags) = normalize_metadata(metadata.title, metadata.note, metadata.tags)?;
     let directory = save_directory(root, identity);
     fs::create_dir_all(&directory).map_err(|error| format!("Não foi possível preparar o histórico: {error}"))?;
     let id = new_id();
@@ -135,7 +141,7 @@ pub fn save(
         state_size_bytes: state.len() as u64,
         state_sha256: crate::core::rom_mastering::sha256_hex(state),
         identity: identity.clone(),
-        favorite,
+        favorite: metadata.favorite,
         tags,
         note,
         available: true,

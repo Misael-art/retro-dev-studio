@@ -18,6 +18,10 @@ Estrutura, lint, TypeScript e fmt Rust passaram no host Linux/Deck. A suíte fro
 
 **Retomada da suíte Rust no Deck, 08/12/2026.** No checkout local sobre `dec859a3`, com as alterações locais preexistentes, o teste `layouts_sharing_an_authored_atlas_keep_independent_cells_in_sgdk` passou isoladamente e voltou a passar na suíte da biblioteca Rust. Ele verifica as duas grades independentes no mesmo atlas e a emissão da célula vazia no segundo mapa. O comando `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture --test-threads=1` aprovou 1.243 testes, com zero falhas e 135 ignorados. O Fôlego admitiu um job com teto de 4.000 MiB e pico medido de cerca de 3.994 MiB. Logs e recibo na sessão `2026-12-08T16-15-59-390Z-104339`.
 
+**Clippy e certificação Full no Deck, 08/12/2026.** Foram corrigidas as 12 ocorrências do checkout sobre `c6d14259`. O Clippy com `-D warnings` e o fmt Rust passaram. A regressão de dois mapas com o mesmo tileset passou isoladamente e na suíte da biblioteca Rust, que aprovou 1.243 testes, com zero falhas e 135 ignorados. A certificação Full retornou `READY` nos sete gates, incluindo 1.563 testes de frontend e os testes com as SDKs oficiais SGDK e PVSnesLib e núcleos Libretro. O Fôlego executou um job com teto de 4.100 MiB. Logs e recibo na sessão `2026-12-08T16-27-18-731Z-116929`.
+
+As correções do histórico de salvamentos entram no PR #113. As correções do emissor SNES e dos módulos SMS dependem das alterações locais dessas frentes e estão aplicadas no Deck. O patch de continuidade `~/RetroDevStudio-work/sessions/deck-clippy-O6EcHa/clippy-snes-sms.patch` tem SHA-256 `76e1693a5a0ef7028a6531ffb50eeff5b1cc40e8b61ad421961ee25cc4fe2464`. A mesma pasta guarda a certificação e o recibo das SDKs.
+
 <a id="aceite-atual-md-sms"></a>
 
 ### Aceite atual da produção Mega Drive e Master System · 28/11/2026

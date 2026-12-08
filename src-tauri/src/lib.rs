@@ -1190,7 +1190,7 @@ fn emulator_save_journey_snapshot(
     tags: Vec<String>,
     favorite: bool,
 ) -> EmulatorSaveJourneyRecordResult {
-    let mut core = match emu.0.lock() {
+    let core = match emu.0.lock() {
         Ok(core) => core,
         Err(error) => return EmulatorSaveJourneyRecordResult { ok: false, message: error.to_string(), record: None },
     };
@@ -1206,7 +1206,18 @@ fn emulator_save_journey_snapshot(
         Ok(root) => root,
         Err(message) => return EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
     };
-    match save_journey::save(&root, &identity, core.frame_index(), &state, &title, &note, &tags, favorite) {
+    match save_journey::save(
+        &root,
+        &identity,
+        core.frame_index(),
+        &state,
+        save_journey::SaveMetadata {
+            title: &title,
+            note: &note,
+            tags: &tags,
+            favorite,
+        },
+    ) {
         Ok(record) => EmulatorSaveJourneyRecordResult { ok: true, message: "Salvamento persistente confirmado e verificado.".into(), record: Some(record) },
         Err(message) => EmulatorSaveJourneyRecordResult { ok: false, message, record: None },
     }
