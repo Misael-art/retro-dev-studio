@@ -9,8 +9,7 @@ import Button from "../common/Button";
 import EmulatorSaveJourneyDialog from "./EmulatorSaveJourneyDialog";
 import CameraConfigurator from "../inspector/CameraConfigurator";
 import { hudBand } from "../../core/hudText";
-import { loadShellPersona } from "../../core/surfaceRegistry";
-import { cellsOnLine, terrainFromBrush, type TerrainBrush } from "../../core/tilemapCells";
+import { cellsOnLine, stampTilemapCells, terrainFromBrush, tilemapEraseCell, type TerrainBrush } from "../../core/tilemapCells";
 import { defaultPath, dropOffset, ellipsePath, hitPathHandleOrControl, pathBlockedReason, pathIssue, pathWorldPoints, removePoint, sampleSegment, withPoint } from "../../core/objectPath";
 import { describeEntityEditLock, entityEditLock, escapeExitsIsolation, layerCompositionEntities, resolvedTilemapPlanes, restoreTemplateEntityPositions, translateCollisionMap, tilePriorityBands, priorityRegionBetween, type TemplatePositionChange } from "../../core/sceneComposition";
 import { type ReactNode, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -78,6 +77,9 @@ import SceneAssetHealthBadge from "./SceneAssetHealthBadge";
 import SceneAttentionPanel from "./SceneAttentionPanel";
 import { requestAppCommand, useSceneAttentionStore } from "../../core/sceneAttentionStore";
 import { TilePalette } from "../tools/ContextualPalette";
+import { countTilemapReferences, tilemapPixelBlocked } from "../../core/tilemapPixelEditing";
+import TilemapWorkbench from "./TilemapWorkbench";
+import { useTilemapPixelEditing } from "./useTilemapPixelEditing";
 import { getGameViewportScale } from "./gameViewportScale";
 import { paintGameFrame } from "./gameFramePresentation";
 import RuntimeInspectOverlay from "./RuntimeInspectOverlay";
@@ -402,6 +404,7 @@ export default function ViewportPanel({
     tilePaintTool,
     activeTilemapId,
     tilePaintSize,
+    setTilePaintSize,
     tilePaintRectPreview,
     setTilePaintRectPreview,
     setActiveTilemapId,
@@ -532,7 +535,9 @@ export default function ViewportPanel({
   const [collisionPaintValue, setCollisionPaintValue] = useState<0 | 1>(1);
   const [showMaterialBrush, setShowMaterialBrush] = useState(false);
   const [materialBrush, setMaterialBrush] = useState<string | null>();
-  const [tilePaletteCollapsed, setTilePaletteCollapsed] = useState(false);
+  const [tilePaletteOpen, setTilePaletteOpen] = useState<boolean | null>(null);
+  const [showTilemapGrid, setShowTilemapGrid] = useState(true);
+  const [dismissedTilemap, setDismissedTilemap] = useState<string | null>(null);
   const [templateCompositionBaseline, setTemplateCompositionBaseline] = useState<Scene | null>(null);
   const [templateCompositionPreview, setTemplateCompositionPreview] = useState<{
     projectDir: string;
@@ -847,6 +852,40 @@ export default function ViewportPanel({
     }
     return activeScene.entities.find((e) => e.entity_id === id && e.components.tilemap) ?? null;
   }, [activeScene, activeTilemapId, selectedEntity]);
+  const workbenchEntity = activeTilemapEntityForPalette;
+  const workbenchMap = workbenchEntity?.components.tilemap;
+  const workbenchId = workbenchEntity?.entity_id;
+  const tileEditing = useTilemapPixelEditing(activeProjectDir, activeScenePath, workbenchId, workbenchMap);
+  const { preview: tilePixelPreview } = tileEditing;
+  const tilemapPlacement = editorMode === "paint" && activeBrush?.kind === "tile";
+  const tileLibraryVisible = tilePaletteOpen ?? tilemapPlacement;
+  const workbenchVisible = !!workbenchMap && !smsArt && !gameViewLight
+    && (dismissedTilemap !== workbenchId || tilemapPlacement || Boolean(tileEditing.draft));
+  const tilemapLocked = !!workbenchId && entityEditLock(workbenchId, activeScene?.layers,
+    useEditorStore.getState().lockedEntityIdsByScene[entityLockScopeKey(activeProjectDir, activeScenePath)] ?? []).locked;
+  const tilemapHidden = activeScene?.layers?.some(layer => !layer.visible && layer.entity_ids.includes(workbenchId ?? ""));
+  const tilePixelBlock = !activeProjectDir ? "Abra um projeto para editar o atlas."
+    : tilemapLocked ? "Desbloqueie a camada para editar os pixels."
+      : tilemapHidden ? "Mostre a camada para desenhar sobre o mapa."
+        : activeTarget !== "megadrive" ? "Edição de pixels no mapa disponível para planos indexados do Mega Drive."
+          : workbenchMap ? tilemapPixelBlocked(workbenchMap) : undefined;
+  const startTilePixelMode = () => {
+    if (tilePixelBlock || tileEditing.busy) return;
+    setShowTilemaps(true);
+    setEditorMode("select");
+    void tileEditing.open();
+  };
+  const startTilePlacement = () => {
+    if (!workbenchId || !workbenchMap || tileEditing.dirty || tileEditing.busy) return;
+    tileEditing.close();
+    setActiveTilemapId(workbenchId);
+    setTilePaintSize(8);
+    setEditorMode("paint");
+    setTilePaletteOpen(true);
+    if (activeBrush?.kind !== "tile" || activeBrush.assetPath !== workbenchMap.tileset) {
+      setActiveBrush({ kind: "tile", id: "tile:1", assetPath: workbenchMap.tileset, tileIndex: 1 });
+    }
+  };
   const worldToSceneCanvasX = useCallback(
     (worldX: number) => Math.round((worldX - sceneWorldMinX) * viewportZoom),
     [sceneWorldMinX, viewportZoom]
@@ -2663,7 +2702,9 @@ export default function ViewportPanel({
 
     for (const { entity } of compositionEntities) {
       const { entity_id: id, components } = entity;
-      const tilemap = showTilemaps ? components.tilemap : null;
+      const rawMap = showTilemaps ? components.tilemap : null;
+      const previewMap = rawMap && id === workbenchId ? tilePixelPreview : null;
+      const tilemap = previewMap && rawMap ? { ...rawMap, cells: undefined } : rawMap;
       const sprite = showSprites ? components.sprite : null;
       if (!tilemap && !sprite) continue;
       let bounds = getEntityBounds(entity, frameTarget, activeScene.entities);
@@ -2686,7 +2727,7 @@ export default function ViewportPanel({
       }
       const name = getEntityDisplayName(entity);
       const layerId = compositionLayerIdByEntityId.get(id);
-      const tilemapAsset = tilemap ? getViewportAsset(tilemap.tileset) : null;
+      const tilemapAsset = previewMap ?? (tilemap ? getViewportAsset(tilemap.tileset) : null);
       if (tilemap && tilemapAsset?.status === "loaded" && tilemapAsset.source) {
         const plane = frameTarget === "megadrive" ? planes.get(id) : undefined;
         const bands = plane ? tilePriorityBands(tilemap) : null;
@@ -3005,6 +3046,8 @@ export default function ViewportPanel({
     frameTarget,
     activeViewportTab,
     assetCacheVersion,
+    tilePixelPreview,
+    workbenchId,
     movingRoundBand,
     getViewportAsset,
     sceneHeight,
@@ -4065,6 +4108,14 @@ export default function ViewportPanel({
       return;
     }
 
+    if (tileEditing.draft && workbenchEntity) {
+      if (event.button === 0 || event.button === 2) {
+        const bounds = getEntityBounds(workbenchEntity, frameTarget, activeScene.entities);
+        tileEditing.start({ x: Math.floor(mx - bounds.x), y: Math.floor(my - bounds.y) }, event.button === 2);
+      }
+      return;
+    }
+
     // Tile paint: pencil/eraser/picker/rect/fill sobre entidade-tilemap.
     // Acionado por `editorMode === "paint"` + `activeBrush.kind === "tile"`.
     // Sem brush tile ou sem tilemap alvo → cai para o fluxo de sprite paint.
@@ -4074,20 +4125,39 @@ export default function ViewportPanel({
         return;
       }
       const tileIndex = activeBrush.tileIndex ?? 0;
+      const targetMap = target.entity.components.tilemap!;
+      if (entityEditLock(target.entity.entity_id, activeScene.layers,
+        useEditorStore.getState().lockedEntityIdsByScene[entityLockScopeKey(activeProjectDir, activeScenePath)] ?? []).locked) return;
+      if (tilePaintTool !== "picker" && activeBrush.assetPath && activeBrush.assetPath !== targetMap.tileset) return;
       const terrainTool = tilePaintTool === "terrain" || tilePaintTool === "terrain-erase";
       const terrain = terrainTool ? terrainFromBrush(activeBrush, tilePaintTool === "terrain-erase") : null;
       if (terrainTool && (event.button !== 0 || !terrain || tilePaintSize !== 8)) return;
 
       if (tilePaintTool === "picker") {
-        const tm = target.entity.components.tilemap!;
-        const cellsArr = tm.cells ?? [];
-        const idx = target.row * tm.map_width + target.col;
-        const picked = cellsArr[idx] ?? 0;
+        const asset = getViewportAsset(targetMap.tileset);
+        const columns = Math.floor((asset?.width ?? 0) / 8);
+        const rows = Math.floor((asset?.height ?? 0) / 8);
+        const idx = target.row * targetMap.map_width + target.col;
+        const base = target.col < columns && target.row < rows ? target.row * columns + target.col + 1 : 0;
+        const picked = targetMap.cells?.[idx] || base;
         setActiveBrush({
           ...activeBrush,
+          id: `tile:${picked}`,
+          assetPath: targetMap.tileset,
+          tilesetTileCount: columns * rows,
           tileIndex: picked,
         });
         logMessage("info", `[Tile] Picker: tile #${picked}.`);
+        return;
+      }
+
+      if (tilePaintTool === "stamp") {
+        const state = useEditorStore.getState();
+        if (event.button !== 0 || !state.tileStampPattern || state.pendingHistorySnapshot) return;
+        const cells = stampTilemapCells(targetMap.cells, targetMap.map_width, targetMap.map_height, target.col, target.row, state.tileStampPattern);
+        if (!cells) return;
+        state.updateEntity(target.entity.entity_id, { components: { tilemap: { ...targetMap, cells } } });
+        void persistActiveScene(activeProjectDir, "Viewport", "Carimbo de tiles aplicado.").catch(error => logMessage("error", describeError(error)));
         return;
       }
 
@@ -4126,8 +4196,7 @@ export default function ViewportPanel({
         return;
       }
 
-      // pencil / eraser (eraser = tileIndex 0)
-      const effectiveIndex = tilePaintTool === "eraser" ? 0 : tileIndex;
+      const effectiveIndex = tilePaintTool === "eraser" ? tilemapEraseCell(targetMap.tileset) : tileIndex;
       const previousRevision = useEditorStore.getState().sceneRevision;
       beginHistoryCapture();
       paintTilemapCell(target.entity.entity_id, target.col, target.row, effectiveIndex, terrain ?? undefined);
@@ -4385,6 +4454,14 @@ export default function ViewportPanel({
     }
 
     if (gameViewLight || guideDrag) {
+      return;
+    }
+
+    if (tileEditing.draft && workbenchEntity && !isPanning) {
+      if (event.buttons & 3) {
+        const bounds = getEntityBounds(workbenchEntity, frameTarget, activeScene?.entities);
+        tileEditing.move({ x: Math.floor(mx - bounds.x), y: Math.floor(my - bounds.y) });
+      }
       return;
     }
 
@@ -4665,6 +4742,7 @@ export default function ViewportPanel({
   }
 
   async function handleMouseUp() {
+    tileEditing.finish();
     const selection = priorityDrag.current;
     if (selection) {
       cancelPriorityDrawing();
@@ -4888,6 +4966,7 @@ export default function ViewportPanel({
   }
 
   function handleSceneDoubleClick(event: React.MouseEvent<HTMLCanvasElement>) {
+    if (tileEditing.draft) return;
     if (gameViewLight) {
       return;
     }
@@ -4977,6 +5056,10 @@ export default function ViewportPanel({
   const overlaySpriteCount = overlayHwStatus?.sprite_count ?? activeScene?.entities.filter((entity) => entity.components.sprite).length ?? 0;
   const nativeCOverlay = lastBuildArtifact?.nativeCodeRevision != null
     && lastBuildArtifact.sha256 === emulatorRomIdentity?.sha256;
+  const workbenchAsset = workbenchMap && workbenchVisible ? getViewportAsset(workbenchMap.tileset) : null;
+  const workbenchReferenceCount = useMemo(() => workbenchMap && workbenchAsset?.status === "loaded"
+    ? countTilemapReferences(workbenchMap, Math.floor((workbenchAsset.width ?? 0) / 8), Math.floor((workbenchAsset.height ?? 0) / 8)).size
+    : undefined, [workbenchMap, workbenchAsset]);
   const sceneAssetHealth = (() => {
     if (!activeScene || (!activeProjectDir && !preparedArtwork)) {
       return summarizeSceneAssetHealth([]);
@@ -5541,6 +5624,15 @@ export default function ViewportPanel({
                   commitHistoryCapture();
                 }} />
             )}
+            {workbenchVisible && workbenchEntity && workbenchMap && <TilemapWorkbench
+              name={getEntityDisplayName(workbenchEntity)} map={workbenchMap} editing={tileEditing}
+              tileIndex={activeBrush?.kind === "tile" && activeBrush.assetPath === workbenchMap.tileset ? activeBrush.tileIndex : undefined}
+              referenceCount={workbenchReferenceCount} grid={showTilemapGrid} zoom={viewportZoom} libraryOpen={tileLibraryVisible && !tileEditing.draft}
+              blocked={tilePixelBlock} positioning={tilemapPlacement}
+              onLibrary={() => setTilePaletteOpen(!tileLibraryVisible)} onGrid={() => setShowTilemapGrid(!showTilemapGrid)}
+              onPosition={startTilePlacement} onEdit={startTilePixelMode} onFocus={focusActiveTilemapEntity} onZoom={setViewportZoom}
+              onClose={() => { tileEditing.close(); setEditorMode("select"); setActiveTilemapId(null); setDismissedTilemap(workbenchId ?? null); }} />}
+            <div className="flex min-h-0 flex-1">
             {/* Área de canvas com overflow para mais espaço */}
             <div
               ref={sceneStageRef}
@@ -5640,93 +5732,18 @@ export default function ViewportPanel({
                 }}
                 title="Clique para selecionar. Arraste para mover. Espaço+arraste ou botão do meio: pan. Ctrl+Scroll: zoom."
               />
-              {/* Guided mode docks the palette in the side panel instead of over the scene. */}
-              {editorMode === "paint" && activeBrush?.kind === "tile" && activeScene && loadShellPersona() !== "guiado" ? (
-                <div
-                  data-testid="viewport-tile-paint-flow-strip"
-                  className="absolute z-[6] flex max-h-[min(30vh,220px)] w-full max-w-full flex-col overflow-hidden rounded border border-[#313244] bg-[#11111b]/96 shadow-lg"
+              {workbenchVisible && showTilemapGrid && workbenchEntity && workbenchMap && (
+                <div aria-hidden="true" data-testid="viewport-tilemap-grid"
+                  className="pointer-events-none absolute border border-[#a6e3a1]/50"
                   style={{
-                    left: sceneChromeOffset,
-                    top: sceneChromeOffset,
-                    width: sceneScaleWidth,
-                  }}
-                >
-                  <div className="flex flex-wrap items-center gap-2 border-b border-[#313244] px-2 py-1 text-[10px] text-[#cdd6f4]">
-                    <span className="font-semibold uppercase tracking-wide text-[#89b4fa]">Fluxo tilemap</span>
-                    <button
-                      type="button"
-                      data-testid="viewport-tile-flow-toggle"
-                      aria-expanded={!tilePaletteCollapsed}
-                      onClick={() => setTilePaletteCollapsed((value) => !value)}
-                      className="rounded border border-[#89b4fa]/40 bg-[#89b4fa]/10 px-2 py-1 text-[9px] font-semibold text-[#cdd6f4] hover:bg-[#89b4fa]/20 focus-visible:ring-2 focus-visible:ring-[var(--rds-focus-ring)]"
-                    >
-                      {tilePaletteCollapsed ? "Abrir paleta" : "Recolher paleta"}
-                    </button>
-                    {tilePaletteCollapsed ? (
-                      <span className="truncate text-[#cba6f7]" title={creatorWorkflow.tileBrushLabel}>
-                        {creatorWorkflow.tileBrushLabel}
-                      </span>
-                    ) : (
-                      <>
-                    <span className="text-[#a6adc8]">
-                      Alvo:{" "}
-                      <span className="font-mono text-[#f9e2af]">
-                        {creatorWorkflow.tilemapTargetLabel}
-                      </span>
-                    </span>
-                    <span className="text-[#6c7086]">|</span>
-                    <span>
-                      <span className="font-semibold text-[#cba6f7]">{creatorWorkflow.tileBrushLabel}</span>
-                    </span>
-                    <span className="text-[#6c7086]">|</span>
-                    <span className="text-[#94e2d5]">Shift: lista pilha · Alt: ciclo · Duplo-clique tilemap</span>
-                    <div className="ml-auto flex flex-wrap gap-1">
-                      <button
-                        type="button"
-                        data-testid="viewport-tile-flow-focus-target"
-                        onClick={focusActiveTilemapEntity}
-                        disabled={!activeTilemapEntityForPalette}
-                        className="rounded border border-[#94e2d5]/35 bg-[#94e2d5]/10 px-2 py-1 text-[8px] font-semibold uppercase tracking-wide text-[#94e2d5] transition-colors hover:bg-[#94e2d5]/20 disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        Focar alvo
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="viewport-tile-flow-exit-paint"
-                        onClick={() => {
-                          setEditorMode("select");
-                          setActiveTilemapId(null);
-                          logMessage("info", "[Viewport] Fluxo tilemap encerrado; retorno para selecao.");
-                        }}
-                        className="rounded border border-[#313244] bg-[#181825] px-2 py-1 text-[8px] font-semibold uppercase tracking-wide text-[#cdd6f4] transition-colors hover:border-[#89b4fa]"
-                      >
-                        Voltar select
-                      </button>
-                    </div>
-                      </>
-                    )}
-                  </div>
-                  {!tilePaletteCollapsed && activeProjectDir && activeTilemapEntityForPalette?.components.tilemap ? (
-                    <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden bg-[#0b0f19]">
-                      <TilePalette
-                        projectDir={activeProjectDir}
-                        tilesetAbsolutePath={resolveProjectAssetPath(
-                          activeProjectDir,
-                          activeTilemapEntityForPalette.components.tilemap.tileset
-                        )}
-                        tilesetRelativePath={activeTilemapEntityForPalette.components.tilemap.tileset}
-                        tileSize={tilePaintSize > 0 ? tilePaintSize : 8}
-                        tilemapEntityId={activeTilemapEntityForPalette.entity_id}
-                      />
-                    </div>
-                  ) : !tilePaletteCollapsed ? (
-                    <p className="pointer-events-none px-2 py-2 text-[9px] text-[#6c7086]">
-                      Selecione um tilemap na cena ou abra um projeto para carregar a paleta embutida (fluxo central
-                      sem depender só de Tools).
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
+                    left: sceneChromeOffset + worldToSceneCanvasX(workbenchEntity.transform.x),
+                    top: sceneChromeOffset + worldToSceneCanvasY(workbenchEntity.transform.y),
+                    width: scaleSceneDimension(workbenchMap.map_width * 8),
+                    height: scaleSceneDimension(workbenchMap.map_height * 8),
+                    backgroundImage: "linear-gradient(to right, rgb(166 227 161 / 0.26) 1px, transparent 1px), linear-gradient(to bottom, rgb(166 227 161 / 0.26) 1px, transparent 1px)",
+                    backgroundSize: [8 * viewportZoom + "px", 8 * viewportZoom + "px"].join(" "),
+                  }} />
+              )}
               <canvas
                 ref={sceneOverlayCanvasRef}
                 tabIndex={0}
@@ -5768,6 +5785,27 @@ export default function ViewportPanel({
                 onMouseLeave={handleMouseLeave}
                 onDoubleClick={handleSceneDoubleClick}
                 onKeyDown={(event) => {
+                  if (tileEditing.draft && (event.ctrlKey || event.metaKey) && /^(z|y)$/i.test(event.key)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (event.key.toLowerCase() === "y" || event.shiftKey) tileEditing.redo();
+                    else tileEditing.undo();
+                    return;
+                  }
+                  if (workbenchVisible && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
+                    && (event.code === "Digit1" || event.code === "Digit2")) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (event.code === "Digit1") startTilePlacement();
+                    else startTilePixelMode();
+                    return;
+                  }
+                  if (tileEditing.draft && event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (!tileEditing.dirty) tileEditing.close();
+                    return;
+                  }
                   if (movingRoundBand && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
                     event.preventDefault();
                     roundMotion?.move(event.key === "ArrowLeft" ? -1 : 1);
@@ -6182,6 +6220,13 @@ export default function ViewportPanel({
             </span>
             </div>
             </div>
+            </div>
+            {workbenchVisible && tileLibraryVisible && !tileEditing.draft && activeProjectDir && workbenchMap && workbenchId ? (
+              <aside aria-label="Biblioteca de tiles" className="w-[min(30%,15rem)] min-w-32 shrink-0 overflow-y-auto border-l border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)]">
+                <TilePalette projectDir={activeProjectDir} tilesetAbsolutePath={resolveProjectAssetPath(activeProjectDir, workbenchMap.tileset)}
+                  tilesetRelativePath={workbenchMap.tileset} tileSize={8} tilemapEntityId={workbenchId} />
+              </aside>
+            ) : null}
             </div>
             <div role="group" aria-label="Enquadramento e zoom" className="rds-viewport-framing">
               <button

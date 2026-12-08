@@ -13004,7 +13004,7 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
   await waitFor(async () => executeScript(sessionId, "return Boolean(document.querySelector('[data-testid=\"tile-palette-empty\"]'));"), 15000, "Celula vazia nao carregou na paleta do fosso.", 100);
   // Explicitly empty cell (distinct from 0 = base map).
   await clickByTestId(sessionId, "tile-palette-empty");
-  await waitFor(() => executeScript(sessionId, `return document.querySelector('[data-testid="viewport-tile-paint-flow-strip"]')?.textContent.includes("#4294967295");`),
+  await waitFor(() => executeScript(sessionId, `return document.querySelector('[data-testid="viewport-tile-paint-flow-strip"]')?.dataset.tileIndex === "4294967295";`),
     5000, "A paleta não confirmou a seleção da célula vazia.");
   await clickButtonByTestIdNativeWhenReady(sessionId, "viewport-tile-flow-toggle", "recolher paleta para pintar o fosso");
   const fitPit = async () => {

@@ -3,7 +3,7 @@ import { studioFrame } from "../studioVideoMode";
 import { create } from "zustand";
 import type { PixelDoc } from "../pixelEditor";
 import { entityEditLock, entityLockScopeKey } from "../sceneComposition";
-import { retileTerrain, type TerrainBrush } from "../tilemapCells";
+import { retileTerrain, tilemapEraseCell, type TerrainBrush } from "../tilemapCells";
 
 import {
   diagnosticConsoleMessage,
@@ -1580,7 +1580,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const idx = row * tilemap.map_width + col;
       const clamped = Math.max(0, Math.floor(tileIndex));
       let cells = base;
-      if (terrain) cells = retileTerrain(base, tilemap.map_width, tilemap.map_height, col, row, terrain.firstTile, terrain.remove);
+      if (terrain) cells = retileTerrain(base, tilemap.map_width, tilemap.map_height, col, row, terrain.firstTile, terrain.remove, tilemapEraseCell(tilemap.tileset));
       else if (base[idx] !== clamped) {
         cells = base.slice();
         cells[idx] = clamped;

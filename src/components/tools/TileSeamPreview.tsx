@@ -3,7 +3,7 @@ import type { TilemapComponent } from "../../core/ipc/sceneService";
 import { entityEditLock, entityLockScopeKey } from "../../core/sceneComposition";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { useEditorStore } from "../../core/store/editorStore";
-import { isExplicitEmptyCell } from "../../core/tilemapCells";
+import { isExplicitEmptyCell, tilemapEraseCell, TILEMAP_CELL_EMPTY } from "../../core/tilemapCells";
 import { drawRepeatedAsset, getTilemapArtwork, loadSceneArtworkAsset, type ViewportAssetCacheEntry } from "../viewport/sceneArtworkRenderer";
 
 const maxTiles = 64;
@@ -34,6 +34,7 @@ export default function TileSeamPreview({ project, entityId, map, tileCount, onL
   const width = area.width * 8, height = area.height * 8;
   const shrink = Math.min(1, 320 / (width * 3), 220 / (height * 3));
   const cell = selected ? map.cells?.[selected.row * map.map_width + selected.col] ?? 0 : 0;
+  const cleared = tilemapEraseCell(map.tileset);
 
   useEffect(() => {
     if (selected) origin.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -84,7 +85,7 @@ export default function TileSeamPreview({ project, entityId, map, tileCount, onL
         || state.activeProjectDir !== project || state.activeScenePath !== scenePath || state.pendingHistorySnapshot
         || entityEditLock(entityId, state.activeScene?.layers, state.lockedEntityIdsByScene[entityLockScopeKey(project, scenePath)] ?? []).locked) return;
     state.beginHistoryCapture();
-    state.paintTilemapCell(entityId, selected.col, selected.row, value);
+    state.paintTilemapCell(entityId, selected.col, selected.row, value || cleared);
     if (useEditorStore.getState().sceneRevision === state.sceneRevision) {
       state.cancelHistoryCapture();
       setMessage("A célula já tem esse valor.");
@@ -152,7 +153,7 @@ export default function TileSeamPreview({ project, entityId, map, tileCount, onL
         event.preventDefault();
         void applyCell(Number(new FormData(event.currentTarget).get("tile")));
       }}>
-        <label className="flex flex-col">Tile (0 para base)<input className={inputClass} type="number" name="tile" min={0} max={tileCount} required defaultValue={cell <= tileCount ? cell : 0} /></label>
+        <label className="flex flex-col">{cleared === TILEMAP_CELL_EMPTY ? "Tile (0 para vazio)" : "Tile (0 para base)"}<input className={inputClass} type="number" name="tile" min={0} max={tileCount} required defaultValue={cell <= tileCount ? cell : 0} /></label>
         <button type="submit" data-testid="tile-seam-apply" className={buttonClass} disabled={locked || saving || tileCount === 0}>Alterar célula</button>
       </form>
       {locked && <p>Desbloqueie o plano para alterar o tile.</p>}
