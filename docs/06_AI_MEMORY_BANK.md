@@ -42,6 +42,10 @@ A formatação Rust e o Clippy com `-D warnings` passaram. A certificação Full
 | H32 entrelaçamento 1 · 256 × 480 | `5cd05c3407496e0133966b1db8ad99cd59f38fbb949b737b819a402a2a46e6f7` |
 | H40 entrelaçamento 2 · 320 × 480 | `2e0e12d8355c221e402304abcf5c738e0bdd8bca153ae5fe5f268ad0fc19802c` |
 
+**Percurso Tauri PAL no Deck.** O cenário `md-video-inspector` salvou H32, PAL Europa, 240 linhas e entrelaçamento 1 no projeto canônico, acionou **Testar projeto** e conferiu a leitura para o SHA-256 da ROM `b30806979d07d6121373af73dfe2e7a4fe6e347402419bf697986d52ca64227a`. O VDP reportou 256 × 240, o core entregou 256 × 480 e informou 49,70 Hz. O executável do commit `31917323` tem SHA-256 `ddcb1093d01dd0e969a9a7507af18360aaef184acdb4aba76f668e43794bd0de`. Captura `md-video-inspector-pal-240i.png` e recibo `2026-12-09T16-44-21-968Z-84242`. A captura em Xvfb comprova a configuração, a identidade e a apresentação do frame. A cadência de apresentação em uso normal e a reprodução de áudio continuam com aceites próprios.
+
+Fmt, Clippy, 1.244 testes Rust e 1.565 testes de frontend passaram. O frontend inclui a regressão dos dois mapas com tileset compartilhado e verifica as 30 linhas e 32 colunas do HUD em H32 PAL. A certificação Full retornou `READY` no mesmo recibo do percurso Tauri, com as provas oficiais SGDK e PVSnesLib. A prova integrada SGDK/Genesis Plus GX rodou à parte.
+
 <a id="abertura-kde-deck"></a>
 
 **Tela de abertura do atalho KDE, 09/12/2026.** `scripts/open-development.sh` inicia `scripts/retrodev-bootsplash.qml` antes de conferir a versão local. A mesma operação informa quando consulta o Fôlego, compila ou abre o editor. A janela de abertura sai quando o launcher encontra a janela do processo que iniciou, quando há erro ou após 35 segundos na etapa de abertura do editor. `Esc` e **Ocultar** dispensam a tela sem cancelar a operação. Em host sem as ferramentas gráficas usadas pelo atalho, valem a abertura e as mensagens normais do launcher.
