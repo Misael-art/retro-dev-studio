@@ -46,6 +46,10 @@ A formatação Rust e o Clippy com `-D warnings` passaram. A certificação Full
 
 Fmt, Clippy, 1.244 testes Rust e 1.565 testes de frontend passaram. O frontend inclui a regressão dos dois mapas com tileset compartilhado e verifica as 30 linhas e 32 colunas do HUD em H32 PAL. A certificação Full retornou `READY` no mesmo recibo do percurso Tauri, com as provas oficiais SGDK e PVSnesLib. A prova integrada SGDK/Genesis Plus GX rodou à parte.
 
+**Regressão Windows após publicar PAL, 09/12/2026.** O CI de Windows e Linux passou no SHA `d0357d64`. No Desktop E2E o core deixou de responder nas jornadas que avançavam mais quadros. A interface Libretro deixava o valor de renderização no registro de opções quando a chave seguinte era desconhecida. O Genesis Plus GX reutiliza esse registro, lê o valor da opção de clock e aplica a razão após 100 quadros. A correção limpa o valor para chaves desconhecidas, testa dois pedidos seguidos e estende o aquecimento das ROMs para 120 quadros. [Desktop E2E do SHA anterior](https://github.com/Misael-art/retro-dev-studio/actions/runs/48356429287) · [Opções do Genesis Plus GX](https://github.com/ekeeke/Genesis-Plus-GX/blob/46a5521/libretro/libretro.c#L2074).
+
+No Deck, fmt, Clippy, 1.245 testes Rust com a regressão do callback e as cinco ROMs passaram novamente no recibo `2026-12-09T17-27-03-813Z-119234`. As ROMs conservaram os hashes e os modos de vídeo da matriz anterior com o aquecimento maior.
+
 <a id="abertura-kde-deck"></a>
 
 **Tela de abertura do atalho KDE, 09/12/2026.** `scripts/open-development.sh` inicia `scripts/retrodev-bootsplash.qml` antes de conferir a versão local. A mesma operação informa quando consulta o Fôlego, compila ou abre o editor. A janela de abertura sai quando o launcher encontra a janela do processo que iniciou, quando há erro ou após 35 segundos na etapa de abertura do editor. `Esc` e **Ocultar** dispensam a tela sem cancelar a operação. Em host sem as ferramentas gráficas usadas pelo atalho, valem a abertura e as mensagens normais do launcher.

@@ -9583,7 +9583,8 @@ pub extern "C" fn retro_run() {
             let rom = dir.join(build.rom_path);
             let mut core = EmulatorCore::new(None);
             core.load_rom(&rom).unwrap();
-            for _ in 0..60 {
+            // Pass the Genesis Plus GX delay before applying the CPU clock option.
+            for _ in 0..120 {
                 core.run_frame().unwrap();
             }
             let before = core.megadrive_hardware_snapshot().unwrap();

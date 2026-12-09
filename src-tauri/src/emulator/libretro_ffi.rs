@@ -368,6 +368,12 @@ struct RetroSystemAvInfo {
     timing: RetroSystemTiming,
 }
 
+#[repr(C)]
+struct RetroVariable {
+    key: *const c_char,
+    value: *const c_char,
+}
+
 struct CoreApi {
     set_environment: RetroSetEnvironment,
     set_video_refresh: RetroSetVideoRefresh,
@@ -1805,16 +1811,13 @@ fn c_string_or_default(ptr: *const c_char, fallback: &str) -> String {
 
 unsafe extern "C" fn retro_environment_callback(cmd: u32, data: *mut c_void) -> bool {
     if cmd == RETRO_ENVIRONMENT_GET_VARIABLE && !data.is_null() {
-        #[repr(C)]
-        struct RetroVariable {
-            key: *const c_char,
-            value: *const c_char,
-        }
         let variable = &mut *data.cast::<RetroVariable>();
         if !variable.key.is_null() && CStr::from_ptr(variable.key) == c"genesis_plus_gx_render" {
             variable.value = c"double field".as_ptr();
             return true;
         }
+        // Genesis Plus GX reuses this record and reads value even on a miss.
+        variable.value = std::ptr::null();
         return false;
     }
     if cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT && !data.is_null() {
@@ -2285,6 +2288,26 @@ mod tests {
     use crate::emulator::libretro_ffi::test_helpers::{
         compile_mock_core, temp_dir, test_serial_guard, write_test_rom,
     };
+
+    #[test]
+    fn core_option_lookup_clears_the_previous_value_on_a_miss() {
+        let query = |variable: &mut RetroVariable| unsafe {
+            retro_environment_callback(
+                RETRO_ENVIRONMENT_GET_VARIABLE,
+                std::ptr::from_mut(variable).cast(),
+            )
+        };
+        let mut variable = RetroVariable {
+            key: c"genesis_plus_gx_render".as_ptr(),
+            value: std::ptr::null(),
+        };
+        assert!(query(&mut variable));
+        assert_eq!(unsafe { CStr::from_ptr(variable.value) }, c"double field");
+
+        variable.key = c"genesis_plus_gx_overclock".as_ptr();
+        assert!(!query(&mut variable));
+        assert!(variable.value.is_null());
+    }
 
     #[test]
     fn bin_com_cabecalho_sega_genesis_tambem_e_megadrive_e_sem_cabecalho_sega_nao() {
