@@ -5,6 +5,11 @@ cd -- "$(dirname -- "$0")/.."
 work=${RDS_WORK_ROOT:-"$HOME/RetroDevStudio-work"}
 state="$work/desktop-launcher"
 exe="$PWD/src-tauri/target-test/debug/retro-dev-studio"
+mode=${1:-}
+case $mode in
+  ""|--prepare|--last-built) ;;
+  *) printf 'Uso: %s [--prepare|--last-built]\n' "$0" >&2; exit 2 ;;
+esac
 mkdir -p "$state" "$work/tmp"
 # KDE launches desktop files without the development shell's managed Bison path.
 bison_root="${RDS_HOST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/retrodevstudio}/bootstrap/bison-3.8.2-8/usr"
@@ -16,41 +21,166 @@ export TMPDIR="$work/tmp" RDS_BUILD_JOBS=1 CARGO_BUILD_JOBS=1
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_CODEGEN_UNITS=1
 export RUSTC_WORKSPACE_WRAPPER="$PWD/scripts/deck-rustc.sh" MALLOC_ARENA_MAX=2
 notify() { if command -v notify-send >/dev/null; then notify-send 'RetroDev Studio' "$1" || :; fi; }
+splash_pid=
+splash_state=
+set_phase() {
+  if [[ -n $splash_state ]]; then
+    printf '%s\n' "$1" > "$splash_state/next" && mv -f -- "$splash_state/next" "$splash_state/phase" || :
+  fi
+}
+stop_splash() {
+  if [[ -n $splash_pid ]]; then
+    kill "$splash_pid" 2>/dev/null || :
+    wait "$splash_pid" 2>/dev/null || :
+    splash_pid=
+  fi
+  if [[ -n $splash_state ]]; then
+    rm -f -- "$splash_state/phase" "$splash_state/next"
+    rmdir -- "$splash_state" || :
+    splash_state=
+  fi
+}
+saved_splash_theme() {
+  local db="${XDG_DATA_HOME:-$HOME/.local/share}/com.retrodevstudio.desktop/localstorage/tauri_localhost_0.localstorage"
+  local bytes
+  [[ -r $db ]] && command -v sqlite3 >/dev/null || return 0
+  bytes=$(timeout 0.25s sqlite3 -init /dev/null -batch -readonly -noheader "$db" \
+    "SELECT hex(value) FROM ItemTable WHERE key = 'retrodev-studio-theme' AND length(CAST(value AS BLOB)) <= 64;" 2>/dev/null) || return 0
+  # WebKit may store the identifier as UTF-16. Every supported identifier is ASCII.
+  if [[ $bytes =~ ^([[:xdigit:]]{2}){1,64}$ ]]; then
+    printf '%b' "$(sed 's/../\\x&/g' <<< "$bytes")" | tr -d '\000'
+  fi
+}
+start_splash() {
+  [[ $mode != --prepare && ( -n ${DISPLAY:-} || -n ${WAYLAND_DISPLAY:-} ) ]] || return 0
+  local qml theme
+  qml=$(command -v qml6 || command -v qml) || return 0
+  command -v kdotool >/dev/null || command -v xdotool >/dev/null || return 0
+  splash_state=$(mktemp -d "$state/splash.XXXXXX") || return 0
+  theme=$(saved_splash_theme)
+  set_phase check
+  QML_XHR_ALLOW_FILE_READ=1 QT_QUICK_BACKEND=software "$qml" "$PWD/scripts/retrodev-bootsplash.qml" \
+    -- "$theme" "$splash_state/phase" 9>&- > "$state/splash.log" 2>&1 &
+  splash_pid=$!
+  trap stop_splash EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+editor_visible() {
+  local child
+  while read -r child; do
+    [[ $(readlink -- "/proc/$child/exe" 2>/dev/null) == "$exe" ]] || continue
+    if command -v kdotool >/dev/null; then
+      timeout 1s kdotool search --pid "$child" --title --all '^RetroDev Studio$' 2>/dev/null | grep -q . && return 0
+    fi
+    if [[ -n ${DISPLAY:-} ]] && command -v xdotool >/dev/null; then
+      timeout 1s xdotool search --onlyvisible --all --pid "$child" --name '^RetroDev Studio$' >/dev/null 2>&1 && return 0
+    fi
+  done < <(ps -o pid= --ppid "$1")
+  return 1
+}
+release_lock() {
+  flock -u 9
+  exec 9>&-
+}
+has_recorded_build() {
+  [[ -x $exe && -n $exe_identity && ${stamp%% *} =~ ^[[:xdigit:]]{64}$ && ${stamp#* } == "$exe_identity" ]]
+}
+show_problem() {
+  local message=$1 allow_previous=${2:-yes}
+  stop_splash
+  printf '%s\n' "$message" >&2
+  if [[ $mode == --prepare || ( -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ) ]] || ! command -v kdialog >/dev/null; then
+    if [[ $mode != --prepare ]]; then notify "$message"; fi
+    exit 1
+  fi
+  if [[ $allow_previous == yes && $mode != --last-built ]] && has_recorded_build; then
+    if kdialog --title 'RetroDev Studio · atualização pendente' \
+      --yes-label 'Abrir versão anterior' --no-label 'Fechar' \
+      --warningyesno "$message"$'\n\nA versão anterior ainda não contém as mudanças deste checkout.'; then
+      exec "$PWD/scripts/open-development.sh" --last-built
+    fi
+  else
+    kdialog --title 'RetroDev Studio' --sorry "$message" || :
+  fi
+  exit 1
+}
+open_editor() {
+  local session deadline
+  if [[ $mode == --last-built ]]; then set_phase previous; else set_phase editor; fi
+  release_lock
+  bash scripts/new-host.sh --run "$exe" > "$state/open.log" 2>&1 &
+  session=$!
+  deadline=$((SECONDS + 35))
+  while [[ -n $splash_pid && $SECONDS -lt $deadline ]] && kill -0 "$splash_pid" "$session" 2>/dev/null; do
+    if editor_visible "$session"; then break; fi
+    sleep 0.25
+  done
+  stop_splash
+  if ! wait "$session"; then
+    show_problem "Não foi possível abrir o editor. Consulte $state/open.log." no
+  fi
+}
 fingerprint() {
   git ls-files --cached --others --exclude-standard -z -- src src-tauri/src src-tauri/icons src-tauri/capabilities \
     src-tauri/.cargo src-tauri/{Cargo.toml,Cargo.lock,build.rs,tauri.conf.json} crates data \
     package.json package-lock.json index.html tsconfig.json tsconfig.node.json vite.config.ts rust-toolchain.toml \
-    scripts/{build.mjs,smsforge-build.sh,smsforge-observe.sh,SmsSessionObserver.java,open-development.sh,deck-rustc.sh} |
+    scripts/{build.mjs,smsforge-build.sh,smsforge-observe.sh,SmsSessionObserver.java,deck-rustc.sh} |
     while IFS= read -r -d '' file; do if [[ -f "$file" ]]; then printf '%s\0' "$file"; fi; done |
     xargs -0 -r sha256sum --zero -- | sha256sum | cut -d' ' -f1
 }
 exec 9>"$state/build.lock"
-flock 9
-revision=$(fingerprint)
-if [[ ! -x $exe || ! -r $state/current || "$(cat "$state/current")" != "$revision $(stat -c '%i:%s:%y' "$exe" 2>/dev/null)" ]]; then
-  folego=${FOLEGO_BIN:-"$HOME/Projects/Folego/.dev/venv-headless/bin/folego"}
-  if [[ ! -x $folego ]]; then notify 'Fôlego indisponível para atualizar a versão.'; exit 1; fi
-  # An existing native build can reuse the managed Cargo artifacts. The one-job
-  # rebuild peaked at 2160 MiB on the Deck. Keep the larger cold-build allowance.
-  ram_mib=3900
-  if [[ -x $exe ]]; then ram_mib=2800; fi
-  limits=(--ram-mib "$ram_mib" --disk-mib 6000 --destination "$work")
-  if ! "$folego" session capacity "${limits[@]}" > "$state/capacity.log"; then
-    notify "Atualização adiada pelo Fôlego. $(cat "$state/capacity.log")"; exit 1
+if ! flock -n 9; then
+  notify 'O atalho já está preparando o RetroDev Studio.'
+  exit 1
+fi
+start_splash
+stamp=$(cat "$state/current" 2>/dev/null || :)
+exe_identity=$(stat -c '%i:%s:%y' "$exe" 2>/dev/null || :)
+if [[ $mode == --last-built ]]; then
+  if has_recorded_build; then
+    notify 'Abrindo a última versão registrada. As mudanças atuais ainda aguardam compilação.'
+    open_editor
   fi
-  notify 'Atualizando a versão de desenvolvimento com um job.'
+  release_lock
+  show_problem 'A última versão registrada não está disponível neste checkout.'
+fi
+revision=$(fingerprint)
+if ! has_recorded_build || [[ ${stamp%% *} != "$revision" ]]; then
+  folego=${FOLEGO_BIN:-"$HOME/Projects/Folego/.dev/venv-headless/bin/folego"}
+  if [[ ! -x $folego ]]; then
+    release_lock
+    show_problem 'Fôlego indisponível para atualizar a versão.'
+  fi
+  # An existing native build can reuse the managed Cargo artifacts. The one-job
+  # rebuild peaked at 2160 MiB on the Deck. Keep the larger cold-build allowance
+  # when the dependency libraries are absent: a leftover executable is not a warm cache.
+  ram_mib=3900
+  if [[ -x $exe ]] && find "$PWD/src-tauri/target-test" -name '*.rlib' -print -quit 2>/dev/null | grep -q .; then
+    ram_mib=2800
+  fi
+  limits=(--ram-mib "$ram_mib" --disk-mib 6000 --destination "$work")
+  set_phase capacity
+  if ! "$folego" session capacity "${limits[@]}" > "$state/capacity.log" 2>&1; then
+    release_lock
+    show_problem "Atualização adiada pelo Fôlego. $(cat "$state/capacity.log")"
+  fi
+  set_phase build
+  if [[ -z $splash_pid ]] || ! kill -0 "$splash_pid" 2>/dev/null; then
+    notify 'Atualizando a versão de desenvolvimento com um job.'
+  fi
   unit="rds-dev-build-$$"
   printf '%s.scope\n' "$unit" > "$state/build-scope"
   if ! "$folego" session run --project RetroDevStudio --label 'RetroDev Studio · desenvolvimento' "${limits[@]}" -- \
     systemd-run --user --scope --quiet --unit="$unit" -p CPUQuota=40% -p CPUQuotaPeriodSec=10ms -p MemoryMax="${ram_mib}M" -p MemorySwapMax=0 \
     bash scripts/new-host.sh --run npm run build:debug > "$state/build.log" 2>&1; then
-    notify "Falha na atualização. Consulte $state/build.log."; exit 1
+    exe_identity=$(stat -c '%i:%s:%y' "$exe" 2>/dev/null || :)
+    release_lock
+    show_problem "Falha na atualização. Consulte $state/build.log."
   fi
   [[ -x $exe && "$(fingerprint)" == "$revision" ]] || { notify 'As fontes mudaram durante o build. Abra novamente.'; exit 1; }
   printf '%s %s\n' "$revision" "$(stat -c '%i:%s:%y' "$exe")" > "$state/current.tmp"
   mv -- "$state/current.tmp" "$state/current"
 fi
-flock -u 9
-exec 9>&-
-if [[ ${1:-} == --prepare ]]; then exit 0; fi
-exec bash scripts/new-host.sh --run "$exe"
+if [[ $mode == --prepare ]]; then exit 0; fi
+open_editor

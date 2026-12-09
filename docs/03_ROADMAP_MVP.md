@@ -637,6 +637,10 @@ O template de luta é prova de integração, não base para edição futura: dep
 
 SDCC e devkitSMS foram aprovados em 01/12 e entraram no lock em `3919916d`. Continuam pendentes, antes de S3: ordem expressa para a seção SMS em `04_HARDWARE_SPECS.md`; decidir se o Gearsystem entra como segundo core de paridade; confirmar a procedência do conteúdo do Master of Fighters antes de distribuí-lo como template.
 
+<a id="abertura-kde"></a>
+
+**Abertura do atalho KDE · 09/12/2026.** O atalho de desenvolvimento apresenta a tela nativa antes de conferir a versão local. O retrato da Lume passa da pintura de anime ao pixel art de 16 e 8 bits no próprio rosto e cachecol. As cores da tela acompanham o tema salvo do IDE. As mensagens acompanham a verificação do host, a compilação quando necessária e a abertura do editor. O aceite abrange uma abertura com e sem atualização, uma recusa de capacidade com mensagem visível e a opção de ocultar a tela sem cancelar a operação. Veja o [registro de validação](06_AI_MEMORY_BANK.md#abertura-kde-deck).
+
 ### Fora do MVP/Q2
 
 - Docking livre completo como default

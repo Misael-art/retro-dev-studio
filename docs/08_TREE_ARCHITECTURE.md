@@ -182,6 +182,9 @@ RetroDevStudio/
 |   |-- architecture-metrics.mjs
 |   |-- architecture-metrics.test.mjs
 |   |-- build.mjs
+|   |-- open-development.sh (atalho de desenvolvimento no Linux)
+|   |-- retrodev-bootsplash.qml (tela de abertura do atalho KDE, antes do Tauri)
+|   |-- retrodev-bootsplash.webp (retrato da Lume para a abertura)
 |   |-- check-tree.cjs
 |   |-- check-tree.ps1
 |   |-- create-icon-v2.mjs
