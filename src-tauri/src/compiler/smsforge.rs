@@ -618,6 +618,7 @@ mod tests {
         for d in [".mddev", "recipes", "out/candidates/duelo"] {
             fs::create_dir_all(root.join(d)).unwrap();
         }
+        let root = root.canonicalize().unwrap();
         let manifest =
             serde_json::json!({"name":"demo","platform":"sega_master_system","toolchain":{}});
         for f in [NOMINAL, "recipes/fight.json"] {
@@ -645,6 +646,7 @@ mod tests {
         fs::create_dir_all(&rom_dir).unwrap();
         let rom = rom_dir.join("demo.sms");
         fs::write(&rom, b"original").unwrap();
+        let rom = rom.canonicalize().unwrap();
         let receipt = Cartridge {
             sms_header_verified: false,
             session: id.into(),

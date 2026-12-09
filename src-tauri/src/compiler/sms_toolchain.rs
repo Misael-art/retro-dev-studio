@@ -547,22 +547,21 @@ mod tests {
         .unwrap();
         assert_eq!(plan.commands.len(), 4);
         let arena = text(&plan.commands[0]);
-        assert_eq!(&arena[1..5], ["-c", "-mz80", "-o", "out/rds/obj/arena.rel"]);
+        assert_eq!(&arena[1..4], ["-c", "-mz80", "-o"]);
+        assert_eq!(Path::new(&arena[4]), Path::new("out/rds/obj/arena.rel"));
         assert_eq!(&arena[5..7], ["-DMOF_DUEL_HOLD=6", "-DRDS_P2_START_X=176"]);
         assert_eq!(arena[7], "--opt-code-size");
-        assert_eq!(arena.last().unwrap(), "src/arena.c");
+        assert_eq!(Path::new(arena.last().unwrap()), Path::new("src/arena.c"));
         assert!(!text(&plan.commands[1]).contains(&"--opt-code-size".to_string()));
         let link = text(&plan.commands[2]);
+        assert_eq!(link[1], "-o");
         assert_eq!(
-            &link[1..7],
-            [
-                "-o",
-                "out/rds/obj/Duelo Aurora.ihx",
-                "-mz80",
-                "--no-std-crt0",
-                "--data-loc",
-                "0xC000"
-            ]
+            Path::new(&link[2]),
+            Path::new("out/rds/obj/Duelo Aurora.ihx")
+        );
+        assert_eq!(
+            &link[3..7],
+            ["-mz80", "--no-std-crt0", "--data-loc", "0xC000"]
         );
         assert_eq!(
             &link[7..9],
@@ -571,23 +570,31 @@ mod tests {
                 "-Wl-b_SMSBANK_RULES=0x258000"
             ]
         );
-        assert_eq!(link[9], "/sdk/devkitsms/crt0/crt0_sms.rel");
         assert_eq!(
-            &link[10..12],
-            ["out/rds/obj/arena.rel", "out/rds/obj/main.rel"]
+            Path::new(&link[9]),
+            Path::new("/sdk/devkitsms/crt0/crt0_sms.rel")
         );
-        assert!(link.ends_with(&[
-            "/sdk/devkitsms/SMSlib/SMSlib.lib".into(),
-            "/sdk/devkitsms/PSGlib/PSGlib.lib".into()
-        ]));
+        assert_eq!(Path::new(&link[10]), Path::new("out/rds/obj/arena.rel"));
+        assert_eq!(Path::new(&link[11]), Path::new("out/rds/obj/main.rel"));
+        let libraries = &link[link.len() - 2..];
+        assert_eq!(
+            Path::new(&libraries[0]),
+            Path::new("/sdk/devkitsms/SMSlib/SMSlib.lib")
+        );
+        assert_eq!(
+            Path::new(&libraries[1]),
+            Path::new("/sdk/devkitsms/PSGlib/PSGlib.lib")
+        );
         let pack = text(&plan.commands[3]);
         assert_eq!(&pack[1..4], ["-pp", "-mbank", "data/banks/art.bin:0:20:39"]);
+        assert_eq!(pack.len(), 6);
         assert_eq!(
-            &pack[4..],
-            [
-                "out/rds/obj/Duelo Aurora.ihx",
-                "out/rds/rom/Duelo Aurora.sms"
-            ]
+            Path::new(&pack[4]),
+            Path::new("out/rds/obj/Duelo Aurora.ihx")
+        );
+        assert_eq!(
+            Path::new(&pack[5]),
+            Path::new("out/rds/rom/Duelo Aurora.sms")
         );
         assert_eq!(plan.padding.as_deref(), Some("-pp"));
         fs::remove_dir_all(root).unwrap();
