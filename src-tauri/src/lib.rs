@@ -2417,6 +2417,8 @@ fn emulator_vram_usage(emu: State<EmulatorCoreState>) -> Result<EmulatorVramUsag
 struct EmulatorMdHardwareInspection {
     rom_sha256: String,
     frame: u64,
+    refresh_hz: f64,
+    framebuffer_height: u32,
     #[serde(flatten)]
     vdp: emulator::vdp_snapshot::MdVdpInspection,
 }
@@ -2437,8 +2439,18 @@ fn emulator_md_hardware_inspection(
     Ok(EmulatorMdHardwareInspection {
         rom_sha256,
         frame: core.frame_index(),
+        refresh_hz: core.video_timing_hz()?,
+        framebuffer_height: core.video_frame_size()?.height,
         vdp: snapshot.inspect_hardware(),
     })
+}
+
+#[tauri::command]
+fn emulator_video_timing(emu: State<EmulatorCoreState>) -> Result<f64, String> {
+    emu.0
+        .lock()
+        .map_err(|error| error.to_string())?
+        .video_timing_hz()
 }
 
 /// Grava a tela atual do jogo (planos e sprites lidos do VDP) como cena do projeto.
@@ -4620,6 +4632,8 @@ pub struct SceneDataResult {
     pub target: String,
     pub project_fps: Option<u32>,
     pub project_video_width: Option<u32>,
+    pub project_video_height: Option<u32>,
+    pub project_video_interlace: Option<u8>,
     pub scene_path: String,
     pub studio_context_json: Option<String>,
     pub source_kind: String,
@@ -4710,6 +4724,8 @@ fn switch_scene_impl(project_dir: String, scene_path: String) -> SceneDataResult
             target: String::new(),
             project_fps: None,
             project_video_width: None,
+            project_video_height: None,
+            project_video_interlace: None,
             scene_path,
             studio_context_json: None,
             source_kind: String::new(),
@@ -4730,6 +4746,8 @@ fn load_scene_result(project_dir: &Path, scene_path: Option<&str>) -> SceneDataR
             target: String::new(),
             project_fps: None,
             project_video_width: None,
+            project_video_height: None,
+            project_video_interlace: None,
             scene_path: String::new(),
             studio_context_json: None,
             source_kind: String::new(),
@@ -4749,6 +4767,8 @@ fn load_scene_result(project_dir: &Path, scene_path: Option<&str>) -> SceneDataR
                 target: String::new(),
                 project_fps: None,
                 project_video_width: None,
+                project_video_height: None,
+                project_video_interlace: None,
                 scene_path: String::new(),
                 studio_context_json: None,
                 source_kind: String::new(),
@@ -4788,6 +4808,8 @@ fn load_scene_result(project_dir: &Path, scene_path: Option<&str>) -> SceneDataR
                 target: project.target,
                 project_fps: Some(project.fps),
                 project_video_width: project.settings.video_width,
+                project_video_height: project.settings.video_height,
+                project_video_interlace: project.settings.video_interlace,
                 scene_path: resolved_scene_path,
                 studio_context_json: None,
                 source_kind,
@@ -4811,6 +4833,8 @@ fn load_scene_result(project_dir: &Path, scene_path: Option<&str>) -> SceneDataR
         target: project.target,
         project_fps: Some(project.fps),
         project_video_width: project.settings.video_width,
+        project_video_height: project.settings.video_height,
+        project_video_interlace: project.settings.video_interlace,
         scene_path: resolved_scene_path,
         studio_context_json,
         source_kind,
@@ -7282,6 +7306,7 @@ pub fn run() {
             parity_run_cycle_report,
             emulator_read_memory,
             emulator_get_core_epoch,
+            emulator_video_timing,
             emulator_get_execution_trace,
             emulator_send_input,
             emulator_input_observation,
@@ -9473,18 +9498,31 @@ pub extern "C" fn retro_run() {
     #[ignore = "Requires the official SGDK, JDK and Genesis Plus GX"]
     fn megadrive_video_and_hardware_events_run_in_real_roms() {
         let _serial = test_serial_guard();
-        for width in [320, 256] {
-            let dir = temp_dir(&format!("md-hardware-{width}"));
+        for (width, height, interlace) in [
+            (320, 224, 0),
+            (256, 224, 0),
+            (320, 240, 0),
+            (256, 240, 1),
+            (320, 240, 2),
+        ] {
+            let name = format!("md-{width}x{height}-mode{interlace}");
+            let dir = temp_dir(&name);
             let mut project = create_project_skeleton(&dir, "VDP event test", "megadrive").unwrap();
-            project.settings.region = "usa".into();
+            let pal = height == 240;
+            project.settings.region = if pal { "europe" } else { "usa" }.into();
+            project.settings.video_standard = if pal { "pal" } else { "ntsc" }.into();
+            project.fps = if pal { 50 } else { 60 };
             project.settings.video_width = Some(width);
+            project.settings.video_height = Some(height);
+            project.settings.video_interlace = Some(if interlace == 2 { 0 } else { interlace });
             project.resolution.width = width;
+            project.resolution.height = height;
             crate::core::project_mgr::save_project(&dir, &project).unwrap();
 
             // A queue-free frame is the control. The button requests exactly one
             // transfer. Skip the per-frame SAT upload in this fixture so an empty
             // queue remains observable after the SGDK boot frames.
-            let graph = serde_json::json!({
+            let mut graph = serde_json::json!({
                 "version": 1,
                 "nodes": [
                     {"id":"h","type":"event_hblank","label":"H","x":0,"y":0,"params":{}},
@@ -9503,6 +9541,36 @@ pub extern "C" fn retro_run() {
                     {"id":"u1","fromNode":"u","fromPort":"exec","toNode":"uc","toPort":"exec"}
                 ]
             });
+            if interlace == 2 {
+                // Native VDP code packs both fields of an 8×16 pattern together.
+                // The linked 8×8 authoring resources are deliberately absent.
+                let native_pattern = r#"
+                    static const u32 pattern[16] = {
+                        0x44444444, 0x55555555, 0x44444444, 0x55555555,
+                        0x44444444, 0x55555555, 0x44444444, 0x55555555,
+                        0x44444444, 0x55555555, 0x44444444, 0x55555555,
+                        0x44444444, 0x55555555, 0x44444444, 0x55555555
+                    };
+                    VDP_setReg(12, (VDP_getReg(12) & ~0x06) | 0x06);
+                    PAL_setColor(4, 0x000E);
+                    PAL_setColor(5, 0x0E00);
+                    VDP_loadTileData(pattern, 400, 2, CPU);
+                    VDP_setTileMapXY(BG_A, TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, 200), 1, 1);
+                "#;
+                let nodes = graph["nodes"].as_array_mut().unwrap();
+                // Run the initialization before the update fixture skips the SAT upload.
+                nodes.insert(
+                    0,
+                    serde_json::json!({"id":"start","type":"event_start","label":"Start","x":0,"y":0,"params":{}}),
+                );
+                nodes.push(
+                    serde_json::json!({"id":"im2","type":"code_block","label":"8 × 16","x":0,"y":0,
+                        "params":{"code":native_pattern}}),
+                );
+                graph["edges"].as_array_mut().unwrap().push(serde_json::json!({
+                    "id":"start-im2","fromNode":"start","fromPort":"exec","toNode":"im2","toPort":"exec"
+                }));
+            }
             let mut scene = load_scene(&dir, &project.entry_scene).unwrap();
             scene.entities = vec![serde_json::from_value(serde_json::json!({
                 "entity_id":"events", "transform":{"x":0,"y":0},
@@ -9520,7 +9588,10 @@ pub extern "C" fn retro_run() {
             }
             let before = core.megadrive_hardware_snapshot().unwrap();
             let inspection = before.inspect_hardware();
-            assert_eq!((inspection.width, inspection.height), (width, 224));
+            assert_eq!((inspection.width, inspection.height), (width, height));
+            assert_eq!(inspection.interlace_mode, interlace);
+            let hz = core.video_timing_hz().unwrap();
+            assert!((hz - f64::from(project.fps)).abs() < 1.0, "{name}: {hz} Hz");
             assert_eq!(inspection.sprite_limit, if width == 256 { 64 } else { 80 });
             assert_eq!(before.cram[2], 0x038, "HBlank witness");
             assert_eq!(before.cram[3], 0, "no DMA notification on an empty queue");
@@ -9538,12 +9609,45 @@ pub extern "C" fn retro_run() {
                 after.cram[3], 1,
                 "exactly one notification after that batch"
             );
-            let (_, size, _) = core.get_framebuffer().unwrap();
-            assert_eq!(size.width, width);
+            let (raw, size, format) = core.get_framebuffer().unwrap();
+            assert_eq!(
+                (size.width, size.height),
+                (width, if interlace == 0 { height } else { height * 2 }),
+                "{name}"
+            );
+            let frame = framebuffer_to_rgba(&raw, size, format);
+            if interlace == 2 {
+                let row = |y: usize| &frame.rgba[(y * width as usize + 8) * 4..][..3];
+                assert!(
+                    row(18)[0] > 200 && row(18)[2] < 24,
+                    "{name}: even red = {:?}",
+                    row(18)
+                );
+                assert!(
+                    row(19)[2] > 200 && row(19)[0] < 24,
+                    "{name}: odd blue = {:?}",
+                    row(19)
+                );
+            }
+            if let Some(output) = std::env::var_os("RDS_MD_VIDEO_PROOF_DIR") {
+                let output = PathBuf::from(output);
+                fs::create_dir_all(&output).unwrap();
+                fs::copy(&rom, output.join(format!("{name}.bin"))).unwrap();
+                image::save_buffer(
+                    output.join(format!("{name}.png")),
+                    &frame.rgba,
+                    size.width,
+                    size.height,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
             eprintln!(
-                "MD {width}x224: core={}, sha256={}, HBlank=0x{:X}, DMA witness {} -> {}",
+                "{name}: core={}, sha256={}, {hz:.2} Hz, framebuffer={}x{}, HBlank=0x{:X}, DMA witness {} -> {}",
                 core.loaded_core_label().unwrap_or(""),
                 core.loaded_rom_identity().unwrap().0,
+                size.width,
+                size.height,
                 before.cram[2],
                 before.cram[3],
                 after.cram[3]

@@ -97,7 +97,8 @@ export default function CameraConfigurator({ entityId }: { entityId?: string }) 
   const previewPanel = useRef<HTMLDivElement | null>(null);
   function revealMap() { setPreviewMode("map"); requestAnimationFrame(() => previewPanel.current?.scrollIntoView({ block: "center" })); }
   const megadriveWidth = useEditorStore(state => state.megadriveVideoWidth);
-  const frame = cameraFrame(target, megadriveWidth);
+  const megadriveHeight = useEditorStore(state => state.megadriveVideoHeight);
+  const frame = cameraFrame(target, megadriveWidth, megadriveHeight);
   const config = draft?.camera.visual;
   const isOpen=Boolean(draft);
   useEffect(() => {
@@ -126,14 +127,14 @@ export default function CameraConfigurator({ entityId }: { entityId?: string }) 
   },[activeProjectDir,projectSessionId,isOpen]);
   useEffect(() => {
     if (draft&&clockReady) setPreview(old => sampleCamera(draft.camera, draft.entity.transform, previewPoint, target, old,fps,
-      Object.fromEntries((scene?.entities??[]).filter(e=>e.components.sprite).map(e=>[e.entity_id,e.entity_id===previewId?previewPoint:e.transform])), megadriveWidth));
-  }, [draft, target, previewPoint, scene, previewId, fps, clockReady, megadriveWidth]);
+      Object.fromEntries((scene?.entities??[]).filter(e=>e.components.sprite).map(e=>[e.entity_id,e.entity_id===previewId?previewPoint:e.transform])), megadriveWidth, megadriveHeight));
+  }, [draft, target, previewPoint, scene, previewId, fps, clockReady, megadriveWidth, megadriveHeight]);
   useEffect(() => {
     if (!playing || !draft || !clockReady) return;
     const timer = window.setInterval(() => setPreview(old => sampleCamera(draft.camera, draft.entity.transform, previewPoint, target, old,fps,
-      Object.fromEntries((scene?.entities??[]).filter(e=>e.components.sprite).map(e=>[e.entity_id,e.entity_id===previewId?previewPoint:e.transform])), megadriveWidth)), 1000 / fps);
+      Object.fromEntries((scene?.entities??[]).filter(e=>e.components.sprite).map(e=>[e.entity_id,e.entity_id===previewId?previewPoint:e.transform])), megadriveWidth, megadriveHeight)), 1000 / fps);
     return () => window.clearInterval(timer);
-  }, [playing, draft, target, previewPoint, scene, previewId, fps, clockReady, megadriveWidth]);
+  }, [playing, draft, target, previewPoint, scene, previewId, fps, clockReady, megadriveWidth, megadriveHeight]);
 
   // PLAT06: "Configurar câmera" from the context bar opens this same editor.
   // The first mounted configurator claims the request, so only one dialog opens.
@@ -158,7 +159,7 @@ export default function CameraConfigurator({ entityId }: { entityId?: string }) 
     const followed = scene.entities.find(e => e.entity_id === camera.follow_entity && e.components.sprite)
       ?? scene.entities.find(e => e.components.sprite);
     if (!camera.visual) {
-      camera.visual = cameraPreset(camera.follow_entity ? "platformer" : "fixed", cameraWorldArea(scene, target, megadriveWidth), target, megadriveWidth);
+      camera.visual = cameraPreset(camera.follow_entity ? "platformer" : "fixed", cameraWorldArea(scene, target, megadriveWidth, megadriveHeight), target, megadriveWidth, megadriveHeight);
       camera.offset_x = 0; camera.offset_y = 0;
       camera.follow_entity = followed?.entity_id;
     }
@@ -174,7 +175,7 @@ export default function CameraConfigurator({ entityId }: { entityId?: string }) 
     setDraft(old => old ? { ...old, camera: { ...old.camera, visual: { ...old.camera.visual!, ...patch } } } : old);
   }
   function apply(test = false) {
-    if (!draft || !scene || !config || !clockReady || draft.revision !== sceneRevision || cameraValidation(draft.camera, scene, target,draft.entity.transform,draft.entity.entity_id,megadriveWidth).length) return;
+    if (!draft || !scene || !config || !clockReady || draft.revision !== sceneRevision || cameraValidation(draft.camera, scene, target,draft.entity.transform,draft.entity.entity_id,megadriveWidth, megadriveHeight).length) return;
     const store = useEditorStore.getState();
     store.beginHistoryCapture();
     for (const other of scene.entities) {
@@ -191,8 +192,8 @@ export default function CameraConfigurator({ entityId }: { entityId?: string }) 
     if (test) requestAppCommand("build.run");
   }
   const geometryScene = scene && draft ? { ...scene, entities: [...scene.entities.filter(e=>e.entity_id!==draft.entity.entity_id), { ...draft.entity, components:{...draft.entity.components,camera:draft.camera} }] } : scene;
-  const world = resolveSceneWorldMetrics(geometryScene, target).bounds;
-  const playable = geometryScene ? cameraWorldArea(geometryScene, target, megadriveWidth) : { x: 0, y: 0, ...frame };
+  const world = resolveSceneWorldMetrics(geometryScene, target, megadriveWidth, megadriveHeight).bounds;
+  const playable = geometryScene ? cameraWorldArea(geometryScene, target, megadriveWidth, megadriveHeight) : { x: 0, y: 0, ...frame };
   const fullArea = { x: Math.min(world.minX, config?.bounds.x ?? 0), y: Math.min(world.minY, config?.bounds.y ?? 0),
     width: 0, height: 0 };
   fullArea.width = Math.max(world.maxX, (config?.bounds.x ?? 0) + (config?.bounds.width ?? frame.width)) - fullArea.x;
@@ -219,9 +220,9 @@ export default function CameraConfigurator({ entityId }: { entityId?: string }) 
     if (!restore && config.pattern === id) return;
     setPreviewMode(["rooms", "sequence"].includes(id) ? "map" : "player");
     setPreview(initialCameraSample()); setPlaying(false); setDrawing(null); setPlacingPoint(null);
-    change({ ...cameraPreset(id, config.bounds, target, megadriveWidth), active: config.active });
+    change({ ...cameraPreset(id, config.bounds, target, megadriveWidth, megadriveHeight), active: config.active });
   }
-  const errors = draft && scene ? cameraValidation(draft.camera, scene, target,draft.entity.transform,draft.entity.entity_id,megadriveWidth) : [];
+  const errors = draft && scene ? cameraValidation(draft.camera, scene, target,draft.entity.transform,draft.entity.entity_id,megadriveWidth, megadriveHeight) : [];
   const stale = draft && draft.revision !== sceneRevision;
   const follows = config&&(cameraFollows(config)||config.pattern==="arena");
   function place(p:{x:number;y:number}){

@@ -5012,6 +5012,9 @@ async function runBuildRunAndCollect(sessionId, label, timeoutMs, report, artifa
 }
 
 async function runMdVideoInspectorScenario(sessionId, projectDir) {
+  const pal = process.env.RDS_MD_VIDEO_PROOF === "pal-interlace";
+  const lines = pal ? 240 : 224;
+  const modeLabel = pal ? "Mega Drive H32 PAL, entrelaçamento 1" : "Mega Drive H32";
   if (!(await callAutomationApi(sessionId, "openProject", [projectDir]))) {
     fail("O projeto Mega Drive de prova não abriu.");
   }
@@ -5024,6 +5027,11 @@ async function runMdVideoInspectorScenario(sessionId, projectDir) {
     width.dispatchEvent(new Event("change", { bubbles: true }));
     return true;
   `), 10000, "O seletor H40/H32 não apareceu.");
+  if (pal) {
+    await selectOptionByTestIdNative(sessionId, "project-settings-video-standard", "pal");
+    await selectOptionByTestIdNative(sessionId, "project-settings-video-height", "240");
+    await selectOptionByTestIdNative(sessionId, "project-settings-video-interlace", "1");
+  }
   await waitFor(async () => executeScript(sessionId, `
     const button = [...document.querySelectorAll('[aria-labelledby="project-settings-title"] button')]
       .find(item => item.textContent.trim() === "Salvar Configuracoes");
@@ -5033,15 +5041,17 @@ async function runMdVideoInspectorScenario(sessionId, projectDir) {
   `), 10000, "As configurações de vídeo não puderam ser salvas.");
   await waitFor(async () => {
     const project = JSON.parse(await readFile(path.join(projectDir, "project.rds"), "utf8"));
-    return project.settings?.video_width === 256 && project.resolution?.width === 256;
-  }, 10000, "H32 não foi persistido.");
+    return project.settings?.video_width === 256 && project.resolution?.width === 256 &&
+      project.resolution?.height === lines && (!pal || (project.fps === 50 &&
+        project.settings?.region === "europe" && project.settings?.video_interlace === 1));
+  }, 10000, "O perfil de vídeo não foi persistido.");
   await waitFor(async () => executeScript(sessionId, `
     if (!document.querySelector('[data-testid="md-video-profile"]')?.textContent.includes("H32")) return false;
     const dialog = document.querySelector('[aria-labelledby="project-settings-title"]');
     [...(dialog?.querySelectorAll("button") ?? [])].find(item => item.textContent.trim() === "Cancelar")?.click();
     return true;
   `), 10000, "O hardware da Cena não refletiu H32.");
-  const proof = await runBuildRunAndCollect(sessionId, "Mega Drive H32", 120000, { artifacts: [] }, "md-video-inspector");
+  const proof = await runBuildRunAndCollect(sessionId, modeLabel, 120000, { artifacts: [] }, "md-video-inspector");
   await executeScript(sessionId, `
     const inspector = document.querySelector('[data-testid="md-read-vdp"]')?.closest("details");
     if (inspector) inspector.open = true;
@@ -5049,12 +5059,13 @@ async function runMdVideoInspectorScenario(sessionId, projectDir) {
   await clickByTestId(sessionId, "md-read-vdp");
   const text = await waitFor(async () => {
     const current = await executeScript(sessionId, `return document.querySelector('[data-testid="md-rom-vdp"]')?.textContent ?? "";`);
-    return current.includes("H32 · 256 × 224") && current.includes("64 possíveis") ? current : false;
-  }, 12000, "A leitura do VDP da ROM não confirmou H32.");
+    return current.includes(`H32 · 256 × ${lines}`) && current.includes("64 possíveis") &&
+      (!pal || (current.includes("Entrelaçamento 1") && current.includes("256 × 480"))) ? current : false;
+  }, 12000, "A leitura do VDP da ROM não confirmou o perfil escolhido.");
   await waitFor(async () => executeScript(sessionId, `
     return document.querySelector('[data-testid="viewport-performance-overlay"]')?.textContent.includes(" / 6KB");
   `), 10000, "O overlay de Teste ainda usa o orçamento de DMA do modo anterior.");
-  const screenshot = await captureScreenshot(sessionId, "md-video-inspector-h32.png");
+  const screenshot = await captureScreenshot(sessionId, pal ? "md-video-inspector-pal-240i.png" : "md-video-inspector-h32.png");
   console.log(JSON.stringify({ scenario: "md-video-inspector", romSha256: proof.rom_sha256, vdp: text, screenshot }));
 }
 

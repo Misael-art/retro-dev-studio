@@ -315,6 +315,8 @@ function projectSettingsToPayload(
     region: settings.region,
     video_standard: settings.video_standard,
     video_width: settings.video_width,
+    video_height: settings.video_height,
+    video_interlace: settings.video_interlace,
     internal_rom_name: settings.internal_rom_name,
     sram: { ...settings.sram },
     save_slots: settings.save_slots,
@@ -3102,7 +3104,12 @@ export default function App() {
     if (sceneData.target === "megadrive" || sceneData.target === "snes" || sceneData.target === "sms") {
       setActiveTarget(sceneData.target);
     }
-    useEditorStore.setState({ projectFps: sceneData.project_fps || 60, megadriveVideoWidth: sceneData.project_video_width ?? 320 });
+    useEditorStore.setState({
+      projectFps: sceneData.project_fps || 60,
+      megadriveVideoWidth: sceneData.project_video_width ?? 320,
+      megadriveVideoHeight: sceneData.project_video_height ?? 224,
+      megadriveVideoInterlace: sceneData.project_video_interlace ?? 0,
+    });
     setActiveWorkspace("scene");
     setActiveViewportTab("scene");
     setRightPanelMode("inspector");
@@ -3693,10 +3700,15 @@ export default function App() {
         setProjectSettingsDraft(projectSettingsToPayload(settings));
         if (settings.target === "megadrive" || settings.target === "snes" || settings.target === "sms") {
           const width = settings.video_width ?? 320;
+          const height = settings.video_height ?? 224;
+          const interlace = settings.video_interlace ?? 0;
           const fps = settings.fps ?? (settings.video_standard === "pal" ? 50 : 60);
-          if (settings.target !== previous.activeTarget ||
-              (settings.target === "megadrive" && width !== previous.megadriveVideoWidth) ||
-              fps !== previous.projectFps) {
+          const mdVideoChanged = settings.target === "megadrive" && (
+            width !== previous.megadriveVideoWidth ||
+            height !== previous.megadriveVideoHeight ||
+            interlace !== previous.megadriveVideoInterlace
+          );
+          if (settings.target !== previous.activeTarget || mdVideoChanged || fps !== previous.projectFps) {
             await resetEmulatorSession(true);
             useEditorStore.setState(state => ({
               projectSessionId: state.projectSessionId + 1,
@@ -3709,7 +3721,12 @@ export default function App() {
             }));
           }
           setActiveTarget(settings.target);
-          useEditorStore.setState({ megadriveVideoWidth: width, projectFps: fps });
+          useEditorStore.setState({
+            megadriveVideoWidth: width,
+            megadriveVideoHeight: height,
+            megadriveVideoInterlace: interlace,
+            projectFps: fps,
+          });
         }
       } else {
         setProjectSettingsDraft(payload);
@@ -4982,7 +4999,9 @@ export default function App() {
         const state = useEditorStore.getState();
         const nativeSms = smsRef.current.project;
         const target = nativeSms ? "sms" : state.activeTarget;
-        const sceneWorldMetrics = resolveSceneWorldMetrics(state.activeScene, target);
+        const sceneWorldMetrics = resolveSceneWorldMetrics(
+          state.activeScene, target, state.megadriveVideoWidth, state.megadriveVideoHeight,
+        );
         const currentLiveBuildBlocked =
           state.hwValidationState === "fresh" &&
           Boolean(state.hwStatus && state.hwStatus.errors.length > 0);
@@ -5568,6 +5587,7 @@ export default function App() {
                             current ? { ...current, region } : current
                           );
                         }}
+                        disabled={projectSettingsDraft.target === "megadrive" && projectSettingsDraft.video_height === 240}
                         className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2 text-xs text-[#cdd6f4]"
                       >
                         <option value="world">World</option>
@@ -5608,11 +5628,17 @@ export default function App() {
                         Video
                       </span>
                       <select
+                        data-testid="project-settings-video-standard"
                         value={projectSettingsDraft.video_standard}
                         onChange={(event) => {
                           const video_standard = event.currentTarget.value;
                           setProjectSettingsDraft((current) =>
-                            current ? { ...current, video_standard } : current
+                            current ? {
+                              ...current,
+                              video_standard,
+                              video_height: video_standard === "ntsc" && current.video_height === 240
+                                ? 224 : current.video_height,
+                            } : current
                           );
                         }}
                         className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2 text-xs text-[#cdd6f4]"
@@ -5624,25 +5650,51 @@ export default function App() {
                   </div>
 
                   {projectSettingsDraft.target === "megadrive" && (
-                    <label className="space-y-1 text-xs text-[#cdd6f4]">
-                      <span className="block font-semibold">Área de vídeo · Experimental</span>
-                      <select
-                        data-testid="project-settings-video-width"
-                        value={projectSettingsDraft.video_width ?? 320}
-                        onChange={(event) => {
-                          const video_width = Number(event.currentTarget.value);
-                          setProjectSettingsDraft(current => current ? { ...current, video_width } : current);
-                        }}
-                        className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2"
-                      >
-                        <option value={320}>H40 · 320 × 224 · 80 sprites</option>
-                        <option value={256}>H32 · 256 × 224 · 64 sprites</option>
-                      </select>
-                      <span className="block text-[#a6adc8]">
-                        Define a área da Cena e a largura da ROM autoral no próximo build.
-                        Em projetos C nativos, a ROM segue o código original.
-                      </span>
-                    </label>
+                    <fieldset className="space-y-2 text-xs text-[#cdd6f4]">
+                      <legend className="font-semibold">Área de vídeo · Experimental</legend>
+                      <div className="grid gap-3 md:grid-cols-3">
+                        <label className="space-y-1">
+                          <span className="block">Largura</span>
+                          <select
+                            data-testid="project-settings-video-width"
+                            value={projectSettingsDraft.video_width ?? 320}
+                            onChange={(event) => {
+                              const video_width = Number(event.currentTarget.value);
+                              setProjectSettingsDraft(current => current ? { ...current, video_width } : current);
+                            }}
+                            className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2"
+                          >
+                            <option value={320}>H40 · 320 px · 80 sprites</option>
+                            <option value={256}>H32 · 256 px · 64 sprites</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="block">Linhas ativas</span>
+                          <select data-testid="project-settings-video-height" value={projectSettingsDraft.video_height ?? 224}
+                            onChange={event => {
+                              const video_height = Number(event.currentTarget.value);
+                              setProjectSettingsDraft(current => current ? { ...current, video_height,
+                                region: video_height === 240 ? "europe" : current.region } : current);
+                            }} className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2">
+                            <option value={224}>224 linhas</option>
+                            <option value={240} disabled={projectSettingsDraft.video_standard !== "pal"}>240 linhas · PAL Europa</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="block">Varredura</span>
+                          <select data-testid="project-settings-video-interlace" value={projectSettingsDraft.video_interlace ?? 0}
+                            onChange={event => {
+                              const video_interlace = Number(event.currentTarget.value);
+                              setProjectSettingsDraft(current => current ? { ...current, video_interlace } : current);
+                            }} className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2">
+                            <option value={0}>Progressiva</option>
+                            <option value={1}>Entrelaçamento 1</option>
+                            <option value={2} disabled>Entrelaçamento 2 · C nativo</option>
+                          </select>
+                        </label>
+                      </div>
+                      <p className="text-[#a6adc8]">A Cena usa a área ativa. Projetos C nativos controlam o VDP pelo código original. O modo 2 usa tiles de 8 × 16.</p>
+                    </fieldset>
                   )}
 
                   <div className="grid gap-3 rounded border border-[#313244] bg-[#11111b] p-3 md:grid-cols-[1fr_10rem_8rem]">

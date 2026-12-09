@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 
 import Icon from "../common/Icon";
-import { hudMaxValue, hudProblems, hudSampleText, strikeIds, MD_TEXT_COLUMNS, MD_TEXT_ROWS } from "../../core/hudText";
+import { hudMaxValue, hudProblems, hudSampleText, mdHudGrid, strikeIds } from "../../core/hudText";
 import type { Entity, HudTextComponent } from "../../core/ipc/sceneService";
 import { useEditorStore } from "../../core/store/editorStore";
 
@@ -12,10 +12,13 @@ import { useEditorStore } from "../../core/store/editorStore";
 export default function HudTextInspector({ entity }: { entity: Entity }) {
   const activeScene = useEditorStore((state) => state.activeScene);
   const updateEntity = useEditorStore((state) => state.updateEntity);
+  const width = useEditorStore((state) => state.megadriveVideoWidth);
+  const height = useEditorStore((state) => state.megadriveVideoHeight);
+  const grid = mdHudGrid(width, height);
   const hud = entity.components.hud!;
   const [labelDraft, setLabelDraft] = useState<string | null>(null);
   const labelInputRef = useRef<HTMLInputElement>(null);
-  const problems = hudProblems(hud, activeScene);
+  const problems = hudProblems(hud, activeScene, grid);
   const strikes = strikeIds(activeScene);
 
   const apply = (patch: Partial<HudTextComponent>) => {
@@ -68,8 +71,8 @@ export default function HudTextInspector({ entity }: { entity: Entity }) {
         />
       </label>
       <div className="flex gap-2">
-        {numberField("column", `Coluna (0–${MD_TEXT_COLUMNS - 1})`, MD_TEXT_COLUMNS - 1)}
-        {numberField("row", `Linha (0–${MD_TEXT_ROWS - 1})`, MD_TEXT_ROWS - 1)}
+        {numberField("column", `Coluna (0–${grid.columns - 1})`, grid.columns - 1)}
+        {numberField("row", `Linha (0–${grid.rows - 1})`, grid.rows - 1)}
         {hud.value && !hud.bar_tiles ? numberField("digits", "Dígitos mínimos", 5) : null}
       </div>
       <label className="flex flex-col">
@@ -130,13 +133,16 @@ export function HudExtremes({ entity, labelDraft, onReview, testId = "inspector-
   entity: Entity; labelDraft?: string | null; onReview?: () => void; testId?: string; idPrefix?: string;
 }) {
   const activeScene = useEditorStore(state => state.activeScene);
+  const width = useEditorStore(state => state.megadriveVideoWidth);
+  const height = useEditorStore(state => state.megadriveVideoHeight);
+  const { columns, rows } = mdHudGrid(width, height);
   const hud = entity.components.hud!;
   const [preview, setPreview] = useState<{ value: number; text: "original" | "short" | "long"; light: boolean; cameraX: number } | null>(null);
   const maximum = hudMaxValue(hud, activeScene) ?? 99;
   const previewText = preview ? hudSampleText({
     ...hud, label: preview.text === "short" ? "HP " : preview.text === "long" ? "VIDA DO PERSONAGEM - " : labelDraft ?? hud.label,
   }, preview.value, maximum) : "";
-  const previewClips = hud.column < 0 || hud.row < 0 || hud.column + previewText.length > MD_TEXT_COLUMNS || hud.row >= MD_TEXT_ROWS;
+  const previewClips = hud.column < 0 || hud.row < 0 || hud.column + previewText.length > columns || hud.row >= rows;
   return (
       <details data-testid={testId} className="rounded border border-[#45475a] px-2 py-1"
         onKeyDown={(event) => {
@@ -169,12 +175,12 @@ export function HudExtremes({ entity, labelDraft, onReview, testId = "inspector-
           </label>
           <div role="img" aria-label={`Prévia do HUD na coluna ${hud.column}, linha ${hud.row}: ${previewText}`}
             data-testid={idPrefix + "-frame"}
-            className="relative aspect-[10/7] overflow-hidden rounded border font-mono [container-type:inline-size]"
-            style={{ backgroundColor: preview.light ? "#e7debb" : "#11111b", color: preview.light ? "#211b25" : "#ffffff",
+            className="relative overflow-hidden rounded border font-mono [container-type:inline-size]"
+            style={{ aspectRatio: width / height, backgroundColor: preview.light ? "#e7debb" : "#11111b", color: preview.light ? "#211b25" : "#ffffff",
               backgroundImage: "repeating-linear-gradient(90deg, transparent 0 15px, currentColor 15px 16px)",
               backgroundPositionX: `-${preview.cameraX}px`, backgroundBlendMode: "soft-light" }}>
-            <span className="absolute whitespace-pre" style={{ left: `${100 * hud.column / MD_TEXT_COLUMNS}%`,
-              top: `${100 * hud.row / MD_TEXT_ROWS}%`, fontSize: "2.3cqw", lineHeight: 1 }}>{previewText}</span>
+            <span className="absolute whitespace-pre" style={{ left: `${100 * hud.column / columns}%`,
+              top: `${100 * hud.row / rows}%`, fontSize: `${92 / columns}cqw`, lineHeight: 1 }}>{previewText}</span>
           </div>
           {previewClips && onReview ? <button type="button" data-testid={idPrefix + "-fit-warning"} className="rounded border border-[#fab387] px-2 py-1 text-[#fab387]"
             onClick={onReview}>O texto excede a área. Revisar texto.</button> : null}

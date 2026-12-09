@@ -296,6 +296,8 @@ export interface StoreState {
   activeTarget: StudioVideoTarget;
   projectFps: number;
   megadriveVideoWidth: number;
+  megadriveVideoHeight: number;
+  megadriveVideoInterlace: number;
   activeScenePath: string;
   emulatorLoaded: boolean;
   /** Identidade observada da ROM realmente carregada no core canônico. */
@@ -788,10 +790,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   activeTarget: "megadrive",
   projectFps: 60,
   megadriveVideoWidth: 320,
+  megadriveVideoHeight: 224,
+  megadriveVideoInterlace: 0,
   setActiveProject: (dir, name) =>
     set((state) => ({
       activeProjectDir: dir,
       megadriveVideoWidth: 320,
+      megadriveVideoHeight: 224,
+      megadriveVideoInterlace: 0,
       projectSessionId: state.projectSessionId + 1,
       activeProjectName: name,
       hwStatus: null,
@@ -1333,7 +1339,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (!state.activeScene) return {};
 
       // Auto-inicializa o mapa se ainda é null.
-      const frame = studioFrame(state.activeTarget, state.megadriveVideoWidth);
+      const frame = studioFrame(state.activeTarget, state.megadriveVideoWidth, state.megadriveVideoHeight);
       const width = frame.width / 8;
       const height = frame.height / 8;
       const existingMap = state.activeScene.collision_map;

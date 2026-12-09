@@ -86,7 +86,10 @@ export default function ImageIngress({ onWorkspaceSelect }: { onWorkspaceSelect:
       const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="viewport-scene-canvas"]');
       if (!canvas) return undefined;
       const r = canvas.getBoundingClientRect();if (x < r.left || x > r.right || y < r.top || y > r.bottom) return undefined;
-      const s = useEditorStore.getState();const world = resolveSceneWorldMetrics(s.activeScene, s.activeTarget);
+      const state = useEditorStore.getState();
+      const world = resolveSceneWorldMetrics(
+        state.activeScene, state.activeTarget, state.megadriveVideoWidth, state.megadriveVideoHeight,
+      );
       return { x: Math.round(world.bounds.minX + (x-r.left)*canvas.width/r.width), y: Math.round(world.bounds.minY + (y-r.top)*canvas.height/r.height) };
     };
     const otherDialog = () => Boolean(document.querySelector('[role="dialog"]:not([data-testid="image-ingress-dialog"])'));

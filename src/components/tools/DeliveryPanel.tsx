@@ -5,6 +5,7 @@ import Dialog from "../common/Dialog";
 import Icon from "../common/Icon";
 
 import { describeBuildFreshness } from "../../core/buildFreshness";
+import { mdHudGrid } from "../../core/hudText";
 import { inspectRomMastering } from "../../core/ipc/projectCapabilityService";
 import type { RomMasteringReport } from "../../core/projectCapability";
 import { reviewProject, type AuditedReference, type ReviewItem } from "../../core/projectReview";
@@ -42,6 +43,8 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
   const runningRom = useEditorStore((state) => state.emulatorRomIdentity?.sha256 ?? null);
   const testedBuild = useEditorStore((state) => state.lastBuildTest);
   const activeTarget = useEditorStore((state) => state.activeTarget);
+  const megadriveVideoWidth = useEditorStore((state) => state.megadriveVideoWidth);
+  const megadriveVideoHeight = useEditorStore((state) => state.megadriveVideoHeight);
   const openStudioEditor = useEditorStore((state) => state.openStudioEditor);
   const logMessage = useEditorStore((state) => state.logMessage);
   const [reviewSeq, setReviewSeq] = useState(0);
@@ -79,7 +82,9 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
   }, [activeScene, refreshPalettePlan]);
   const review = useMemo(() => nativeBuild
     ? { errors: 0, warnings: 0, passed: 0, items: [] }
-    : reviewProject(activeScene, references, palettePlan), [activeScene, references, palettePlan, nativeBuild]);
+    : reviewProject(activeScene, references, palettePlan,
+      activeTarget === "megadrive" ? mdHudGrid(megadriveVideoWidth, megadriveVideoHeight) : undefined),
+  [activeScene, references, palettePlan, nativeBuild, activeTarget, megadriveVideoWidth, megadriveVideoHeight]);
   const [mastering, setMastering] = useState<RomMasteringReport | null>(null);
   const [exported, setExported] = useState<ExportResult | null>(null);
   const [error, setError] = useState<string | null>(null);

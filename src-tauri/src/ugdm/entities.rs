@@ -109,7 +109,6 @@ pub struct RetroFXWaveBand {
 }
 
 pub const RETROFX_WAVE_LINES: u16 = 224;
-pub const RETROFX_WAVE_DMA_BYTES: u32 = RETROFX_WAVE_LINES as u32 * 2 * 2;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct RetroFXConfig {
@@ -318,6 +317,10 @@ pub struct ProjectSettings {
     pub video_standard: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_interlace: Option<u8>,
     #[serde(default)]
     pub internal_rom_name: String,
     #[serde(default)]
@@ -334,6 +337,8 @@ impl Default for ProjectSettings {
             region: default_region(),
             video_standard: default_video_standard(),
             video_width: None,
+            video_height: None,
+            video_interlace: None,
             internal_rom_name: String::new(),
             sram: SaveRamConfig::default(),
             save_slots: default_save_slots(),

@@ -6,7 +6,7 @@ A coesão entre plataformas é parte do propósito do RetroDev Studio. A mesma i
 
 **Master System e interação no Desktop E2E do PR #113, 09/12/2026.** `9d197a53` preserva as asserções de ordem dos comandos do devkitSMS e compara seus caminhos com `Path`. A fixture do SMSForge passa a registrar caminhos canônicos, como o fluxo de execução. Fmt, estrutura, lint, TypeScript, Clippy, 1.244 testes Rust e 1.564 testes de frontend passaram no Deck na sessão `2026-12-09T13-59-14-498Z-273069`. No Tauri, a faixa de tiles tem espaço próprio acima do palco, o comando Novo mapa compartilha a barra de autoria e os controles quebram em linhas quando o painel estreita. A faixa de quadros preserva a área clicável da alça de duração. Na sessão `2026-12-09T14-29-32-498Z-302106`, as salas simples e densa passaram em 949 × 593 e 1366 × 768. As três provas de prioridade compararam os pixels da pilastra, da abertura e do controle no Genesis Plus GX.
 
-O [CI de `9d197a53`](https://github.com/Misael-art/retro-dev-studio/actions/runs/48323428980) aprovou os jobs Windows e Linux. Após a quebra de linha nas barras do Canvas, os quatro casos de layout e as três provas de prioridade passaram de novo antes do reinício do Deck, na sessão `2026-12-09T14-43-43-310Z-314034`. Com a faixa de status abaixo do palco, a sessão `2026-12-09T15-24-53-284Z-16701` confirmou o arraste de camada e avançou à pintura. A jornada passa a enquadrar o mapa pela interface antes do clique na célula e ainda precisa da prova completa. Lint, build debug e 1.564 testes de frontend passaram após o reinício.
+O [CI de `9d197a53`](https://github.com/Misael-art/retro-dev-studio/actions/runs/48323428980) aprovou os jobs Windows e Linux. Após a quebra de linha nas barras do Canvas, os quatro casos de layout e as três provas de prioridade passaram de novo antes do reinício do Deck, na sessão `2026-12-09T14-43-43-310Z-314034`. Com a faixa de status abaixo do palco, o WebDriver enquadra o mapa pela interface antes de clicar na mesma célula da prova de pintura. A jornada de referência completa passou os 24 passos no Deck após o reinício, no recibo `2026-12-09T15-38-10-883Z-34425`. Os checks Windows, Linux e Desktop E2E passaram no commit `7c3f3aed` do PR #113, antes de iniciar o trabalho em PAL. [CI](https://github.com/Misael-art/retro-dev-studio/actions/runs/48338339028) · [Desktop E2E](https://github.com/Misael-art/retro-dev-studio/actions/runs/48338338989).
 
 <a id="mega-drive-video-deck"></a>
 
@@ -22,6 +22,25 @@ O [CI de `9d197a53`](https://github.com/Misael-art/retro-dev-studio/actions/runs
 **Percurso desktop no Deck.** O cenário `md-video-inspector` abriu uma cópia da fixture canônica no Tauri, conferiu H40 como padrão, salvou H32 em Configurações e acionou **Testar projeto**. Na ROM `357a52b11bffc9a477a35a12fe321565a67fce36f3a09296337f4c66ec15e091`, o painel mostrou 256 × 224, uma entrada na cadeia da SAT com limite de 64 e 3,5 KiB de blocos com dados. O overlay exibiu o orçamento estimado H32 de 6 KB. Executável `2eef645112ee1c0598af6669702d5b8c990d4fd78b5e226a87bfdadbb44427f5`, captura `md-video-inspector-h32.png` e recibo `2026-12-09T11-26-42-916Z-176145`. A prova é automatizada em Tauri/WebKit no Deck. Consoles físicos, 240 linhas PAL e entrelaçamento seguem com aceite próprio.
 
 A formatação Rust e o Clippy com `-D warnings` passaram. A certificação Full retornou READY no recibo do percurso desktop, com 1.564 testes de frontend aprovados e 14 pulados, 1.244 testes Rust aprovados e 136 ignorados, além das provas oficiais SGDK e PVSnesLib. A prova de eventos SGDK rodou à parte. A suíte de frontend inclui a regressão dos dois mapas com a mesma biblioteca de tiles.
+
+**PAL de 240 linhas e entrelaçamento, 09/12/2026, Experimental.** O perfil autoral SGDK oferece 224 ou 240 linhas e progressivo ou entrelaçamento 1. Selecionar 240 linhas exige PAL e região Europa. Projetos existentes conservam o padrão 224p. Cena, câmera, janela de HUD e transferência do efeito de onda usam a altura lógica. O core entrega ambos os campos no modo entrelaçado e o inspetor mostra o modo do VDP, a dimensão do framebuffer e a frequência informada pelo core. A autoria visual do modo 2 requer recursos de 8 × 16 e integração com o Sprite Engine. A inspeção de ROM e o fluxo C nativo reconhecem esse modo.
+
+**Prova independente no Deck.** Quatro ROMs originais de teste, compiladas com SGDK 2.11 e executadas com Genesis Plus GX 1.7.4 (`46a5521`), conferiram (VDP R1/R12, framebuffer e frequência). No modo 2, um padrão de 8 × 16 mostrou vermelho nas linhas pares e azul nas ímpares. A prova observa a frequência do core e deixa a cadência de jogo/áudio e o console físico com aceites próprios. Recibo `2026-12-09T16-15-29-778Z-58746`, artefatos e hashes em `~/RetroDevStudio-work/sessions/md-video-pal-probe-G5aogC/`.
+
+| ROM de prova | R1 / R12 | Framebuffer | Hz do core |
+| --- | --- | --- | --- |
+| H40 NTSC progressivo | `0x74` / `0x81` | 320 × 224 | 59,92 |
+| H40 PAL progressivo | `0x7C` / `0x81` | 320 × 240 | 49,70 |
+| H32 PAL entrelaçamento 1 | `0x7C` / `0x02` | 256 × 480 | 49,70 |
+| H40 PAL entrelaçamento 2 | `0x7C` / `0x87` | 320 × 480 | 49,70 |
+
+**ROMs geradas pelo Studio no Deck.** A matriz ampliada de `megadrive_video_and_hardware_events_run_in_real_roms` passou com as duas ROMs NTSC de referência e três ROMs PAL. Cada caso preservou a testemunha de HBlank e uma única notificação após o lote de DMA. A prova de modo 2 conferiu as cores dos campos produzidos pelo bloco C da fixture. A primeira tentativa, `2026-12-09T16-33-45-637Z-72776`, expôs que a fixture pulava seu trecho de inicialização. A segunda passou ao executar a inicialização antes da atualização que suprime o envio automático da SAT. Recibo `2026-12-09T16-37-37-495Z-77474`, ROMs e quadros em `~/RetroDevStudio-work/sessions/md-video-pal-integrated-F5xdh7/roms/`.
+
+| ROM PAL gerada pelo Studio | SHA-256 |
+| --- | --- |
+| H40 progressiva · 320 × 240 | `cf3ff6abdc753dc32cbeccb764a49244d676bab175c7a5fb38cffac9008d2dc9` |
+| H32 entrelaçamento 1 · 256 × 480 | `5cd05c3407496e0133966b1db8ad99cd59f38fbb949b737b819a402a2a46e6f7` |
+| H40 entrelaçamento 2 · 320 × 480 | `2e0e12d8355c221e402304abcf5c738e0bdd8bca153ae5fe5f268ad0fc19802c` |
 
 <a id="abertura-kde-deck"></a>
 

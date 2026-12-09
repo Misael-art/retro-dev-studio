@@ -123,6 +123,8 @@ pub struct ProjectSettingsPayload {
     pub region: String,
     pub video_standard: String,
     pub video_width: Option<u32>,
+    pub video_height: Option<u32>,
+    pub video_interlace: Option<u8>,
     pub internal_rom_name: String,
     pub sram: SaveRamConfig,
     pub save_slots: u8,
@@ -136,6 +138,8 @@ pub struct ProjectSettingsSnapshot {
     pub region: String,
     pub video_standard: String,
     pub video_width: Option<u32>,
+    pub video_height: Option<u32>,
+    pub video_interlace: Option<u8>,
     pub internal_rom_name: String,
     pub sram: SaveRamConfig,
     pub save_slots: u8,
@@ -16187,6 +16191,10 @@ pub fn update_project_target(project_dir: &Path, target: &str) -> Result<Project
             .settings
             .video_width
             .unwrap_or(project.resolution.width);
+        project.resolution.height = project
+            .settings
+            .video_height
+            .unwrap_or(project.resolution.height);
     }
     project.palette_mode = spec.palette_mode.to_string();
 
@@ -16201,6 +16209,8 @@ pub fn project_settings_snapshot(project: &Project) -> ProjectSettingsSnapshot {
         region: project.settings.region.clone(),
         video_standard: project.settings.video_standard.clone(),
         video_width: project.settings.video_width,
+        video_height: project.settings.video_height,
+        video_interlace: project.settings.video_interlace,
         internal_rom_name: project.settings.internal_rom_name.clone(),
         sram: project.settings.sram.clone(),
         save_slots: project.settings.save_slots,
@@ -16228,13 +16238,26 @@ pub fn update_project_settings(
         _ => 60,
     };
     let video_width = payload.video_width.or(project.settings.video_width);
+    let video_height = payload.video_height.or_else(|| {
+        project.settings.video_height.map(|height| {
+            if height == 240 && payload.video_standard == "ntsc" {
+                224
+            } else {
+                height
+            }
+        })
+    });
+    let video_interlace = payload.video_interlace.or(project.settings.video_interlace);
     if project.target == "megadrive" {
         project.resolution.width = video_width.unwrap_or(project.resolution.width);
+        project.resolution.height = video_height.unwrap_or(project.resolution.height);
     }
     project.settings = ProjectSettings {
         region: payload.region,
         video_standard: payload.video_standard,
         video_width,
+        video_height,
+        video_interlace,
         internal_rom_name: payload.internal_rom_name.trim().to_string(),
         sram: payload.sram,
         save_slots: payload.save_slots,
@@ -17807,6 +17830,10 @@ pub fn validate_project(project: &Project) -> Result<(), LoadError> {
             .settings
             .video_width
             .unwrap_or(expected_resolution.width);
+        expected_resolution.height = project
+            .settings
+            .video_height
+            .unwrap_or(expected_resolution.height);
     }
     if project.resolution != expected_resolution {
         return Err(LoadError(format!(
@@ -17848,6 +17875,22 @@ fn validate_project_settings(project: &Project) -> Result<(), LoadError> {
     if !matches!(project.settings.video_width, None | Some(256 | 320)) {
         return Err(LoadError(
             "Largura do Mega Drive invalida. Use 256 (H32) ou 320 (H40).".into(),
+        ));
+    }
+    if !matches!(project.settings.video_height, None | Some(224 | 240)) {
+        return Err(LoadError(
+            "Altura do Mega Drive inválida. Use 224 ou 240 linhas.".into(),
+        ));
+    }
+    if !matches!(project.settings.video_interlace, None | Some(0 | 1)) {
+        return Err(LoadError("O projeto autoral do Mega Drive oferece progressivo e entrelaçamento 1. O modo 2 exige padrões de 8 × 16 no código nativo.".into()));
+    }
+    if project.target == "megadrive"
+        && project.settings.video_height == Some(240)
+        && (project.settings.video_standard != "pal" || project.settings.region != "europe")
+    {
+        return Err(LoadError(
+            "240 linhas no Mega Drive exigem vídeo PAL e região Europa.".into(),
         ));
     }
     match project.settings.region.as_str() {
@@ -24582,6 +24625,8 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
             region: "europe".to_string(),
             video_standard: "pal".to_string(),
             video_width: None,
+            video_height: Some(240),
+            video_interlace: Some(1),
             internal_rom_name: "SAVE READY RPG".to_string(),
             sram: SaveRamConfig {
                 enabled: true,
@@ -24591,6 +24636,7 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
             debug_overlay: true,
         };
         project.fps = 50;
+        project.resolution.height = 240;
 
         save_project(&project_dir, &project).expect("save project settings");
         let reloaded = load_project(&project_dir).expect("reload project settings");
@@ -24598,6 +24644,8 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
         assert_eq!(reloaded.schema_version, CURRENT_SCHEMA_VERSION);
         assert_eq!(reloaded.settings.region, "europe");
         assert_eq!(reloaded.settings.video_standard, "pal");
+        assert_eq!(reloaded.resolution.height, 240);
+        assert_eq!(reloaded.settings.video_interlace, Some(1));
         assert_eq!(reloaded.settings.internal_rom_name, "SAVE READY RPG");
         assert!(reloaded.settings.sram.enabled);
         assert_eq!(reloaded.settings.sram.size_bytes, 32768);
@@ -24608,6 +24656,15 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
             fs::read_to_string(project_dir.join("project.rds")).expect("read project.rds");
         assert!(raw_project.contains("\"settings\""));
         assert!(raw_project.contains("\"sram\""));
+        project.settings.region = "usa".into();
+        assert!(save_project(&project_dir, &project)
+            .unwrap_err()
+            .0
+            .contains("Europa"));
+        assert_eq!(
+            load_project(&project_dir).unwrap().settings.region,
+            "europe"
+        );
 
         let _ = fs::remove_dir_all(project_dir);
     }
@@ -24625,6 +24682,8 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                 region: "world".to_string(),
                 video_standard: "ntsc".to_string(),
                 video_width: Some(256),
+                video_height: None,
+                video_interlace: None,
                 internal_rom_name: "  TRIMMED TITLE  ".to_string(),
                 sram: SaveRamConfig {
                     enabled: true,

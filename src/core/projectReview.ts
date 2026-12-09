@@ -3,7 +3,7 @@
 // refletem o que o build realmente recusaria; avisos não bloqueiam um destino válido.
 import type { PalettePlan } from "./palettePlan";
 import { eventsOutsideDuration, occurrenceIds } from "./characterTimeline";
-import { hudBand, hudProblems } from "./hudText";
+import { hudBand, hudProblems, hudWidth, MD_TEXT_COLUMNS, MD_TEXT_ROWS, type HudGrid } from "./hudText";
 import type { AnimationDef, Entity, Scene } from "./ipc/sceneService";
 import { effectiveDurations } from "./mugenAnimationTiming";
 import type { StudioFocus } from "./studioContext";
@@ -58,7 +58,8 @@ function entityReferencing(scene: Pick<Scene, "entities"> | null, path: string):
 export function reviewProject(
   scene: Pick<Scene, "entities"> | null,
   references: AuditedReference[] = [],
-  palettePlan: PalettePlan | null = null
+  palettePlan: PalettePlan | null = null,
+  hudGrid?: HudGrid,
 ): ReviewResult {
   const items: ReviewItem[] = [];
   let checks = 0;
@@ -77,7 +78,7 @@ export function reviewProject(
       target: owner ? { task: "scene", entityId: owner } : { task: "scene" },
     });
   }
-  const band = hudBand(scene);
+  const band = hudBand(scene, hudGrid);
   if (band) {
     checks += 1;
     const firstHud = (scene?.entities ?? []).find((e) => e.components.hud);
@@ -176,7 +177,8 @@ export function reviewProject(
     if (entity.components.hud) {
       checks += 1;
       const hud = entity.components.hud;
-      for (const problem of hudProblems(hud, scene)) {
+      const problems = hudProblems(hud, scene, hudGrid);
+      for (const problem of problems) {
         items.push({
           id: `hud:${entity.entity_id}:${problem}`,
           severity: "error",
@@ -189,10 +191,13 @@ export function reviewProject(
         });
       }
       checks += 1;
-      const width = [...hud.label].length + (hud.value ? hud.digits ?? 3 : 0);
+      const width = hudWidth(hud, scene);
+      const columns = hudGrid?.columns ?? MD_TEXT_COLUMNS;
+      const rows = hudGrid?.rows ?? MD_TEXT_ROWS;
       if (
-        hudProblems(hud, scene).length === 0 &&
-        (hud.column < SAFE_MARGIN_TILES || hud.row < SAFE_MARGIN_TILES || hud.column + width > 40 - SAFE_MARGIN_TILES || hud.row > 27 - SAFE_MARGIN_TILES)
+        problems.length === 0 &&
+        (hud.column < SAFE_MARGIN_TILES || hud.row < SAFE_MARGIN_TILES ||
+          hud.column + width > columns - SAFE_MARGIN_TILES || hud.row >= rows - SAFE_MARGIN_TILES)
       ) {
         items.push({
           id: `hud-safe:${entity.entity_id}`,

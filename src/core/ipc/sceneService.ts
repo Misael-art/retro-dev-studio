@@ -515,6 +515,8 @@ export interface SceneDataResult {
   target: string;
   project_fps?: number | null;
   project_video_width?: number | null;
+  project_video_height?: number | null;
+  project_video_interlace?: number | null;
   scene_path: string;
   studio_context_json?: string | null;
   source_kind: string;

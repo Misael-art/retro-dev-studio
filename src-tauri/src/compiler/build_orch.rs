@@ -5663,6 +5663,8 @@ PY\n"
             region: "europe".to_string(),
             video_standard: "pal".to_string(),
             video_width: None,
+            video_height: None,
+            video_interlace: None,
             internal_rom_name: "SAVE SLOT TEST".to_string(),
             sram: SaveRamConfig {
                 enabled: true,

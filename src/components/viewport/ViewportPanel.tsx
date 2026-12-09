@@ -1,5 +1,5 @@
 import { fighterPositions, smsApronScroll, smsFightArtwork, type ArenaArt } from "../../core/smsFightScene";
-import { megadriveDmaBudget, studioVideoMode, type StudioVideoTarget } from "../../core/studioVideoMode";
+import { megadriveDmaBudget, studioVideoMode } from "../../core/studioVideoMode";
 import MdRomHardwarePanel from "../inspector/MdRomHardwarePanel";
 import { CanvasAuthoringBar, type CanvasPathTool } from "./CanvasAuthoringBar";
 import { entityLockScopeKey } from "../../core/sceneComposition";
@@ -9,7 +9,7 @@ import Dialog from "../common/Dialog";
 import Button from "../common/Button";
 import EmulatorSaveJourneyDialog from "./EmulatorSaveJourneyDialog";
 import CameraConfigurator from "../inspector/CameraConfigurator";
-import { hudBand } from "../../core/hudText";
+import { hudBand, mdHudGrid } from "../../core/hudText";
 import { cellsOnLine, stampTilemapCells, terrainFromBrush, tilemapEraseCell, TILESET_UPDATED_EVENT, type TerrainBrush, type TilesetUpdate } from "../../core/tilemapCells";
 import { defaultPath, dropOffset, ellipsePath, hitPathHandleOrControl, pathBlockedReason, pathIssue, pathWorldPoints, removePoint, sampleSegment, withPoint } from "../../core/objectPath";
 import { describeEntityEditLock, entityEditLock, escapeExitsIsolation, layerCompositionEntities, resolvedTilemapPlanes, restoreTemplateEntityPositions, translateCollisionMap, tilePriorityBands, priorityRegionBetween, type TemplatePositionChange } from "../../core/sceneComposition";
@@ -68,7 +68,7 @@ import {
 import { openProjectSourcePath } from "../../core/ipc/projectService";
 import {
   clampViewportPan,
-  getSceneEntityBounds,
+  getSceneEntityBounds as getEntityBounds,
   getViewportPanForWorldPoint,
   megadriveArtworkRank,
   resolveSceneWorldMetrics,
@@ -128,14 +128,6 @@ const GUIDE_SCREEN_TOLERANCE = 6;
 const GAME_VIEWPORT_PADDING = 24;
 
 type ResizeHandle = "nw" | "ne" | "sw" | "se";
-
-type EntityBounds = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  resizable: boolean;
-};
 
 type QueuedAudioChunk = {
   left: Float32Array;
@@ -304,15 +296,6 @@ function buildSceneDensityStatus(scene: { entities: Entity[] } | null) {
 }
 
 
-function getEntityBounds(
-  entity: Entity,
-  target: StudioVideoTarget,
-  entities: Entity[] = [],
-  megadriveWidth?: number,
-): EntityBounds {
-  return getSceneEntityBounds(entity, target, entities, megadriveWidth);
-}
-
 function entityDisplayLabel(entity: Entity): string {
   return getEntityDisplayName(entity);
 }
@@ -390,6 +373,7 @@ export default function ViewportPanel({
     cancelHistoryCapture,
     activeTarget,
     megadriveVideoWidth,
+    megadriveVideoHeight,
     projectFps,
     emulPaused,
     setEmulPaused,
@@ -423,10 +407,15 @@ export default function ViewportPanel({
   } = useEditorStore();
 
   const frameTarget = smsArt ? "sms" : activeTarget;
-  const projectVideoMode = studioVideoMode(activeTarget, megadriveVideoWidth);
+  const projectVideoMode = studioVideoMode(activeTarget, megadriveVideoWidth, megadriveVideoHeight);
   const preparedArtwork = useMemo(() => smsArt && smsFightArtwork(smsArt), [smsArt]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [gameFrameSize, setGameFrameSize] = useState({ width: MD_WIDTH, height: MD_HEIGHT });
+  // Genesis Plus GX weaves two fields into a double-height buffer. Keep the active
+  // field's proportions in the view while retaining every line in the canvas.
+  const gameDisplayHeight = activeTarget === "megadrive" &&
+    (gameFrameSize.height === 448 || gameFrameSize.height === 480)
+    ? gameFrameSize.height / 2 : gameFrameSize.height;
   const gameViewportStageRef = useRef<HTMLDivElement>(null);
   const sceneStageRef = useRef<HTMLDivElement>(null);
   const sceneCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -752,8 +741,10 @@ export default function ViewportPanel({
     void persistActiveScene(preview.projectDir, "Viewport", "Posições do template restauradas.")
       .catch((error) => logMessage("error", `[Viewport] Falha ao salvar a composição restaurada: ${String(error)}`));
   }
-  const sceneWorld = resolveSceneWorldMetrics(activeScene, frameTarget, megadriveVideoWidth);
-  const hudBandInfo = useMemo(() => (activeTarget === "megadrive" ? hudBand(activeScene) : null), [activeScene, activeTarget]);
+  const sceneWorld = resolveSceneWorldMetrics(activeScene, frameTarget, megadriveVideoWidth, megadriveVideoHeight);
+  const hudBandInfo = useMemo(() => activeTarget === "megadrive"
+    ? hudBand(activeScene, mdHudGrid(megadriveVideoWidth, megadriveVideoHeight))
+    : null, [activeScene, activeTarget, megadriveVideoWidth, megadriveVideoHeight]);
   const selectedImportedContext = selectedEntity
     ? resolveImportedEntityContext(selectedEntity)
     : null;
@@ -789,6 +780,8 @@ export default function ViewportPanel({
       buildCreatorWorkflowContext({
         scene: activeScene,
         target: activeTarget,
+        megadriveWidth: megadriveVideoWidth,
+        megadriveHeight: megadriveVideoHeight,
         selectedEntityId,
         activeTilemapId,
         editorMode,
@@ -802,6 +795,8 @@ export default function ViewportPanel({
       activeTarget,
       activeTilemapId,
       editorMode,
+      megadriveVideoWidth,
+      megadriveVideoHeight,
       selectedEntityId,
       soloEntityId,
       tilePaintTool,
@@ -1134,10 +1129,10 @@ export default function ViewportPanel({
   );
   const focusEntityInViewport = useCallback(
     (entity: Entity) => {
-      const bounds = getEntityBounds(entity, frameTarget, activeScene?.entities ?? [], megadriveVideoWidth);
+      const bounds = getEntityBounds(entity, frameTarget, activeScene?.entities ?? [], megadriveVideoWidth, megadriveVideoHeight);
       focusWorldPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     },
-    [activeScene?.entities, frameTarget, focusWorldPoint, megadriveVideoWidth]
+    [activeScene?.entities, frameTarget, focusWorldPoint, megadriveVideoWidth, megadriveVideoHeight]
   );
   const focusSelectedEntity = useCallback(() => {
     if (!selectedEntity) {
@@ -2316,7 +2311,7 @@ export default function ViewportPanel({
         rect.width - GAME_VIEWPORT_PADDING,
         rect.height - GAME_VIEWPORT_PADDING,
         gameFrameSize.width,
-        gameFrameSize.height
+        gameDisplayHeight
       );
 
       setGameViewportScale((current) => (current === nextScale ? current : nextScale));
@@ -2339,7 +2334,7 @@ export default function ViewportPanel({
 
     window.addEventListener("resize", updateGameScale);
     return () => window.removeEventListener("resize", updateGameScale);
-  }, [activeViewportTab, gameFrameSize.width, gameFrameSize.height]);
+  }, [activeViewportTab, gameFrameSize.width, gameDisplayHeight]);
 
   useEffect(() => {
     if (activeViewportTab !== "game") {
@@ -2740,7 +2735,7 @@ export default function ViewportPanel({
       const tilemap = previewMap && rawMap ? { ...rawMap, cells: undefined } : rawMap;
       const sprite = showSprites ? components.sprite : null;
       if (!tilemap && !sprite) continue;
-      let bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth);
+      let bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
       if (sprite && frameTarget === "megadrive" && components.pose_attachment) {
         const link = components.pose_attachment;
         const parent = compositionEntities.find((item) => item.entity.entity_id === link.actor)?.entity;
@@ -2852,7 +2847,7 @@ export default function ViewportPanel({
     activeScene.entities.forEach((entity: Entity, index: number) => {
       if (hiddenByLayer.has(entity.entity_id)) return;
 
-      const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth);
+      const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
       const x = bounds.x;
       const y = bounds.y;
       const width = bounds.width;
@@ -3078,6 +3073,7 @@ export default function ViewportPanel({
     activeTarget,
     frameTarget,
     megadriveVideoWidth,
+    megadriveVideoHeight,
     projectVideoMode.width,
     activeViewportTab,
     assetCacheVersion,
@@ -3254,7 +3250,7 @@ export default function ViewportPanel({
       pill: "donor" | "staging" | "inferred" | string | null;
     }[] = [];
     orderedEntities.forEach(({ entity, index }) => {
-      const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth);
+      const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
       const x = worldToSceneCanvasX(bounds.x);
       const y = worldToSceneCanvasY(bounds.y);
       const width = scaleSceneDimension(bounds.width);
@@ -3431,7 +3427,7 @@ export default function ViewportPanel({
     if (spotlightEntityId) {
       const spotlightEntity = activeScene.entities.find((entity) => entity.entity_id === spotlightEntityId);
       if (spotlightEntity) {
-        const sb = getEntityBounds(spotlightEntity, frameTarget, activeScene.entities, megadriveVideoWidth);
+        const sb = getEntityBounds(spotlightEntity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
         const sx = worldToSceneCanvasX(sb.x);
         const sy = worldToSceneCanvasY(sb.y);
         const sw = scaleSceneDimension(sb.width);
@@ -3461,7 +3457,7 @@ export default function ViewportPanel({
       const focused = activeScene.entities.filter((entity) => attentionFocus.entityIds.includes(entity.entity_id));
       if (focused.length > 0) {
         const rects = focused.map((entity) => {
-          const fb = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth);
+          const fb = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
           return {
             x: worldToSceneCanvasX(fb.x),
             y: worldToSceneCanvasY(fb.y),
@@ -3494,7 +3490,7 @@ export default function ViewportPanel({
       let maxX = Number.NEGATIVE_INFINITY;
       let maxY = Number.NEGATIVE_INFINITY;
       for (const ent of stagingSprites) {
-        const b = getEntityBounds(ent, frameTarget, activeScene.entities, megadriveVideoWidth);
+        const b = getEntityBounds(ent, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
         minX = Math.min(minX, b.x);
         minY = Math.min(minY, b.y);
         maxX = Math.max(maxX, b.x + b.width);
@@ -3554,7 +3550,7 @@ export default function ViewportPanel({
       const tileSize = tilePaintSize > 0 ? tilePaintSize : 8;
       const target = resolveTilemapTarget(sceneMousePos.x, sceneMousePos.y);
       if (target) {
-        const bounds = getEntityBounds(target.entity, frameTarget, activeScene.entities, megadriveVideoWidth);
+        const bounds = getEntityBounds(target.entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
         const ghostX = bounds.x + target.col * tileSize;
         const ghostY = bounds.y + target.row * tileSize;
         const screenX = worldToSceneCanvasX(ghostX);
@@ -3580,7 +3576,7 @@ export default function ViewportPanel({
           ? activeScene.entities.find((e) => e.entity_id === activeTilemapId)
           : null;
         if (target) {
-          const bounds = getEntityBounds(target, frameTarget, activeScene.entities, megadriveVideoWidth);
+          const bounds = getEntityBounds(target, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
           const minC = Math.min(tilePaintRectPreview.c0, tilePaintRectPreview.c1);
           const maxC = Math.max(tilePaintRectPreview.c0, tilePaintRectPreview.c1);
           const minR = Math.min(tilePaintRectPreview.r0, tilePaintRectPreview.r1);
@@ -3738,6 +3734,7 @@ export default function ViewportPanel({
     activeTarget,
     frameTarget,
     megadriveVideoWidth,
+    megadriveVideoHeight,
     projectVideoMode.width,
     activeViewportTab,
     editorMode,
@@ -3988,7 +3985,7 @@ export default function ViewportPanel({
         continue;
       }
       if (entityEditLock(entity.entity_id, activeScene.layers, lockedIds).locked) {
-        const b = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth);
+        const b = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
         if (!lockedHit && mx >= b.x && mx <= b.x + b.width && my >= b.y && my <= b.y + b.height) lockedHit = entity;
         continue;
       }
@@ -3998,7 +3995,7 @@ export default function ViewportPanel({
       if (entity.components?.sprite && !showSprites) {
         continue;
       }
-      const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth);
+      const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
       if (
         mx >= bounds.x &&
         mx <= bounds.x + bounds.width &&
@@ -4037,7 +4034,7 @@ export default function ViewportPanel({
     if (entityEditLock(entity.entity_id, activeScene.layers, useEditorStore.getState().lockedEntityIdsByScene[entityLockScopeKey(activeProjectDir, activeScenePath)] ?? []).locked) {
       return null;
     }
-    const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth);
+    const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
     if (!bounds.resizable) {
       return null;
     }
@@ -4081,7 +4078,7 @@ export default function ViewportPanel({
       }
     }
     for (const entity of candidates) {
-      const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth);
+      const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
       if (
         mx < bounds.x ||
         my < bounds.y ||
@@ -4147,7 +4144,7 @@ export default function ViewportPanel({
 
     if (tileEditing.draft && workbenchEntity) {
       if (event.button === 0 || event.button === 2) {
-        const bounds = getEntityBounds(workbenchEntity, frameTarget, activeScene.entities, megadriveVideoWidth);
+        const bounds = getEntityBounds(workbenchEntity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
         tileEditing.start({ x: Math.floor(mx - bounds.x), y: Math.floor(my - bounds.y) }, event.button === 2);
       }
       return;
@@ -4373,7 +4370,7 @@ export default function ViewportPanel({
 
     const resizeTarget = moveScope === "entity" ? hitTestResizeHandle(mx, my) : null;
     if (resizeTarget) {
-      const bounds = getEntityBounds(resizeTarget.entity, frameTarget, activeScene.entities, megadriveVideoWidth);
+      const bounds = getEntityBounds(resizeTarget.entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
       setSelectedEntityId(resizeTarget.entity.entity_id);
       dragRef.current = {
         mode: "resize",
@@ -4445,7 +4442,7 @@ export default function ViewportPanel({
       }
     }
 
-    const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth);
+    const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
     setSelectedEntityId(entity.entity_id);
     if (smsArt && !entity.components.sprite) return;
     dragRef.current = {
@@ -5136,7 +5133,7 @@ export default function ViewportPanel({
     return summarizeSceneAssetHealth(refs);
   })();
 
-  const mode = studioVideoMode(frameTarget, megadriveVideoWidth);
+  const mode = studioVideoMode(frameTarget, megadriveVideoWidth, megadriveVideoHeight);
   const targetLabel = mode.label;
   const resolution = `${mode.width}x${mode.height}`;
   const spriteLimit = mode.spriteLimit;
@@ -5942,9 +5939,9 @@ export default function ViewportPanel({
                   className="pointer-events-none absolute border-y border-dashed border-[#f5c2e7]/80 bg-[#f5c2e7]/10"
                   style={{
                     left: cameraWindowRect.left,
-                    top: cameraWindowRect.top + (cameraWindowRect.height * hudBandInfo.rows[0] * 8) / 224,
+                    top: cameraWindowRect.top + hudBandInfo.rows[0] * 8 * viewportZoom,
                     width: cameraWindowRect.width,
-                    height: (cameraWindowRect.height * (hudBandInfo.rows[1] - hudBandInfo.rows[0] + 1) * 8) / 224,
+                    height: (hudBandInfo.rows[1] - hudBandInfo.rows[0] + 1) * 8 * viewportZoom,
                   }}
                   title="Faixa fixa do texto da interface (plano WINDOW): acompanha a tela, não o mundo; o plano A fica coberto nessas linhas"
                 >
@@ -6437,7 +6434,7 @@ export default function ViewportPanel({
                 data-testid="viewport-game-stage"
                 style={{
                   width: gameFrameSize.width * gameViewportScale,
-                  height: gameFrameSize.height * gameViewportScale,
+                  height: gameDisplayHeight * gameViewportScale,
                 }}
               >
                 <canvas
@@ -6449,7 +6446,7 @@ export default function ViewportPanel({
                   style={{
                     imageRendering: "pixelated",
                     width: gameFrameSize.width * gameViewportScale,
-                    height: gameFrameSize.height * gameViewportScale,
+                    height: gameDisplayHeight * gameViewportScale,
                   }}
                   tabIndex={0}
                 />
@@ -6716,7 +6713,7 @@ export default function ViewportPanel({
 
       <div className={compactTools ? "sr-only" : "flex h-6 shrink-0 items-center gap-4 border-t border-[#313244] bg-[#181825] px-3"}>
         <span className="select-none text-[10px] text-[#45475a]">{targetLabel}</span>
-        <span className="select-none text-[10px] text-[#45475a]">{resolution}{!smsArt && " / 60fps"}</span>
+        <span className="select-none text-[10px] text-[#45475a]">{resolution}{!smsArt && ` / ${projectFps}fps`}</span>
         <span data-testid="viewport-scene-sprites" title="Instâncias com componente sprite nesta cena. Metasprites e o jogo C original exigem seu próprio orçamento/captura." className="select-none text-[10px] text-[#45475a]">
           {smsArt ? "Lutadores" : "Sprites"}: {activeScene?.entities.filter((entity) => entity.components.sprite).length ?? 0}{smsArt ? ` · VDP: até ${spriteLimit} sprites` : ` / ${spriteLimit}`}
         </span>

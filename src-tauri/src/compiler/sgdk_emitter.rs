@@ -9,6 +9,7 @@ use crate::compiler::ast_generator::{
 };
 use crate::compiler::build_provenance::{begin_marker, end_marker};
 use crate::core::input_commands::parse_command_notation;
+use crate::hardware::md_profile::MdVideoProfile;
 use std::collections::BTreeMap;
 
 #[derive(Debug)]
@@ -105,7 +106,12 @@ pub fn emit_sgdk_with_collision(
     project_name: &str,
     collision_map_data: Option<&[u8]>,
 ) -> EmitOutput {
-    emit_sgdk_profile(ast, project_name, collision_map_data, 320)
+    emit_sgdk_profile(
+        ast,
+        project_name,
+        collision_map_data,
+        MdVideoProfile::default(),
+    )
 }
 
 pub fn emit_sgdk_with_video(
@@ -120,7 +126,7 @@ pub fn emit_sgdk_with_video(
         ast,
         project_name,
         collision_map_data,
-        project.resolution.width,
+        MdVideoProfile::for_project(project),
     );
     PALETTE.with(|p| *p.borrow_mut() = None);
     output
@@ -130,10 +136,9 @@ fn emit_sgdk_profile(
     ast: &AstOutput,
     project_name: &str,
     collision_map_data: Option<&[u8]>,
-    screen_width: u32,
+    video: MdVideoProfile,
 ) -> EmitOutput {
-    let mut main_c =
-        build_main_c_with_collision(ast, project_name, collision_map_data, screen_width);
+    let mut main_c = build_main_c_with_collision(ast, project_name, collision_map_data, video);
     if ast
         .sprite_assets
         .iter()
@@ -157,7 +162,7 @@ fn build_main_c_with_collision(
     ast: &AstOutput,
     project_name: &str,
     collision_map_data: Option<&[u8]>,
-    screen_width: u32,
+    video: MdVideoProfile,
 ) -> String {
     // Tile ground/walls need rds_solid_at, which exists only with collision map data.
     let tile_helpers = collision_map_data.is_some_and(|data| !data.is_empty());
@@ -177,7 +182,7 @@ fn build_main_c_with_collision(
     WALL_BODIES.with(|cell| *cell.borrow_mut() = bodies);
     PATH_PLATFORMS.with(|cell| *cell.borrow_mut() = super::path_runtime::collect_platforms(ast));
     TILEMAP_PLANES.with(|cell| *cell.borrow_mut() = resolved_tilemap_planes(ast));
-    let main_c = build_main_c_inner(ast, project_name, collision_map_data, screen_width);
+    let main_c = build_main_c_inner(ast, project_name, collision_map_data, video);
     WALL_BODIES.with(|cell| cell.borrow_mut().clear());
     PATH_PLATFORMS.with(|cell| cell.borrow_mut().clear());
     TILEMAP_PLANES.with(|cell| cell.borrow_mut().clear());
@@ -188,8 +193,10 @@ fn build_main_c_inner(
     ast: &AstOutput,
     project_name: &str,
     collision_map_data: Option<&[u8]>,
-    screen_width: u32,
+    video: MdVideoProfile,
 ) -> String {
+    let screen_width = video.width;
+    let screen_height = video.height;
     let mut out = String::new();
     let collision_checks = collect_collision_checks(ast);
     let physics_applications = collect_physics_applications(ast);
@@ -287,13 +294,13 @@ fn build_main_c_inner(
         out.push_str("static s16 rds_camera_ratio_x[2] = {100,100}, rds_camera_ratio_y[2] = {100,100};\nstatic void rds_visual_camera_control(s16 index,s16 action,u16 frames,s16 x,s16 y);\n");
     }
     if let Some((wave, plane)) = wave_band {
-        render_wave_band_definitions(&mut out, wave, plane);
+        render_wave_band_definitions(&mut out, wave, plane, screen_height);
     }
     let camera_follow = visual_camera.is_some() || ast_has_camera_follow(ast);
     if camera_follow {
         // Camera do mundo (Experimental): sprites e planos usam coordenadas de mundo; a tela mostra
         // mundo - camera. Limites = maior tilemap da cena (sem tilemap: so o limite inferior 0).
-        let (max_x, max_y) = camera_world_limits(ast, &tilemap_assets, screen_width);
+        let (max_x, max_y) = camera_world_limits(ast, &tilemap_assets, screen_width, screen_height);
         out.push_str(&format!(
             "static volatile s16 rds_camera_x = 0;\nstatic volatile s16 rds_camera_y = 0;\n#define RDS_CAMERA_MAX_X {max_x}\n#define RDS_CAMERA_MAX_Y {max_y}\n"
         ));
@@ -451,6 +458,7 @@ fn build_main_c_inner(
         ast,
         &collect_logic_var_names(ast),
         screen_width / 8,
+        screen_height / 8,
     ));
     out.push_str(&super::path_runtime::render_decls(ast));
     if has_rom_addq_word {
@@ -474,7 +482,9 @@ fn build_main_c_inner(
         out.push_str("static u16 rds_branch_recovery_index = 0;\n\n");
     }
     if !parallax_layers.is_empty() || !raster_lines.is_empty() {
-        out.push_str("static s16 retro_hscroll_table[224];\n");
+        out.push_str(&format!(
+            "static s16 retro_hscroll_table[{screen_height}];\n"
+        ));
         for (index, _) in parallax_layers.iter().enumerate() {
             out.push_str(&format!(
                 "static s16 retro_parallax_offset_{}_x = 0;\n",
@@ -562,6 +572,12 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
     if screen_width == 256 {
         out.push_str("    VDP_setScreenWidth256();\n    DMA_setMaxTransferSize(IS_PAL_SYSTEM ? 6500 : 6000);\n");
     }
+    if screen_height == 240 {
+        out.push_str("    VDP_setScreenHeight240();\n");
+    }
+    if video.interlace == 1 {
+        out.push_str("    VDP_setReg(12, (VDP_getReg(12) & ~0x06) | 0x02);\n");
+    }
     if has_sprite_pages {
         out.push_str("    rds_init_sprite_pages();\n");
     }
@@ -584,6 +600,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
             ast,
             &collect_logic_var_names(ast),
             screen_width / 8,
+            screen_height / 8,
         ));
     }
     out.push_str(&render_palette_init());
@@ -930,7 +947,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     .into_iter()
                     .find(|h| matches!(node, AstNode::HudText { entity_id, .. } if *entity_id == h.entity_id))
                 {
-                    if super::hud_runtime::validate(&hud, &collect_logic_var_names(ast), ast, screen_width / 8).is_ok() {
+                    if super::hud_runtime::validate(&hud, &collect_logic_var_names(ast), ast, screen_width / 8, screen_height / 8).is_ok() {
                         out.push_str(&super::hud_runtime::render_init(&hud));
                     }
                 }
@@ -1023,7 +1040,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                         "        *rds_logic_recovery_oracle_flags = (logic_var_rom_d0_n ? 1 : 0) | (logic_var_rom_d0_z ? 2 : 0) | (logic_var_rom_d0_v ? 4 : 0) | (logic_var_rom_d0_c ? 8 : 0) | (logic_var_rom_d0_x ? 16 : 0);\n",
                     );
                 }
-                render_retrofx_frame(&mut out, &parallax_layers, &raster_lines, 8);
+                render_retrofx_frame(&mut out, &parallax_layers, &raster_lines, screen_height as usize, 8);
                 out.push_str(&super::mugen_runtime::render_ticks(ast, 8));
                 out.push_str(&render_palette_updates(8));
                 out.push_str(&super::hud_runtime::render_updates(
@@ -1031,6 +1048,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     &collect_logic_var_names(ast),
                     8,
                     screen_width / 8,
+                    screen_height / 8,
                 ));
                 out.push_str(&super::path_runtime::render_updates(ast, 8));
                 out.push_str(&super::path_runtime::render_platform_transport(ast, 8));
@@ -2912,8 +2930,9 @@ fn render_wave_band_definitions(
     out: &mut String,
     wave: &crate::ugdm::entities::RetroFXWaveBand,
     plane: &str,
+    screen_height: u32,
 ) {
-    use crate::ugdm::entities::{RETROFX_WAVE_DMA_BYTES, RETROFX_WAVE_LINES};
+    let dma_bytes = screen_height * 4;
     let first = wave.first_line;
     let end = wave.last_line + 1;
     let phase = wave.phase;
@@ -2934,21 +2953,21 @@ fn render_wave_band_definitions(
         .collect::<Vec<_>>()
         .join(",");
     out.push_str(&format!(
-        r#"// RetroFX wave: {RETROFX_WAVE_DMA_BYTES} B per frame for both line tables.
+        r#"// RetroFX wave: {dma_bytes} B per frame for both line tables.
 static u8 rds_wave_phase = {phase};
 static const u8 rds_wave_offsets[] = {{{offsets}}};
 static const s8 rds_wave_samples[32] = {{{samples}}};
-static s16 rds_wave_a[{RETROFX_WAVE_LINES}], rds_wave_b[{RETROFX_WAVE_LINES}];
+static s16 rds_wave_a[{screen_height}], rds_wave_b[{screen_height}];
 static void rds_wave_scroll(VDPPlane plane, s16 base) {{
     s16 *table = plane == BG_A ? rds_wave_a : rds_wave_b;
-    for (u16 y = 0; y < {RETROFX_WAVE_LINES}; y++) table[y] = base;
+    for (u16 y = 0; y < {screen_height}; y++) table[y] = base;
     if (plane == {plane}) {{
         for (u16 y = {first}; y < {end}; y++) {{
             const u8 index = (u8)(rds_wave_phase + rds_wave_offsets[y - {first}]) >> 3;
             table[y] += rds_wave_samples[index];
         }}
     }}
-    VDP_setHorizontalScrollLine(plane, 0, table, {RETROFX_WAVE_LINES}, DMA_QUEUE);
+    VDP_setHorizontalScrollLine(plane, 0, table, {screen_height}, DMA_QUEUE);
 }}
 "#
     ));
@@ -2958,6 +2977,7 @@ fn render_retrofx_frame(
     out: &mut String,
     parallax_layers: &[ParallaxLayerConfig],
     raster_lines: &[RasterLineConfig],
+    screen_height: usize,
     indent: usize,
 ) {
     if parallax_layers.is_empty() && raster_lines.is_empty() {
@@ -2981,7 +3001,7 @@ fn render_retrofx_frame(
     }
 
     out.push_str(&format!(
-        "{indent}for (u16 retro_line = 0; retro_line < 224; retro_line++) {{\n",
+        "{indent}for (u16 retro_line = 0; retro_line < {screen_height}; retro_line++) {{\n",
         indent = indent_str
     ));
     out.push_str(&format!(
@@ -2989,8 +3009,8 @@ fn render_retrofx_frame(
         indent = indent_str
     ));
     for (index, _) in parallax_layers.iter().enumerate() {
-        let start = (index * 224) / parallax_layers.len();
-        let end = ((index + 1) * 224) / parallax_layers.len();
+        let start = (index * screen_height) / parallax_layers.len();
+        let end = ((index + 1) * screen_height) / parallax_layers.len();
         out.push_str(&format!(
             "{indent}    if (retro_line >= {start} && retro_line < {end}) retro_hscroll_table[retro_line] = -retro_parallax_offset_{index}_x;\n",
             indent = indent_str,
@@ -3011,7 +3031,7 @@ fn render_retrofx_frame(
     }
 
     out.push_str(&format!(
-        "{indent}VDP_setHorizontalScrollLine(BG_A, 0, retro_hscroll_table, 224, DMA);\n",
+        "{indent}VDP_setHorizontalScrollLine(BG_A, 0, retro_hscroll_table, {screen_height}, DMA);\n",
         indent = indent_str
     ));
     if parallax_layers
@@ -3690,11 +3710,12 @@ fn ast_has_camera_follow(ast: &AstOutput) -> bool {
     ast.logic_scripts.iter().any(|script| walk(&script.ops))
 }
 
-/// Maior deslocamento de camera: mundo (maior tilemap) menos a tela 320x224 do Mega Drive.
+/// Maior deslocamento de camera: mundo (maior tilemap) menos a área ativa do perfil do Mega Drive.
 fn camera_world_limits(
     ast: &AstOutput,
     tilemaps: &[TilemapAsset],
     screen_width: u32,
+    screen_height: u32,
 ) -> (i32, i32) {
     let mut width = 0i32;
     let mut height = 0i32;
@@ -3712,7 +3733,10 @@ fn camera_world_limits(
             }
         }
     }
-    ((width - screen_width as i32).max(0), (height - 224).max(0))
+    (
+        (width - screen_width as i32).max(0),
+        (height - screen_height as i32).max(0),
+    )
 }
 
 fn collect_camera_scroll_planes(ast: &AstOutput) -> Vec<&'static str> {
@@ -3884,7 +3908,7 @@ mod tests {
             phase: 64,
         };
         let mut c = String::new();
-        render_wave_band_definitions(&mut c, &config, "BG_B");
+        render_wave_band_definitions(&mut c, &config, "BG_B", 224);
         assert!(c.contains("896 B per frame"));
         assert!(c.contains("rds_wave_offsets[] = {0,32,64,96}"));
         assert!(c.contains("if (plane == BG_B)"));

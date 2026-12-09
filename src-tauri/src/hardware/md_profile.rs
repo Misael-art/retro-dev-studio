@@ -28,6 +28,8 @@ pub const MD_RESOLUTION_H: u32 = 224;
 #[derive(Clone, Copy)]
 pub struct MdVideoProfile {
     pub width: u32,
+    pub height: u32,
+    pub interlace: u8,
     pub sprite_limit: u32,
     pub scanline_limit: u32,
     pub dma_limit: u32,
@@ -41,7 +43,11 @@ impl Default for MdVideoProfile {
 
 impl MdVideoProfile {
     pub fn for_project(project: &crate::ugdm::entities::Project) -> Self {
-        Self::new(project.resolution.width, project.fps)
+        Self {
+            height: project.resolution.height,
+            interlace: project.settings.video_interlace.unwrap_or(0),
+            ..Self::new(project.resolution.width, project.fps)
+        }
     }
 
     pub fn new(width: u32, fps: u32) -> Self {
@@ -49,6 +55,8 @@ impl MdVideoProfile {
             // SGDK's conservative frame budgets scaled by H32 vs H40 memory→VRAM bandwidth.
             return Self {
                 width,
+                height: MD_RESOLUTION_H,
+                interlace: 0,
                 sprite_limit: 64,
                 scanline_limit: 16,
                 dma_limit: if fps == 50 { 6_500 } else { 6_000 },
@@ -56,6 +64,8 @@ impl MdVideoProfile {
         }
         Self {
             width: MD_RESOLUTION_W,
+            height: MD_RESOLUTION_H,
+            interlace: 0,
             sprite_limit: MD_SPRITES_PER_SCREEN,
             scanline_limit: MD_SPRITES_PER_SCANLINE,
             dma_limit: if fps == 50 {
@@ -320,7 +330,11 @@ fn estimate_tilemap_resident_bytes_split(scene: &Scene) -> (u32, u32) {
     (total, hud)
 }
 
-fn analyze_md_vram(scene: &Scene, source_kind: Option<&str>) -> MdVramAnalysis {
+fn analyze_md_vram(
+    scene: &Scene,
+    source_kind: Option<&str>,
+    video: MdVideoProfile,
+) -> MdVramAnalysis {
     #[derive(Debug, Clone, Copy)]
     struct SpriteBankCandidate {
         project_bytes: u32,
@@ -483,7 +497,7 @@ fn analyze_md_vram(scene: &Scene, source_kind: Option<&str>) -> MdVramAnalysis {
     }
     .saturating_add(
         if scene.retrofx.as_ref().is_some_and(|fx| fx.wave.is_some()) {
-            crate::ugdm::entities::RETROFX_WAVE_DMA_BYTES
+            video.height * 4
         } else {
             0
         },
@@ -600,7 +614,7 @@ pub fn validate_scene_with_video(
         )));
     }
 
-    let analysis = analyze_md_vram(scene, source_kind);
+    let analysis = analyze_md_vram(scene, source_kind, video);
     if is_sgdk {
         errors.push(ValidationError::warning(format!(
             "[SGDK Gerenciado] VRAM Analysis: mode={} asset_total={}KB resident={}KB streamable={}KB dma_est/frame={}KB | spr_res={}KB tile={}KB hud={}KB strm_spr={}KB anim_sw={}KB | banks={}/{} cells={}/{} (limites: vram={}KB dma={}KB).",
@@ -803,7 +817,7 @@ pub fn hw_status_with_video(
         .filter(|entity| entity.components.sprite.is_some())
         .count() as u32;
 
-    let analysis = analyze_md_vram(scene, source_kind);
+    let analysis = analyze_md_vram(scene, source_kind, video);
 
     let validation = validate_scene_with_video(scene, source_kind, video);
     let errors: Vec<String> = validation

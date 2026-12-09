@@ -110,6 +110,9 @@ pub fn write_rom_capture_scene(
     snapshot: &VdpSnapshot,
     source: Option<&CaptureSource>,
 ) -> Result<RomSceneCapture, String> {
+    if snapshot.interlace_mode() == 2 {
+        return Err("A captura editável de cena ainda não interpreta os padrões de 8 × 16 do entrelaçamento 2. Veja o quadro da ROM em Teste.".into());
+    }
     let slug = slug(name);
     let scene_id = format!("rom_capture_{slug}");
     let scene_rel = format!("scenes/{scene_id}.json");

@@ -16,6 +16,8 @@ export type EntityFocusTreatment = "normal" | "preview" | "solo" | "muted";
 export interface CreatorWorkflowContextInput {
   scene: Scene | null | undefined;
   target: StudioVideoTarget;
+  megadriveWidth?: number;
+  megadriveHeight?: number;
   selectedEntityId: string | null | undefined;
   activeTilemapId: string | null | undefined;
   editorMode: EditorMode;
@@ -72,6 +74,8 @@ function getPrimaryAction(entity: Entity | null | undefined): CreatorWorkflowCon
 export function buildCreatorWorkflowContext({
   scene,
   target,
+  megadriveWidth,
+  megadriveHeight,
   selectedEntityId,
   activeTilemapId,
   editorMode,
@@ -79,13 +83,13 @@ export function buildCreatorWorkflowContext({
   tilePaintTool,
   soloEntityId,
 }: CreatorWorkflowContextInput): CreatorWorkflowContext {
-  const metrics = resolveSceneWorldMetrics(scene, target);
+  const metrics = resolveSceneWorldMetrics(scene, target, megadriveWidth, megadriveHeight);
   const selectedEntity =
     selectedEntityId && !selectedEntityId.startsWith("layer::")
       ? scene?.entities.find((entity) => entity.entity_id === selectedEntityId) ?? null
       : null;
   const selectedBounds = selectedEntity
-    ? getSceneEntityBounds(selectedEntity, target, scene?.entities ?? [])
+    ? getSceneEntityBounds(selectedEntity, target, scene?.entities ?? [], megadriveWidth, megadriveHeight)
     : null;
   const tilemapEntity =
     activeTilemapId

@@ -21,6 +21,7 @@ pub struct CompiledCameraProgram {
     pub cameras: Vec<CompiledCamera>,
     pub initial: usize,
     pub screen_width: i32,
+    pub screen_height: i32,
     pub fps: i32,
     pub layer_ids: Vec<String>,
     pub errors: Vec<String>,
@@ -69,6 +70,7 @@ pub fn compile(
     scene: &Scene,
     vars: &HashMap<String, String>,
     width: i32,
+    height: i32,
     fps: u32,
 ) -> Option<CompiledCameraProgram> {
     let ids = camera_ids(scene);
@@ -192,7 +194,7 @@ pub fn compile(
             || !(1..=60).contains(&v.response_y)
             || !(1..=256).contains(&v.max_speed)
             || !(0..=width).contains(&v.screen_x)
-            || !(0..=224).contains(&v.screen_y)
+            || !(0..=height).contains(&v.screen_y)
             || v.dead_zone_x < 0
             || v.dead_zone_y < 0
             || v.look_ahead < 0
@@ -267,6 +269,7 @@ pub fn compile(
         initial: ids.iter().position(|id| id == initial_id)?,
         cameras,
         screen_width: width,
+        screen_height: height,
         fps: fps.clamp(1, 120) as i32,
         layer_ids,
         errors,
@@ -362,7 +365,7 @@ pub fn render_definitions(p: &CompiledCameraProgram) -> String {
         };
         configs.push(format!("{{{pattern},{x},{y},{ox},{oy},{ax},{ay},{sx},{sy},{hx},{hy},{rx},{ry},{dx},{dy},{look},{max},{speed},{paused},{minx},{miny},{maxx},{maxy},{back},{ret},{smooth},{ptr},{rs},{rc},{ps},{pc},{ts},{tc},{has},{gx},{gy},{gw},{gh},{priority},{{{ratio_x}}},{{{ratio_y}}}}}",
             pattern=pattern_code(&v.pattern).unwrap_or(0),x=c.x,y=c.y,ox=c.offset_x,oy=c.offset_y,ax=v.anchor_x,ay=v.anchor_y,sx=v.screen_x,sy=v.screen_y,hx=u8::from(v.horizontal),hy=u8::from(v.vertical),
-            rx=v.response_x,ry=v.response_y,dx=v.dead_zone_x,dy=v.dead_zone_y,look=v.look_ahead,max=v.max_speed,speed=v.speed,paused=u8::from(v.paused),minx=b.x,miny=b.y,maxx=b.x+(b.width-p.screen_width).max(0),maxy=b.y+(b.height-224).max(0),
+            rx=v.response_x,ry=v.response_y,dx=v.dead_zone_x,dy=v.dead_zone_y,look=v.look_ahead,max=v.max_speed,speed=v.speed,paused=u8::from(v.paused),minx=b.x,miny=b.y,maxx=b.x+(b.width-p.screen_width).max(0),maxy=b.y+(b.height-p.screen_height).max(0),
             back=u8::from(a.allow_backtracking),ret=u8::from(a.return_to_target),smooth=u8::from(a.smooth_transition),rs=room_start,rc=a.rooms.len(),ps=path_start,pc=a.path.len(),ts=target_start,tc=c.targets.len(),has=u8::from(reg.is_some()),
             gx=reg.map_or(0,|b|b.x),gy=reg.map_or(0,|b|b.y),gw=reg.map_or(1,|b|b.width),gh=reg.map_or(1,|b|b.height),priority=a.priority,ratio_x=ratios(true),ratio_y=ratios(false)));
     }
@@ -575,6 +578,7 @@ mod tests {
             &s,
             &HashMap::from([("hero".into(), "spr_hero".into())]),
             320,
+            224,
             60,
         )
         .unwrap();
@@ -798,6 +802,7 @@ mod tests {
                     ("other".into(), "spr_other".into()),
                 ]),
                 320,
+                224,
                 fps,
             )
             .unwrap();

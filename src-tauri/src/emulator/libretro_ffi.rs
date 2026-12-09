@@ -12,6 +12,7 @@ use crate::tools::reverse::manifest::SaveRamStatus;
 use crate::tools::reverse::trace::{CpuState, ExecutionTraceLog};
 
 const RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: u32 = 10;
+const RETRO_ENVIRONMENT_GET_VARIABLE: u32 = 15;
 const RETRO_MEMORY_SAVE_RAM: u32 = 0;
 const RETRO_MEMORY_SYSTEM_RAM: u32 = 2;
 const RETRO_MEMORY_VIDEO_RAM: u32 = 3;
@@ -942,6 +943,29 @@ impl EmulatorCore {
         self.vdp_snapshot()
     }
 
+    pub fn video_timing_hz(&self) -> Result<f64, String> {
+        let runtime = self
+            .runtime
+            .as_ref()
+            .ok_or("Carregue uma ROM para medir a cadência de vídeo.")?;
+        // Libretro writes the complete geometry and timing structure.
+        let mut info = std::mem::MaybeUninit::<RetroSystemAvInfo>::zeroed();
+        unsafe { (runtime.api.get_system_av_info)(info.as_mut_ptr()) };
+        let fps = unsafe { info.assume_init() }.timing.fps;
+        if fps.is_finite() && fps > 0.0 {
+            Ok(fps)
+        } else {
+            Err("O core Libretro não informou uma cadência de vídeo válida.".into())
+        }
+    }
+
+    pub fn video_frame_size(&self) -> Result<FrameSize, String> {
+        self.handle
+            .lock()
+            .map(|state| state.frame_size)
+            .map_err(|error| error.to_string())
+    }
+
     /// VDP do Master System (modo 4) e os 8 KiB de RAM do Z80, lidos do core em execucao.
     /// Recusa quando a ROM carregada nao e de Master System.
     pub fn master_system_snapshot(
@@ -1780,6 +1804,19 @@ fn c_string_or_default(ptr: *const c_char, fallback: &str) -> String {
 }
 
 unsafe extern "C" fn retro_environment_callback(cmd: u32, data: *mut c_void) -> bool {
+    if cmd == RETRO_ENVIRONMENT_GET_VARIABLE && !data.is_null() {
+        #[repr(C)]
+        struct RetroVariable {
+            key: *const c_char,
+            value: *const c_char,
+        }
+        let variable = &mut *data.cast::<RetroVariable>();
+        if !variable.key.is_null() && CStr::from_ptr(variable.key) == c"genesis_plus_gx_render" {
+            variable.value = c"double field".as_ptr();
+            return true;
+        }
+        return false;
+    }
     if cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT && !data.is_null() {
         let raw = *(data as *const u32);
         if let Some(pixel_format) = PixelFormat::from_raw(raw) {

@@ -5,6 +5,17 @@ import type { HudTextComponent, Scene } from "./ipc/sceneService";
 export const MD_TEXT_COLUMNS = 40;
 export const MD_TEXT_ROWS = 28;
 
+export interface HudGrid {
+  columns: number;
+  rows: number;
+}
+
+const defaultGrid: HudGrid = { columns: MD_TEXT_COLUMNS, rows: MD_TEXT_ROWS };
+
+export function mdHudGrid(width: number, height: number): HudGrid {
+  return { columns: width / 8, rows: height / 8 };
+}
+
 export function hudMaxValue(hud: HudTextComponent, scene: Pick<Scene, "entities"> | null): number | null {
   if (!hud.value) return null;
   return hud.value.kind === "strike_hp" ? strikeHealth(scene).get(hud.value.source) ?? null : 65535;
@@ -25,7 +36,7 @@ export function hudSampleText(hud: HudTextComponent, value: number, maximum: num
 }
 
 /** Problemas que impedem o build no Mega Drive (vazio = cabe e usa a fonte do destino). */
-export function hudProblems(hud: HudTextComponent, scene: Pick<Scene, "entities"> | null): string[] {
+export function hudProblems(hud: HudTextComponent, scene: Pick<Scene, "entities"> | null, grid = defaultGrid): string[] {
   const out: string[] = [];
   const bad = [...hud.label].find((c) => c < " " || c > "~");
   if (bad) out.push(`"${bad}" não existe na fonte padrão do Mega Drive (use letras sem acento, números e símbolos ASCII).`);
@@ -36,8 +47,8 @@ export function hudProblems(hud: HudTextComponent, scene: Pick<Scene, "entities"
   }
   if (!Number.isInteger(hud.column) || !Number.isInteger(hud.row) || hud.column < 0 || hud.row < 0) {
     out.push("Coluna e linha são inteiros a partir de 0.");
-  } else if (hud.row >= MD_TEXT_ROWS || hud.column + hudWidth(hud, scene) > MD_TEXT_COLUMNS) {
-    out.push(`O texto sai da tela: ${hudWidth(hud, scene)} caracteres a partir da coluna ${hud.column}, linha ${hud.row} (grade ${MD_TEXT_COLUMNS}×${MD_TEXT_ROWS}).`);
+  } else if (hud.row >= grid.rows || hud.column + hudWidth(hud, scene) > grid.columns) {
+    out.push(`O texto sai da tela: ${hudWidth(hud, scene)} caracteres a partir da coluna ${hud.column}, linha ${hud.row} (grade ${grid.columns}×${grid.rows}).`);
   }
   if (hud.value?.kind === "strike_hp" && !strikeIds(scene).includes(hud.value.source)) {
     out.push(`O golpe '${hud.value.source}' não existe nos comportamentos da cena.`);
@@ -85,20 +96,20 @@ export interface HudBand {
   coveredPlaneA: string | null;
 }
 
-export function hudBand(scene: Pick<Scene, "entities"> | null): HudBand | null {
+export function hudBand(scene: Pick<Scene, "entities"> | null, grid = defaultGrid): HudBand | null {
   const entities = scene?.entities ?? [];
   const rows = entities
     .map((e) => e.components.hud)
-    .filter((h): h is HudTextComponent => !!h && hudProblems(h, scene).every((problem) => problem.startsWith("O golpe '")))
+    .filter((h): h is HudTextComponent => !!h && hudProblems(h, scene, grid).every((problem) => problem.startsWith("O golpe '")))
     .map((h) => h.row);
   if (rows.length === 0) return null;
   const cameraWorld = entities.some((e) => e.components.camera?.visual?.active || e.components.camera?.follow_entity);
   if (!cameraWorld) return { cameraWorld, plane: "A", rows: null, split: false, coveredPlaneA: null };
-  const half = MD_TEXT_ROWS / 2;
+  const half = grid.rows / 2;
   const min = Math.min(...rows);
   const max = Math.max(...rows);
   const split = min < half && max >= half;
-  const band: [number, number] | null = split ? null : max < half ? [0, max] : [min, MD_TEXT_ROWS - 1];
+  const band: [number, number] | null = split ? null : max < half ? [0, max] : [min, grid.rows - 1];
   const tilemaps = entities.filter((e) => e.components.tilemap);
   return { cameraWorld, plane: "WINDOW", rows: band, split, coveredPlaneA: band && tilemaps[1] ? tilemaps[1].entity_id : null };
 }

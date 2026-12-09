@@ -281,9 +281,7 @@ export function emulatorStop(): Promise<EmulatorCommandResult> {
 }
 
 /**
- * Inicia o loop de renderização a 60fps.
- * Chama `emulator_run_frame` a cada ~16ms e escuta `emulator://frame` para
- * entregar cada frame ao callback `onFrame`.
+ * Inicia o loop de renderização e entrega os quadros do core a `onFrame`.
  *
  * @returns função para parar o loop (chame ao desmontar o componente)
  */
@@ -295,6 +293,8 @@ export async function startFrameLoop(
   let unlisten: UnlistenFn | null = null;
 
   unlisten = await listenToFrames(onFrame);
+  const hz = await invoke<number>("emulator_video_timing").catch(() => 60);
+  const palInterval = hz >= 45 && hz < 55 ? 1000 / hz : null;
 
   function stop() {
     running = false;
@@ -310,9 +310,9 @@ export async function startFrameLoop(
     onError?.(message);
   }
 
-  // Loop a ~60fps usando requestAnimationFrame via setTimeout
   async function tick() {
     if (!running) return;
+    const startedAt = performance.now();
     try {
       const result = await emulatorRunFrame();
       if (!running) return;
@@ -324,7 +324,7 @@ export async function startFrameLoop(
       fail(error);
       return;
     }
-    setTimeout(tick, 16); // ~60fps
+    setTimeout(tick, palInterval === null ? 16 : Math.max(0, palInterval - (performance.now() - startedAt)));
   }
 
   tick();
@@ -589,6 +589,9 @@ export interface MdHardwareInspection {
   frame: number;
   width: number;
   height: number;
+  interlace_mode: number;
+  refresh_hz: number;
+  framebuffer_height: number;
   sprite_limit: number;
   scanline_limit: number;
   pixel_limit: number;

@@ -46,6 +46,8 @@ export default function MdRomHardwarePanel() {
         {vdp && (
           <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1" data-testid="md-rom-vdp">
             <dt>Vídeo</dt><dd>H{vdp.width / 8} · {vdp.width} × {vdp.height} · quadro {vdp.frame}</dd>
+            <dt>Varredura</dt><dd>{vdp.interlace_mode ? `Entrelaçamento ${vdp.interlace_mode}` : "Progressiva"} · {vdp.refresh_hz.toFixed(2)} Hz no core</dd>
+            <dt>Quadro do core</dt><dd>{vdp.width} × {vdp.framebuffer_height}</dd>
             <dt>VRAM</dt><dd>{(vdp.nonzero_vram_bytes / 1024).toFixed(1)} KiB em blocos com dados, de 64 KiB</dd>
             <dt>Entradas na tabela de sprites</dt><dd>{vdp.sat_entries} de {vdp.sprite_limit} possíveis</dd>
             <dt>Pico por linha</dt><dd>{vdp.scanline_sprite_peak}/{vdp.scanline_limit} sprites · {vdp.scanline_pixel_peak}/{vdp.pixel_limit} px</dd>

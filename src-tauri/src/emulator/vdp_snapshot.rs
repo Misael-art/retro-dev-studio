@@ -282,6 +282,7 @@ impl SmsVdpSnapshot {
 pub struct MdVdpInspection {
     pub width: u32,
     pub height: u32,
+    pub interlace_mode: u8,
     pub sprite_limit: u32,
     pub scanline_limit: u32,
     pub pixel_limit: u32,
@@ -301,12 +302,17 @@ impl VdpSnapshot {
     pub fn inspect_hardware(&self) -> MdVdpInspection {
         let width = self.screen_width();
         let height = self.screen_height();
+        let interlace_mode = self.interlace_mode();
+        let tile_height = if interlace_mode == 2 { 16 } else { 8 };
+        let scanlines = height * if interlace_mode == 2 { 2 } else { 1 };
         let profile = crate::hardware::md_profile::MdVideoProfile::new(width, 60);
         let sprites = self.sprites();
-        let lines = (0..height as i32).map(|line| {
+        let lines = (0..scanlines as i32).map(|line| {
             sprites
                 .iter()
-                .filter(|sprite| (sprite.y..sprite.y + sprite.cells_h as i32 * 8).contains(&line))
+                .filter(|sprite| {
+                    (sprite.y..sprite.y + sprite.cells_h as i32 * tile_height).contains(&line)
+                })
                 .fold((0, 0), |(count, pixels), sprite| {
                     (count + 1, pixels + sprite.cells_w as u32 * 8)
                 })
@@ -324,6 +330,7 @@ impl VdpSnapshot {
         MdVdpInspection {
             width,
             height,
+            interlace_mode,
             sprite_limit: profile.sprite_limit,
             scanline_limit: profile.scanline_limit,
             pixel_limit: width,
@@ -358,6 +365,14 @@ impl VdpSnapshot {
             240
         } else {
             224
+        }
+    }
+
+    pub fn interlace_mode(&self) -> u8 {
+        match self.regs[12] & 0x06 {
+            0x02 => 1,
+            0x06 => 2,
+            _ => 0,
         }
     }
 
@@ -553,6 +568,7 @@ impl VdpSnapshot {
         let mut index = 0usize;
         let mut seen = [false; 80];
         let max = if self.screen_width() == 320 { 80 } else { 64 };
+        let doubled_patterns = self.interlace_mode() == 2;
         while index < max && !seen[index] {
             seen[index] = true;
             let at = self.sat_base() + index * 8;
@@ -561,10 +577,14 @@ impl VdpSnapshot {
             let sprite = VdpSprite {
                 slot: index,
                 x: (self.vword(at + 6) & 0x1FF) as i32 - 128,
-                y: (self.vword(at) & 0x3FF) as i32 - 128,
+                y: if doubled_patterns {
+                    (self.vword(at) & 0x3FF) as i32 - 256
+                } else {
+                    (self.vword(at) & 0x1FF) as i32 - 128
+                },
                 cells_w: ((size >> 2) & 3) as usize + 1,
                 cells_h: (size & 3) as usize + 1,
-                tile: (attr & 0x7FF) as usize,
+                tile: (attr & if doubled_patterns { 0x3FF } else { 0x7FF }) as usize,
                 palette: ((attr >> 13) & 3) as usize,
                 hflip: attr & 0x0800 != 0,
                 vflip: attr & 0x1000 != 0,

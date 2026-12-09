@@ -1245,6 +1245,7 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
         scene,
         &sprite_var_names,
         project.resolution.width as i32,
+        project.resolution.height as i32,
         project.fps,
     );
     let uses_visual = scene.entities.iter().any(|e| {

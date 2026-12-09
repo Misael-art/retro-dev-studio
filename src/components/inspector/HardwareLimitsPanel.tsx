@@ -151,7 +151,7 @@ function ScanlineFlickerMap({ prediction, spriteLimit, pixelLimit, camera, slice
   return (
     <div data-testid="scanline-flicker-map" className="border-b border-[#313244] px-3 py-1.5 text-[10px] text-[#a6adc8]">
       <div className="font-semibold uppercase tracking-[0.12em] text-[#bac2de]">Mapa de scanline · Experimental</div>
-      <p className="text-[#6c7086]">Previsão do editor nas {visibleLines} linhas NTSC. O core ainda não confirmou estas linhas.</p>
+      <p className="text-[#6c7086]">Previsão do editor nas {visibleLines} linhas ativas. O core ainda não confirmou estas linhas.</p>
       <p data-testid="scanline-camera-cull">
         {camera
           ? `Câmera ${camera.label}: ${camera.active} na janela · ${camera.outside} fora, sem sprite nesta previsão.`
@@ -187,6 +187,8 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
     sceneRevision,
     activeTarget,
     megadriveVideoWidth,
+    megadriveVideoHeight,
+    megadriveVideoInterlace,
     projectFps,
     activeScene,
   } = useEditorStore();
@@ -202,12 +204,13 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
   const status: HwStatus = hwStatus ?? fallback;
   const pixelLimit = scanlinePixelLimit(activeTarget, megadriveVideoWidth);
   const profile = activeTarget === "megadrive"
-    ? `H${megadriveVideoWidth / 8} · ${megadriveVideoWidth} × 224 · ${projectFps} Hz de projeto`
+    ? `H${megadriveVideoWidth / 8} · ${megadriveVideoWidth} × ${megadriveVideoHeight} · ${projectFps} Hz de projeto${megadriveVideoInterlace === 1 ? " · Entrelaçamento 1" : ""}`
     : null;
-  const visibleLines = activeTarget === "sms" ? 192 : VISIBLE_NTSC_LINES;
+  const visibleLines = activeTarget === "megadrive" ? megadriveVideoHeight
+    : activeTarget === "sms" ? 192 : VISIBLE_NTSC_LINES;
   const collected = spriteSpansFromScene(activeScene);
   const expanded = expandHardwareSpans(collected.spans, activeTarget);
-  const cameraFrame = activeScene ? resolveSceneWorldMetrics(activeScene, activeTarget, megadriveVideoWidth).camera : null;
+  const cameraFrame = activeScene ? resolveSceneWorldMetrics(activeScene, activeTarget, megadriveVideoWidth, megadriveVideoHeight).camera : null;
   const windowed = partitionSpritesByView(expanded.spans, cameraFrame);
   const visibleIds = new Set(windowed.active.map((span) => span.id.split("#")[0]));
   const visibleSlices = expanded.slices.filter((item) => visibleIds.has(item.id));

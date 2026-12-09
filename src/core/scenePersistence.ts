@@ -79,7 +79,9 @@ export async function reloadSceneFromDisk(projectDir: string, scope: string): Pr
       return false;
     }
 
-    useEditorStore.setState({ projectFps: sceneData.project_fps || 60, megadriveVideoWidth: sceneData.project_video_width ?? 320 });
+    useEditorStore.setState({ projectFps: sceneData.project_fps || 60, megadriveVideoWidth: sceneData.project_video_width ?? 320,
+      megadriveVideoHeight: sceneData.project_video_height ?? 224,
+      megadriveVideoInterlace: sceneData.project_video_interlace ?? 0 });
     setActiveScenePath(sceneData.scene_path);
     setActiveScene(hydrated.resolvedScene, hydrated.sourceScene, hydrated.graphs);
     if (selectedEntityId) {
