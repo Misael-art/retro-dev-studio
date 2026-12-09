@@ -5013,14 +5013,14 @@ async function runBuildRunAndCollect(sessionId, label, timeoutMs, report, artifa
 
 const mdMode2Probe = { x: 122, lines: [238, 239] };
 
-async function readMdMode2Fields(sessionId, testId) {
+async function readMdMode2Fields(sessionId, testId, probe = mdMode2Probe) {
   return executeScript(sessionId, `
     const canvas = document.querySelector('[data-testid="' + arguments[0] + '"]');
     if (!(canvas instanceof HTMLCanvasElement) || canvas.height !== 480) return null;
     const ctx = canvas.getContext('2d');
     const { x, lines } = arguments[1];
     return lines.map(y => Array.from(ctx.getImageData(x, y, 1, 1).data).slice(0, 3));
-  `, [testId, mdMode2Probe]);
+  `, [testId, probe]);
 }
 
 async function authorMdMode2Tile(sessionId, projectDir) {
@@ -5076,7 +5076,8 @@ async function authorMdMode2Tile(sessionId, projectDir) {
 }
 
 async function runMdVideoInspectorScenario(sessionId, projectDir) {
-  const mode2 = process.env.RDS_MD_VIDEO_PROOF === "mode2-authoring";
+  const sprites = process.env.RDS_MD_VIDEO_PROOF === "mode2-sprites";
+  const mode2 = sprites || process.env.RDS_MD_VIDEO_PROOF === "mode2-authoring";
   const pal = mode2 || process.env.RDS_MD_VIDEO_PROOF === "pal-interlace";
   const interlace = mode2 ? 2 : 1;
   const lines = pal ? 240 : 224;
@@ -5117,12 +5118,16 @@ async function runMdVideoInspectorScenario(sessionId, projectDir) {
     [...(dialog?.querySelectorAll("button") ?? [])].find(item => item.textContent.trim() === "Cancelar")?.click();
     return true;
   `), 10000, "O hardware da Cena não refletiu H32.");
-  const swatches = mode2 ? await authorMdMode2Tile(sessionId, projectDir) : null;
+  const swatches = mode2 && !sprites ? await authorMdMode2Tile(sessionId, projectDir) : null;
   const proof = await runBuildRunAndCollect(sessionId, modeLabel, 120000, { artifacts: [] }, "md-video-inspector");
   const fields = swatches ? await waitFor(async () => {
     const pixels = await readMdMode2Fields(sessionId, "viewport-game-canvas");
     return pixels?.every((pixel, i) => pixel.every((channel, j) => Math.abs(channel - swatches[i][j]) <= 40)) && pixels;
   }, 10000, "Os dois campos da ROM não correspondem às cores pintadas.") : undefined;
+  const spriteFields = sprites ? await waitFor(async () => {
+    const pixels = await readMdMode2Fields(sessionId, "viewport-game-canvas", { x: 49, lines: [60, 61] });
+    return pixels?.every(([red, green, blue]) => red > 200 && green < 24 && blue < 24) && pixels;
+  }, 10000, "O sprite da cena não apareceu vermelho nos dois campos da ROM.") : undefined;
   await executeScript(sessionId, `
     const inspector = document.querySelector('[data-testid="md-read-vdp"]')?.closest("details");
     if (inspector) inspector.open = true;
@@ -5131,13 +5136,15 @@ async function runMdVideoInspectorScenario(sessionId, projectDir) {
   const text = await waitFor(async () => {
     const current = await executeScript(sessionId, `return document.querySelector('[data-testid="md-rom-vdp"]')?.textContent ?? "";`);
     return current.includes(`H32 · 256 × ${lines}`) && current.includes("64 possíveis") &&
+      (!sprites || /Pico por linha[1-9]\d*\/16 sprites/.test(current)) &&
       (!pal || (current.includes(`Entrelaçamento ${interlace}`) && current.includes("256 × 480"))) ? current : false;
   }, 12000, "A leitura do VDP da ROM não confirmou o perfil escolhido.");
   await waitFor(async () => executeScript(sessionId, `
     return document.querySelector('[data-testid="viewport-performance-overlay"]')?.textContent.includes(" / 6KB");
   `), 10000, "O overlay de Teste ainda usa o orçamento de DMA do modo anterior.");
-  const screenshot = await captureScreenshot(sessionId, mode2 ? "md-video-inspector-mode2.png" : pal ? "md-video-inspector-pal-240i.png" : "md-video-inspector-h32.png");
-  console.log(JSON.stringify({ scenario: "md-video-inspector", romSha256: proof.rom_sha256, vdp: text, fields, screenshot }));
+  const screenshot = await captureScreenshot(sessionId, sprites ? "md-video-inspector-mode2-sprites.png"
+    : mode2 ? "md-video-inspector-mode2.png" : pal ? "md-video-inspector-pal-240i.png" : "md-video-inspector-h32.png");
+  console.log(JSON.stringify({ scenario: "md-video-inspector", romSha256: proof.rom_sha256, vdp: text, fields: spriteFields ?? fields, screenshot }));
 }
 
 // ── MUGEN import pela interface (perfil mugen.character.v1, Experimental) ────────

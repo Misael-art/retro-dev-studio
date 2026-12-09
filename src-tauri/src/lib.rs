@@ -9748,6 +9748,195 @@ pub extern "C" fn retro_run() {
     }
 
     #[test]
+    #[ignore = "Requires the official SGDK and Genesis Plus GX"]
+    fn megadrive_mode2_sprites_move_animate_and_layer_in_real_rom() {
+        let _serial = test_serial_guard();
+        let dir = temp_dir("md-mode2-sprites");
+        let mut project = create_project_skeleton(&dir, "Sprites interlaced", "megadrive").unwrap();
+        project.settings.region = "europe".into();
+        project.settings.video_standard = "pal".into();
+        project.settings.video_height = Some(240);
+        project.settings.video_interlace = Some(2);
+        project.resolution.height = 240;
+        project.fps = 50;
+        crate::core::project_mgr::save_project(&dir, &project).unwrap();
+
+        let palette = [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [255, 255, 0, 255],
+            [0, 255, 255, 255],
+            [255, 0, 255, 255],
+        ];
+        let sheet = "assets/sprites/fields-actor.png";
+        let atlas = "assets/tilesets/pixel/sprites_maptile_00000000000000000000000000000001.png";
+        for path in [sheet, atlas] {
+            fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        }
+        image::RgbaImage::from_fn(48, 16, |x, y| {
+            let color = match x / 16 {
+                0 if (2..4).contains(&x) && (2..4).contains(&y) => [0; 4],
+                0 => palette[(y / 8 * 2 + x / 8) as usize],
+                frame => palette[3 + frame as usize],
+            };
+            image::Rgba(color)
+        })
+        .save(dir.join(sheet))
+        .unwrap();
+        image::RgbaImage::from_fn(8, 16, |_, y| image::Rgba(palette[3 + y as usize % 2]))
+            .save(dir.join(atlas))
+            .unwrap();
+
+        let graph = serde_json::json!({
+            "version":1,
+            "nodes":[
+                {"id":"tick", "type":"event_update", "label":"Update", "x":0, "y":0, "params":{}},
+                {"id":"press", "type":"input_pressed", "label":"A", "x":160, "y":0, "params":{"pad":"JOY_1", "button":"BUTTON_A"}},
+                {"id":"move", "type":"set_position", "label":"Move", "x":320, "y":0, "params":{"target":"actor", "x":96, "y":64}},
+                {"id":"run", "type":"set_animation_state", "label":"Animate", "x":480, "y":0, "params":{"target":"actor", "state":"run"}}
+            ],
+            "edges":[
+                {"id":"e1", "fromNode":"tick", "fromPort":"exec", "toNode":"press", "toPort":"exec"},
+                {"id":"e2", "fromNode":"press", "fromPort":"true", "toNode":"move", "toPort":"exec"},
+                {"id":"e3", "fromNode":"move", "fromPort":"exec", "toNode":"run", "toPort":"exec"}
+            ]
+        });
+        let mut scene = load_scene(&dir, &project.entry_scene).unwrap();
+        let actor: crate::ugdm::entities::Entity = serde_json::from_value(serde_json::json!({
+            "entity_id":"actor", "display_name":"Actor", "transform":{"x":48,"y":30},
+            "components":{"sprite":{
+                "asset":sheet, "frame_width":16, "frame_height":16, "priority":"foreground",
+                "animations":{"idle":{"frames":[0],"fps":8,"loop":true},"run":{"frames":[1,2],"fps":8,"loop":true}}
+            },"logic":{"graph":graph.to_string()}}
+        })).unwrap();
+        let mut control = actor.clone();
+        control.entity_id = "control".into();
+        control.transform.x = 176;
+        control.components.logic = None;
+        scene.entities = vec![
+            serde_json::from_value(serde_json::json!({
+                "entity_id":"fields", "transform":{"x":48,"y":24},
+                "components":{"tilemap":{
+                    "tileset":atlas, "map_width":2, "map_height":2, "plane":"BG_A",
+                    "pattern_height":16, "cells":[1,1,1,1]
+                }}
+            }))
+            .unwrap(),
+            actor,
+            control,
+        ];
+        save_scene(&dir, &project.entry_scene, &scene).unwrap();
+
+        let build = run_build(&dir, |_| {});
+        assert!(build.ok, "{:?}", build.log);
+        let rom = dir.join(build.rom_path);
+        let mut core = EmulatorCore::new(None);
+        core.load_rom(&rom).unwrap();
+        for _ in 0..120 {
+            core.run_frame().unwrap();
+        }
+        let snapshot = core.megadrive_hardware_snapshot().unwrap();
+        assert_eq!(snapshot.interlace_mode(), 2);
+        let sprites = snapshot.sprites();
+        assert!(sprites
+            .iter()
+            .any(|sprite| sprite.x == 48 && sprite.y == 60 && sprite.high));
+        assert!(sprites
+            .iter()
+            .any(|sprite| sprite.x == 176 && sprite.y == 60));
+        let framebuffer = |core: &EmulatorCore| {
+            let (raw, size, format) = core.get_framebuffer().unwrap();
+            assert_eq!((size.width, size.height), (320, 480));
+            framebuffer_to_rgba(&raw, size, format)
+        };
+        let pixel = |frame: &FramePayload, x: usize, y: usize| -> [u8; 4] {
+            let at = (y * frame.width as usize + x) * 4;
+            frame.rgba[at..at + 4].try_into().unwrap()
+        };
+        let matches_color = |frame: &FramePayload, x, y, expected: [u8; 4]| {
+            pixel(frame, x, y)
+                .into_iter()
+                .zip(expected)
+                .all(|(actual, target)| actual.abs_diff(target) <= 24)
+        };
+        let idle = framebuffer(&core);
+        for (x, y, color) in [
+            (49, 60, 0),
+            (49, 61, 0),
+            (57, 60, 1),
+            (49, 76, 2),
+            (57, 76, 3),
+            (50, 64, 3),
+            (50, 65, 4),
+            (177, 60, 0),
+        ] {
+            assert!(
+                matches_color(&idle, x, y, palette[color]),
+                "pixel ({x}, {y}) = {:?}",
+                pixel(&idle, x, y)
+            );
+        }
+
+        let mut animation_frames = [None, None];
+        for frame in 0..36 {
+            core.set_joypad(JoypadState {
+                y: frame < 2,
+                ..JoypadState::default()
+            })
+            .unwrap();
+            core.run_frame().unwrap();
+            let image = framebuffer(&core);
+            for (i, seen) in animation_frames.iter_mut().enumerate() {
+                let color = palette[4 + i];
+                if matches_color(&image, 97, 128, color) && matches_color(&image, 97, 129, color) {
+                    assert!(matches_color(&image, 177, 60, palette[0]));
+                    *seen = Some(image.clone());
+                }
+            }
+        }
+        assert!(
+            animation_frames.iter().all(Option::is_some),
+            "both animation frames must reach both fields"
+        );
+        assert!(core
+            .megadrive_hardware_snapshot()
+            .unwrap()
+            .sprites()
+            .iter()
+            .any(|sprite| sprite.x == 96 && sprite.y == 128));
+
+        if let Some(output) = std::env::var_os("RDS_MD_VIDEO_PROOF_DIR") {
+            let output = PathBuf::from(output);
+            fs::create_dir_all(&output).unwrap();
+            fs::copy(&rom, output.join("md-mode2-sprites.bin")).unwrap();
+            for (name, image) in [
+                ("idle", idle),
+                ("frame-1", animation_frames[0].take().unwrap()),
+                ("frame-2", animation_frames[1].take().unwrap()),
+            ] {
+                image::save_buffer(
+                    output.join(format!("md-mode2-sprites-{name}.png")),
+                    &image.rgba,
+                    image.width,
+                    image.height,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+            for relative in ["project.rds", project.entry_scene.as_str(), sheet, atlas] {
+                let destination = output.join("mode2-sprites-project").join(relative);
+                fs::create_dir_all(destination.parent().unwrap()).unwrap();
+                fs::copy(dir.join(relative), destination).unwrap();
+            }
+        }
+        eprintln!("MD modo 2 sprites: core={}, sha256={}, framebuffer=320x480, posição e animação conferidas",
+            core.loaded_core_label().unwrap(), core.loaded_rom_identity().unwrap().0);
+        core.stop().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     #[ignore = "Requires provisioned official SGDK, JDK and a real Libretro Mega Drive core; writes persistent validation artifacts"]
     fn official_sgdk_nocode_game_builds_and_runs_with_real_toolchain() {
         let _serial = test_serial_guard();

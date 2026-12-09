@@ -362,9 +362,10 @@ fn analyze_md_vram(
         hud_hint: bool,
     }
 
+    let mode2 = video.interlace == 2;
     let mode = if is_sgdk_managed_source(source_kind) {
         MdVramAnalysisMode::SgdkManaged
-    } else if source_kind == Some("builtin") {
+    } else if source_kind == Some("builtin") || mode2 {
         // The canonical authored SGDK emitter uses SPR_addSprite. The pinned
         // engine allocates maxNumTile and uploads the current frame, not the
         // whole animation atlas. Unknown/standalone contexts stay conservative.
@@ -390,9 +391,10 @@ fn analyze_md_vram(
 
         let tiles_w = (sprite.frame_width / 8).max(1);
         let tiles_h = (sprite.frame_height / 8).max(1);
-        let frame_bytes = tiles_w
-            .saturating_mul(tiles_h)
-            .saturating_mul(MD_TILE_BYTES);
+        let frame_bytes =
+            tiles_w
+                .saturating_mul(tiles_h)
+                .saturating_mul(if mode2 { 64 } else { MD_TILE_BYTES });
         let total_frames = sprite_total_frames(sprite);
 
         let sprite_project = frame_bytes.saturating_mul(total_frames);
@@ -413,7 +415,8 @@ fn analyze_md_vram(
                 // imported-project heuristic that omits nonresident banks.
                 // Two frame buffers conservatively bound SGDK's one-frame
                 // allocation plus a queued update. No frame is discarded.
-                let reserved = frame_bytes.saturating_mul(if total_frames > 1 { 2 } else { 1 });
+                let reserved =
+                    frame_bytes.saturating_mul(if total_frames > 1 && !mode2 { 2 } else { 1 });
                 resident_sprite_bytes = resident_sprite_bytes.saturating_add(reserved);
                 streamable_sprite_bytes =
                     streamable_sprite_bytes.saturating_add(sprite_project.saturating_sub(reserved));
@@ -425,7 +428,7 @@ fn analyze_md_vram(
                 }
             }
             MdVramAnalysisMode::SgdkManaged => {
-                let resident_frames = if total_frames <= 1 {
+                let resident_frames = if total_frames <= 1 || mode2 {
                     1
                 } else {
                     2.min(total_frames)
@@ -568,11 +571,6 @@ pub fn validate_scene_with_video(
         .filter(|entity| entity.components.sprite.is_some())
         .count() as u32;
 
-    if video.interlace == 2 && sprite_count > 0 {
-        errors.push(ValidationError::fatal(
-            "A autoria do entrelaçamento 2 usa planos de tiles. Para compilar cenas com sprites, selecione entrelaçamento 1 ou progressivo.",
-        ));
-    }
     if video.interlace != 2
         && scene.entities.iter().any(|entity| {
             entity

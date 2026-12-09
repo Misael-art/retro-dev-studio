@@ -5693,7 +5693,7 @@ export default function App() {
                           </select>
                         </label>
                       </div>
-                      <p className="text-[#a6adc8]">Em Entrelaçamento 2, crie um mapa de tiles na Cena para desenhar as 16 linhas de cada padrão. Projetos C nativos controlam o VDP pelo código original.</p>
+                      <p className="text-[#a6adc8]">No entrelaçamento 2, novos mapas permitem pintar as 16 linhas de cada tile. Os sprites usam a arte e as animações da Cena, com as linhas duplicadas nos dois campos. Projetos C nativos controlam o VDP pelo código original.</p>
                     </fieldset>
                   )}
 

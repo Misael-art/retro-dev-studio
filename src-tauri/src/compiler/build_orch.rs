@@ -2066,6 +2066,11 @@ fn stage_sgdk_interlace_maps(
         header.push_str("\n};\n");
         base += patterns.len();
     }
+    writeln!(
+        header,
+        "#define RDS_MODE2_SPRITE_BASE {base}\n#define RDS_MODE2_SPRITE_LIMIT {pattern_limit}"
+    )
+    .unwrap();
     fs::write(src_dir.join("rds_interlace_maps.h"), header).map_err(|error| error.to_string())
 }
 

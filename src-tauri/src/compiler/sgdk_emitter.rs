@@ -242,23 +242,26 @@ fn build_main_c_inner(
     let sfx_resources = collect_sfx_resources(ast);
     let bgm_tracks = collect_bgm_tracks(ast);
     let runtime_probe_enabled = runtime_evidence_probe_enabled();
-    let managed_sprites = ast
-        .nodes
-        .iter()
-        .filter_map(|node| {
-            if let AstNode::SpawnSprite { resource_name, .. } = node {
-                ast.sprite_assets
-                    .iter()
-                    .find(|a| a.resource_name == *resource_name)
-                    .map(|a| {
-                        u64::from(a.frame_width.div_ceil(8)) * u64::from(a.frame_height.div_ceil(8))
-                    })
-            } else {
-                None
-            }
-        })
-        .sum::<u64>()
-        > 420;
+    let mode2_sprites = mode2 && !ast.sprite_assets.is_empty();
+    let managed_sprites = mode2_sprites
+        || ast
+            .nodes
+            .iter()
+            .filter_map(|node| {
+                if let AstNode::SpawnSprite { resource_name, .. } = node {
+                    ast.sprite_assets
+                        .iter()
+                        .find(|a| a.resource_name == *resource_name)
+                        .map(|a| {
+                            u64::from(a.frame_width.div_ceil(8))
+                                * u64::from(a.frame_height.div_ceil(8))
+                        })
+                } else {
+                    None
+                }
+            })
+            .sum::<u64>()
+            > 420;
     let runtime_probe_scene_id = stable_runtime_probe_id(project_name);
     let runtime_probe_framebuffer_useful = (!ast.sprite_assets.is_empty()
         || !tilemap_assets.is_empty()
@@ -283,6 +286,9 @@ fn build_main_c_inner(
     }
     if mode2 {
         render_interlace_mode2(&mut out);
+    }
+    if mode2_sprites {
+        render_mode2_sprite_adapter(&mut out);
     }
     out.push('\n');
     if super::pose_runtime::needs_screen_position(ast) {
@@ -361,7 +367,7 @@ fn build_main_c_inner(
             .iter()
             .filter(|n| matches!(n, AstNode::SpawnSprite { .. }))
             .count();
-        render_sprite_residency_runtime(&mut out, count);
+        render_sprite_residency_runtime(&mut out, count, mode2_sprites);
     }
 
     let mut sprite_handles: Vec<String> = ast
@@ -630,7 +636,9 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
         match node {
             AstNode::ConfigureCamera(_) => {},
             AstNode::SpriteSystemInit => {
-                if managed_sprites {
+                if mode2_sprites {
+                    out.push_str("    rds_mode2_init_sprites();\n    rds_residency_ready = TRUE;\n");
+                } else if managed_sprites {
                     let background_tiles = tilemap_assets
                         .iter()
                         .flat_map(tilemap_resident_terms)
@@ -1423,9 +1431,112 @@ fn build_resources_res(ast: &AstOutput, mode2: bool) -> String {
     out
 }
 
-fn render_sprite_residency_runtime(out: &mut String, count: usize) {
-    out.push_str(&format!("#define RDS_SPRITE_SLOTS {count}\n"));
+fn render_mode2_sprite_adapter(out: &mut String) {
     out.push_str(r#"
+// SGDK controls animations, callbacks, priority and metasprite grouping.
+// Reserve native pattern indices separately from its 32-byte VRAM allocator.
+static VRAMRegion rds_mode2_sprite_vram;
+static const TileSet *rds_mode2_uploaded[RDS_MODE2_SPRITE_LIMIT - RDS_MODE2_SPRITE_BASE + 1];
+
+static void rds_mode2_init_sprites(void)
+{
+    SPR_initEx(1);
+    if (RDS_MODE2_SPRITE_BASE < RDS_MODE2_SPRITE_LIMIT)
+        VRAM_createRegion(&rds_mode2_sprite_vram, RDS_MODE2_SPRITE_BASE,
+            RDS_MODE2_SPRITE_LIMIT - RDS_MODE2_SPRITE_BASE);
+}
+
+static Sprite *rds_mode2_add_sprite(const SpriteDefinition *definition, s16 x, s16 y, u16 attributes)
+{
+    s16 base = 0;
+    if (definition->maxNumTile) {
+        if (!rds_mode2_sprite_vram.vram) return NULL;
+        base = VRAM_alloc(&rds_mode2_sprite_vram, definition->maxNumTile);
+        if (base < 0) return NULL;
+        rds_mode2_uploaded[base - RDS_MODE2_SPRITE_BASE] = NULL;
+    }
+    Sprite *sprite = SPR_addSpriteEx(definition, x, y, (attributes & TILE_ATTR_MASK) | base, 0);
+    if (!sprite && base) VRAM_free(&rds_mode2_sprite_vram, base);
+    return sprite;
+}
+
+static void rds_mode2_release_sprite(Sprite *sprite)
+{
+    const u16 base = sprite->attribut & TILE_INDEX_MASK;
+    if (base >= RDS_MODE2_SPRITE_BASE && base < RDS_MODE2_SPRITE_LIMIT)
+        VRAM_free(&rds_mode2_sprite_vram, base);
+    SPR_releaseSprite(sprite);
+}
+
+static void rds_mode2_expand_sprite_tiles(u32 *destination, const u32 *source, u16 count)
+{
+    for (u16 row = 0; row < count * 8; row++) {
+        *destination++ = *source;
+        *destination++ = *source++;
+    }
+}
+
+static void rds_mode2_upload_sprite(u16 base, const TileSet *tiles)
+{
+    // Generated SPRITE resources use NONE compression and column-major VDP tile order.
+    const u16 count = tiles->numTile;
+    const u16 size = count * 64;
+    const u32 *source = FAR_SAFE(tiles->tiles, count * 32);
+    const u16 budget = DMA_getMaxTransferSize();
+    u32 *staging = NULL;
+    if (!budget || (u32) DMA_getQueueTransferSize() + size <= budget)
+        staging = DMA_allocateAndQueueDma(DMA_VRAM, base * 64, size / 2, 2);
+    if (staging) {
+        rds_mode2_expand_sprite_tiles(staging, source, count);
+        return;
+    }
+
+    // A full queue must never publish new SAT entries with stale graphics.
+    u32 patterns[4 * 16];
+    for (u16 offset = 0; offset < count;) {
+        const u16 remaining = count - offset;
+        const u16 batch = remaining < 4 ? remaining : 4;
+        rds_mode2_expand_sprite_tiles(patterns, source + offset * 8, batch);
+        VDP_loadTileData(patterns, (base + offset) * 2, batch * 2, CPU);
+        offset += batch;
+    }
+}
+
+static void rds_mode2_update_sprites(void)
+{
+    SPR_update();
+    for (Sprite *sprite = firstSprite; sprite; sprite = sprite->next) {
+        if (!sprite->visibility || !sprite->frame) continue;
+        const u16 base = sprite->attribut & TILE_INDEX_MASK;
+        if (base < RDS_MODE2_SPRITE_BASE || base >= RDS_MODE2_SPRITE_LIMIT) continue;
+        const TileSet *tiles = sprite->frame->tileset;
+        const u16 slot = base - RDS_MODE2_SPRITE_BASE;
+        if (tiles != rds_mode2_uploaded[slot] && tiles->numTile) {
+            rds_mode2_upload_sprite(base, tiles);
+            rds_mode2_uploaded[slot] = tiles;
+        }
+    }
+
+    // SPR_update queues DMA from this cache. Double Y (including its bias)
+    // before VBlank reads the cache, leaving X, SIZE, attributes and links intact.
+    u8 link = 0;
+    do {
+        VDPSprite *entry = &vdpSpriteCache[link];
+        entry->y = ((u16)entry->y * 2) & 0x03FF;
+        link = entry->link;
+    } while (link && link < SAT_MAX_SIZE);
+}
+
+#define SPR_addSprite(definition, x, y, attributes) rds_mode2_add_sprite((definition), (x), (y), (attributes))
+#define SPR_releaseSprite(sprite) rds_mode2_release_sprite((sprite))
+#define SPR_update() rds_mode2_update_sprites()
+"#);
+}
+
+fn render_sprite_residency_runtime(out: &mut String, count: usize, mode2: bool) {
+    out.push_str(&format!("#define RDS_SPRITE_SLOTS {count}\n"));
+    out.push_str(
+        r#"
 /* Keep logical state offscreen; only viewport residents consume sprite VRAM.
  * Macros below adapt the generated operations, not SGDK library internals. */
 typedef struct {
@@ -1449,12 +1560,20 @@ static RdsSpriteSlot *rds_sprite_slot(Sprite **instance) {
         if (rds_sprite_slots[i].instance == instance) return &rds_sprite_slots[i];
     return NULL;
 }
-static void rds_init_sprite_residency(u32 backgroundTiles) {
+"#,
+    );
+    if !mode2 {
+        out.push_str(
+            r#"static void rds_init_sprite_residency(u32 backgroundTiles) {
     u32 available = TILE_FONT_INDEX - TILE_USER_INDEX;
     if (backgroundTiles >= available) { rds_residency_error = 1; return; }
     SPR_initEx((u16)(available - backgroundTiles));
     rds_residency_ready = TRUE;
 }
+"#,
+        );
+    }
+    out.push_str(r#"
 static void rds_register_sprite(Sprite **instance, const SpriteDefinition *definition,
                                s16 *x, s16 *y, u16 attributes, FrameChangeCallback *on_frame_change) {
     RdsSpriteSlot *slot = &rds_sprite_slots[rds_sprite_slot_count++];
