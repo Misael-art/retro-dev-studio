@@ -2,6 +2,21 @@
 
 A coesão entre plataformas é parte do propósito do RetroDev Studio. A mesma interface deve tornar acessível a produção de jogos simples e avançados, inclusive quando uma operação exige técnicas complexas do hardware. Obedecer ao perfil de plataforma no editor, no código gerado e na execução. Modos de criação, seleção, desfazer e refazer, organização das ferramentas e navegação devem continuar familiares ao trocar de console. Um projeto externo pode fornecer uma referência de jogo, um formato de entrada ou ferramentas da cadeia de compilação. A estrutura de autoria pertence ao Studio.
 
+<a id="mega-drive-video-deck"></a>
+
+**Mega Drive H32/H40 e inspetor da ROM, 09/12/2026, Experimental.** O [diagnóstico por componente](03_ROADMAP_MVP.md#cobertura-mega-drive-hardware) registra a ordem das ferramentas e os aceites pendentes. Configurações do Projeto grava a largura e preserva H40 para projetos legados. Cena, câmera, limites e geração SGDK autoral usam a dimensão selecionada. O painel Teste lê a dimensão e as tabelas do VDP da ROM identificada pelo SHA-256 e apresenta a demanda por linha derivada da SAT. A ocupação de VRAM indica blocos com dados. O orçamento de DMA na Cena continua estimado.
+
+**ROMs de prova no Deck.** O teste `megadrive_video_and_hardware_events_run_in_real_roms` passou com SGDK 2.11 e Genesis Plus GX 1.7.4, commit do core `46a5521`. Nas duas ROMs, os registradores e o framebuffer confirmaram o modo, HBlank acendeu a testemunha verde (`CRAM[2] = 0x038`) e o contador de DMA foi de zero a um após transferir a cor pedida. O gráfico de prova deixa a fila sem trabalho entre transferências para verificar que o evento não repete. HBlank usa o retorno de interrupção do SGDK e entrega a notificação ao grafo fora da IRQ. DMA cobre lotes automáticos da fila SGDK. O recibo da rodada é `2026-12-09T10-56-15-653Z-152628`.
+
+| Modo | ROM SHA-256 |
+| --- | --- |
+| H40 · 320 × 224 | `b638279b281103454ae2e06da6404846894c3616b459ca9e15766c0993037308` |
+| H32 · 256 × 224 | `1a04b307facd388d36978754aafba7bf5aefe7c275569f7ce3463012a14c93fb` |
+
+**Percurso desktop no Deck.** O cenário `md-video-inspector` abriu uma cópia da fixture canônica no Tauri, conferiu H40 como padrão, salvou H32 em Configurações e acionou **Testar projeto**. Na ROM `357a52b11bffc9a477a35a12fe321565a67fce36f3a09296337f4c66ec15e091`, o painel mostrou 256 × 224, uma entrada na cadeia da SAT com limite de 64 e 3,5 KiB de blocos com dados. O overlay exibiu o orçamento estimado H32 de 6 KB. Executável `2eef645112ee1c0598af6669702d5b8c990d4fd78b5e226a87bfdadbb44427f5`, captura `md-video-inspector-h32.png` e recibo `2026-12-09T11-26-42-916Z-176145`. A prova é automatizada em Tauri/WebKit no Deck. Consoles físicos, 240 linhas PAL e entrelaçamento seguem com aceite próprio.
+
+A formatação Rust e o Clippy com `-D warnings` passaram. A certificação Full retornou READY no recibo do percurso desktop, com 1.564 testes de frontend aprovados e 14 pulados, 1.244 testes Rust aprovados e 136 ignorados, além das provas oficiais SGDK e PVSnesLib. A prova de eventos SGDK rodou à parte. A suíte de frontend inclui a regressão dos dois mapas com a mesma biblioteca de tiles.
+
 <a id="abertura-kde-deck"></a>
 
 **Tela de abertura do atalho KDE, 09/12/2026.** `scripts/open-development.sh` inicia `scripts/retrodev-bootsplash.qml` antes de conferir a versão local. A mesma operação informa quando consulta o Fôlego, compila ou abre o editor. A janela de abertura sai quando o launcher encontra a janela do processo que iniciou, quando há erro ou após 35 segundos na etapa de abertura do editor. `Esc` e **Ocultar** dispensam a tela sem cancelar a operação. Em host sem as ferramentas gráficas usadas pelo atalho, valem a abertura e as mensagens normais do launcher.

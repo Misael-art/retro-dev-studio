@@ -674,6 +674,32 @@ O cenário portátil usa uma imagem composta de 256 × 192, tiles de 8 × 8, uma
 
 **Aceite no Deck · 08/12/2026.** Uma cópia do mesmo projeto autoral passou pelo seletor e por **Testar projeto** em SMS, Mega Drive e SNES. O roteiro conferiu os dados compartilhados após cada troca de alvo. No emulador interno, cada cartucho mostrou a arte do cenário e do chão, respondeu ao mesmo comando de salto, voltou ao chão e removeu os dois redemoinhos em contatos separados. A prova atualiza o estado do Saci descrito em S3. A jornada de criação do zero pelo assistente e edição do pulo pelo grafo continua com aceite próprio. O [registro de evidência e escopo](06_AI_MEMORY_BANK.md#saci-portabilidade-deck) conserva os resultados por ROM.
 
+<a id="cobertura-mega-drive-hardware"></a>
+
+### Cobertura do hardware Mega Drive · diagnóstico e ferramentas · 09/12/2026
+
+O fluxo autoral SGDK já gera ROM com planos A/B, Window, prioridade, sprites, câmera, mapas, colisão, scroll por linha e áudio XGM. O Saci do Vento comprova cenário, chão, salto e coleta no Genesis Plus GX no Deck. A cobertura do hardware base continua **Experimental**.
+
+| Domínio | Cobertura a completar | Ferramenta e aceite |
+| --- | --- | --- |
+| Vídeo e regiões | H32 e H40 de 224 linhas, 240 linhas PAL, entrelaçamento 1/2, área segura e temporização a 50/60 Hz. | Perfil em Configurações com a mesma resolução na Cena, nas restrições e na ROM autoral. Provar os registradores e o framebuffer por modo, além do ritmo de jogo e áudio por região. |
+| VDP e raster | Scroll horizontal por faixa de oito linhas, vertical por coluna de dois tiles, controle de A/B/Window, regras de prioridade, shadow/highlight e trocas de paleta por linha. | Integrar Cena, Paletas e RetroFX em uma prévia de composição e régua de scanlines. Medir mudanças de scroll, paleta e registradores nos limites de HBlank/VBlank. |
+| Sprites | Confrontar fatiamento e previsão de overflow com a SAT. Medir saturação e seleção de sprites por linha e validar descarte fora da câmera, redução de peças e rotação de prioridade. | Evoluir Hardware Limits e a leitura da ROM em Teste. Mostrar demanda real da SAT, orçamento por modo e efeito observável no framebuffer por pose. |
+| VRAM, DMA e mapas | Residência e transferências por recurso/quadro, incluindo prioridade, espera e fila cheia. Carregamento por linhas e colunas para mapas maiores que os planos físicos, com colisão coerente. Deduplicação, flips e troca de tiles animados com economia mensurável. | Unir biblioteca de tiles, VRAM Viewer e Deep Profiler. Acompanhar câmera e memória, confrontar a previsão com os dados da ROM e verificar a continuação do mapa sem sobrescrita nem tearing. |
+| 68000, Z80 e barramento | Símbolos, registradores, pontos de parada, pilha e memória. Ciclos por rotina, IRQs e concorrência de DMA com áudio. | Estender a bancada de depuração com telemetria explícita do core quando exposta. Distinguir snapshots, estimativas e eventos observados. |
+| YM2612, PSG e PCM | Instrumentos FM, tom e ruído PSG, envelopes, estéreo, mixagem, prioridades, loops e fades. Uso do DAC no canal 6, custo do Z80 e efeitos de DMA. | Bancada de áudio sobre a importação atual com XGM, opção XGM2 e drivers específicos. Medir áudio concorrente e tempo em PAL/NTSC. |
+| Portas e periféricos | Controles de três e seis botões simultâneos, Team Player, EA 4-Way Play, Mega Mouse, Menacer e Justifier. Declarar portas e periféricos dependentes da revisão. | Configurador por porta e monitor de entrada em Teste, com calibração e testes simultâneos no core e no periférico físico. |
+| Cartucho e saves | ROM linear e em bancos, SRAM persistente, EEPROM por placa, cabeçalho, checksum, boot com TMSS e conflitos de endereços. | Evoluir configuração, exportação e teste do cartucho. Gravar e recuperar progresso após fechar e reabrir na mesma mídia. |
+| Expansões | Mega-CD (segundo 68000, Word RAM, PCM, trilhas, escala/rotação), 32X (dois SH-2, framebuffer e PWM), SVP e lock-on. Power Base Converter nas revisões compatíveis. | Perfis de alvo e provas próprios. Reutilizar o editor e validar toolchain, mídia, emulação e hardware físico por expansão. |
+
+A primeira fatia avança **H32/H40 em 224 linhas** no projeto autoral e a amostra de VDP da ROM em Teste. Os orçamentos da Cena continuam estimativas. A leitura da ROM registra dimensão, blocos de VRAM com dados e demanda calculada a partir da SAT observada. Cortes reais de sprites por linha, transferências por recurso e rastreamento de ciclos ficam com aceites próprios. C nativo conserva o controle do modo no fonte original.
+
+**Contrato inicial dos eventos Mega Drive.** HBlank habilita a interrupção horizontal e registra a ocorrência. O grafo recebe uma notificação por quadro com HBlank observado e executa fora da interrupção. DMA concluído notifica depois de processar um lote não vazio da fila automática do SGDK e aguardar o VDP. A notificação cobre o lote da fila, e transferências manuais diretas têm integração própria. Os aceites desta fatia usam ROMs autorais mínimas nos dois modos, com evidência do registrador de vídeo, da paleta e um controle de fila vazia.
+
+**Prova no Deck.** As ROMs autorais H40 e H32 passaram no Genesis Plus GX 1.7.4. A resolução foi conferida nos registradores e no framebuffer, a ocorrência de HBlank foi observada na paleta e houve uma notificação após um lote de DMA. Os hashes e o recibo estão no [registro de evidências do Mega Drive](06_AI_MEMORY_BANK.md#mega-drive-video-deck).
+
+Referências de hardware e SDK. [Manual Sega e taxas de DMA](https://nemesis.hacking-cult.org/MegaDrive/Documentation/GenesisSoftwareManual.pdf#page=41) · [VDP SGDK 2.11](https://github.com/Stephane-D/SGDK/blob/v2.11/inc/vdp.h) · [DMA SGDK 2.11](https://github.com/Stephane-D/SGDK/blob/v2.11/inc/dma.h) · [Mega-CD](https://segaretro.org/images/5/51/Mega-CD_Hardware_Manual.pdf#page=8) · [32X](https://consolemods.org/wiki/images/e/e9/32X_Hardware_Manual_1994_Sega_text.pdf).
+
 ### Fora do MVP/Q2
 
 - Docking livre completo como default
