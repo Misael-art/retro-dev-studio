@@ -241,7 +241,7 @@ RetroDevStudio/
 
 - `scripts/host-manager.mjs` e a fonte canonica para detectar e provisionar dependencias. `src-tauri/src/tools/dependency_manager.rs` e apenas o adaptador do Runtime Setup para `host-readiness.json`.
 - `src-tauri/src/core/project_asset_scope.rs` valida o projeto ativo e mantem apenas seu diretorio autorizado no asset protocol.
-- `src-tauri/src/compiler/build_orch.rs` e a fonte canonica do pipeline `UGDM -> workspace -> ROM`.
+- `src-tauri/src/compiler/build_orch.rs` e a fonte canonica do pipeline `UGDM -> workspace -> ROM`. O alvo `sms` sai antes do SGDK e usa `compiler/sms_emitter.rs` com `compiler/sms_toolchain.rs`. O perfil do modo 4 está em `hardware/sms_profile.rs`, `hardware/sms_color.rs` e `hardware/sms_art.rs`.
 - `data/template_registry.json` e o catalogo canonico da galeria de templates do wizard; seeds externos apontam para donor paths locais do usuario e nao devem embutir ROMs, VGMs de terceiros ou artefatos de build no repositorio.
 - ROMs, packs MUGEN/Ikemen, screenpacks e outros corpus locais de validacao devem permanecer fora da arvore versionada do repositorio. Quando necessarios para QA local, devem viver em diretorio externo BYOR e nunca ser tratados como fixture canonica do app.
 - `prefabs/` e `graphs/` sao diretorios de projeto gerados dentro de cada workspace `.rds` do usuario; nao vivem na raiz do repositorio e devem continuar sendo tratados como dados do projeto, nao como modulos do app.

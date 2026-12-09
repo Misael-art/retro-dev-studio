@@ -411,7 +411,7 @@ Executar conforme prioridade da frente sequencial e o [handoff](handoffs/PROMPT_
 <a id="ferramentas-producao-r8"></a>
 ### Ferramentas de produção R8 — propostas registradas em 2026-12-01 (PROD01–PROD30)
 
-**Registro por pedido do operador; sem mudança de maturidade.** Complementam R5, R6 e R7 sem substituí-las. Em 06/12/2026 o PROD23 passou a mostrar, no painel de hardware, as linhas da cena que passariam do teto de sprites ou de largura, e o PROD13 deixa de contar nessa previsão o sprite que está fora da janela da câmera, com 32 px de margem. As duas previsões são do editor. A confirmação no core continua aberta, e PROD01–PROD12 e PROD14–PROD22 e PROD24–PROD30 seguem sem implementação. VIS03, VIS05, VIS06, VIS07 e PLAY01–06 continuam com os IDs e aceites próprios; o Fantasma atual é a transparência por pixels alternados do editor de pixels, e shadow/highlight, color math e composição por software seguem em VIS06. Cada item, quando entrar em execução, deve integrar o owner existente indicado, declarar suporte por alvo (MD, SMS, SNES) e fechar uma jornada observável no Tauri com efeito medido na ROM e no core.
+**Registro por pedido do operador; sem mudança de maturidade.** Complementam R5, R6 e R7 sem substituí-las. Em 06/12/2026 o painel de hardware ganhou três previsões de editor: PROD23 marca a linha que passa do teto, PROD13 deixa de fora o sprite que a câmera não vê, e PROD06 fatia o quadro em células legais (Mega Drive até 32×32; SNES só quadrados de 8, 16, 32 ou 64, no máximo dois tamanhos). O fatiamento usa menos sprites que o corte de 8×8. A deduplicação de tiles repetidos continua no editor de pixels e não entrou nesta comparação. A confirmação no core continua aberta. PROD01–PROD05, PROD07–PROD12, PROD14–PROD22 e PROD24–PROD30 seguem sem implementação. VIS03, VIS05, VIS06, VIS07 e PLAY01–06 continuam com os IDs e aceites próprios; o Fantasma atual é a transparência por pixels alternados do editor de pixels, e shadow/highlight, color math e composição por software seguem em VIS06. Cada item, quando entrar em execução, deve integrar o owner existente indicado, declarar suporte por alvo (MD, SMS, SNES) e fechar uma jornada observável no Tauri com efeito medido na ROM e no core.
 
 | ID | Ferramenta | Owner existente a reaproveitar | Aceite observável |
 | --- | --- | --- | --- |
@@ -420,7 +420,7 @@ Executar conforme prioridade da frente sequencial e o [handoff](handoffs/PROMPT_
 | PROD03 | Contorno de 1 px e sombra projetada com cor da paleta | `PixelEditor`, plano de paletas | Resultado sem cor fora do banco; prévia e Undo |
 | PROD04 | Gerador de rampas de cor e hue shift quantizados por alvo | `PaletteBankManager`, perfis de hardware | Rampa em RGB333/RGB222/BGR555 sem cores repetidas indevidas |
 | PROD05 | Paletas alternativas por personagem (P2, variações de inimigos) | `palette_swap`, `PaletteBankManager` | Prévia lado a lado e troca observada na ROM |
-| PROD06 | Fatiador de metasprites para sprites de hardware | Atlas, orçamento de sprites | Menos sprites por linha e tiles repetidos que o corte ingênuo, medido no core |
+| PROD06 | Fatiador de metasprites para sprites de hardware | `hardwareSpriteSlice`, `scanlineSpriteMap` | **Editor em 06/12, Experimental.** Um quadro 40×16 vira 2 células do Mega Drive, contra 10 no corte de 8×8, e esse número entra na previsão de flicker. Tiles repetidos não foram comparados. O core ainda não mediu |
 | PROD07 | Deduplicação de tiles com flip H/V e relatório de VRAM | `palette_plan`, VRAM Viewer | Bytes economizados por recurso; imagem idêntica na ROM |
 | PROD08 | Tiles animados por troca de tiles (DMA/VRAM) | `set_tile`, RetroFX | Ciclo observado no core com custo por quadro dentro do orçamento |
 | PROD09 | Editor de hitbox/hurtbox por quadro | Caixas do golpe autoral, PROD01 | Caixas por quadro persistem, chegam ao C e acertam no core |
@@ -489,6 +489,10 @@ Contrato persistido, extensão do `AnimationDef` já gravado na cena. O JSON de 
 | FRAME06 | Seleção múltipla com ΔX, ΔY, duração e fase. O encaixe no chão grava `pose_alignment.offset` até a base da célula coincidir com o pivô. Candidato troca o quadro por outra célula da folha ou por imagem já importada, com onion dos vizinhos. Comparação 1x ao lado do tamanho nativo. | O lote é um único passo de Undo. Animação aérea marcada não é acusada de flutuar. Candidato não gera imagem por IA nem adiciona dependência. |
 
 Ordem cumprida no editor: FRAME01, FRAME02, FRAME03, FRAME04, FRAME05, FRAME06. Cada fatia permanece Experimental até a fase e a caixa de ataque aparecerem no C emitido e no quadro do emulador. Em 2026-12-05 o Vitest focado cobriu fases, diagnóstico, permuta e a duração do quadro selecionado (64 testes). Não rodaram `tsc`, lint, `cargo test`, clippy, Tauri nem emulador: o host estava com cerca de 4,4 GiB livres e outra carga Python em memória. Esta bancada não antecipa Fase 4, não promove Art Studio nem a timeline, e não altera o fechamento do MVP.
+
+**Revisão de Animar, 07/12/2026, Experimental.** A mesa ganhou layout por largura e altura do painel, palco sem HUD sobre o sprite, telemetria com poses e ticks separados, acervo de atores elegíveis e navegação entre Quadro, Caixas, Candidatos e Diagnóstico. FPS base e edição por ocorrência usam a taxa do alvo. Uniformizar durações exige ação explícita e preserva eventos ao recusar tempos que os truncariam. Reordenação, duplicação e remoção da sequência autoral usam os IDs e o histórico da cena. A comparação prévia usa duas células da folha atual em 1× ou 2×. O encaixe lê a última linha visível; quando a arte não pode ser lida, o alinhamento manual continua disponível. O Duelo Aurora continua em inspeção com as restrições da receita C. Integração de variantes externas por ocorrência, PROD18 e prova de ROM continuam abertas.
+
+**Espaço de trabalho da Cena, 07/12/2026, Experimental.** A personalização organiza Projeto, Camadas, Cores, Propriedades e Timeline em grupos nos quatro lados do Canvas ou em janelas sobre a Cena. Arraste pela aba para escolher o destino ou use os seletores no menu Espaço de trabalho. Os grupos recolhem para ícones, e o layout grava encaixes, aba ativa e posição das janelas na preferência da disposição. O Canvas, a seleção e os painéis permanecem vinculados ao editor existente. O aceite visual em Tauri cobre cada destino, retorno do flutuante, layout compacto e reabertura.
 
 ### Cels e camadas no editor de pixels — 08/12/2026, Experimental
 
@@ -618,12 +622,12 @@ Direção do operador: o Master System é uma plataforma do Studio, capaz de imp
 
 | Camada | Mega Drive | Master System |
 | --- | --- | --- |
-| Perfil de hardware e restrições | `md_profile.rs`, `constraint_engine.rs` | ausente |
-| Geração a partir dos nós | `ast_generator.rs` + `sgdk_emitter.rs`, 46 tipos de nó | ausente; `fighterGraph` usa `event_start`, `set_position` e `var_set` como editores de 6 constantes, aplicadas por `-D` e substituição ancorada no C doador |
+| Perfil de hardware e restrições | `md_profile.rs`, `constraint_engine.rs` | `hardware/sms_profile.rs`, modo 4. Os números vêm de `emulator/vdp_snapshot.rs` e deste plano. `docs/04_HARDWARE_SPECS.md` continua sem seção SMS |
+| Geração a partir dos nós | `ast_generator.rs` + `sgdk_emitter.rs`, 46 tipos de nó | `compiler/sms_emitter.rs` emite entrada, movimento, velocidade literal, física e o gancho de toque, e recusa o resto. A receita de luta continua editando 6 constantes por `-D` |
 | Runtime de autoria | câmera, HUD, trajetos, poses, MUGEN | nenhum; entrada, física, golpes, estados, projéteis, sons e ciclo do round ficam no C |
-| Alvo no editor | `activeTarget` e UGDM | `projectSourceKind: "sms_fighter"`, 73 desvios no frontend; Depurar indisponível |
+| Alvo no editor | `activeTarget` e UGDM | `activeTarget` aceita `sms` no projeto criado no Studio. A receita de luta continua em `projectSourceKind: "sms_fighter"`. Depurar segue indisponível |
 | Toolchain | SGDK no lock pelo host-manager | SDCC 4.6.0 e devkitSMS no lock (`3919916d`, 06/12). O plano Rust chama `sdcc` e `makesms` sem Python. Aceite de reconstruir Duelo Aurora e V3/R6b, no Linux e no Windows, com `SMSFORGE_ROOT` ausente, ainda aberto |
-| Criar do zero | templates do Studio | cópia do doador `SMS_projects/master_of_fighters` |
+| Criar do zero | templates do Studio | modelo `saci_do_vento`, arte original. Os personagens do Master of Fighters não são distribuídos. Abrir um projeto SMSForge local continua |
 | Emulação | Libretro interno | Libretro interno (S1) |
 
 O template de luta é prova de integração, não base para edição futura: depende do doador e da receita gerada no checkout do SMSForge, fixa dois lutadores e Y = 0, deixa o comportamento no C, mantém pendentes o piso de 58 FPS e a equivalência com V3/R6b e exige confirmar o direito de redistribuir o conteúdo do doador.
@@ -632,14 +636,43 @@ O template de luta é prova de integração, não base para edição futura: dep
 | --- | --- | --- |
 | S1 · Emulação interna | **Entregue em 30/11** (`3a70588f`) | Sonda 49.152/49.152 pixels; jornada Tauri do build ao round sem Emulicious |
 | S2 · Toolchain própria | **Fonte em 06/12** (`3919916d`): SDCC 4.6.0 e devkitSMS no lock; `compiler/sms_toolchain.rs` planeja `sdcc` e `makesms` sem Python | Reconstruir Duelo Aurora (`15f8a9b7…`) e V3/R6b com os SHAs registrados, no Linux e no Windows, com `SMSFORGE_ROOT` ausente. Esta prova não rodou em 06/12 |
-| S3 · Plataforma de primeira classe | `hardware/sms_profile.rs` (modo 4, 256 × 192, 64 sprites/8 por linha, 2 paletas RGB222, um plano com travas de scroll, PSG); `compiler/sms_emitter.rs` reutilizando os nós existentes que o hardware comporta e recusando explicitamente `bga`/`bgb`, `window` e `event_dma_done`; `activeTarget` com `sms`; conversores em RGB222; template de luta do Studio com runtime C sem `malloc` e ganchos para estados, caixas, comandos e eventos | Criar um jogo SMS do zero pela interface, editar um comportamento pelo grafo (não uma constante) e medir o efeito na ROM no emulador interno |
+| S3 · Plataforma de primeira classe | **Fonte em 06/12, Experimental.** `hardware/sms_profile.rs` (modo 4, 256 × 192, 64 sprites/8 por linha, 2 paletas RGB222, um plano); `hardware/sms_color.rs` e `hardware/sms_art.rs`; `compiler/sms_emitter.rs` reutiliza os nós que o hardware comporta e recusa `bga`/`bgb`, `window` e `event_dma_done`; `activeTarget` inclui `sms`. O veículo é o jogo original **Saci do Vento** (uma tela, corrida, pulo e redemoinhos), sem `malloc` e com a velocidade do pulo vinda do grafo. Não é o template de luta. `check:tree`, lint e `tsc` passaram. O crate Tauri inteiro não foi compilado (cache frio; MemAvailable cerca de 5,8 GiB e reserva de 4 GiB). Um crate auxiliar compilou o emissor real: vy −6 e −4 mudam o C, `BG_B` e `event_dma_done` são recusados, e o SDCC/makesms do host geraram 32768 bytes com `TMR SEGA` em 0x7FF0, região 0x4C | Criar o Saci pela interface, mudar o pulo no grafo e medir o efeito na ROM no emulador interno. O Genesis Plus GX desenhou 256×192 (49152 pixels, RGB565): topo do sprite em 160 parado e em 142 com o botão B, no sprite antigo de 8×16. A arte seguinte, ainda sem medida no emulador, saiu das imagens convertidas: Saci 32×48 com ocioso (em pé e piscar) e corrida (agachar e pé no ar), redemoinho 16×16 que gira, e o nametable agrupado. São dois redemoinhos para a linha ficar em 8 sprites. Experimental. A janela Tauri e o wizard não rodaram; o aceite da jornada continua aberto |
 | S4 · Importação | `smsforge` e projetos devkitSMS genéricos como formato de importação para `project.rds`, preservando o C original como overlay, no padrão do `legacy_sgdk_overlay` | Corpus de homebrews SMS com relatório por capacidade; Duelo Aurora reaberto como projeto do Studio |
 
-SDCC e devkitSMS foram aprovados em 01/12 e entraram no lock em `3919916d`. Continuam pendentes, antes de S3: ordem expressa para a seção SMS em `04_HARDWARE_SPECS.md`; decidir se o Gearsystem entra como segundo core de paridade; confirmar a procedência do conteúdo do Master of Fighters antes de distribuí-lo como template.
+SDCC e devkitSMS foram aprovados em 01/12 e entraram no lock em `3919916d`. Decisões do operador em 06/12, ao pedir S3: `docs/04_HARDWARE_SPECS.md` permanece sem seção SMS, porque não houve ordem para escrevê-la. O Gearsystem pode ser o segundo core de paridade e não entra no lock enquanto não houver SHA; o padrão continua o Genesis Plus GX, porque a telemetria de VRAM/CRAM lê o savestate dele. Os personagens do Master of Fighters não são distribuídos pelo Studio. A validação usa o Saci do Vento, arte original em estilo kawaii, e não um clone de Sonic.
 
 <a id="abertura-kde"></a>
 
 **Abertura do atalho KDE · 09/12/2026.** O atalho de desenvolvimento apresenta a tela nativa antes de conferir a versão local. O retrato da Lume passa da pintura de anime ao pixel art de 16 e 8 bits no próprio rosto e cachecol. As cores da tela acompanham o tema salvo do IDE. As mensagens acompanham a verificação do host, a compilação quando necessária e a abertura do editor. O aceite abrange uma abertura com e sem atualização, uma recusa de capacidade com mensagem visível e a opção de ocultar a tela sem cancelar a operação. Veja o [registro de validação](06_AI_MEMORY_BANK.md#abertura-kde-deck).
+
+<a id="portabilidade-saci"></a>
+
+### Cobertura dos consoles e portabilidade autoral · 08/12/2026 · Experimental
+
+O diagnóstico do Deck diferencia criação e edição no Studio, código emitido, ROM gerada e comportamento executado. O seletor SMS/MD/SNES recompila a cena comum com outro emissor. **Build All Targets** oferece Mega Drive e SNES. **Portar…** registra a intenção de port. A troca de alvo não reescreve regras, não cria os recursos de outra plataforma e não garante equivalência de jogo.
+
+| Alvo | Cobertura atual | Lacunas para autoria de hardware |
+| --- | --- | --- |
+| Mega Drive · SGDK | Planos A/B, Window para HUD, prioridade, sprites, mapas, câmera, colisão, trajetos, rolagem por linha e áudio. Bancos, VRAM residente e DMA estimado no perfil H40. | Perfis H32/PAL e entrelaçamento, shadow/highlight, rolagem vertical por coluna e controle fino de raster, residência, transferências e áudio YM2612/PSG. |
+| Master System · SDCC/devkitSMS | ROM `.sms` e core interno, perfil Modo 4 em 256 × 192, uma nametable, duas paletas e orçamento de sprites. O Duelo Aurora usa uma receita própria em C. O Saci tem uma cena autoral que compila para o console. | Autoria genérica de mapas e animações, streaming, prioridade, HUD por região fixa, IRQ de linha, variantes de vídeo, PSG/FM e bancos de cartucho. |
+| Super Nintendo · PVSnesLib | ROM .sfc em LoROM SlowROM, sprites/OAM, fundos residentes, rolagem, lógica básica, áudio SPC e paralaxe HDMA de escopo fixo. | O Modo 1 ainda carece de BG3 em 2 bpp, prioridade e orçamento de VRAM/OBJ/DMA por modo. Modos 0 e 2–7, janelas, color math, mosaico, hires, entrelaçamento, HDMA configurável, ARAM/DSP e mapeamentos de cartucho seguem abertos. |
+
+| Modo SNES | Cobertura a planejar |
+| --- | --- |
+| 0 | Quatro BGs de 2 bpp |
+| 1 | Dois BGs de 4 bpp e BG3 de 2 bpp com opção de prioridade |
+| 2 | Dois BGs de 4 bpp com deslocamento por tile |
+| 3 | BGs de 8 e 4 bpp, com opção de cor direta |
+| 4 | BGs de 8 e 2 bpp, deslocamento por tile e opção de cor direta |
+| 5 | BGs de 4 e 2 bpp em 512 pixels de largura |
+| 6 | BG de 4 bpp em 512 pixels com deslocamento por tile |
+| 7 | Fundo afim, EXTBG e perspectiva por HDMA |
+
+**Primeira prova de portabilidade · Saci do Vento.** No diagnóstico, uma cópia do mesmo projeto gerou ROMs Mega Drive e SNES, mas a cena não levava o cenário, o chão e a coleta da receita SMS. O emissor SNES da revisão anterior também recusava o nó de apoio no chão. O aceite desta fatia exige um único cenário e mapa de colisão autorais, o mesmo input de salto e a mesma regra de toque, com ROMs separadas por alvo. No Deck, cada ROM deve mostrar o cenário, sustentar o Saci sem input, fazê-lo sair do chão e aterrissar, e remover cada redemoinho somente depois do contato. O percurso deve manter a cena e os recursos ao trocar o alvo.
+
+O cenário portátil usa uma imagem composta de 256 × 192, tiles de 8 × 8, uma camada residente e um chão contínuo descrito no mapa de colisão. O salto usa a escala comum da física e a coleta usa os nós de toque e remoção da própria cena. A abertura de um projeto antigo compatível acrescenta esses recursos, conserva as posições e os clipes existentes e guarda uma cópia da cena anterior. No SMS o recorte ainda conserva a animação da receita e o limite de um plano estático. No SNES, a remoção esconde todas as células OAM do item e a atualização da animação respeita esse estado.
+
+**Aceite no Deck · 08/12/2026.** Uma cópia do mesmo projeto autoral passou pelo seletor e por **Testar projeto** em SMS, Mega Drive e SNES. O roteiro conferiu os dados compartilhados após cada troca de alvo. No emulador interno, cada cartucho mostrou a arte do cenário e do chão, respondeu ao mesmo comando de salto, voltou ao chão e removeu os dois redemoinhos em contatos separados. A prova atualiza o estado do Saci descrito em S3. A jornada de criação do zero pelo assistente e edição do pulo pelo grafo continua com aceite próprio. O [registro de evidência e escopo](06_AI_MEMORY_BANK.md#saci-portabilidade-deck) conserva os resultados por ROM.
 
 ### Fora do MVP/Q2
 
