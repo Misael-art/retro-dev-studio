@@ -24,6 +24,8 @@ export type IconName =
   | "console-megadrive" | "console-snes" | "console-sms"
   | "cursor" | "brush" | "eraser" | "collision" | "save" | "pause" | "export" | "import"
   | "playtest" | "path" | "line" | "tilemap" | "swap"
+  | "previous-frame" | "next-frame" | "compare-frames"
+  | "dock-layout" | "dock-collapse" | "dock-expand" | "rewind" | "record" | "sound-off"
   | "fill-color" | "color-picker" | "circle" | "crop" | "minus"
   | "mirror-horizontal" | "mirror-vertical" | "scale-area" | "warp-area" | "rotate-area"
   | "flash"
@@ -88,105 +90,115 @@ export interface IconProps extends Omit<SVGProps<SVGSVGElement>, "children"> {
 
 function IconPaths({ name }: { name: IconName }) {
   switch (name) {
-    // ── Consoles retrô estilizados (camadas tonais, sem reproduzir logos) ──
+    // Pictogramas autorais. A referência visual é Retro Game Console Icons, de KyleBing.
     case "console-megadrive":
-      return (
-        <>
-          <rect x="2" y="5" width="20" height="14" rx="3.5" fill="#1b1d22" stroke="#525866" strokeWidth="1.3" />
-          <path d="M3.5 11.5h17" stroke="#363b45" strokeWidth="1.1" />
-          <circle cx="12" cy="10.5" r="4.6" fill="#272a33" stroke="#d4b36b" strokeWidth="1.4" />
-          <rect x="8.8" y="9.2" width="6.4" height="2" rx="0.8" fill="#0f1115" stroke="#6c7384" strokeWidth="0.9" />
-          <rect x="4.2" y="14.5" width="3.2" height="1.8" rx="0.6" fill="#e04f5f" stroke="none" />
-          <rect x="16.6" y="14.5" width="3.2" height="1.8" rx="0.6" fill="#b8beca" stroke="none" />
-          <path d="M5 18.8h14" stroke="#0b0c0f" strokeWidth="1.4" />
-        </>
-      );
+      return <g stroke="none">
+        <path d="M5 6c3-2 11-2 14 0 2.5 1.6 4 4.2 3.6 7.6-.4 3.5-2.7 5.2-5 4.4-1.4-.5-1.8-2.5-3.1-3h-5c-1.3.5-1.7 2.5-3.1 3-2.3.8-4.6-.9-5-4.4C1 10.2 2.5 7.6 5 6Z" fill="#1a1d24" />
+        <path d="M5 6c3-2 11-2 14 0 2.2 1.5 3.4 3.4 3.4 5.8h-.8C20.4 8.2 17.5 7 12 7s-8.4 1.2-9.6 4.8h-.8C1.6 9.4 2.8 7.5 5 6Z" fill="#9299a5" />
+        <path d="M5 8.3h12.5c2.8 0 4 2.4 3.8 4.3l-.5 1.8c-.4 1.1-1.5 1.5-2.5.8L16 13.6H8l-2.3 1.6c-1 .7-2.1.3-2.5-.8l-.5-1.8c-.2-1.9.5-4.3 2.3-4.3Z" fill="#444952" />
+        <circle cx="7" cy="11.8" r="2.8" fill="#22252e" stroke="#a1a8b3" strokeWidth=".6" />
+        <path d="M7 10v3.6M5.2 11.8h3.6" stroke="#b2b9c4" strokeWidth="1" />
+        <circle cx="14.4" cy="13.3" r="1.1" fill="#e4666c" /><circle cx="17.1" cy="12.3" r="1.1" fill="#cc5260" /><circle cx="19.5" cy="10.8" r="1.1" fill="#b54251" />
+      </g>;
     case "console-snes":
-      return (
-        <>
-          <rect x="2" y="5" width="20" height="14" rx="2.6" fill="#dcd9e4" stroke="#857e96" strokeWidth="1.3" />
-          <rect x="4.5" y="7" width="15" height="3.2" rx="1" fill="#706980" stroke="none" />
-          <rect x="5.8" y="8" width="12.4" height="1.3" rx="0.5" fill="#3b3646" stroke="none" />
-          <rect x="4.5" y="11.8" width="15" height="5.5" rx="1.4" fill="#c7c2d4" stroke="none" />
-          <rect x="6" y="13.2" width="4.2" height="2.6" rx="0.8" fill="#6b4ca0" stroke="none" />
-          <rect x="13.8" y="13.2" width="4.2" height="2.6" rx="0.8" fill="#a28cc9" stroke="none" />
-          <rect x="11.2" y="11.8" width="1.6" height="5.5" rx="0.4" fill="#8f88a0" stroke="none" />
-        </>
-      );
+      return <g stroke="none">
+        <path d="M6 6.2h12c3.2 0 5 2.3 5 5.8 0 4-2.2 6.2-5.2 6.2-2.1 0-3.5-1.3-5.8-1.3s-3.7 1.3-5.8 1.3C3.2 18.2 1 16 1 12c0-3.5 1.8-5.8 5-5.8Z" fill="#77748c" />
+        <path d="M6 5h12c3.2 0 5 2.4 5 5.9 0 3.8-2.2 6.2-5.2 6.2-2.2 0-3.7-1.5-5.8-1.5s-3.6 1.5-5.8 1.5C3.2 17.1 1 14.7 1 10.9 1 7.4 2.8 5 6 5Z" fill="#dedce9" />
+        <circle cx="6.3" cy="11" r="3.6" fill="#aaa7bc" /><circle cx="17.6" cy="11" r="4" fill="#a5a1b9" />
+        <path d="M5.5 8.7H7v1.5h1.5v1.5H7v1.5H5.5v-1.5H4v-1.5h1.5Z" fill="#303344" />
+        <path d="m10.5 12.8 1.4-1m.1 1.4 1.4-1" stroke="#55566c" strokeWidth="1" />
+        <circle cx="17.7" cy="8.4" r="1.1" fill="#357acb" /><circle cx="20" cy="10.9" r="1.1" fill="#cd455e" /><circle cx="17.7" cy="13.4" r="1.1" fill="#edb34d" /><circle cx="15.3" cy="10.9" r="1.1" fill="#428957" />
+      </g>;
     case "console-sms":
-      return (
-        <>
-          <path d="M3.5 5.5h17l1.2 12.2a1.3 1.3 0 0 1-1.3 1.3H3.6a1.3 1.3 0 0 1-1.3-1.3Z" fill="#1d2027" stroke="#5c6373" strokeWidth="1.3" />
-          <path d="M4 9.5h16" stroke="#d93848" strokeWidth="1.3" />
-          <path d="M4 12.2h9.5M16 12.2h4" stroke="#3c4252" strokeWidth="1" />
-          <rect x="7" y="6.8" width="10" height="2" rx="0.6" fill="#0f1116" stroke="#7c8496" strokeWidth="0.9" />
-          <rect x="5" y="14.2" width="6.5" height="2.2" rx="0.5" fill="#2d323f" stroke="#d93848" strokeWidth="0.9" />
-          <circle cx="17.5" cy="15.3" r="1.2" fill="#e2e8f0" stroke="none" />
-        </>
-      );
-
-    // ── Áreas do Workspace (pictografias modernas com profundidade tonal) ──
+      return <g stroke="none">
+        <rect x="1" y="6" width="22" height="13" rx="1.2" fill="#131720" />
+        <rect x="1" y="5" width="22" height="12.5" rx="1.2" fill="#818997" />
+        <rect x="2.2" y="6.2" width="19.6" height="10" rx=".7" fill="#3e434b" />
+        <path d="M3.6 8h7v6.8h-7Z" fill="#282c33" stroke="#cd5660" strokeWidth="1" />
+        <path d="M7.1 9.5v3.8m-1.9-1.9H9" stroke="#bdc2c9" strokeWidth="1.3" />
+        <path d="M12.1 8.4h8.2M12.1 9.9h6.2" stroke="#a5acb7" strokeWidth=".7" />
+        <circle cx="14.1" cy="13.1" r="1.35" fill="#dc4d58" /><circle cx="18.7" cy="13.1" r="1.35" fill="#dc4d58" />
+      </g>;
     case "studio-scene":
-      return (
-        <>
-          <rect x="2.5" y="3.5" width="19" height="15" rx="2.5" fill="var(--rds-workspace-scene)" fillOpacity=".18" stroke="var(--rds-workspace-scene)" strokeWidth="1.5" />
-          <circle cx="16.8" cy="7.8" r="1.8" fill="var(--rds-workspace-explorer)" stroke="none" />
-          <path d="M3.5 16.5 8.5 10.5l4.2 4.8 2.8-2.6 5 3.8v1.5h-17Z" fill="var(--rds-workspace-scene)" stroke="none" />
-          <path d="M8 21h8M12 18.5V21" stroke="var(--rds-workspace-scene)" strokeWidth="1.6" />
-        </>
-      );
+      return <g stroke="none">
+        <path d="M6 19h12l2 2H4Z" fill="#424962" />
+        <rect x="1.5" y="2.5" width="21" height="17" rx="3" fill="#333c56" />
+        <rect x="2" y="2" width="20" height="15.8" rx="2.8" fill="#a2a9c4" />
+        <rect x="4" y="3.9" width="16" height="11.8" rx="1.4" fill="#253656" />
+        <circle cx="15.6" cy="7.3" r="1.7" fill="#ffc56c" />
+        <path d="m4.4 14.9 5-5.7 3.6 3.9 2.5-2.1 4.1 3.9Z" fill="#75cec4" />
+        <path d="m4.4 14.9 5-5.7 1.4 1.5-3.5 4.2Z" fill="#d9f0d3" />
+      </g>;
     case "studio-game":
-      return (
-        <>
-          <path d="M6.8 6.5h10.4c1.9 0 3 1.1 3.5 3l1.2 6.5c.4 2.3-1.6 3.5-3.4 2l-2.1-1.7H7.6L5.5 18c-1.8 1.5-3.8.3-3.4-2l1.2-6.5c.5-1.9 1.6-3 3.5-3Z" fill="var(--rds-workspace-game)" fillOpacity=".22" stroke="var(--rds-workspace-game)" strokeWidth="1.5" />
-          <path d="M7 9.8v4.4M4.8 12h4.4" stroke="var(--rds-workspace-game)" strokeWidth="1.8" />
-          <circle cx="15.4" cy="11.2" r="1.2" fill="var(--rds-workspace-artstudio)" stroke="none" />
-          <circle cx="18" cy="12.8" r="1.2" fill="var(--rds-workspace-explorer)" stroke="none" />
-          <path d="m11 9.6 3.5 2.4L11 14.4Z" fill="var(--rds-workspace-game)" stroke="none" />
-        </>
-      );
+      return <g stroke="none">
+        <path d="M7 6h10c3 0 4.6 2.6 5.7 8.5.7 3.4-1.8 5.1-4 3.4l-3.1-2.5H8.4l-3.1 2.5c-2.2 1.7-4.7 0-4-3.4C2.4 8.6 4 6 7 6Z" fill="#203c55" />
+        <path d="M7 5h10c3 0 4.5 2.5 5.6 7.9.7 3.4-1.7 5-3.9 3.3l-3.1-2.5H8.4l-3.1 2.5c-2.2 1.7-4.6.1-3.9-3.3C2.5 7.5 4 5 7 5Z" fill="#7aabc2" />
+        <path d="M7 5.6h10c1.5 0 2.6.7 3.4 2.1H3.6C4.4 6.3 5.5 5.6 7 5.6Z" fill="#bcd8e4" />
+        <path d="M6.8 8.9v4.8m-2.4-2.4h4.8" stroke="#263553" strokeWidth="1.7" />
+        <circle cx="16" cy="11.9" r="1.35" fill="#e86d85" /><circle cx="19" cy="10.5" r="1.35" fill="#ffd277" />
+      </g>;
     case "studio-files":
-      return (
-        <>
-          <path d="M2.5 7V4.8a1 1 0 0 1 1-1h5.6l2.4 2.4h9a1 1 0 0 1 1 1V9H2.5Z" fill="var(--rds-workspace-explorer)" fillOpacity=".32" stroke="var(--rds-workspace-explorer)" strokeWidth="1.4" />
-          <rect x="2.5" y="8.5" width="19" height="11.5" rx="2" fill="var(--rds-workspace-explorer)" fillOpacity=".18" stroke="var(--rds-workspace-explorer)" strokeWidth="1.5" />
-          <path d="M7.5 12.5h9M7.5 16h6" stroke="var(--rds-workspace-explorer)" strokeWidth="1.6" />
-        </>
-      );
+      return <g stroke="none">
+        <path d="M2 5h7l2 2h10v12H2Z" fill="#8c572b" />
+        <path d="M2 4h7l2 2h9v9H2Z" fill="#e2a75f" />
+        <path d="M6 7h12v10H6Z" fill="#fff1ce" /><path d="M7 9h9m-9 2h6" stroke="#98703f" strokeWidth=".7" />
+        <path d="M3 11h19l-2.3 8H2Z" fill="#f4bd73" />
+        <path d="M3 11h19l-.45 1.5H2.8Z" fill="#ffdc9b" /><path d="M2 18h18l-.3 1H2Z" fill="#c58645" />
+      </g>;
     case "studio-logic":
-      return (
-        <>
-          <path d="M12 8.5V12m0 0H6v4m6-4h6v4" stroke="var(--rds-workspace-logic)" strokeWidth="1.8" />
-          <path d="m12 2.5 5 3.5-5 3.5-5-3.5Z" fill="var(--rds-workspace-logic)" stroke="var(--rds-workspace-logic)" strokeWidth="1.2" />
-          <rect x="2.2" y="16" width="7.6" height="5.2" rx="1.3" fill="var(--rds-workspace-game)" fillOpacity=".35" stroke="var(--rds-workspace-game)" strokeWidth="1.4" />
-          <rect x="14.2" y="16" width="7.6" height="5.2" rx="1.3" fill="var(--rds-workspace-scene)" fillOpacity=".35" stroke="var(--rds-workspace-scene)" strokeWidth="1.4" />
-        </>
-      );
+      return <g stroke="none">
+        <rect x="2.4" y="3.5" width="19.2" height="18" rx="2.1" fill="#24365d" />
+        <rect x="2.4" y="2.5" width="19.2" height="17.8" rx="2.1" fill="#5487a7" />
+        <path d="M4 4.4h16M4 18h16" stroke="#94bed0" strokeWidth=".8" />
+        <path d="M12 7.5v4m0 0H7v3m5-3h5v3" stroke="#e2f8ee" strokeWidth="1.25" />
+        <rect x="9.2" y="5.5" width="5.6" height="3.7" rx=".7" fill="#f2c483" />
+        <rect x="4.7" y="13.2" width="4.7" height="3.8" rx=".7" fill="#c1f2dd" />
+        <rect x="14.6" y="13.2" width="4.7" height="3.8" rx=".7" fill="#e1b9ec" />
+      </g>;
     case "studio-art":
-      return (
-        <>
-          <rect x="2.5" y="3.5" width="14.5" height="17" rx="2" fill="var(--rds-workspace-artstudio)" fillOpacity=".18" stroke="var(--rds-workspace-artstudio)" strokeWidth="1.5" />
-          <path d="M5.5 7h3v3h-3Zm5 0h3v3h-3Zm-5 5h3v3h-3Z" fill="var(--rds-workspace-artstudio)" stroke="none" />
-          <path d="m12.2 16.8 6-10.5 3.4 2-6 10.5-3.6 1.5Z" fill="var(--rds-workspace-explorer)" stroke="var(--rds-surface-base)" strokeWidth="1" />
-        </>
-      );
+      return <g stroke="none">
+        <rect x="2.5" y="3" width="16" height="17.4" rx="2" fill="#483759" />
+        <rect x="2.5" y="2" width="16" height="17" rx="2" fill="#b69aca" />
+        <rect x="4.8" y="4.2" width="11.4" height="12.4" rx="1" fill="#282e47" />
+        <path d="M6.2 5.6h3.2v3.2H6.2Z" fill="#f2a17e" /><path d="M10.3 5.6h3.2v3.2h-3.2Z" fill="#ffe2a3" />
+        <path d="M6.2 9.8h3.2V13H6.2Z" fill="#97d5c0" /><path d="M10.3 9.8h3.2V13h-3.2Z" fill="#a1b4e9" />
+        <path d="m12.4 17.6 6.8-10 3.3 2.3-6.8 10-4.2 1.4Z" fill="#7d4a42" />
+        <path d="m13 17.3 6.8-10 2 1.4-6.8 10-2.9 1Z" fill="#ffd38a" />
+      </g>;
     case "studio-fx":
-      return (
-        <>
-          <path d="m2.5 8.5 9.5 4.6 9.5-4.6L12 4Z" fill="var(--rds-workspace-retrofx)" fillOpacity=".35" stroke="var(--rds-workspace-retrofx)" strokeWidth="1.4" />
-          <path d="m2.5 13 9.5 4.5 9.5-4.5M2.5 17l9.5 4.5 9.5-4.5" stroke="var(--rds-workspace-retrofx)" strokeWidth="1.7" />
-          <path d="m18.5 2 .9 2.6L22 5.5l-2.6.9-.9 2.6-.9-2.6L15 5.5l2.6-.9Z" fill="var(--rds-workspace-explorer)" stroke="none" />
-        </>
-      );
+      return <g stroke="none">
+        <path d="m2 14 10-5 10 5v3l-10 5-10-5Z" fill="#583a72" />
+        <path d="m2 14 10 5 10-5-10-5Z" fill="#bc98e0" />
+        <path d="m2 10 10-5 10 5v3l-10 5-10-5Z" fill="#825991" />
+        <path d="m2 10 10 5 10-5-10-5Z" fill="#e09ebd" />
+        <path d="m14.3 1.4-1.1 3.8L9.5 7l3.7 1.5 1.1 3.8 1.5-3.8L19.4 7l-3.6-1.8Z" fill="#ffe0a0" />
+      </g>;
     case "studio-debug":
-      return (
-        <>
-          <path d="M8 2.5v3m4-3v3M2.5 8h3m-3 4h3M8 17.5v3m4-3v3M17.5 8h3" stroke="var(--rds-workspace-debug)" strokeWidth="1.6" />
-          <rect x="5.5" y="5.5" width="12" height="12" rx="2" fill="var(--rds-workspace-debug)" fillOpacity=".22" stroke="var(--rds-workspace-debug)" strokeWidth="1.5" />
-          <circle cx="15.5" cy="15.5" r="4.5" fill="var(--rds-surface-panel)" stroke="var(--rds-workspace-explorer)" strokeWidth="1.6" />
-          <path d="m18.8 18.8 2.7 2.7M13.8 15.5h3.4M15.5 13.8v3.4" stroke="var(--rds-workspace-explorer)" strokeWidth="1.5" />
-        </>
-      );
+      return <g stroke="none">
+        <rect x="2.5" y="3" width="17" height="18" rx="2.2" fill="#234e54" />
+        <rect x="2.5" y="2" width="17" height="17" rx="2.2" fill="#80b69d" />
+        <rect x="4.8" y="4.2" width="12.5" height="12.5" rx="1.3" fill="#193842" />
+        <path d="M6.2 10.3h3l1.3-3.6 2.4 6.6 1.5-3h1.5" stroke="#bbf2b6" strokeWidth="1.1" />
+        <path d="m18.4 17.8 3.7 3.5" stroke="#a37652" strokeWidth="2.6" />
+        <circle cx="16" cy="15" r="4.1" fill="#5b8790" fillOpacity=".55" stroke="#f6d5a3" strokeWidth="1.4" />
+      </g>;
+    case "previous-frame":
+    case "next-frame":
+      return <path fill="currentColor" stroke="none" d={name === "next-frame" ? "M5 5v14l11-7ZM18 5h2v14h-2Z" : "M19 5v14L8 12ZM4 5h2v14H4Z"} />;
+    case "compare-frames":
+      return <><rect x="2.5" y="4.5" width="8" height="15" rx="1.2" /><rect x="13.5" y="4.5" width="8" height="15" rx="1.2" /><path d="m4.5 15 2-2.5 2 2.5m7-1 2-4 2 4" /></>;
+    case "dock-layout":
+      return <><rect x="2.5" y="4" width="19" height="16" rx="2" fill="#32476a" stroke="none" /><path d="M5 7h4v10H5Z" fill="#d4a9ea" stroke="none" /><path d="M11 7h8v7h-8Zm0 9h8v1h-8Z" fill="#8edbe1" stroke="none" /></>;
+    case "dock-collapse":
+      return <path d="m5.5 7 5 5-5 5m7-10 5 5-5 5" strokeWidth="2" />;
+    case "dock-expand":
+      return <path d="m18.5 7-5 5 5 5m-7-10-5 5 5 5" strokeWidth="2" />;
+    case "rewind":
+      return <path d="m21 5-9 7 9 7ZM12 5l-9 7 9 7Z" fill="currentColor" fillOpacity=".28" />;
+    case "record":
+      return <><circle cx="12" cy="12" r="8" fill="#8a354f" stroke="none" /><circle cx="12" cy="11" r="6" fill="#ef8c93" stroke="none" /></>;
+    case "sound-off":
+      return <><path d="M4 9v6h4l5 4V5L8 9Z" fill="currentColor" fillOpacity=".22" /><path d="m17 9 5 6m0-6-5 6" /></>;
 
     // ── Ferramentas de cena, pixel e fluxo (semântica única e autoexplicativa) ──
     case "playtest":
@@ -314,15 +326,15 @@ function IconPaths({ name }: { name: IconName }) {
     case "rotate-area":
       return <><path d="M4 10a8 8 0 0 1 15-4l2 4m0-6v6h-6"/><path d="m6 13 5-3 4 7-5 3Z"/></>;
     case "cursor":
-      return <path d="m5 2 14 12-7 1-3 7Z" fill="currentColor" fillOpacity=".28" strokeWidth="1.6"/>;
+      return <><path d="m4 2 15 11.5-7 1.6-3.5 7Z" fill="#c9d6eb" stroke="#344664" strokeWidth="1.5" /><path d="m6.3 5.3 2.4 13.2 2.15-4.5 4.6-1.1Z" fill="#8da4c2" stroke="none" /></>;
     case "brush":
-      return <><path d="m10 14 8-12 4 3-9 11Z" fill="currentColor" fillOpacity=".25"/><path d="M12 15c-8-6-5 8-10 6 9 4 13-1 10-6Z" fill="currentColor"/></>;
+      return <><path d="m9 14 9-12 4 3-10 12Z" fill="#c18462" stroke="#675368" /><path d="m9 13 4 3-1.4 2.1-4-3Z" fill="#cfdbed" stroke="#675368" /><path d="M9 16c-6-2-3.8 5.3-7 5.1 3.5 2.5 9.4-.25 7-5.1Z" fill="#8c6bc4" stroke="#473964" /></>;
     case "eraser":
-      return <><path d="m3 14 10-11 8 7-10 11H7Z" fill="currentColor" fillOpacity=".2"/><path d="m3 14 5-5 8 7-5 5H7Z" fill="currentColor" fillOpacity=".75"/><path d="M11 21h11"/></>;
+      return <><path d="m3 14 10-11 8 7-10 11H7Z" fill="#e1aac9" stroke="#59456c" /><path d="m3 14 5-5 8 7-5 5H7Z" fill="#9dacd2" stroke="#59456c" /><path d="M11 21h11" stroke="currentColor" /></>;
     case "collision":
-      return <><path d="m12 2 9 4v6c0 5-5 8-9 10-4-2-9-5-9-10V6Z" fill="currentColor" fillOpacity=".22"/><path d="M7.5 9.5h9v6h-9Z" strokeDasharray="2 2"/><path d="M12 6.5v12M6 12h12" strokeWidth="1.1"/></>;
+      return <><path d="m12 2 9 4v6c0 5-5 8-9 10-4-2-9-5-9-10V6Z" fill="#8499b8" stroke="#384761" /><path d="M7 8h10v8H7Zm5 0v8m-5-4h10" stroke="#27354f" strokeWidth="1.2" /></>;
     case "save":
-      return <><path d="M4 3h13l3 3v15H4Z" fill="currentColor" fillOpacity=".15"/><path d="M8 3h8v6H8Zm0 11h8v7H8Z" fill="currentColor" fillOpacity=".28"/><path d="M13 5v2.5"/></>;
+      return <g stroke="none"><path d="M3 3h14l4 4v14H3Z" fill="#343d59" /><path d="M4 3h13l3 3v13H4Z" fill="#7c88ab" /><path d="M7 4h9v6H7Z" fill="#d6e1e8" /><path d="M13 4h2.5v5H13Z" fill="#3d4a62" /><path d="M6 13h12v6H6Z" fill="#d7b9e5" /><path d="M8 15h8m-8 2h8" stroke="#665779" strokeWidth=".8" /></g>;
     case "pause":
       return <><rect x="5" y="4" width="5" height="16" rx="1.2" fill="currentColor" fillOpacity=".85"/><rect x="14" y="4" width="5" height="16" rx="1.2" fill="currentColor" fillOpacity=".85"/></>;
     // ── Ícones do grafo de nós e utilitários ──

@@ -6506,8 +6506,9 @@ export default function ViewportPanel({
                 onClick={() => void handleStepFrame()}
                 disabled={!hasEmulatorSession || !emulPaused || stepBusy}
                 data-testid="viewport-step-frame" aria-keyshortcuts="F10" data-tool-hint="Avançar um quadro (F10 no jogo pausado)"
-                className="rounded border border-[#f9e2af]/40 bg-[#f9e2af]/10 px-2 py-1 text-[10px] font-semibold text-[#f9e2af] transition-colors hover:bg-[#f9e2af]/20 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded border border-[#f9e2af]/40 bg-[#f9e2af]/10 px-2 py-1 text-[10px] font-semibold text-[#f9e2af] transition-colors hover:bg-[#f9e2af]/20 disabled:cursor-not-allowed disabled:opacity-40"
               >
+                <Icon name="next-frame" size={13} />
                 {stepBusy ? "Avançando…" : "1 quadro"}
               </button>
               {stopSessionButton}
@@ -6517,13 +6518,15 @@ export default function ViewportPanel({
                 onClick={() => void handleSaveState()}
                 disabled={!hasEmulatorSession || saveStateBusy}
                 data-testid="viewport-save-state"
-                className="rounded border border-[#a6e3a1]/40 bg-[#a6e3a1]/10 px-2 py-1 text-[10px] font-semibold text-[#a6e3a1] transition-colors hover:bg-[#a6e3a1]/20 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded border border-[#a6e3a1]/40 bg-[#a6e3a1]/10 px-2 py-1 text-[10px] font-semibold text-[#a6e3a1] transition-colors hover:bg-[#a6e3a1]/20 disabled:cursor-not-allowed disabled:opacity-40"
               >
+                <Icon name="save" size={13} />
                 {saveStateBusy ? "Salvando..." : "Salvar state"}
               </button>
               <button type="button" onClick={() => setShowSaveJourney(true)} disabled={!hasEmulatorSession}
                 data-testid="viewport-save-journey-open-game" title="Histórico persistente por ROM e core"
-                className="rounded border border-[#a6e3a1]/40 bg-[#a6e3a1]/10 px-2 py-1 text-[10px] font-semibold text-[#a6e3a1] hover:bg-[#a6e3a1]/20 disabled:cursor-not-allowed disabled:opacity-40">
+                className="inline-flex items-center gap-1 rounded border border-[#a6e3a1]/40 bg-[#a6e3a1]/10 px-2 py-1 text-[10px] font-semibold text-[#a6e3a1] hover:bg-[#a6e3a1]/20 disabled:cursor-not-allowed disabled:opacity-40">
+                <Icon name="clock" size={13} />
                 Histórico
               </button>
               <button
@@ -6531,8 +6534,9 @@ export default function ViewportPanel({
                 onClick={() => void handleLoadState()}
                 disabled={!hasEmulatorSession || loadStateBusy}
                 data-testid="viewport-load-state"
-                className="rounded border border-[#89b4fa]/40 bg-[#89b4fa]/10 px-2 py-1 text-[10px] font-semibold text-[#89b4fa] transition-colors hover:bg-[#89b4fa]/20 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded border border-[#89b4fa]/40 bg-[#89b4fa]/10 px-2 py-1 text-[10px] font-semibold text-[#89b4fa] transition-colors hover:bg-[#89b4fa]/20 disabled:cursor-not-allowed disabled:opacity-40"
               >
+                <Icon name="folder" size={13} />
                 {loadStateBusy ? "Carregando..." : "Carregar state"}
               </button>
               <button
@@ -6540,9 +6544,10 @@ export default function ViewportPanel({
                 onClick={() => void handleRewind()}
                 disabled={!hasEmulatorSession || !emulPaused || rewindBusy}
                 data-testid="viewport-rewind"
-                className="rounded border border-[#f38ba8]/40 bg-[#f38ba8]/10 px-2 py-1 text-[10px] font-semibold text-[#f38ba8] transition-colors hover:bg-[#f38ba8]/20 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded border border-[#f38ba8]/40 bg-[#f38ba8]/10 px-2 py-1 text-[10px] font-semibold text-[#f38ba8] transition-colors hover:bg-[#f38ba8]/20 disabled:cursor-not-allowed disabled:opacity-40"
                 title="Recuar snapshots automáticos do emulador (atalho: R)"
               >
+                <Icon name="rewind" size={13} />
                 {rewindBusy ? "Rewind..." : "Rewind"}
               </button>
               <button
@@ -6550,8 +6555,9 @@ export default function ViewportPanel({
                 onClick={() => void handleStartRecording()}
                 disabled={!hasEmulatorSession || recordBusy || replayRecording}
                 data-testid="viewport-replay-record"
-                className="rounded border border-[#94e2d5]/40 bg-[#94e2d5]/10 px-2 py-1 text-[10px] font-semibold text-[#94e2d5] transition-colors hover:bg-[#94e2d5]/20 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded border border-[#94e2d5]/40 bg-[#94e2d5]/10 px-2 py-1 text-[10px] font-semibold text-[#94e2d5] transition-colors hover:bg-[#94e2d5]/20 disabled:cursor-not-allowed disabled:opacity-40"
               >
+                <Icon name="record" size={13} />
                 {recordBusy && !replayRecording ? "Record..." : "Record"}
               </button>
               <button
@@ -6559,8 +6565,9 @@ export default function ViewportPanel({
                 onClick={() => void handleStopRecording()}
                 disabled={!hasEmulatorSession || recordBusy || !replayRecording || !activeProjectDir}
                 data-testid="viewport-replay-stop"
-                className="rounded border border-[#f38ba8]/40 bg-[#f38ba8]/10 px-2 py-1 text-[10px] font-semibold text-[#f38ba8] transition-colors hover:bg-[#f38ba8]/20 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded border border-[#f38ba8]/40 bg-[#f38ba8]/10 px-2 py-1 text-[10px] font-semibold text-[#f38ba8] transition-colors hover:bg-[#f38ba8]/20 disabled:cursor-not-allowed disabled:opacity-40"
               >
+                <Icon name="square" size={13} />
                 {recordBusy && replayRecording ? "Stop..." : "Stop"}
               </button>
               <button
@@ -6568,17 +6575,19 @@ export default function ViewportPanel({
                 onClick={() => void handlePlayReplay()}
                 disabled={!hasEmulatorSession || playReplayBusy || replayRecording || !lastReplayPath || !emulPaused}
                 data-testid="viewport-replay-play"
-                className="rounded border border-[#89dceb]/40 bg-[#89dceb]/10 px-2 py-1 text-[10px] font-semibold text-[#89dceb] transition-colors hover:bg-[#89dceb]/20 disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded border border-[#89dceb]/40 bg-[#89dceb]/10 px-2 py-1 text-[10px] font-semibold text-[#89dceb] transition-colors hover:bg-[#89dceb]/20 disabled:cursor-not-allowed disabled:opacity-40"
                 title="Reproduzir o ultimo replay salvo com o estado inicial gravado"
               >
+                <Icon name="play" size={13} />
                 {playReplayBusy ? "Play..." : "Play Replay"}
               </button>
               <button
                 type="button"
                 onClick={() => setAudioMuted((current) => !current)}
                 data-testid="viewport-audio-mute"
-                className="rounded border border-[#cba6f7]/40 bg-[#cba6f7]/10 px-2 py-1 text-[10px] font-semibold text-[#cba6f7] transition-colors hover:bg-[#cba6f7]/20"
+                className="inline-flex items-center gap-1 rounded border border-[#cba6f7]/40 bg-[#cba6f7]/10 px-2 py-1 text-[10px] font-semibold text-[#cba6f7] transition-colors hover:bg-[#cba6f7]/20"
               >
+                <Icon name={audioMuted ? "sound-off" : "sound"} size={13} />
                 {audioMuted ? "Ativar audio" : "Mutar audio"}
               </button>
             </div>
