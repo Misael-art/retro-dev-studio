@@ -290,8 +290,11 @@ impl CoreTarget {
                 "blastem_libretro",
             ],
             Self::Snes => &["snes9x_libretro", "bsnes_libretro"],
-            // Somente o core fixado em `libretro_md`: a telemetria SMS le o savestate dele.
-            Self::MasterSystem => &["genesis_plus_gx_libretro"],
+            // Genesis Plus GX continua primeiro: a telemetria de VRAM/CRAM lê o savestate dele.
+            // Gearsystem é o segundo core de paridade, aprovado em 06/12/2026. O binário ainda
+            // não está no lock, então o host não o instala. Ele entra quando o arquivo existe
+            // e o Genesis Plus GX não está na pasta, ou quando RETRODEV_LIBRETRO_CORE_SMS aponta para ele.
+            Self::MasterSystem => &["genesis_plus_gx_libretro", "gearsystem_libretro"],
         }
     }
 }
@@ -936,6 +939,17 @@ impl EmulatorCore {
         })?;
         if runtime.target != CoreTarget::MasterSystem {
             return Err("A ROM em execucao nao e de Master System.".to_string());
+        }
+        let core_name = runtime
+            .core_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        if !core_name.starts_with("genesis_plus_gx_libretro") {
+            return Err(
+                "A telemetria de VRAM/CRAM do Master System lê o savestate do Genesis Plus GX. O core carregado não é esse, então a captura do VDP foi recusada."
+                    .to_string(),
+            );
         }
         let state = self.serialize_runtime_state()?;
         let (wram, _) = self.read_memory(RETRO_MEMORY_SYSTEM_RAM, 0, usize::MAX)?;
@@ -2296,7 +2310,7 @@ mod tests {
         assert_eq!(detect_rom_target(&game_gear), None);
         assert_eq!(
             CoreTarget::MasterSystem.candidate_names(),
-            &["genesis_plus_gx_libretro"]
+            &["genesis_plus_gx_libretro", "gearsystem_libretro"]
         );
         fs::remove_dir_all(dir).unwrap();
     }
