@@ -782,6 +782,12 @@ describe("parseCToNodes", () => {
     expect(setNode).toBeDefined();
     expect(setNode?.params.var_name).toBe("score");
   });
+
+  it("does not emit SGDK when the graph preview target is Master System", () => {
+    const code = compileGraphToC(GRAPH_START_ONLY, "Saci", "sms");
+    expect(code).toContain("sms_emitter");
+    expect(code).not.toContain("genesis.h");
+  });
 });
 
 // ── Guard de isolamento do legado (decisao rodada Node-03) ────────────────────

@@ -68,7 +68,6 @@ export type NodeGraphValidationContext = {
 /** Mesmo contrato do backend (`compiler/platform_support.rs`). */
 export const PLATFORM_UNSUPPORTED_NODES: Record<string, Partial<Record<string, string>>> = {
   snes: {
-    condition_on_ground: "o estado de apoio no chao so existe na fisica do Mega Drive",
     condition_crushed: "o sinal de esmagamento por plataforma so existe na fisica do Mega Drive",
     authored_strike: "o teste de caixas por pose está disponível no Mega Drive",
   },

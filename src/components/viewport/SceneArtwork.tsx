@@ -3,6 +3,7 @@ import type { Entity, Scene, TilePriorityRegion } from "../../core/ipc/sceneServ
 import { getEntityDisplayName } from "../../core/entityDisplay";
 import { resolvedTilemapPlanes, tilePriorityBands } from "../../core/sceneComposition";
 import { megadriveArtworkRank, sceneArtworkEntities } from "../../core/sceneWorldModel";
+import type { StudioVideoTarget } from "../../core/studioVideoMode";
 import { getTilemapArtwork, loadSceneArtworkAsset, SCENE_ARTWORK_MAX_PIXELS, type ViewportAssetCacheEntry } from "./sceneArtworkRenderer";
 
 type ArtworkImage = {
@@ -16,7 +17,7 @@ type ArtworkImage = {
 
 /** Read-only artwork: the same decoder/cells as ViewportPanel, without editor gizmos. */
 export default function SceneArtwork({ scene, project, target, probe, camera }: {
-  scene: Scene; project: string; target: "megadrive" | "snes"; probe?: { id: string; x: number; y: number };
+  scene: Scene; project: string; target: StudioVideoTarget; probe?: { id: string; x: number; y: number };
   camera?: { x: number; y: number; ratios: { entity_id: string; ratio_x: number; ratio_y: number }[] };
 }) {
   const [assets, setAssets] = useState<Record<string, ViewportAssetCacheEntry>>({});

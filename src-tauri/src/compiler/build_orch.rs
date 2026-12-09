@@ -1961,7 +1961,11 @@ fn stage_snes_assets(project_dir: &Path, src_dir: &Path, ast: &AstOutput) -> Res
         }
 
         let destination = src_dir.join(format!("{}.bmp", asset.resource_name));
-        stage_bitmap_asset(&source, &destination, "SNES")?;
+        if crate::core::project_mgr::is_saci_portable_sheet(&asset.asset_path) {
+            stage_snes_portable_sheet(&source, &destination, asset)?;
+        } else {
+            stage_bitmap_asset(&source, &destination, "SNES")?;
+        }
     }
 
     for asset in collect_tilemap_assets(ast) {
@@ -1986,6 +1990,60 @@ fn stage_snes_assets(project_dir: &Path, src_dir: &Path, ast: &AstOutput) -> Res
     }
 
     Ok(())
+}
+
+fn stage_snes_portable_sheet(
+    source: &Path,
+    destination: &Path,
+    asset: &SpriteAsset,
+) -> Result<(), String> {
+    let image = image::open(source)
+        .map_err(|error| error.to_string())?
+        .to_rgba8();
+    let (width, height) = (asset.frame_width, asset.frame_height);
+    if width == 0 || height == 0 || image.width() % width != 0 || image.height() % height != 0 {
+        return Err(format!(
+            "SNES: os quadros de '{}' não preenchem a folha.",
+            asset.asset_path
+        ));
+    }
+    // O modo linear da OAM consome todos os tiles de um quadro antes do próximo.
+    // Empilha os quadros de qualquer folha na ordem em que seus índices os leem.
+    let columns = image.width() / width;
+    let strip_height = image
+        .height()
+        .checked_mul(columns)
+        .ok_or("Folha SNES grande demais.")?;
+    let mut strip = image::RgbaImage::new(width, strip_height);
+    for index in 0..strip_height / height {
+        let frame = image::imageops::crop_imm(
+            &image,
+            (index % columns) * width,
+            (index / columns) * height,
+            width,
+            height,
+        );
+        image::imageops::replace(&mut strip, &*frame, 0, i64::from(index * height));
+    }
+    // Todos os sprites da cena compartilham a paleta OBJ. Carregar o segundo
+    // atlas deve manter a mesma ordem de cores usada pelo primeiro.
+    let mut palette = crate::hardware::sms_art::saci_sprite_palette()
+        .into_iter()
+        .map(|color| {
+            let (r, g, b) = crate::hardware::sms_color::sms_to_rgb888(color);
+            [b, g, r, 0]
+        })
+        .collect::<Vec<_>>();
+    let indexed = index_image_with_palette(
+        &image::DynamicImage::ImageRgba8(strip),
+        width,
+        strip_height,
+        16,
+        &mut palette,
+        &mut Default::default(),
+        false,
+    )?;
+    write_indexed_bmp_data(indexed, destination, width, strip_height)
 }
 
 fn stage_project_raw_asset(
@@ -3382,7 +3440,7 @@ fn palette_plan_disabled() -> bool {
     }
 }
 
-fn sanitize_relative_asset_path(asset_path: &str) -> Result<PathBuf, String> {
+pub(super) fn sanitize_relative_asset_path(asset_path: &str) -> Result<PathBuf, String> {
     let path = Path::new(asset_path.trim());
     if asset_path.trim().is_empty() {
         return Err("Asset com caminho vazio encontrado no projeto.".to_string());
@@ -6278,7 +6336,7 @@ PY\n"
         let project_dir = workspace_copy("snes_dummy");
         set_logic(
             &project_dir,
-            r#"{"version":1,"nodes":[{"id":"tick","type":"event_update","params":{}},{"id":"g","type":"condition_on_ground","params":{"target":"controller_root"}}],"edges":[{"id":"e","fromNode":"tick","fromPort":"exec","toNode":"g","toPort":"exec"}]}"#,
+            r#"{"version":1,"nodes":[{"id":"tick","type":"event_update","params":{}},{"id":"g","type":"condition_crushed","params":{"target":"controller_root"}}],"edges":[{"id":"e","fromNode":"tick","fromPort":"exec","toNode":"g","toPort":"exec"}]}"#,
         );
         let stale = project_dir.join("build").join("snes").join("out");
         fs::create_dir_all(&stale).expect("create out");
@@ -6304,7 +6362,7 @@ PY\n"
             .find(|diagnostic| {
                 diagnostic.blocking
                     && diagnostic.technical_detail.contains(
-                        "platform=snes entity=controller_root node=g type=condition_on_ground",
+                        "platform=snes entity=controller_root node=g type=condition_crushed",
                     )
             })
             .expect("structured support diagnostic");

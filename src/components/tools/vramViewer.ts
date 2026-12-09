@@ -1,4 +1,5 @@
 import type { PaletteEntry, Scene } from "../../core/ipc/sceneService";
+import type { StudioVideoTarget } from "../../core/studioVideoMode";
 
 export interface RgbColor {
   r: number;
@@ -11,6 +12,14 @@ export interface VramImageDataLike {
   width: number;
   height: number;
 }
+
+/** Cores de reserva do modo 4 quando a cena ainda não tem paleta. O índice 0 é o céu RGB222. */
+const DEFAULT_SMS_PALETTE = [
+  "#55AAFF", "#000000", "#000000", "#000000",
+  "#000000", "#000000", "#000000", "#000000",
+  "#000000", "#000000", "#000000", "#000000",
+  "#000000", "#000000", "#000000", "#000000",
+];
 
 const DEFAULT_MD_PALETTE = [
   "#000000",
@@ -74,7 +83,7 @@ export function parseHexColor(value: string): RgbColor {
 
 export function getActivePalette(
   scene: Scene | null,
-  target: "megadrive" | "snes",
+  target: StudioVideoTarget,
   preferredSlot: number | null
 ): string[] {
   const palettes = [...(scene?.palettes ?? [])]
@@ -86,6 +95,7 @@ export function getActivePalette(
     return normalizePaletteColors(paletteFromScene);
   }
 
+  if (target === "sms") return DEFAULT_SMS_PALETTE;
   return target === "snes" ? DEFAULT_SNES_PALETTE : DEFAULT_MD_PALETTE;
 }
 

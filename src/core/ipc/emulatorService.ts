@@ -452,7 +452,7 @@ export async function listenToAudioStream(
 
 // ── Keyboard → JoypadState mapping ───────────────────────────────────────────
 
-export type JoypadPlatform = "megadrive" | "snes";
+export type JoypadPlatform = "megadrive" | "snes" | "sms";
 
 /**
  * Teclado → RetroPad. Os campos de `JoypadState` sao ids do RetroPad Libretro,
@@ -470,6 +470,20 @@ const MEGADRIVE_KEY_MAP: Record<string, keyof JoypadState> = {
   KeyC:       "a",    // Mega Drive C
   Enter:      "start",
   ShiftRight: "select",
+};
+
+/**
+ * Master System no Genesis Plus GX: a sonda S1 mediu a tecla X como botão 1.
+ * O grafo do Saci chama esse botão de BUTTON_B, que o emissor liga a PORT_A_KEY_1.
+ */
+const SMS_KEY_MAP: Record<string, keyof JoypadState> = {
+  ArrowUp:    "up",
+  ArrowDown:  "down",
+  ArrowLeft:  "left",
+  ArrowRight: "right",
+  KeyX:       "b",
+  KeyZ:       "a",
+  Enter:      "start",
 };
 
 /** SNES: RetroPad segue o layout nativo do controle. */
@@ -516,7 +530,7 @@ export function keyToJoypad(
   pressed: boolean,
   platform: JoypadPlatform = "megadrive"
 ): JoypadState | null {
-  const button = (platform === "snes" ? SNES_KEY_MAP : MEGADRIVE_KEY_MAP)[key];
+  const button = (platform === "snes" ? SNES_KEY_MAP : platform === "sms" ? SMS_KEY_MAP : MEGADRIVE_KEY_MAP)[key];
   if (!button) return null;
   return { ...current, [button]: pressed };
 }

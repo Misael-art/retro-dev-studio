@@ -11,8 +11,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::compiler::ast_generator::{
-    generate_ast, AstNode, AstOutput, HardwareEventKind, LogicBoolExpr, LogicMathExpr, LogicOp,
-    LogicScript,
+    collect_tilemap_assets, generate_ast, AstNode, AstOutput, HardwareEventKind, LogicBoolExpr,
+    LogicCollisionTarget, LogicMathExpr, LogicOp, LogicPositionSource, LogicScript,
 };
 use crate::compiler::sms_toolchain::{self, SmsToolchain};
 use crate::core::project_mgr::{load_scene, resolve_prefabs, saci_preview_animations};
@@ -124,7 +124,7 @@ pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
         }
     }
     let ast = generate_ast(project, &resolved);
-    let source = match emit_c(&ast, &resolved) {
+    let source = match emit_c(project_dir, &ast, &resolved) {
         Ok(source) => source,
         Err(errors) => {
             let text = error_source(&errors);
@@ -218,7 +218,12 @@ pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
 }
 
 /// Traduz a AST. Erro em vez de aproximar um nó que o hardware não faz.
-pub fn emit_c(ast: &AstOutput, scene: &Scene) -> Result<String, Vec<String>> {
+fn emit_c(project_dir: &Path, ast: &AstOutput, scene: &Scene) -> Result<String, Vec<String>> {
+    let sprite_palette = palette_bytes(scene, 0, sms_art::saci_sprite_palette())?;
+    let background_palette = palette_bytes(scene, 1, sms_art::saci_background_palette())?;
+    let background = authored_background(project_dir, ast, &background_palette)?;
+    let floor_y = flat_floor(scene)?;
+    let authored_stage = background.is_some() || scene.collision_map.is_some();
     let mut state = EmitState {
         errors: Vec::new(),
         sprites: Vec::new(),
@@ -233,7 +238,8 @@ pub fn emit_c(ast: &AstOutput, scene: &Scene) -> Result<String, Vec<String>> {
             | AstNode::GameLoopBegin
             | AstNode::GameLoopEnd
             | AstNode::SpriteUpdate
-            | AstNode::VSync => {}
+            | AstNode::VSync
+            | AstNode::LoadTilemap { .. } => {}
             AstNode::DrawText { text, .. } => {
                 state.notes.push(format!("/* {text} */"));
             }
@@ -285,17 +291,22 @@ pub fn emit_c(ast: &AstOutput, scene: &Scene) -> Result<String, Vec<String>> {
                 max_velocity_y,
                 friction,
                 bounce,
-                floor_y,
-                ground,
+                floor_y: legacy_floor_y,
+                ..
             } => {
                 if *bounce != 0 {
                     state
                         .errors
                         .push(format!("bounce de '{var_name}' ainda não é emitido"));
                 }
-                if ground.is_some() {
+                let body_height = state
+                    .sprites
+                    .iter()
+                    .find(|sprite| sprite.var_name == *var_name)
+                    .map_or(16, |sprite| sprite.height);
+                if authored_stage && *gravity && floor_y.is_none() {
                     state.errors.push(format!(
-                        "o mapa de colisão de '{var_name}' ainda não é lido por este emissor"
+                        "'{var_name}' precisa do chão no mapa de colisão do Master System."
                     ));
                 }
                 state.physics.push(PhysicsRec {
@@ -305,7 +316,7 @@ pub fn emit_c(ast: &AstOutput, scene: &Scene) -> Result<String, Vec<String>> {
                     max_velocity_x: *max_velocity_x,
                     max_velocity_y: *max_velocity_y,
                     friction: *friction,
-                    floor_y: *floor_y,
+                    floor_y: floor_y.map(|floor| floor - body_height).or(*legacy_floor_y),
                 });
             }
             AstNode::DrawTilemap { plane, .. } => {
@@ -314,10 +325,6 @@ pub fn emit_c(ast: &AstOutput, scene: &Scene) -> Result<String, Vec<String>> {
                     state.errors.push(format!(
                         "{name} não existe no Master System: há um nametable"
                     ));
-                } else {
-                    state
-                        .errors
-                        .push("tilemap autoral ainda não entra no plano único nesta fatia".into());
                 }
             }
             AstNode::ScrollTilemap { layer, .. } => {
@@ -356,9 +363,104 @@ pub fn emit_c(ast: &AstOutput, scene: &Scene) -> Result<String, Vec<String>> {
     if !state.errors.is_empty() {
         return Err(state.errors);
     }
-    let sprite_palette = palette_bytes(scene, 0, sms_art::saci_sprite_palette())?;
-    let background_palette = palette_bytes(scene, 1, sms_art::saci_background_palette())?;
-    Ok(assemble(&state, &sprite_palette, &background_palette))
+    assemble(
+        &state,
+        &sprite_palette,
+        &background_palette,
+        background.unwrap_or_else(sms_art::background),
+        authored_stage,
+    )
+}
+
+fn flat_floor(scene: &Scene) -> Result<Option<i32>, Vec<String>> {
+    let Some(map) = &scene.collision_map else {
+        return Ok(None);
+    };
+    let row = |row_index: usize| &map.data[row_index * 32..(row_index + 1) * 32];
+    if (map.width, map.height, map.tile_width, map.tile_height) != (32, 24, 8, 8)
+        || map.data.len() != 32 * 24
+    {
+        return Err(vec![
+            "Master System: use um chão de 32 × 24 células de 8 × 8.".into(),
+        ]);
+    }
+    let floor = (0..24).find(|&index| row(index).iter().any(|&cell| cell != 0));
+    if floor.is_some_and(|index| (index..24).any(|y| row(y).iter().any(|&cell| cell != 1))) {
+        return Err(vec![
+            "Master System: o chão desta cena precisa de linhas sólidas contínuas até a base."
+                .into(),
+        ]);
+    }
+    Ok(floor.map(|row| (row * 8) as i32))
+}
+
+fn authored_background(
+    project_dir: &Path,
+    ast: &AstOutput,
+    palette: &[u8; 16],
+) -> Result<Option<sms_art::Background>, Vec<String>> {
+    let maps = collect_tilemap_assets(ast);
+    let map = match maps.as_slice() {
+        [] => return Ok(None),
+        [map] if (map.map_width, map.map_height) == (32, 24) && map.cells.is_empty() => map,
+        _ => {
+            return Err(vec![
+                "Master System: use um único cenário de 32 × 24 células com imagem composta."
+                    .into(),
+            ])
+        }
+    };
+    if ast.nodes.iter().any(|node| {
+        matches!(
+            node, AstNode::DrawTilemap { x, y, scroll_x, scroll_y, .. }
+                if (*x, *y, *scroll_x, *scroll_y) != (0, 0, 0, 0)
+        )
+    }) {
+        return Err(vec![
+            "Master System: o cenário residente deve começar em X 0, Y 0 e ficar sem scroll."
+                .into(),
+        ]);
+    }
+    let rel = super::build_orch::sanitize_relative_asset_path(&map.asset_path)
+        .map_err(|error| vec![error])?;
+    let path = project_dir.join(rel);
+    let image = image::open(&path)
+        .map_err(|error| {
+            vec![format!(
+                "Master System: não foi possível ler o cenário '{}': {error}",
+                path.display()
+            )]
+        })?
+        .to_rgb8();
+    if image.dimensions() != (256, 192) {
+        return Err(vec![
+            "Master System: a imagem do cenário precisa ter 256 × 192 pixels.".into(),
+        ]);
+    }
+    let mut tiles = Vec::new();
+    let mut names = Vec::new();
+    let mut indexes = BTreeMap::new();
+    for top in (0..192).step_by(8) {
+        for left in (0..256).step_by(8) {
+            let mut pixels = [[0u8; 8]; 8];
+            for (dy, row) in pixels.iter_mut().enumerate() {
+                for (dx, index) in row.iter_mut().enumerate() {
+                    let [red, green, blue] = image.get_pixel(left + dx as u32, top + dy as u32).0;
+                    let color = rgb888_to_sms(red, green, blue);
+                    *index = palette.iter().position(|&entry| entry == color)
+                        .ok_or_else(|| vec![format!("Master System: a cor RGB222 {color:#04x} do cenário não está na paleta de fundo (PAL1).")])? as u8;
+                }
+            }
+            let tile = sms_art::pack_tile(&pixels);
+            let index = *indexes.entry(tile).or_insert_with(|| {
+                let index = (tiles.len() / 32) as u16;
+                tiles.extend_from_slice(&tile);
+                index
+            });
+            names.push(index);
+        }
+    }
+    Ok(Some(sms_art::Background { tiles, names }))
 }
 
 fn failed(log: Vec<(String, String)>) -> SmsBuildOutput {
@@ -553,24 +655,48 @@ fn emit_op(
                     .push_str(&format!("{pad}{var_name}_vel_y = {vy};\n"));
             }
         }
+        LogicOp::HideSprite { target_var } => {
+            if !sprite_vars.contains(target_var.as_str()) {
+                state
+                    .errors
+                    .push(format!("destroy_entity em '{target_var}' sem sprite"));
+            } else if live {
+                state
+                    .frame
+                    .push_str(&format!("{pad}{target_var}_visible = 0;\n"));
+            }
+        }
+        LogicOp::ConditionOverlap {
+            left,
+            right,
+            if_true,
+            if_false,
+        } => {
+            emit_branches(
+                Some(overlap_expr(left, right)),
+                (if_true, if_false),
+                indent,
+                live,
+                physics_vars,
+                sprite_vars,
+                state,
+            );
+        }
         LogicOp::ConditionBool {
             condition,
             if_true,
             if_false,
         } => {
             let test = bool_expr(condition, state);
-            if live {
-                if let Some(test) = test {
-                    state.frame.push_str(&format!("{pad}if ({test}) {{\n"));
-                    emit_ops(if_true, indent + 4, true, physics_vars, sprite_vars, state);
-                    state.frame.push_str(&format!("{pad}}} else {{\n"));
-                    emit_ops(if_false, indent + 4, true, physics_vars, sprite_vars, state);
-                    state.frame.push_str(&format!("{pad}}}\n"));
-                    return;
-                }
-            }
-            emit_ops(if_true, indent, false, physics_vars, sprite_vars, state);
-            emit_ops(if_false, indent, false, physics_vars, sprite_vars, state);
+            emit_branches(
+                test,
+                (if_true, if_false),
+                indent,
+                live,
+                physics_vars,
+                sprite_vars,
+                state,
+            );
         }
         LogicOp::HardwareEvent { event, ops } => match event {
             HardwareEventKind::VBlank => {
@@ -601,6 +727,52 @@ fn emit_op(
     }
 }
 
+fn emit_branches(
+    test: Option<String>,
+    (if_true, if_false): (&[LogicOp], &[LogicOp]),
+    indent: usize,
+    live: bool,
+    physics_vars: &BTreeSet<&str>,
+    sprite_vars: &BTreeSet<&str>,
+    state: &mut EmitState,
+) {
+    if let Some(test) = test.filter(|_| live) {
+        let pad = " ".repeat(indent);
+        state.frame.push_str(&format!("{pad}if ({test}) {{\n"));
+        emit_ops(if_true, indent + 4, true, physics_vars, sprite_vars, state);
+        state.frame.push_str(&format!("{pad}}} else {{\n"));
+        emit_ops(if_false, indent + 4, true, physics_vars, sprite_vars, state);
+        state.frame.push_str(&format!("{pad}}}\n"));
+    } else {
+        emit_ops(if_true, indent, false, physics_vars, sprite_vars, state);
+        emit_ops(if_false, indent, false, physics_vars, sprite_vars, state);
+    }
+}
+
+fn overlap_expr(left: &LogicCollisionTarget, right: &LogicCollisionTarget) -> String {
+    let coordinates = |target: &LogicCollisionTarget| {
+        let (x, y, visible) = match &target.position {
+            LogicPositionSource::SpriteVar { var_name } => (
+                format!("{var_name}_x + ({})", target.offset_x),
+                format!("{var_name}_y + ({})", target.offset_y),
+                format!("{var_name}_visible"),
+            ),
+            LogicPositionSource::Static { x, y } => (
+                x.saturating_add(target.offset_x).to_string(),
+                y.saturating_add(target.offset_y).to_string(),
+                "1".into(),
+            ),
+        };
+        (
+            format!("{x}, {y}, {}, {}", target.width, target.height),
+            visible,
+        )
+    };
+    let (left, left_visible) = coordinates(left);
+    let (right, right_visible) = coordinates(right);
+    format!("({left_visible} && {right_visible} && sms_touch({left}, {right}))")
+}
+
 fn literal(expr: &LogicMathExpr, state: &mut EmitState) -> String {
     match expr {
         LogicMathExpr::Literal(value) => value.to_string(),
@@ -621,6 +793,7 @@ fn bool_expr(expr: &LogicBoolExpr, state: &mut EmitState) -> Option<String> {
     match expr {
         LogicBoolExpr::Literal(value) => Some(if *value { "1" } else { "0" }.into()),
         LogicBoolExpr::Grounded { var_name } => Some(format!("{var_name}_on_ground")),
+        LogicBoolExpr::Overlap { left, right } => Some(overlap_expr(left, right)),
         LogicBoolExpr::Input {
             pad,
             button,
@@ -778,19 +951,25 @@ fn c_words(name: &str, words: &[u16]) -> String {
     out
 }
 
-fn assemble(state: &EmitState, sprite_palette: &[u8; 16], background_palette: &[u8; 16]) -> String {
-    let scene = sms_art::background();
+fn assemble(
+    state: &EmitState,
+    sprite_palette: &[u8; 16],
+    background_palette: &[u8; 16],
+    scene: sms_art::Background,
+    authored_stage: bool,
+) -> Result<String, Vec<String>> {
     let mut tiles = scene.tiles;
     // O modo alto ignora o bit 0. append_sprite_tiles alinha o par 8×16
     // e devolve o índice absoluto. Células iguais compartilham o par.
     let (saci_frames, whirl_frames) = sms_art::append_sprite_tiles(&mut tiles);
+    if tiles.len() / 32 > 256 {
+        return Err(vec![format!(
+            "Master System: cenário e sprites pedem {} tiles do banco de 256.",
+            tiles.len() / 32
+        )]);
+    }
     let mut source = String::from(
-        "/* Saci do Vento — Master System, Experimental.\n\
-            Sem alocação. A velocidade do salto é o literal do grafo, não uma flag do compilador.\n\
-            Pixels por quadro de 1/60 s: o SGDK divide a velocidade por 16; aqui o\n\
-            literal já é o deslocamento, senão um salto de poucos pixels não sai do chão.\n\
-            A grama começa em y 176. O topo em pé é 176 menos a altura do quadro.\n\
-            Números de tela: emulator/vdp_snapshot.rs. docs/04 não foi alterado. */\n\
+        "/* Saci do Vento — Master System, Experimental. */\n\
          #include \"SMSlib.h\"\n\
          /* Cabeçalho de exportação em 0x7FF0. O nibble alto 4 é o Master System\n\
             que o Studio já reconhece em has_master_system_header. O makesms\n\
@@ -839,6 +1018,8 @@ fn assemble(state: &EmitState, sprite_palette: &[u8; 16], background_palette: &[
     }
     source.push_str("  while (1) {\n    sms_pressed = SMS_getKeysPressed();\n    sms_held = SMS_getKeysHeld();\n");
     source.push_str(&state.frame);
+    // Cenas autorais usam a mesma escala de velocidade do SGDK/PVSnesLib.
+    let step = if authored_stage { " / 16" } else { "" };
     for body in &state.physics {
         let var_name = &body.var_name;
         if body.gravity {
@@ -866,7 +1047,7 @@ fn assemble(state: &EmitState, sprite_palette: &[u8; 16], background_palette: &[
             .unwrap_or(16);
         let floor = body.floor_y.unwrap_or_else(|| standing_top(height));
         source.push_str(&format!(
-            "    {var_name}_x += {var_name}_vel_x;\n    {var_name}_y += {var_name}_vel_y;\n    if ({var_name}_y >= {floor}) {{ {var_name}_y = {floor}; {var_name}_vel_y = 0; {var_name}_on_ground = 1; }} else {{ {var_name}_on_ground = 0; }}\n",
+            "    {var_name}_x += {var_name}_vel_x{step};\n    {var_name}_y += {var_name}_vel_y{step};\n    if ({var_name}_y >= {floor}) {{ {var_name}_y = {floor}; {var_name}_vel_y = 0; {var_name}_on_ground = 1; }} else {{ {var_name}_on_ground = 0; }}\n",
         ));
     }
     let bodies: Vec<&SpriteRec> = state
@@ -889,7 +1070,7 @@ fn assemble(state: &EmitState, sprite_palette: &[u8; 16], background_palette: &[
                 .all(|body| body.var_name != sprite.var_name)
         })
         .collect();
-    if !bodies.is_empty() && !loose.is_empty() {
+    if !authored_stage && !bodies.is_empty() && !loose.is_empty() {
         source.push_str("    /* gancho de toque: sprite sem física some ao cruzar o corpo com física. Não é dano nem golpe. */\n");
         for item in &loose {
             for body in &bodies {
@@ -947,7 +1128,7 @@ fn assemble(state: &EmitState, sprite_palette: &[u8; 16], background_palette: &[
         }
     }
     source.push_str("    SMS_copySpritestoSAT();\n    SMS_waitForVBlank();\n  }\n}\n");
-    source
+    Ok(source)
 }
 
 #[cfg(test)]
@@ -1053,7 +1234,7 @@ mod tests {
     }
 
     fn emit(scene: &Scene) -> Result<String, Vec<String>> {
-        emit_c(&generate_ast(&project(), scene), scene)
+        emit_c(Path::new("."), &generate_ast(&project(), scene), scene)
     }
 
     #[test]
@@ -1098,7 +1279,7 @@ mod tests {
             priority_high: false,
             priority_regions: Vec::new(),
         });
-        let errors = emit_c(&ast, &scene(-6)).expect_err("BG_B");
+        let errors = emit_c(Path::new("."), &ast, &scene(-6)).expect_err("BG_B");
         assert!(
             errors.iter().any(|error| error.contains("BG_B")),
             "{errors:?}"

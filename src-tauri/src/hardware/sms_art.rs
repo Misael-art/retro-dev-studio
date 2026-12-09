@@ -1488,6 +1488,26 @@ pub fn background() -> Background {
     Background { tiles, names }
 }
 
+/// Composed source image shared by the tilemap converters of all three consoles.
+pub fn background_ppm() -> Vec<u8> {
+    let background = background();
+    let palette = saci_background_palette();
+    let mut bytes = b"P6\n256 192\n255\n".to_vec();
+    for (y, row) in (0..192).map(|y| (y, &background.names[(y / 8) * 32..(y / 8 + 1) * 32])) {
+        for tile in row {
+            let start = usize::from(*tile) * 32 + (y % 8) * 4;
+            for bit in (0..8).rev() {
+                let index = (0..4).fold(0, |index, plane| {
+                    index | (((background.tiles[start + plane] >> bit) & 1) << plane)
+                });
+                let (r, g, b) = sms_to_rgb888(palette[usize::from(index)]);
+                bytes.extend_from_slice(&[r, g, b]);
+            }
+        }
+    }
+    bytes
+}
+
 fn sheet_ppm(frames: &[Vec<Vec<u8>>], palette: &[u8; 16]) -> Vec<u8> {
     let height = frames.first().map(Vec::len).unwrap_or(0);
     let frame_width = frames

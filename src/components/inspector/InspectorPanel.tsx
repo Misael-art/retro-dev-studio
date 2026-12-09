@@ -636,7 +636,8 @@ function graphSummary(serializedGraph?: string): string {
   }
 }
 
-function targetDisplayName(target: "megadrive" | "snes"): string {
+function targetDisplayName(target: "megadrive" | "snes" | "sms"): string {
+  if (target === "sms") return "Master System";
   return target === "megadrive" ? "Mega Drive" : "SNES";
 }
 
@@ -2011,7 +2012,9 @@ export default function InspectorPanel({ round }: {
                     <p className="mb-2 text-[10px] leading-relaxed text-[#7f849c]">
                       {activeTarget === "megadrive"
                         ? "Mega Drive usa grid de 8px, sprite simples ate 32x32 e palette slots 0-3."
-                        : "SNES usa sprites simples quadrados 8/16/32/64 e palette slots 0-7."}
+                        : activeTarget === "sms"
+                          ? "Master System: colunas de 8 px, altura 8 ou 16, duas paletas."
+                          : "SNES: quadrado 8/16/32/64 e um sprite. Retangulo vira celulas de 8 px. Paletas 0-7."}
                     </p>
                     <div className="flex flex-col gap-2">
                       <button

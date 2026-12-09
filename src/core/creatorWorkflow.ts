@@ -9,12 +9,13 @@ import {
   getSceneEntityBounds,
   resolveSceneWorldMetrics,
 } from "./sceneWorldModel";
+import type { StudioVideoTarget } from "./studioVideoMode";
 
 export type EntityFocusTreatment = "normal" | "preview" | "solo" | "muted";
 
 export interface CreatorWorkflowContextInput {
   scene: Scene | null | undefined;
-  target: "megadrive" | "snes";
+  target: StudioVideoTarget;
   selectedEntityId: string | null | undefined;
   activeTilemapId: string | null | undefined;
   editorMode: EditorMode;
@@ -38,7 +39,8 @@ export interface CreatorWorkflowContext {
   primaryAction: "select" | "tilemap" | "logic" | "artstudio" | "source";
 }
 
-function targetLabel(target: "megadrive" | "snes"): string {
+function targetLabel(target: StudioVideoTarget): string {
+  if (target === "sms") return "Master System";
   return target === "snes" ? "SNES" : "Mega Drive";
 }
 

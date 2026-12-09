@@ -3280,7 +3280,7 @@ fn logic_y_expr(target: &LogicCollisionTarget) -> String {
     }
 }
 
-fn script_uses_overlap(script: &LogicScript) -> bool {
+pub(super) fn script_uses_overlap(script: &LogicScript) -> bool {
     script.ops.iter().any(op_uses_overlap)
 }
 

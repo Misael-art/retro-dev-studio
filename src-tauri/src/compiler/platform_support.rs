@@ -7,14 +7,9 @@
 use crate::core::diagnostics::{ActionableDiagnostic, DiagnosticArea};
 use crate::ugdm::entities::Scene;
 
-/// Nos sem traducao por plataforma. `condition_on_ground` depende do estado de apoio
-/// da fisica do emissor Mega Drive, que o emissor SNES nao tem.
+/// Nos sem traducao por plataforma. `condition_on_ground` tem estado no Mega Drive
+/// e no SNES. O esmagamento por plataforma continua so no Mega Drive.
 const UNSUPPORTED: &[(&str, &str, &str)] = &[
-    (
-        "snes",
-        "condition_on_ground",
-        "o estado de apoio no chao so existe na fisica do Mega Drive",
-    ),
     (
         "snes",
         "condition_crushed",
@@ -1070,25 +1065,14 @@ mod tests {
     }
 
     #[test]
-    fn snes_refuses_condition_on_ground_but_megadrive_and_other_graphs_pass() {
+    fn snes_accepts_condition_on_ground_and_other_graphs_pass() {
         let with_node = scene_with(
             r#"{"nodes":[{"id":"g","type":"condition_on_ground","params":{"target":"fox"}}],"edges":[]}"#,
         );
         let without = scene_with(
             r#"{"nodes":[{"id":"m","type":"sprite_move","params":{"target":"fox"}}],"edges":[]}"#,
         );
-        let issues = logic_support_issues("snes", &with_node);
-        assert_eq!(
-            issues,
-            vec![LogicSupportIssue {
-                platform: "snes".to_string(),
-                entity_id: "fox".to_string(),
-                node_id: "g".to_string(),
-                node_type: "condition_on_ground".to_string(),
-                reason: "o estado de apoio no chao so existe na fisica do Mega Drive".to_string(),
-            }]
-        );
-        assert!(issue_diagnostic(&issues[0]).blocking);
+        assert!(logic_support_issues("snes", &with_node).is_empty());
         assert!(logic_support_issues("megadrive", &with_node).is_empty());
         assert!(logic_support_issues("snes", &without).is_empty());
     }

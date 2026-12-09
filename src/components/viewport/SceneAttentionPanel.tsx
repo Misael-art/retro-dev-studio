@@ -60,8 +60,8 @@ export function useAttentionActions() {
       case "redistribute": {
         const s = useEditorStore.getState();
         if (!s.activeScene) return;
-        const limit = s.hwStatus?.scanline_sprite_limit ?? (s.activeTarget === "snes" ? 32 : 20);
-        const moves = suggestScanlineRedistribution(s.activeScene, s.activeTarget === "snes" ? "snes" : "megadrive", limit);
+        const limit = s.hwStatus?.scanline_sprite_limit ?? (s.activeTarget === "snes" ? 32 : s.activeTarget === "sms" ? 8 : 20);
+        const moves = suggestScanlineRedistribution(s.activeScene, s.activeTarget, limit);
         setProposal({ itemId: item.id, moves, projectSessionId: s.projectSessionId, scenePath: s.activeScenePath, revision: s.sceneRevision });
         setFocus({ itemId: item.id, entityIds: item.entityIds });
         return;

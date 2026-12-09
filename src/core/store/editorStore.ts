@@ -1,5 +1,5 @@
 import { fighterGraph, fighterPositions, limitFighterX, smsFightScene, validSmsRoundProfile, type SmsRoundProfile } from "../smsFightScene";
-import { studioFrame } from "../studioVideoMode";
+import { studioFrame, type StudioVideoTarget } from "../studioVideoMode";
 import { create } from "zustand";
 import type { PixelDoc } from "../pixelEditor";
 import { entityEditLock, entityLockScopeKey } from "../sceneComposition";
@@ -259,7 +259,7 @@ export interface BuildArtifactIdentity {
   /** Escopo explícito dos diagnósticos; builds antigos sem ele não são atribuídos. */
   projectDir?: string;
   projectSessionId?: number;
-  target?: "megadrive" | "snes";
+  target?: StudioVideoTarget;
   /** null: scene build; number: C overlay revision, independent of reference scenes. */
   nativeCodeRevision: number | null;
 }
@@ -270,7 +270,7 @@ export interface BuildFailureReceipt {
   projectSessionId: number;
   scenePath: string;
   sceneRevision: number;
-  target: "megadrive" | "snes";
+  target: StudioVideoTarget;
   recordedAt: number;
   messages: string[];
   diagnostics: ActionableDiagnostic[];
@@ -293,7 +293,7 @@ export interface StoreState {
   /** Invalida respostas assíncronas inclusive ao reabrir o mesmo caminho. */
   projectSessionId: number;
   activeProjectName: string;
-  activeTarget: "megadrive" | "snes";
+  activeTarget: StudioVideoTarget;
   projectFps: number;
   activeScenePath: string;
   emulatorLoaded: boolean;
@@ -397,7 +397,7 @@ export interface StoreState {
 
 export interface StoreActions {
   setActiveProject: (dir: string, name: string) => void;
-  setActiveTarget: (target: "megadrive" | "snes") => void;
+  setActiveTarget: (target: StudioVideoTarget) => void;
   setActiveScenePath: (path: string) => void;
   setEmulatorLoaded: (loaded: boolean) => void;
   setEmulatorRomIdentity: (identity: EmulatorRomIdentity | null) => void;

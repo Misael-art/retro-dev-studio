@@ -36,5 +36,21 @@ describe("sceneConstraints", () => {
     expect(constrainSpritePaletteSlot("megadrive", -4)).toBe(0);
     expect(constrainSpritePaletteSlot("megadrive", 9)).toBe(3);
     expect(constrainSpritePaletteSlot("snes", 12)).toBe(7);
+    expect(constrainSpritePaletteSlot("sms", 4)).toBe(1);
+  });
+
+  it("keeps a Master System metasprite on 8-pixel columns and 16-pixel rows", () => {
+    expect(constrainSpriteFrameSize("sms", "assets/sprites/saci.ppm", 16, 32)).toEqual({
+      frameWidth: 16,
+      frameHeight: 32,
+    });
+    expect(constrainSpriteFrameSize("sms", "assets/sprites/saci.ppm", 8, 8)).toEqual({
+      frameWidth: 8,
+      frameHeight: 8,
+    });
+    expect(constrainSpriteFrameSize("sms", "assets/sprites/saci.ppm", 20, 24)).toEqual({
+      frameWidth: 24,
+      frameHeight: 32,
+    });
   });
 });

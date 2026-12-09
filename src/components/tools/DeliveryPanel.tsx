@@ -255,7 +255,7 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
         </ul>
         <footer className="space-y-1 border-t border-[#313244] px-4 py-2">
           <p className="text-[#a6adc8]">
-            Destino: {activeTarget === "snes" ? "SNES (ROM PVSnesLib)" : "Mega Drive (ROM SGDK)"} · Revisão {lastBuildSceneRevision ?? "—"} · ROM do último build:{" "}
+            Destino: {activeTarget === "sms" ? "Master System (ROM SDCC)" : activeTarget === "snes" ? "SNES (ROM PVSnesLib)" : "Mega Drive (ROM SGDK)"} · Revisão {lastBuildSceneRevision ?? "—"} · ROM do último build:{" "}
             <span className="font-mono" data-testid="delivery-rom-sha" title={romSha ?? undefined}>{romSha ? `${romSha.slice(0, 12)}…` : "nenhuma"}</span>
             {mastering ? (
               <span data-testid="delivery-mastering" data-blockers={mastering.blockers.length}>

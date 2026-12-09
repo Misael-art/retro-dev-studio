@@ -6987,14 +6987,24 @@ mod tests {
         assert!(!c.contains("spr_fox_2_vel_y"), "{c}");
         // A primeira entidade nao e afetada pelo salto da segunda.
         assert!(!c.contains("spr_fox_vel_y = -40;"), "{c}");
-        // SNES: o no nao vira "falso" silencioso; o C gerado bloqueia com #error.
+        // SNES traduz o apoio para o mesmo estado por entidade. Sem piso o flag
+        // fica em zero; nao ha #error escondendo o no.
         let snes = crate::compiler::snes_emitter::emit_snes(
             &generate_ast(&project, &scene),
             &project.name,
         )
         .main_c;
+        assert!(snes.contains("(spr_fox__fox_2_on_ground)"), "{snes}");
         assert!(
-            snes.contains("#error") && snes.contains("condition_on_ground"),
+            snes.contains("spr_fox__fox_2_vel_y = logic_var_fox_2_vy;"),
+            "{snes}"
+        );
+        assert!(
+            !snes.contains("spr_fox_vel_y = logic_var_fox_2_vy;"),
+            "{snes}"
+        );
+        assert!(
+            !snes.contains("estado de apoio no chao nao existe"),
             "{snes}"
         );
         // O salto so ocorre com apoio da propria entidade: estado por entidade,

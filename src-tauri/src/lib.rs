@@ -6253,16 +6253,28 @@ fn resolve_or_wrap_project_dir(
             Ok(dir)
         }
     }) {
-        let (project_name, preferred_scene_path) = load_project(&project_dir)
-            .map(|p| (p.name, p.entry_scene))
-            .unwrap_or((fallback_name, DEFAULT_ENTRY_SCENE.to_string()));
+        let (project_name, preferred_scene_path, notice) = load_project(&project_dir)
+            .map(|p| {
+                let notice = match core::project_mgr::upgrade_saci_on_open(&project_dir, &p) {
+                    Ok(true) => Some(
+                        "Saci do Vento atualizado com cenário, chão e coleta compartilhados."
+                            .into(),
+                    ),
+                    Ok(false) => None,
+                    Err(error) => Some(format!(
+                        "Saci do Vento: a atualização de portabilidade não foi aplicada. {error}"
+                    )),
+                };
+                (p.name, p.entry_scene, notice)
+            })
+            .unwrap_or((fallback_name, DEFAULT_ENTRY_SCENE.to_string(), None));
         return Ok(OpenProjectResult {
             platform: None,
             selected: true,
             path: project_dir.to_string_lossy().to_string(),
             name: project_name,
             base_dir: None,
-            notice: None,
+            notice,
             preferred_scene_path: Some(preferred_scene_path.clone()),
             imported_scene_paths: vec![preferred_scene_path],
             import_summary: None,
@@ -10655,7 +10667,7 @@ pub extern "C" fn retro_run() {
     fn list_project_templates_returns_registry_entries() {
         let templates = list_project_templates().expect("list project templates");
 
-        assert_eq!(templates.len(), 9);
+        assert_eq!(templates.len(), 10);
         assert_eq!(templates[0].id, "empty");
         assert_eq!(templates[1].id, "starter_guided");
         assert_eq!(templates[2].id, "reference_platformer");
@@ -10665,6 +10677,9 @@ pub extern "C" fn retro_run() {
         assert_eq!(templates[6].id, "racing_seed");
         assert_eq!(templates[7].id, "action_seed");
         assert_eq!(templates[8].id, "platformer_gm");
+        assert_eq!(templates[9].id, "saci_do_vento");
+        assert_eq!(templates[9].recommended_target, "sms");
+        assert!(templates[9].experimental);
     }
 
     #[test]

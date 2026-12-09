@@ -76,6 +76,7 @@ struct TemplateRegistryEntry {
     source_kind: String,
     recommended_target: String,
     experimental: bool,
+    #[serde(default)]
     default_donor_path: Option<String>,
 }
 
@@ -1100,8 +1101,6 @@ pub fn list_project_templates() -> Result<Vec<ProjectTemplateSummary>, LoadError
     registry
         .templates
         .into_iter()
-        // The current wizard selects only Mega Drive and SNES templates.
-        .filter(|entry| entry.recommended_target != "sms")
         .map(|entry| Ok(project_template_summary(&entry)))
         .collect()
 }
@@ -1159,9 +1158,19 @@ pub fn seed_project_template(
     }
 }
 
-/// Jogo original de uma tela: o Saci corre, pula e coleta redemoinhos.
-/// A arte vem das imagens convertidas em `sms_art`. Não copia Sonic nem personagens de luta.
-/// A faixa do Saci é ocioso e corrida; cada redemoinho gira.
+const SACI_BACKGROUND_ASSET: &str = "assets/tilesets/saci_do_vento_cenario.ppm";
+const SACI_PORTABLE_SHEETS: [(&str, &str); 2] = [
+    (
+        "assets/sprites/saci.ppm",
+        "assets/sprites/saci_portable.png",
+    ),
+    (
+        "assets/sprites/redemoinho.ppm",
+        "assets/sprites/redemoinho_portable.png",
+    ),
+];
+
+/// Jogo original de uma tela com arte de `sms_art`.
 fn seed_saci_do_vento_template(project_dir: &Path) -> Result<Scene, LoadError> {
     let project = load_project(project_dir)?;
     write_project_bytes(
@@ -1174,7 +1183,15 @@ fn seed_saci_do_vento_template(project_dir: &Path) -> Result<Scene, LoadError> {
         "assets/sprites/redemoinho.ppm",
         &crate::hardware::sms_art::whirl_ppm(),
     )?;
-    let scene = saci_do_vento_scene();
+    let mut scene = saci_do_vento_scene();
+    add_saci_portable_stage(&mut scene)?;
+    validate_scene(&scene)?;
+    prepare_saci_portable_sheets(project_dir, &mut scene)?;
+    write_project_bytes(
+        project_dir,
+        SACI_BACKGROUND_ASSET,
+        &crate::hardware::sms_art::background_ppm(),
+    )?;
     save_scene(project_dir, &project.entry_scene, &scene)?;
     Ok(scene)
 }
@@ -1218,14 +1235,13 @@ fn saci_motion(frames: &[u32], fps: u32) -> AnimationDef {
 
 pub(crate) fn saci_preview_animations(asset: &str) -> Option<BTreeMap<String, AnimationDef>> {
     match asset {
-        "assets/sprites/saci.ppm" => Some(BTreeMap::from([
+        "assets/sprites/saci.ppm" | "assets/sprites/saci_portable.png" => Some(BTreeMap::from([
             ("idle".to_string(), saci_motion(&[0, 1], 4)),
             ("run".to_string(), saci_motion(&[2, 3], 8)),
         ])),
-        "assets/sprites/redemoinho.ppm" => Some(BTreeMap::from([(
-            "spin".to_string(),
-            saci_motion(&[0, 1], 8),
-        )])),
+        "assets/sprites/redemoinho.ppm" | "assets/sprites/redemoinho_portable.png" => Some(
+            BTreeMap::from([("spin".to_string(), saci_motion(&[0, 1], 8))]),
+        ),
         _ => None,
     }
 }
@@ -1347,6 +1363,233 @@ fn saci_do_vento_scene() -> Scene {
         collision_map: None,
         layers: None,
     }
+}
+
+fn add_saci_portable_stage(scene: &mut Scene) -> Result<(), LoadError> {
+    let player = scene
+        .entities
+        .iter_mut()
+        .find(|entity| entity.entity_id == "saci")
+        .ok_or_else(|| LoadError("Saci: o ator principal foi removido.".into()))?;
+    let logic = player
+        .components
+        .logic
+        .as_mut()
+        .and_then(|logic| logic.graph.as_mut())
+        .ok_or_else(|| LoadError("Saci: o grafo de movimento não está na cena.".into()))?;
+    let mut graph: serde_json::Value =
+        serde_json::from_str(logic).map_err(|error| LoadError(error.to_string()))?;
+    let jump = graph["nodes"]
+        .as_array_mut()
+        .and_then(|nodes| {
+            nodes.iter_mut().find(|node| {
+                node["id"] == "jump"
+                    && node["type"] == "set_velocity"
+                    && node["params"]["target"] == "saci"
+            })
+        })
+        .ok_or_else(|| LoadError("Saci: o nó de pulo da receita foi substituído.".into()))?;
+    let physics = player
+        .components
+        .physics
+        .as_mut()
+        .ok_or_else(|| LoadError("Saci: o ator principal não tem física.".into()))?;
+    for axis in ["vx", "vy"] {
+        let velocity = jump["params"][axis]
+            .as_i64()
+            .or_else(|| jump["params"][axis].as_str()?.parse().ok())
+            .and_then(|value| value.checked_mul(16))
+            .and_then(|value| i16::try_from(value).ok())
+            .ok_or_else(|| {
+                LoadError(format!(
+                    "Saci: o valor de {axis} no nó de pulo não cabe nos três consoles."
+                ))
+            })?;
+        jump["params"][axis] = serde_json::json!(velocity);
+    }
+    physics.gravity_strength = i16::try_from(physics.gravity_strength.saturating_mul(16))
+        .map_err(|_| LoadError("Saci: a gravidade não cabe nos três consoles.".into()))?
+        .into();
+    *logic = graph.to_string();
+
+    let mut floor = CollisionMap::empty(8, 8, 32, 24);
+    floor.data[32 * (crate::hardware::sms_art::GROUND_Y as usize / 8)..].fill(1);
+    scene.collision_map = Some(floor);
+    scene.entities.push(Entity {
+        entity_id: "saci_cenario".into(),
+        display_name: Some("Cenário do Saci".into()),
+        prefab: None,
+        transform: Transform { x: 0, y: 0 },
+        components: Components {
+            tilemap: Some(TilemapComponent {
+                tileset: SACI_BACKGROUND_ASSET.into(),
+                map_width: 32,
+                map_height: 24,
+                scroll_x: 0,
+                scroll_y: 0,
+                cells: Vec::new(),
+                plane: None,
+                priority: false,
+                priority_regions: Vec::new(),
+            }),
+            ..Components::default()
+        },
+    });
+    for item in &mut scene.entities {
+        if item.components.logic.is_some()
+            || !item.entity_id.starts_with("redemoinho_")
+            || !item
+                .components
+                .sprite
+                .as_ref()
+                .is_some_and(|sprite| sprite.asset == "assets/sprites/redemoinho.ppm")
+        {
+            continue;
+        }
+        let collect = serde_json::json!({
+            "version": 1,
+            "nodes": [
+                { "id": "tick", "type": "event_update", "label": "Atualizar", "x": 0, "y": 0, "params": {} },
+                { "id": "touch", "type": "condition_overlap", "label": "Saci toca o redemoinho?", "x": 160, "y": 0, "params": { "a": "saci", "b": item.entity_id } },
+                { "id": "take", "type": "destroy_entity", "label": "Coletar redemoinho", "x": 320, "y": 0, "params": { "target": item.entity_id } }
+            ],
+            "edges": [
+                { "id": "e1", "fromNode": "tick", "fromPort": "exec", "toNode": "touch", "toPort": "exec" },
+                { "id": "e2", "fromNode": "touch", "fromPort": "true", "toNode": "take", "toPort": "exec" }
+            ]
+        });
+        item.components.logic = Some(LogicComponent {
+            graph: Some(collect.to_string()),
+            ..LogicComponent::default()
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn is_saci_portable_sheet(asset: &str) -> bool {
+    SACI_PORTABLE_SHEETS
+        .iter()
+        .any(|(_, portable)| *portable == asset)
+}
+
+fn prepare_saci_portable_sheets(project_dir: &Path, scene: &mut Scene) -> Result<(), LoadError> {
+    use image::ImageEncoder;
+    let (r, g, b) = crate::hardware::sms_color::sms_to_rgb888(
+        crate::hardware::sms_art::saci_sprite_palette()[0],
+    );
+    for (original, portable) in SACI_PORTABLE_SHEETS {
+        if !scene
+            .entities
+            .iter()
+            .filter_map(|entity| entity.components.sprite.as_ref())
+            .any(|sprite| sprite.asset == original)
+        {
+            continue;
+        }
+        let image = image::open(project_dir.join(original))
+            .map_err(|error| LoadError(error.to_string()))?;
+        let mut image = image.to_rgba8();
+        for pixel in image.pixels_mut() {
+            if pixel.0[..3] == [r, g, b] {
+                pixel.0[3] = 0;
+            }
+        }
+        let mut bytes = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut bytes)
+            .write_image(
+                image.as_raw(),
+                image.width(),
+                image.height(),
+                image::ExtendedColorType::Rgba8,
+            )
+            .map_err(|error| LoadError(error.to_string()))?;
+        write_saci_portable_asset(project_dir, portable, &bytes)?;
+        for sprite in scene
+            .entities
+            .iter_mut()
+            .filter_map(|entity| entity.components.sprite.as_mut())
+        {
+            if sprite.asset == original {
+                sprite.asset = portable.into();
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_saci_portable_asset(
+    project_dir: &Path,
+    path: &str,
+    bytes: &[u8],
+) -> Result<(), LoadError> {
+    let asset = project_dir.join(path);
+    match fs::read(&asset) {
+        Ok(current) if current == bytes => Ok(()),
+        Ok(_) => Err(LoadError(format!(
+            "Saci: já existe uma arte diferente em '{path}'."
+        ))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(asset.parent().expect("caminho da arte do Saci"))
+                .map_err(|error| LoadError(error.to_string()))?;
+            write_bytes_atomically_with_retry(&asset, bytes)
+        }
+        Err(error) => Err(LoadError(error.to_string())),
+    }
+}
+
+pub(crate) fn upgrade_saci_on_open(
+    project_dir: &Path,
+    project: &Project,
+) -> Result<bool, LoadError> {
+    if !project
+        .template_metadata
+        .as_ref()
+        .is_some_and(|meta| meta.template_id == "saci_do_vento" && meta.source_kind == "builtin")
+    {
+        return Ok(false);
+    }
+    let guard = super::scene_save::begin(project_dir)?;
+    let mut scene = read_scene_file(project_dir, &project.entry_scene)?;
+    if scene.collision_map.is_some()
+        || !scene.background_layers.is_empty()
+        || scene
+            .entities
+            .iter()
+            .any(|entity| entity.components.tilemap.is_some())
+        || !scene.entities.iter().any(|entity| {
+            entity.entity_id == "saci"
+                && entity.components.sprite.as_ref().is_some_and(|sprite| {
+                    sprite.asset == "assets/sprites/saci.ppm"
+                        && (sprite.frame_width, sprite.frame_height) == (32, 48)
+                })
+        })
+    {
+        return Ok(false);
+    }
+    add_saci_portable_stage(&mut scene)?;
+    validate_scene(&scene)?;
+    prepare_saci_portable_sheets(project_dir, &mut scene)?;
+    write_saci_portable_asset(
+        project_dir,
+        SACI_BACKGROUND_ASSET,
+        &crate::hardware::sms_art::background_ppm(),
+    )?;
+    let backup = project_dir.join(".rds/scene-upgrades/saci-portable-v1.json");
+    if !backup.exists() {
+        fs::create_dir_all(backup.parent().expect("caminho da cópia da cena"))
+            .map_err(|error| LoadError(error.to_string()))?;
+        let original = fs::read(project_dir.join(&project.entry_scene))
+            .map_err(|error| LoadError(error.to_string()))?;
+        write_bytes_atomically_with_retry(&backup, &original)?;
+    }
+    super::scene_save::commit(
+        project_dir,
+        &project.entry_scene,
+        &scene,
+        &BTreeMap::new(),
+        &guard,
+    )?;
+    Ok(true)
 }
 
 /// Shared by the catalog/UI and creation preflight, before reserving any project directory.
@@ -17351,9 +17594,12 @@ pub fn sgdk_asset_authoring(project_dir: &Path) -> HashMap<String, SgdkAssetAuth
 
 /// Le e desserializa um arquivo de cena (ex: `scenes/level_01.json`).
 pub fn load_scene(project_dir: &Path, scene_path: &str) -> Result<Scene, LoadError> {
-    validate_scene_path(scene_path)?;
     super::scene_save::recover(project_dir)?;
+    read_scene_file(project_dir, scene_path)
+}
 
+fn read_scene_file(project_dir: &Path, scene_path: &str) -> Result<Scene, LoadError> {
+    validate_scene_path(scene_path)?;
     let full_path = project_dir.join(scene_path);
 
     let content = fs::read_to_string(&full_path).map_err(|e| {
@@ -20113,87 +20359,68 @@ void tick_player(void) {\n\
     }
 
     #[test]
-    #[ignore = "Requires provisioned SDCC, devkitSMS and the Genesis Plus GX core"]
-    fn official_sms_seeded_template_builds_and_runs_with_real_toolchain() {
-        let base = temp_dir("official-sms-saci");
-        let created = crate::create_project_from_template_at_base_dir(
-            &base,
-            "Saci",
-            "sms",
-            "saci_do_vento",
-            None,
+    fn saci_upgrade_preserves_existing_actors_and_is_idempotent() {
+        let directory = temp_dir("saci-upgrade");
+        let mut project = create_project_skeleton(&directory, "Saci", "sms").unwrap();
+        project.template_metadata = Some(TemplateMetadata {
+            template_id: "saci_do_vento".into(),
+            template_version: "1".into(),
+            source_kind: "builtin".into(),
+            source_path: String::new(),
+            source_engine: None,
+            import_profile: None,
+            imported_at_ms: 0,
+        });
+        save_project(&directory, &project).unwrap();
+        let mut legacy = saci_do_vento_scene();
+        legacy.entities[1].transform.x = 144;
+        write_project_bytes(
+            &directory,
+            SACI_PORTABLE_SHEETS[0].0,
+            &crate::hardware::sms_art::saci_ppm(),
         )
-        .expect("create the experimental SMS project by template ID");
-        let directory = Path::new(&created.path);
-        let project = load_project(directory).expect("reopen the stamped SMS project");
-        assert_eq!(project.target, "sms");
+        .unwrap();
+        write_project_bytes(
+            &directory,
+            SACI_PORTABLE_SHEETS[1].0,
+            &crate::hardware::sms_art::whirl_ppm(),
+        )
+        .unwrap();
+        save_scene(&directory, &project.entry_scene, &legacy).unwrap();
+        let original = fs::read(directory.join(&project.entry_scene)).unwrap();
+
+        assert!(upgrade_saci_on_open(&directory, &project).unwrap());
+        let portable = load_scene(&directory, &project.entry_scene).unwrap();
+        assert_eq!(portable.entities[1].transform.x, 144);
+        let sprite = portable.entities[1].components.sprite.as_ref().unwrap();
+        assert_eq!(sprite.asset, SACI_PORTABLE_SHEETS[1].1);
         assert_eq!(
-            project
-                .template_metadata
-                .expect("template metadata")
-                .template_id,
-            "saci_do_vento"
+            sprite.animations,
+            legacy.entities[1]
+                .components
+                .sprite
+                .as_ref()
+                .unwrap()
+                .animations
         );
-        assert!(directory.join("assets/sprites/saci.ppm").is_file());
-        assert!(list_project_templates()
-            .expect("current wizard catalog")
-            .iter()
-            .all(|entry| entry.id != "saci_do_vento"));
-
-        let build = crate::compiler::build_orch::run_build(directory, |_| {});
-        assert!(build.ok, "{:?}", build.log);
-        let rom = Path::new(&build.rom_path);
-        let bytes = fs::read(rom).expect("read the compiled SMS cartridge");
-        assert_eq!(bytes.get(0x7FF0..0x7FF8), Some(b"TMR SEGA".as_slice()));
-
-        let mut emulator = crate::emulator::libretro_ffi::EmulatorCore::new(None);
-        emulator.load_rom(rom).expect("load the SMS cartridge");
-        for _ in 0..90 {
-            emulator.run_frame().expect("run a frame");
-        }
-        let (frame, size, _) = emulator
-            .get_framebuffer()
-            .expect("read the SMS framebuffer");
-        assert_eq!((size.width, size.height), (256, 192));
-        assert!(frame.windows(2).any(|pair| pair[0] != pair[1]));
-        eprintln!(
-            "SMS ROM SHA-256 {} · {} bytes · {}x{} framebuffer",
-            crate::core::rom_mastering::sha256_hex(&bytes),
-            bytes.len(),
-            size.width,
-            size.height,
+        let floor = portable.collision_map.as_ref().unwrap();
+        assert_eq!(floor.data[21 * 32], 0);
+        assert_eq!(floor.data[22 * 32], 1);
+        assert!(directory.join(SACI_BACKGROUND_ASSET).is_file());
+        assert_eq!(
+            fs::read(directory.join(".rds/scene-upgrades/saci-portable-v1.json")).unwrap(),
+            original
         );
-
-        emulator.stop().expect("stop the emulator before cleanup");
-
-        let mut scene =
-            load_scene(directory, &project.entry_scene).expect("read the preview clips");
-        let saci = scene
-            .entities
-            .iter_mut()
-            .find(|entity| entity.entity_id == "saci")
-            .expect("find Saci");
-        let idle = saci
-            .components
-            .sprite
-            .as_mut()
-            .expect("sprite")
-            .animations
-            .get_mut("idle")
-            .expect("preview clip");
-        assert_eq!(idle.fps, 4);
-        idle.fps = 5;
-        save_scene(directory, &project.entry_scene, &scene).expect("edit the preview clip");
-        let edited = crate::compiler::build_orch::run_build(directory, |_| {});
-        assert!(
-            !edited.ok
-                && edited.log.iter().any(|line| line
-                    .message
-                    .contains("animação de sprite ainda não é emitida")),
-            "{:?}",
-            edited.log
+        assert!(!upgrade_saci_on_open(&directory, &project).unwrap());
+        assert_eq!(
+            load_scene(&directory, &project.entry_scene)
+                .unwrap()
+                .entities[0]
+                .components
+                .physics,
+            portable.entities[0].components.physics
         );
-        fs::remove_dir_all(&base).expect("remove the temporary SMS project");
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -20216,6 +20443,7 @@ void tick_player(void) {\n\
                 "racing_seed",
                 "action_seed",
                 "platformer_gm",
+                "saci_do_vento",
             ]
         );
         assert!(

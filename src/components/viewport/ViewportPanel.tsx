@@ -461,8 +461,8 @@ export default function ViewportPanel({
   const activeTabRef = useRef(activeViewportTab);
   const pausedRef = useRef(emulPaused);
   const joypadRef = useRef<JoypadState>(JOYPAD_DEFAULT);
-  const joypadPlatformRef = useRef<"megadrive" | "snes">("megadrive");
-  joypadPlatformRef.current = activeTarget === "snes" ? "snes" : "megadrive";
+  const joypadPlatformRef = useRef<"megadrive" | "snes" | "sms">("megadrive");
+  joypadPlatformRef.current = activeTarget === "snes" ? "snes" : activeTarget === "sms" ? "sms" : "megadrive";
   const joypadSeqRef = useRef(0);
   const audioContextRef = useRef<AudioContext | null>(null);
   const audioGainRef = useRef<GainNode | null>(null);
@@ -2929,8 +2929,8 @@ export default function ViewportPanel({
 
       if (entity.components?.camera) {
         const camera = entity.components.camera;
-        const viewportWidth = activeTarget === "snes" ? 256 : 320;
-        const viewportHeight = 224;
+        const viewportWidth = studioVideoModes[activeTarget].width;
+        const viewportHeight = studioVideoModes[activeTarget].height;
         const offsetX = camera.offset_x ?? 0;
         const offsetY = camera.offset_y ?? 0;
 
@@ -3028,7 +3028,7 @@ export default function ViewportPanel({
     if (editorMode === "collision" && sceneMousePos) {
       const tw = cmap?.tile_width ?? GRID_SNAP_SIZE;
       const th = cmap?.tile_height ?? GRID_SNAP_SIZE;
-      const mapW = cmap?.width ?? (activeTarget === "snes" ? 32 : 40);
+      const mapW = cmap?.width ?? (studioVideoModes[activeTarget].width / 8);
       const mapH = cmap?.height ?? 28;
       const tileX = Math.floor(sceneMousePos.x / tw);
       const tileY = Math.floor(sceneMousePos.y / th);
@@ -3515,7 +3515,7 @@ export default function ViewportPanel({
       const collisionMap = activeScene.collision_map;
       const tileWidth = collisionMap?.tile_width ?? GRID_SNAP_SIZE;
       const tileHeight = collisionMap?.tile_height ?? GRID_SNAP_SIZE;
-      const mapWidth = collisionMap?.width ?? (activeTarget === "snes" ? 32 : 40);
+      const mapWidth = collisionMap?.width ?? (studioVideoModes[activeTarget].width / 8);
       const mapHeight = collisionMap?.height ?? 28;
       const tileX = Math.floor(sceneMousePos.x / tileWidth);
       const tileY = Math.floor(sceneMousePos.y / tileHeight);
@@ -4243,7 +4243,7 @@ export default function ViewportPanel({
     if (editorMode === "paint" && activeBrush) {
       const currentEntities = activeScene.entities;
       const spriteCount = currentEntities.filter((e) => e.components?.sprite).length;
-      const limit = hwStatus?.sprite_limit ?? (activeTarget === "snes" ? 128 : 80);
+      const limit = hwStatus?.sprite_limit ?? (studioVideoModes[activeTarget].spriteLimit);
       if (spriteCount >= limit) {
         logMessage("warn", `Limite de sprites atingido (${spriteCount}/${limit}). Remova entidades antes de pintar.`);
         return;
@@ -4294,7 +4294,7 @@ export default function ViewportPanel({
       const cmap = activeScene.collision_map;
       const tw = cmap?.tile_width ?? GRID_SNAP_SIZE;
       const th = cmap?.tile_height ?? GRID_SNAP_SIZE;
-      const mapW = cmap?.width ?? (activeTarget === "snes" ? 32 : 40);
+      const mapW = cmap?.width ?? (studioVideoModes[activeTarget].width / 8);
       const tileX = Math.floor(mx / tw);
       const tileY = Math.floor(my / th);
       if (tileX < 0 || tileY < 0 || tileX >= mapW || tileY >= (cmap?.height ?? 28)) return;
@@ -4546,7 +4546,7 @@ export default function ViewportPanel({
       if (cellKey !== paintDragRef.current.lastPaintCell) {
         const currentEntities = useEditorStore.getState().activeScene?.entities ?? [];
         const spriteCount = currentEntities.filter((e) => e.components?.sprite).length;
-        const limit = hwStatus?.sprite_limit ?? (activeTarget === "snes" ? 128 : 80);
+        const limit = hwStatus?.sprite_limit ?? (studioVideoModes[activeTarget].spriteLimit);
         if (spriteCount < limit) {
           const entity = createSpriteEntityFromAsset({
             assetPath: activeBrush.assetPath ?? activeBrush.id,
@@ -4583,7 +4583,7 @@ export default function ViewportPanel({
       const latestCmap = useEditorStore.getState().activeScene?.collision_map;
       const tw = latestCmap?.tile_width ?? GRID_SNAP_SIZE;
       const th = latestCmap?.tile_height ?? GRID_SNAP_SIZE;
-      const mapW = latestCmap?.width ?? (activeTarget === "snes" ? 32 : 40);
+      const mapW = latestCmap?.width ?? (studioVideoModes[activeTarget].width / 8);
       const point = canvasCoords(event, collisionDrag.pointerFrame);
       const tileX = Math.floor(point.mx / tw);
       const tileY = Math.floor(point.my / th);
@@ -5066,7 +5066,7 @@ export default function ViewportPanel({
     overlayStatusLooksEmpty && lastOverlayHwStatusRef.current
       ? lastOverlayHwStatusRef.current
       : hwStatus ?? lastOverlayHwStatusRef.current;
-  const dmaBudgetBytes = overlayHwStatus?.dma_limit ?? (activeTarget === "snes" ? 8192 : 7372);
+  const dmaBudgetBytes = overlayHwStatus?.dma_limit ?? (activeTarget === "sms" ? 0 : activeTarget === "snes" ? 8192 : 7372);
   const dmaUsageBytes = Math.min(
     overlayHwStatus?.dma_used ?? overlayHwStatus?.vram_used ?? 0,
     dmaBudgetBytes

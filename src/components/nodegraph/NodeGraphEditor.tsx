@@ -167,7 +167,7 @@ type QuickActionContext = {
   selectedEntityLabel: string | null;
   otherEntityId: string | null;
   visualCameraId?: string;
-  target?: "megadrive" | "snes";
+  target?: "megadrive" | "snes" | "sms";
 };
 
 type QuickActionTemplate = GuidedFlowCommentary & {

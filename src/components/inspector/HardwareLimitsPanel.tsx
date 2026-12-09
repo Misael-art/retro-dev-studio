@@ -189,7 +189,7 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
   } = useEditorStore();
 
   const status: HwStatus = hwStatus ?? fallbackHwStatus(activeTarget);
-  const visibleLines = VISIBLE_NTSC_LINES;
+  const visibleLines = activeTarget === "sms" ? 192 : VISIBLE_NTSC_LINES;
   const collected = spriteSpansFromScene(activeScene);
   const expanded = expandHardwareSpans(collected.spans, activeTarget);
   const cameraFrame = activeScene ? resolveSceneWorldMetrics(activeScene, activeTarget).camera : null;

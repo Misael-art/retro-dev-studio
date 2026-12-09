@@ -1,6 +1,7 @@
 import WorkspaceActivityBar, { WORKSPACE_ITEMS } from "./components/common/WorkspaceActivityBar";
 import PlatformPortDialog from "./components/common/PlatformPortDialog";
 import { useSmsProject, type SmsMode } from "./components/common/SmsForgeProject";
+import type { StudioVideoTarget } from "./core/studioVideoMode";
 import { SmsPoseBrowser, SmsRoundFields } from "./components/common/SmsAuthoring";
 import type { SmsRoundProfile } from "./core/smsFightScene";
 import CommandHint from "./components/common/CommandHint";
@@ -387,7 +388,8 @@ type FirstSuccessStep = {
   tone: "info" | "warn" | "success";
 };
 
-function getTargetLabel(target: "megadrive" | "snes") {
+function getTargetLabel(target: StudioVideoTarget) {
+  if (target === "sms") return "Master System";
   return target === "megadrive" ? "Mega Drive" : "SNES";
 }
 
@@ -440,7 +442,7 @@ function getTemplateFirstSuccessSteps({
   donorPath,
 }: {
   template: ProjectTemplateSummary;
-  target: "megadrive" | "snes";
+  target: StudioVideoTarget;
   availability: {
     available: boolean;
     readyToCreate: boolean;
@@ -1863,7 +1865,7 @@ export default function App() {
   const [projectNameSuggestionMode, setProjectNameSuggestionMode] = useState<"auto" | "manual">(
     "auto"
   );
-  const [newProjTarget, setNewProjTarget] = useState<"megadrive" | "snes">("megadrive");
+  const [newProjTarget, setNewProjTarget] = useState<StudioVideoTarget>("megadrive");
   const [newProjBaseDir, setNewProjBaseDir] = useState("");
   const [automaticBaseDirHint, setAutomaticBaseDirHint] = useState("");
   const [projectDestinationPreview, setProjectDestinationPreview] =
@@ -3096,7 +3098,7 @@ export default function App() {
     setActiveScene(hydrated.resolvedScene, hydrated.sourceScene, hydrated.graphs);
     setProjectSourceKind(sceneData.source_kind ?? "");
     setProjectLegacyIndex(sceneData.legacy_sgdk_index ?? null);
-    if (sceneData.target === "megadrive" || sceneData.target === "snes") {
+    if (sceneData.target === "megadrive" || sceneData.target === "snes" || sceneData.target === "sms") {
       setActiveTarget(sceneData.target);
     }
     useEditorStore.setState({ projectFps: sceneData.project_fps || 60 });
@@ -3278,8 +3280,8 @@ export default function App() {
     } finally { setCreatingProject(false); }
   }
 
-  async function handleSwitchTarget(target: "megadrive" | "snes") {
-    if (!activeProjectDir || target === activeTarget) return;
+  async function handleSwitchTarget(target: StudioVideoTarget) {
+    if (!activeProjectDir || sms.project || target === activeTarget) return;
     try {
       const result = await setProjectTarget(activeProjectDir, target);
       if (!result.ok) {
@@ -3289,7 +3291,7 @@ export default function App() {
       await resetEmulatorSession(true);
       setActiveTarget(target);
       setHwStatus(await getHwStatus(activeProjectDir));
-      logMessage("info", `Target alterado para ${target === "megadrive" ? "Mega Drive" : "SNES"}.`);
+      logMessage("info", `Target alterado para ${getTargetLabel(target)}.`);
     } catch (error) {
       logMessage("error", `[Target] Falha ao alterar target: ${describeError(error)}`);
     }
@@ -3687,7 +3689,7 @@ export default function App() {
         const settings = mergeProjectSettingsWarnings(result.settings, localWarnings);
         setProjectSettings(settings);
         setProjectSettingsDraft(projectSettingsToPayload(settings));
-        if (settings.target === "megadrive" || settings.target === "snes") {
+        if (settings.target === "megadrive" || settings.target === "snes" || settings.target === "sms") {
           if (settings.target !== previousTarget) {
             await resetEmulatorSession(true);
             setHwStatus(await getHwStatus(activeProjectDir));
@@ -4036,13 +4038,15 @@ export default function App() {
       }
 
       const requiredDependencies =
-        activeTarget === "megadrive"
-          ? (["jdk", "sgdk", "libretro_megadrive"] as const)
-          : (["pvsneslib", "sgdk", "libretro_snes"] as const);
+        activeTarget === "sms"
+          ? (["sdcc", "devkitsms", "libretro_megadrive"] as const)
+          : activeTarget === "megadrive"
+            ? (["jdk", "sgdk", "libretro_megadrive"] as const)
+            : (["pvsneslib", "sgdk", "libretro_snes"] as const);
 
       const dependenciesReady = await ensureDependencies(
         [...requiredDependencies],
-        `Build & Run para ${activeTarget === "megadrive" ? "Mega Drive" : "SNES"} requer componentes de terceiros.`
+        `Build & Run para ${getTargetLabel(activeTarget)} requer componentes de terceiros.`
       );
       if (!dependenciesReady || !isBuildContextCurrent()) return;
 
@@ -4232,7 +4236,7 @@ export default function App() {
         createFallbackDiagnostic({
           area: buildAreaForTarget(activeTarget),
           technicalDetail: describeError(error),
-          evidencePath: activeProjectDir ? `${activeProjectDir}/build/${activeTarget === "snes" ? "snes" : "megadrive"}` : null,
+          evidencePath: activeProjectDir ? `${activeProjectDir}/build/${activeTarget === "sms" ? "sms" : activeTarget === "snes" ? "snes" : "megadrive"}` : null,
         })
       );
     } finally {
@@ -5523,7 +5527,8 @@ export default function App() {
                       <select
                         value={projectSettingsDraft.target}
                         onChange={(event) => {
-                          const target = event.currentTarget.value as "megadrive" | "snes";
+                          const target = event.currentTarget.value;
+                          if (target !== "megadrive" && target !== "snes" && target !== "sms") return;
                           setProjectSettingsDraft((current) =>
                             current ? { ...current, target } : current
                           );
@@ -5532,6 +5537,7 @@ export default function App() {
                       >
                         <option value="megadrive">Mega Drive</option>
                         <option value="snes">SNES</option>
+                        <option value="sms">Master System</option>
                       </select>
                     </label>
 
@@ -5797,7 +5803,7 @@ export default function App() {
           <>
             <span className="inline-flex shrink-0 items-center gap-1">
               <Icon
-                name={sms.project ? "console-sms" : activeTarget === "snes" ? "console-snes" : "console-megadrive"}
+                name={sms.project || activeTarget === "sms" ? "console-sms" : activeTarget === "snes" ? "console-snes" : "console-megadrive"}
                 size={18}
               />
               <select
@@ -5805,14 +5811,18 @@ export default function App() {
                 title={`Target atual: ${sms.project ? "Master System · SDCC" : getTargetLabel(activeTarget)}`}
                 value={sms.project ? "sms" : activeTarget}
                 disabled={!activeProjectDir}
-                onChange={(event) => void handleSwitchTarget(event.target.value as "megadrive" | "snes")}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value !== "megadrive" && value !== "snes" && value !== "sms") return;
+                  void handleSwitchTarget(value);
+                }}
                 className={`h-7 shrink-0 rounded-full border px-2 text-[10px] font-bold uppercase transition-colors ${
                   activeTarget === "megadrive"
                     ? "border-[#a6e3a1]/40 bg-[#a6e3a1] text-[#1e1e2e]"
                     : "border-[#89b4fa]/40 bg-[#89b4fa] text-[#1e1e2e]"
                 } disabled:cursor-not-allowed disabled:opacity-40`}
               >
-                {sms.project && <option value="sms">SMS</option>}
+                <option value="sms">SMS</option>
                 <option value="megadrive">MD</option>
                 <option value="snes">SNES</option>
               </select>
