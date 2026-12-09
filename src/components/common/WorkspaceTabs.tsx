@@ -1,3 +1,5 @@
+import type { ComponentProps } from "react";
+
 type WorkspaceTabsProps<T extends string> = {
   name: string;
   label: string;
@@ -5,13 +7,15 @@ type WorkspaceTabsProps<T extends string> = {
   value: T;
   onChange: (tab: T) => void;
   testIdPrefix?: string;
+  tabProps?: (tab: T) => Pick<ComponentProps<"button">, "onPointerDown" | "onPointerMove" | "onPointerUp" | "onPointerCancel" | "onLostPointerCapture"> & { "data-dock-handle"?: boolean };
 };
 
-export default function WorkspaceTabs<T extends string>({ name, label, tabs, value, onChange, testIdPrefix = `${name}-tab` }: WorkspaceTabsProps<T>) {
+export default function WorkspaceTabs<T extends string>({ name, label, tabs, value, onChange, tabProps, testIdPrefix = `${name}-tab` }: WorkspaceTabsProps<T>) {
   return (
     <div role="tablist" aria-label={label} className="flex min-w-0 shrink-0 overflow-x-auto border-b border-[#313244] bg-[#111827]">
       {tabs.map(([tab, caption], index) => (
         <button
+          {...tabProps?.(tab)}
           key={tab}
           id={`${name}-tab-${tab}`}
           type="button"

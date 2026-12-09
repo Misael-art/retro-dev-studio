@@ -11,10 +11,48 @@ export type LayoutMap = {
 
 export type SceneDesk = "compose" | "animate";
 export type ProjectPanelTab = "scene" | "layers";
+export const SCENE_DOCK_PANELS = ["project", "layers", "colors", "properties", "timeline"] as const;
+export type SceneDockPanel = typeof SCENE_DOCK_PANELS[number];
+export const SCENE_DOCK_EDGES = ["left", "right", "top", "bottom"] as const;
+export type SceneDockEdge = typeof SCENE_DOCK_EDGES[number];
+export type SceneDockTarget = SceneDockEdge | "floating" | "hidden";
+export type SceneDockPosition = { x: number; y: number };
+export type SceneDockPreferences = {
+  destinations: Record<SceneDockPanel, SceneDockTarget>;
+  active: Partial<Record<SceneDockEdge, SceneDockPanel>>;
+  collapsed: SceneDockEdge[];
+  floatingPositions?: Partial<Record<SceneDockPanel, SceneDockPosition>>;
+};
+
+export function defaultSceneDocks(desk: SceneDesk, propertiesLeft: boolean, tab: ProjectPanelTab): SceneDockPreferences {
+  const projectEdge = propertiesLeft ? "right" : "left";
+  const propertiesEdge = propertiesLeft ? "left" : "right";
+  return {
+    destinations: {
+      project: projectEdge, layers: projectEdge, colors: "hidden",
+      properties: propertiesEdge, timeline: desk === "animate" ? "bottom" : "hidden",
+    },
+    active: { [projectEdge]: tab === "layers" ? "layers" : "project", [propertiesEdge]: "properties" },
+    collapsed: [],
+  };
+}
+
+export function moveSceneDockPanel(layout: SceneDockPreferences, panel: SceneDockPanel, target: SceneDockTarget): SceneDockPreferences {
+  const active = { ...layout.active };
+  for (const edge of SCENE_DOCK_EDGES) if (active[edge] === panel) delete active[edge];
+  if (target !== "floating" && target !== "hidden") active[target] = panel;
+  return {
+    ...layout,
+    destinations: { ...layout.destinations, [panel]: target },
+    active,
+    collapsed: layout.collapsed.filter((edge) => edge !== target),
+  };
+}
 export type SceneDeskPreferences = {
   desk: SceneDesk;
   propertiesLeft: boolean;
   projectTab: ProjectPanelTab;
+  docks?: SceneDockPreferences;
 };
 
 export const DEFAULT_SCENE_DESK: SceneDeskPreferences = {
@@ -42,13 +80,34 @@ export function readWorkspaceLayout(raw: string | null): WorkspaceLayoutSnapshot
     const { left, center, right } = saved.layout ?? saved;
     if (![left, center, right].every((size) => typeof size === "number" && size >= 0 && size <= 100)
         || center < 20 || Math.abs(left + center + right - 100) > 0.1) return null;
+    const scene: SceneDeskPreferences = {
+      desk: saved.scene?.desk === "animate" ? "animate" : "compose",
+      propertiesLeft: saved.scene?.propertiesLeft === true,
+      projectTab: saved.scene?.projectTab === "layers" ? "layers" : "scene",
+    };
+    if (saved.scene?.docks?.destinations && typeof saved.scene.docks.destinations === "object") {
+      const defaults = defaultSceneDocks(scene.desk, scene.propertiesLeft, scene.projectTab);
+      const { destinations, active, collapsed, floatingPositions } = saved.scene.docks;
+      for (const panel of SCENE_DOCK_PANELS) {
+        const target = destinations[panel];
+        if ([...SCENE_DOCK_EDGES, "floating", "hidden"].some((value) => value === target)) defaults.destinations[panel] = target;
+      }
+      for (const edge of SCENE_DOCK_EDGES) {
+        const panel = SCENE_DOCK_PANELS.find((value) => value === active?.[edge] && defaults.destinations[value] === edge);
+        if (panel) defaults.active[edge] = panel;
+      }
+      defaults.collapsed = SCENE_DOCK_EDGES.filter((edge) => Array.isArray(collapsed) && collapsed.includes(edge));
+      for (const panel of SCENE_DOCK_PANELS) {
+        const point = floatingPositions?.[panel];
+        if (point && Number.isFinite(point.x) && Number.isFinite(point.y) && point.x >= 0 && point.y >= 0) {
+          defaults.floatingPositions = { ...defaults.floatingPositions, [panel]: { x: point.x, y: point.y } };
+        }
+      }
+      scene.docks = defaults;
+    }
     return {
       layout: { left, center, right },
-      scene: {
-        desk: saved.scene?.desk === "animate" ? "animate" : "compose",
-        propertiesLeft: saved.scene?.propertiesLeft === true,
-        projectTab: saved.scene?.projectTab === "layers" ? "layers" : "scene",
-      },
+      scene,
       name: typeof saved.name === "string" ? saved.name.trim().slice(0, 60) : "",
       timelinePercent: normalizeTimelinePercent(saved.timelinePercent),
     };

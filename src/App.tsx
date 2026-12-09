@@ -35,6 +35,8 @@ import {
 import Console from "./components/common/Console";
 import LayoutSplitter, { type LayoutResizeIntent } from "./components/common/LayoutSplitter";
 import WorkspaceTabs from "./components/common/WorkspaceTabs";
+import SceneWorkspaceDock from "./components/common/SceneWorkspaceDock";
+import { PaletteSummary } from "./components/inspector/PalettePanel";
 import { StudioContextBar } from "./components/common/StudioContextBar";
 import SceneHistoryDialog from "./components/common/SceneHistoryDialog";
 import DeliveryPanel from "./components/tools/DeliveryPanel";
@@ -169,6 +171,8 @@ import {
 } from "./core/shortcuts";
 import {
   DEFAULT_SCENE_DESK,
+  defaultSceneDocks,
+  moveSceneDockPanel,
   getLayoutStorageKeyForDensity,
   getShellDensity,
   normalizeTimelinePercent,
@@ -2009,6 +2013,7 @@ export default function App() {
   const propertiesLeft = activeWorkspace === "scene" && sceneDesk.propertiesLeft;
   const layoutRevision = `${layoutKey}:${propertiesLeft}:${focusedShell}`;
   const splitTimeline = activeWorkspace === "scene" && activeViewportTab === "scene" && sceneDesk.desk === "animate" && !focusedShell;
+  const sceneDocks = activeWorkspace === "scene" && !focusedShell ? sceneDesk.docks : undefined;
   const floating = useFloatingStudioPanels(useCallback((reason: string) => {
     useEditorStore.getState().logMessage("error", "O painel não abriu em outra janela. A disposição atual foi recuperada. " + reason);
   }, []));
@@ -2082,6 +2087,11 @@ export default function App() {
     workspace: ToolWorkspace,
     showAdvanced = false
   ) {
+    if (sceneDocks) setSceneDesk((current) => {
+      if (!current.docks) return current;
+      const target = current.docks.destinations.properties;
+      return { ...current, docks: moveSceneDockPanel(current.docks, "properties", target === "hidden" ? "right" : target) };
+    });
     setRightPanelMode("tools");
     setToolPanelActive(activeTool);
     setToolPanelWorkspace(workspace);
@@ -2329,7 +2339,11 @@ export default function App() {
   }
 
   function changeSceneDesk(desk: SceneDesk) {
-    setSceneDesk((current) => ({ ...current, desk }));
+    setSceneDesk((current) => ({
+      ...current, desk,
+      ...(desk === "animate" && current.docks?.destinations.timeline === "hidden"
+        ? { docks: moveSceneDockPanel(current.docks, "timeline", "bottom") } : {}),
+    }));
     setPropertiesDock(null);
     setFocusedShell(false);
     setCompactPanel("canvas");
@@ -5171,8 +5185,14 @@ export default function App() {
       title={getShortcutTitle("emulator.stop", "Parar emulação", shortcuts)} testId="toolbar-emulator-stop"
       onClick={() => void handleEmulatorStop()} disabled={!emulatorLoaded} />
   );
+  const customPropertiesTarget = sceneDocks?.destinations.properties;
+  const propertiesDockVisible = customPropertiesTarget === undefined
+    ? !hiddenSidePanels[propertiesLeft ? "left" : "right"]
+    : customPropertiesTarget === "floating" || (customPropertiesTarget !== "hidden"
+      && !sceneDocks?.collapsed.includes(customPropertiesTarget)
+      && (!sceneDocks?.active[customPropertiesTarget] || sceneDocks.active[customPropertiesTarget] === "properties"));
   const useMaterialDock = activeWorkspace === "scene" && !compactShell && !focusedShell
-    && !hiddenSidePanels[propertiesLeft ? "left" : "right"] && !floating.open.properties && rightPanelMode === "inspector";
+    && propertiesDockVisible && !floating.open.properties && rightPanelMode === "inspector";
   const roundProfile = sms.profile;
   const editRoundProfile = (patch: Partial<SmsRoundProfile>) => {
     if (!sms.busy) useEditorStore.getState().editSmsRoundProfile(patch);
@@ -5230,7 +5250,7 @@ export default function App() {
         materialDock={useMaterialDock ? materialDock : null} stopSessionButton={transportAtGame ? stopSessionButton : undefined} />
     </Suspense>
   );
-  const animationActor = splitTimeline || floating.open.timeline
+  const animationActor = splitTimeline || floating.open.timeline || (sceneDocks && sceneDocks.destinations.timeline !== "hidden")
     ? activeScene?.entities.find((entity) => entity.entity_id === selectedEntityId) : undefined;
   const canAnimate = nativeAnimationNames(animationActor?.components.sprite, activeTarget, projectSourceKind).length > 0;
   const timelineContent = roundAnimation ?? (animationActor && canAnimate ? (
@@ -5291,7 +5311,7 @@ export default function App() {
             className="ml-auto rounded px-1 py-0.5 text-[11px]" onClick={() => floating.floatPanel("properties")}>
             {floating.open.properties ? "Mostrar janela" : "Destacar"}
           </button>}
-          {activeWorkspace === "scene" && !focusedShell && rightPanelMode === "inspector" ? (
+          {activeWorkspace === "scene" && !focusedShell && !sceneDocks && rightPanelMode === "inspector" ? (
             <button type="button" title="Encaixar Propriedades" aria-label="Encaixar Propriedades"
               aria-expanded={propertiesDock !== null} aria-controls="workspace-properties-dock-targets"
               data-testid="workspace-dock-properties"
@@ -5415,7 +5435,7 @@ export default function App() {
       data-floating-timeline={floating.open.timeline ? "true" : "false"}
       className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--rds-surface-panel-strong)] text-[var(--rds-text-primary)]"
     >
-      {(splitTimeline || floating.open.timeline) && createPortal(timelineContent, floating.hosts.timeline, "studio-timeline")}
+      {((splitTimeline && !sceneDocks) || floating.open.timeline) && createPortal(timelineContent, floating.hosts.timeline, "studio-timeline")}
       {(liveInspector || floating.open.properties) && createPortal(
         <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Inspector..." />}>
           <InspectorPanel round={sms.project ? {positions: sms.current, edit: sms.edit, busy: sms.busy} : undefined} />
@@ -6184,6 +6204,17 @@ export default function App() {
           unavailable={sms.project ? sms.unavailable : undefined}
           visible={workspace => Boolean(sms.project) || showAllAreas || isSurfaceVisibleForPersona(workspace, shellPersona)}>
           <div className="flex shrink-0 flex-wrap justify-center gap-1 border-t border-[var(--rds-border-subtle)] p-1.5">
+            {activeWorkspace === "scene" && !focusedShell && !sceneDocks && (
+              <button type="button" title="Personalizar painéis do espaço de trabalho" data-testid="workspace-customize-docks"
+                className="rds-dock-entry"
+                onClick={() => {
+                  floating.dockPanel("timeline");
+                  floating.dockPanel("properties");
+                  setSceneDesk((current) => ({ ...current, docks: defaultSceneDocks(current.desk, current.propertiesLeft, current.projectTab) }));
+                }}>
+                <Icon name="dock-layout" size={20} /><span>Espaço de trabalho</span>
+              </button>
+            )}
             {WORKSPACE_ITEMS.some((workspace) => !isSurfaceVisibleForPersona(workspace, shellPersona)) ? (
               <button type="button" aria-pressed={showAllAreas} data-testid="workspace-show-all-areas"
                 onClick={() => setShowAllAreas((visible) => !visible)}
@@ -6191,7 +6222,7 @@ export default function App() {
                 {showAllAreas ? "Áreas do modo" : "Todas as áreas"}
               </button>
             ) : null}
-            {!compactShell && !focusedShell ? (["left", "right"] as const).map((side) => {
+            {!compactShell && !focusedShell && !sceneDocks ? (["left", "right"] as const).map((side) => {
               if (!(side === "left" ? leftAvailable : rightAvailable)) return null;
               const isProperties = propertiesLeft === (side === "left");
               const name = isProperties ? (activeWorkspace === "debug" ? "Ferramentas" : "Propriedades") : "Projeto e camadas";
@@ -6225,7 +6256,21 @@ export default function App() {
             })}
           </div>
         ) : null}
-        {compactShell ? (
+        {sceneDocks ? (
+          <SceneWorkspaceDock layout={sceneDocks}
+            onChange={(docks) => setSceneDesk((current) => ({ ...current, docks }))}
+            onReset={() => setSceneDesk((current) => ({ ...current, docks: undefined }))}
+            canvas={workspaceEditor}
+            panels={{
+              project: <HierarchyPanel onOpenProject={() => void handleOpenProject()} />,
+              layers: <fieldset className="h-full min-w-0" disabled={Boolean(sms.project)}
+                title={sms.project ? "A receita deste round fixa as camadas de cenário e lutadores." : undefined}><LayerPanel /></fieldset>,
+              colors: <div className="h-full overflow-auto">{sms.project ? sms.palettes : <PaletteSummary />}</div>,
+              properties: inspectorPanelContent,
+              timeline: timelineContent,
+            }}
+          />
+        ) : compactShell ? (
           <div data-testid="compact-workspace-shell" className="flex min-w-0 flex-1 flex-col overflow-hidden">
             <WorkspaceTabs name="compact-shell" label="Painéis do workspace" tabs={compactTabs}
               value={compactVisiblePanel} onChange={setCompactPanel} />

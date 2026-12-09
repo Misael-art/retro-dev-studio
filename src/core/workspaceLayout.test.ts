@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  defaultSceneDocks,
   fitWorkspaceLayout,
   getLayoutStorageKeyForDensity,
   getPresetLayout,
   getShellDensity,
+  moveSceneDockPanel,
   placeScenePanels,
   readWorkspaceLayout,
   resolveLayoutPreset,
@@ -11,6 +13,17 @@ import {
 } from "./workspaceLayout";
 
 describe("workspaceLayout", () => {
+  it("preserves custom docks in saved workspaces and ignores invalid destinations", () => {
+    const start = defaultSceneDocks("animate", false, "layers");
+    const docks = moveSceneDockPanel(start, "properties", "left");
+    expect(docks.active.left).toBe("properties");
+    expect(docks.active.right).toBeUndefined();
+    const scene = { desk: "animate", propertiesLeft: false, projectTab: "layers", docks };
+    const layout = { left: 18, center: 60, right: 22 };
+    expect(readWorkspaceLayout(JSON.stringify({ layout, scene }))?.scene.docks?.destinations).toEqual(docks.destinations);
+    const stale = { ...scene, docks: { ...docks, destinations: { ...docks.destinations, timeline: "invalid" } } };
+    expect(readWorkspaceLayout(JSON.stringify({ layout, scene: stale }))?.scene.docks?.destinations.timeline).toBe("bottom");
+  });
   it("restores legacy widths and reads a named layout with its active panels", () => {
     const widths = { left: 20, center: 55, right: 25 };
     expect(readWorkspaceLayout(JSON.stringify(widths))).toEqual({

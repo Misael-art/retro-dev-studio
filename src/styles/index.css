@@ -139,6 +139,138 @@
   .character-filmstrip { position: static; }
 }
 
+.rds-dock-entry {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  padding: .3rem;
+  font-size: .65rem;
+  line-height: 1.15;
+}
+
+.rds-dock-workspace { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
+.rds-dock-toolbar { position: relative; z-index: 20; padding: .25rem .5rem; border-block-end: 1px solid var(--rds-border-subtle); }
+.rds-dock-menu { width: max-content; }
+.rds-dock-menu summary { cursor: pointer; font-size: .78rem; font-weight: 600; }
+.rds-dock-menu summary svg { display: inline-block; vertical-align: middle; }
+.rds-dock-menu-items {
+  position: absolute;
+  z-index: 25;
+  display: grid;
+  gap: .35rem;
+  padding: .65rem;
+  margin-block-start: .35rem;
+  border: 1px solid var(--rds-border-default);
+  border-radius: .4rem;
+  background: var(--rds-surface-elevated);
+  box-shadow: var(--rds-shadow-elevated);
+}
+.rds-dock-menu-items label { display: grid; grid-template-columns: 1.25rem 6rem auto; align-items: center; gap: .3rem; font-size: .75rem; }
+.rds-dock-menu-items button { justify-self: end; padding: .25rem; font-size: .75rem; }
+
+.rds-dock-grid {
+  --rds-dock-width: clamp(10rem, 21vw, 22rem);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  flex: 1;
+  grid-template: "top top top" auto
+                 "left canvas right" minmax(0, 1fr)
+                 "bottom bottom bottom" auto / auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--rds-surface-base);
+}
+.rds-dock-canvas { grid-area: canvas; min-height: 0; min-width: 0; overflow: hidden; }
+.rds-dock-group,
+.rds-dock-floating {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--rds-border-default);
+  background: var(--rds-surface-panel);
+}
+.rds-dock-group[data-edge="left"] { grid-area: left; }
+.rds-dock-group[data-edge="right"] { grid-area: right; }
+.rds-dock-group:is([data-edge="left"], [data-edge="right"]) { width: var(--rds-dock-width); }
+.rds-dock-group[data-collapsed="false"]:is([data-edge="left"], [data-edge="right"]) {
+  min-width: 8rem;
+  max-width: min(38vw, 27rem);
+  resize: horizontal;
+}
+.rds-dock-group[data-edge="top"] { grid-area: top; }
+.rds-dock-group[data-edge="bottom"] { grid-area: bottom; }
+.rds-dock-group:is([data-edge="top"], [data-edge="bottom"]) { height: clamp(8rem, 29vh, 23rem); }
+.rds-dock-group[data-collapsed="false"]:is([data-edge="top"], [data-edge="bottom"]) {
+  min-height: 7rem;
+  max-height: 42vh;
+  resize: vertical;
+}
+.rds-dock-group[data-collapsed="true"]:is([data-edge="left"], [data-edge="right"]) { width: 2.15rem; }
+.rds-dock-group[data-collapsed="true"]:is([data-edge="top"], [data-edge="bottom"]) { height: auto; }
+.rds-dock-heading {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: none;
+  background: var(--rds-surface-panel-strong);
+  border-block-end: 1px solid var(--rds-border-subtle);
+}
+.rds-dock-group[data-collapsed="true"]:is([data-edge="left"], [data-edge="right"]) .rds-dock-heading { flex-direction: column; }
+.rds-dock-heading [role="tablist"] { flex: 1; min-width: 0; }
+.rds-dock-icon-button { display: grid; flex: none; width: 2rem; height: 2rem; place-items: center; }
+[data-dock-handle] { cursor: grab; touch-action: none; }
+[data-dock-handle]:active { cursor: grabbing; }
+.rds-dock-icon-button:hover, .rds-dock-entry:hover { background: var(--rds-surface-hover); }
+.rds-dock-content { flex: 1; min-height: 0; min-width: 0; overflow: auto; }
+.rds-dock-content > .rds-dock-content { height: 100%; }
+
+.rds-dock-floating {
+  position: absolute;
+  z-index: 5;
+  width: min(31rem, 75%);
+  height: min(25rem, 75%);
+  min-width: min(13rem, 80%);
+  min-height: 7rem;
+  max-width: 95%;
+  max-height: 95%;
+  resize: both;
+  border-radius: .45rem;
+  box-shadow: var(--rds-shadow-elevated);
+}
+.rds-dock-floating[data-front="true"] { z-index: 6; }
+.rds-dock-floating-heading { display: flex; flex: none; gap: .4rem; align-items: center; padding: .35rem; cursor: move; touch-action: none; border-block-end: 1px solid var(--rds-border-default); }
+.rds-dock-floating-heading strong { flex: 1; font-size: .78rem; }
+.rds-dock-floating-heading button { padding: .15rem; }
+.rds-dock-group[data-drop-active="true"] { outline: 2px solid #44baff; outline-offset: -2px; box-shadow: inset 0 0 .8rem #44baff55; }
+.rds-dock-targets { position: absolute; inset: 0; z-index: 12; pointer-events: none; }
+.rds-dock-targets > div {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  min-height: 1.75rem;
+  padding: .25rem;
+  border: 1px dashed #44baff;
+  border-radius: .3rem;
+  color: #e2f4ff;
+  background: #10243de8;
+  font-size: .7rem;
+}
+.rds-dock-targets > [data-active="true"] { border: 2px solid #75d2ff; box-shadow: 0 0 1rem #39bfff; background: #113c69; }
+.rds-dock-targets > [data-target="left"] { inset: 20% auto 20% .25rem; }
+.rds-dock-targets > [data-target="right"] { inset: 20% .25rem 20% auto; }
+.rds-dock-targets > [data-target="top"] { inset: .25rem 16% auto; }
+.rds-dock-targets > [data-target="bottom"] { inset: auto 16% .25rem; }
+.rds-dock-targets > [data-target="floating"] { inset: 42% 41% 42%; }
+
+@media (max-width: 900px) {
+  .rds-dock-grid { --rds-dock-width: clamp(8rem, 23vw, 13rem); }
+}
+
 @layer base {
   :root {
     color-scheme: dark;
