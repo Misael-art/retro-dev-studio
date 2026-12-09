@@ -26,7 +26,7 @@ use crate::compiler::build_provenance::{
     ProvenanceMarker,
 };
 use crate::compiler::pose_runtime::duration_marker;
-use crate::compiler::sgdk_emitter::emit_sgdk_with_collision;
+use crate::compiler::sgdk_emitter::emit_sgdk_with_video;
 use crate::core::project_mgr::{load_project, resolve_prefabs};
 use crate::core::rom_mastering::sha256_hex;
 use crate::ugdm::components::AnimationDef;
@@ -1313,7 +1313,7 @@ fn with_authored_scene<T>(
     let emit = |scene: &Scene| {
         let ast = generate_ast(&project, scene);
         let collision = scene.collision_map.as_ref().map(|map| map.normalize());
-        emit_sgdk_with_collision(&ast, &project.name, collision.as_deref()).main_c
+        emit_sgdk_with_video(&ast, &project.name, collision.as_deref(), &project, None).main_c
     };
     Ok(run(&project.target, &resolved, &emit))
 }
@@ -1398,7 +1398,14 @@ mod tests {
 
     fn emit(scene: &Scene) -> String {
         let project = project();
-        emit_sgdk_with_collision(&generate_ast(&project, scene), &project.name, None).main_c
+        emit_sgdk_with_video(
+            &generate_ast(&project, scene),
+            &project.name,
+            None,
+            &project,
+            None,
+        )
+        .main_c
     }
 
     fn document(scene: &Scene) -> CodeDocument {

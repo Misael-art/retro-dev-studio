@@ -1244,7 +1244,7 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
     let visual_camera = super::camera_runtime::compile(
         scene,
         &sprite_var_names,
-        if project.target == "snes" { 256 } else { 320 },
+        project.resolution.width as i32,
         project.fps,
     );
     let uses_visual = scene.entities.iter().any(|e| {

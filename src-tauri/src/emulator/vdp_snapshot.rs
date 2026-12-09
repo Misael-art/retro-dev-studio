@@ -278,7 +278,68 @@ impl SmsVdpSnapshot {
     }
 }
 
+#[derive(serde::Serialize)]
+pub struct MdVdpInspection {
+    pub width: u32,
+    pub height: u32,
+    pub sprite_limit: u32,
+    pub scanline_limit: u32,
+    pub pixel_limit: u32,
+    pub sat_entries: usize,
+    pub scanline_sprite_peak: u32,
+    pub scanline_pixel_peak: u32,
+    pub over_budget_lines: Vec<usize>,
+    pub nonzero_vram_bytes: u32,
+    pub plane_a_address: usize,
+    pub plane_b_address: usize,
+    pub window_address: usize,
+    pub sat_address: usize,
+    pub hscroll_address: usize,
+}
+
 impl VdpSnapshot {
+    pub fn inspect_hardware(&self) -> MdVdpInspection {
+        let width = self.screen_width();
+        let height = self.screen_height();
+        let profile = crate::hardware::md_profile::MdVideoProfile::new(width, 60);
+        let sprites = self.sprites();
+        let lines = (0..height as i32).map(|line| {
+            sprites
+                .iter()
+                .filter(|sprite| (sprite.y..sprite.y + sprite.cells_h as i32 * 8).contains(&line))
+                .fold((0, 0), |(count, pixels), sprite| {
+                    (count + 1, pixels + sprite.cells_w as u32 * 8)
+                })
+        });
+        let mut scanline_sprite_peak = 0;
+        let mut scanline_pixel_peak = 0;
+        let mut over_budget_lines = Vec::new();
+        for (line, (count, pixels)) in lines.enumerate() {
+            scanline_sprite_peak = scanline_sprite_peak.max(count);
+            scanline_pixel_peak = scanline_pixel_peak.max(pixels);
+            if count > profile.scanline_limit || pixels > width {
+                over_budget_lines.push(line);
+            }
+        }
+        MdVdpInspection {
+            width,
+            height,
+            sprite_limit: profile.sprite_limit,
+            scanline_limit: profile.scanline_limit,
+            pixel_limit: width,
+            sat_entries: sprites.len(),
+            scanline_sprite_peak,
+            scanline_pixel_peak,
+            over_budget_lines,
+            nonzero_vram_bytes: self.vram_used_bytes(),
+            plane_a_address: self.plane_a_base(),
+            plane_b_address: self.plane_b_base(),
+            window_address: self.window_base(),
+            sat_address: self.sat_base(),
+            hscroll_address: self.hscroll_base(),
+        }
+    }
+
     fn vword(&self, addr: usize) -> u16 {
         let addr = addr & 0xFFFE;
         u16::from_be_bytes([self.vram[addr], self.vram[addr + 1]])

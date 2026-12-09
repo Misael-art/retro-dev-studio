@@ -1,3 +1,4 @@
+import { megadriveDmaBudget } from "../../core/studioVideoMode";
 import { resolveSceneWorldMetrics } from "../../core/sceneWorldModel";
 import {
   expandHardwareSpans,
@@ -185,14 +186,28 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
     hwValidatedRevision,
     sceneRevision,
     activeTarget,
+    megadriveVideoWidth,
+    projectFps,
     activeScene,
   } = useEditorStore();
 
-  const status: HwStatus = hwStatus ?? fallbackHwStatus(activeTarget);
+  const fallback = fallbackHwStatus(activeTarget);
+  if (activeTarget === "megadrive") {
+    fallback.dma_limit = megadriveDmaBudget(megadriveVideoWidth, projectFps);
+    if (megadriveVideoWidth === 256) {
+      fallback.sprite_limit = 64;
+      fallback.scanline_sprite_limit = 16;
+    }
+  }
+  const status: HwStatus = hwStatus ?? fallback;
+  const pixelLimit = scanlinePixelLimit(activeTarget, megadriveVideoWidth);
+  const profile = activeTarget === "megadrive"
+    ? `H${megadriveVideoWidth / 8} · ${megadriveVideoWidth} × 224 · ${projectFps} Hz de projeto`
+    : null;
   const visibleLines = activeTarget === "sms" ? 192 : VISIBLE_NTSC_LINES;
   const collected = spriteSpansFromScene(activeScene);
   const expanded = expandHardwareSpans(collected.spans, activeTarget);
-  const cameraFrame = activeScene ? resolveSceneWorldMetrics(activeScene, activeTarget).camera : null;
+  const cameraFrame = activeScene ? resolveSceneWorldMetrics(activeScene, activeTarget, megadriveVideoWidth).camera : null;
   const windowed = partitionSpritesByView(expanded.spans, cameraFrame);
   const visibleIds = new Set(windowed.active.map((span) => span.id.split("#")[0]));
   const visibleSlices = expanded.slices.filter((item) => visibleIds.has(item.id));
@@ -206,7 +221,7 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
     windowed.active,
     {
       spriteLimit: status.scanline_sprite_limit,
-      pixelLimit: scanlinePixelLimit(activeTarget),
+      pixelLimit,
       visibleLines,
     },
     windowed.active.filter((span) => span.meta).length,
@@ -257,6 +272,7 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
           <p className="px-3 py-1 text-[9px] text-[#6c7086]" title={liveMessage}>
             {liveMessage}
           </p>
+          {profile && <p className="px-3 pb-1 text-[10px]" data-testid="md-video-profile">{profile} · previsão da Cena</p>}
           {status.analysis_mode === "native_c" ? (
             <p data-testid="hardware-limits-native-c" className="px-3 pb-2 text-[9px] text-[#a6adc8]">
               Projeto C nativo: limites do Mega Drive (VRAM {Math.round(status.vram_limit / 1024)} KB, {status.sprite_limit}{" "}
@@ -271,7 +287,7 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
           <ScanlineFlickerMap
             prediction={flicker}
             spriteLimit={status.scanline_sprite_limit}
-            pixelLimit={scanlinePixelLimit(activeTarget)}
+            pixelLimit={pixelLimit}
             camera={cameraCull}
             slice={slice}
             visibleLines={visibleLines}
@@ -291,6 +307,7 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
 
   return (
     <div className="flex flex-col gap-0">
+      {profile && <p className="px-3 py-1 text-[10px]">{profile} · previsão da Cena</p>}
       <div
         className={`flex items-center justify-between border-b px-3 py-1.5 text-xs font-semibold select-none ${
           hasErrors
@@ -352,7 +369,7 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
       <ScanlineFlickerMap
         prediction={flicker}
         spriteLimit={status.scanline_sprite_limit}
-        pixelLimit={scanlinePixelLimit(activeTarget)}
+        pixelLimit={pixelLimit}
         camera={cameraCull}
         slice={slice}
         visibleLines={visibleLines}

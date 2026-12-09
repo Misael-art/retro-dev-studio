@@ -1,7 +1,23 @@
-use crate::ugdm::entities::Scene;
+use crate::ugdm::entities::{Project, Scene};
 
 use super::{md_profile, sms_profile, snes_profile, HwStatus};
 
+pub fn hw_status_for_project(
+    project: &Project,
+    scene: &Scene,
+    source_kind: Option<&str>,
+) -> Result<HwStatus, String> {
+    if project.target == "megadrive" {
+        return Ok(md_profile::hw_status_with_video(
+            scene,
+            source_kind,
+            md_profile::MdVideoProfile::for_project(project),
+        ));
+    }
+    hw_status_for_target_with_source_kind(&project.target, scene, source_kind)
+}
+
+#[cfg(test)]
 pub fn hw_status_for_target(target: &str, scene: &Scene) -> Result<HwStatus, String> {
     hw_status_for_target_with_source_kind(target, scene, None)
 }

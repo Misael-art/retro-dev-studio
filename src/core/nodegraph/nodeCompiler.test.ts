@@ -550,7 +550,10 @@ describe("compileGraphToC — SNES", () => {
 
     expect(mdCode).toContain("static void retro_on_vblank(void) {");
     expect(mdCode).toContain("SYS_setVBlankCallback(retro_on_vblank);");
-    expect(mdCode).toContain("SYS_setHIntCallback(retro_on_hblank);");
+    expect(mdCode).toContain("SYS_setHIntCallback(rds_latch_hblank);");
+    expect(mdCode).toContain("VDP_setHInterrupt(TRUE);");
+    expect(mdCode).toContain("VDP_waitDMACompletion();");
+    expect(mdCode).not.toContain("VDP_setDMACompleteCallback");
     expect(mdCode).toContain("static void retro_on_dma_done(void) {");
 
     expect(snesCode).toContain("static void retro_on_vblank(void) {");

@@ -67,6 +67,20 @@ describe("sceneWorldModel", () => {
     a.components.tilemap!.priority = false;
     expect(sceneArtworkEntities(scene, "megadrive").map((e) => e.entity_id)).toEqual(["b", "a", "low", "high"]);
   });
+  it("uses H32 for the Mega Drive frame and camera while preserving the world", () => {
+    const scene = {
+      entities: [
+        { entity_id: "camera", transform: { x: 0, y: 0 }, components: { camera: {} } },
+        { entity_id: "map", transform: { x: 0, y: 0 }, components: { tilemap: { map_width: 64, map_height: 28 } } },
+      ],
+    } as Scene;
+    const h32 = resolveSceneWorldMetrics(scene, "megadrive", 256);
+    expect(h32.frame).toEqual({ width: 256, height: 224 });
+    expect(h32.camera?.width).toBe(256);
+    expect(h32.worldWidth).toBe(512);
+    expect(resolveSceneWorldMetrics(scene, "megadrive").camera?.width).toBe(320);
+  });
+
   it("expands the world to imported tilemaps, collision maps and camera frames", () => {
     const hero = buildSpriteEntity("hero", 48, 96, 32, 32);
     const scene: Scene = {

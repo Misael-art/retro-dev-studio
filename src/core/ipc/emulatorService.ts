@@ -583,3 +583,27 @@ export function romCaptureLinks(projectDir: string, captureDir: string): Promise
 export function captureRomScene(projectDir: string, name: string): Promise<RomSceneCapture> {
   return invoke<RomSceneCapture>("capture_rom_scene", { projectDir, name });
 }
+
+export interface MdHardwareInspection {
+  rom_sha256: string;
+  frame: number;
+  width: number;
+  height: number;
+  sprite_limit: number;
+  scanline_limit: number;
+  pixel_limit: number;
+  sat_entries: number;
+  scanline_sprite_peak: number;
+  scanline_pixel_peak: number;
+  over_budget_lines: number[];
+  nonzero_vram_bytes: number;
+  plane_a_address: number;
+  plane_b_address: number;
+  window_address: number;
+  sat_address: number;
+  hscroll_address: number;
+}
+
+export function readMdHardwareInspection(expectedSha256: string) {
+  return invoke<MdHardwareInspection>("emulator_md_hardware_inspection", { expectedSha256 });
+}

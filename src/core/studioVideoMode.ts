@@ -8,7 +8,20 @@ export const studioVideoModes = {
 
 export type StudioVideoTarget = keyof typeof studioVideoModes;
 
-export function studioFrame(target: StudioVideoTarget) {
-  const { width, height } = studioVideoModes[target];
+export function studioVideoMode(target: StudioVideoTarget, megadriveWidth = 320) {
+  const mode = studioVideoModes[target];
+  return target === "megadrive" && megadriveWidth === 256
+    ? { ...studioVideoModes.megadrive, width: 256, spriteLimit: 64 }
+    : mode;
+}
+
+export function studioFrame(target: StudioVideoTarget, megadriveWidth?: number) {
+  const { width, height } = studioVideoMode(target, megadriveWidth);
   return { width, height };
+}
+
+
+export function megadriveDmaBudget(width: number, fps: number): number {
+  if (width === 256) return fps === 50 ? 6500 : 6000;
+  return fps === 50 ? 8000 : 7372;
 }

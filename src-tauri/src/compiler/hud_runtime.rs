@@ -3,13 +3,12 @@
 //! Cada `HudText` desenha `label` na grade de texto (tiles de 8 px) ao iniciar e, se houver valor
 //! ligado, escreve o número ou a barra depois do rótulo e redesenha quando o valor muda.
 //! `rds_hud_<id>_shown` guarda o ultimo valor desenhado (observavel na RAM). Limites do destino
-//! validados no build: grade H40 de 40x28, fonte padrao SGDK so com ASCII imprimivel.
+//! validados no build: grade de 32x28 em H32 ou 40x28 em H40, fonte padrao SGDK so com ASCII imprimivel.
 
 use std::collections::BTreeSet;
 
 use super::ast_generator::{AstNode, AstOutput};
 
-pub const TEXT_COLUMNS: u32 = 40;
 pub const TEXT_ROWS: u32 = 28;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +88,7 @@ pub fn validate(
     hud: &HudSpec,
     logic_vars: &BTreeSet<String>,
     ast: &AstOutput,
+    columns: u32,
 ) -> Result<Option<String>, String> {
     if let Some(bad) = hud.label.chars().find(|c| !(' '..='~').contains(c)) {
         return Err(format!(
@@ -112,9 +112,9 @@ pub fn validate(
         ));
     }
     let width = hud.label.chars().count() as u32 + hud_value_columns(hud, ast);
-    if hud.row >= TEXT_ROWS || hud.column.saturating_add(width) > TEXT_COLUMNS {
+    if hud.row >= TEXT_ROWS || hud.column.saturating_add(width) > columns {
         return Err(format!(
-            "texto '{}' em ({}, {}) com {width} caracteres sai da grade {TEXT_COLUMNS}x{TEXT_ROWS}",
+            "texto '{}' em ({}, {}) com {width} caracteres sai da grade {columns}x{TEXT_ROWS}",
             hud.entity_id, hud.column, hud.row
         ));
     }
@@ -149,10 +149,10 @@ pub fn validate(
 }
 
 /// Declaracoes (depois do runtime MUGEN, que define os golpes) e erros de validacao.
-pub fn render_decls(ast: &AstOutput, logic_vars: &BTreeSet<String>) -> String {
+pub fn render_decls(ast: &AstOutput, logic_vars: &BTreeSet<String>, columns: u32) -> String {
     let mut out = String::new();
     for hud in collect_huds(ast) {
-        match validate(&hud, logic_vars, ast) {
+        match validate(&hud, logic_vars, ast, columns) {
             Err(why) => out.push_str(&format!(
                 "#error \"RetroDev HUD: {}\"\n",
                 why.replace('"', "'")
@@ -171,10 +171,10 @@ pub fn render_decls(ast: &AstOutput, logic_vars: &BTreeSet<String>) -> String {
 /// WINDOW (fixo na tela), cobrindo so as linhas do HUD: do topo ate a ultima linha usada, ou da
 /// primeira linha usada ate o fim. Nessas linhas o plano A fica coberto (limite declarado). HUD nas
 /// duas metades da tela ao mesmo tempo nao cabe numa janela e bloqueia o build.
-pub fn render_window_setup(ast: &AstOutput, logic_vars: &BTreeSet<String>) -> String {
+pub fn render_window_setup(ast: &AstOutput, logic_vars: &BTreeSet<String>, columns: u32) -> String {
     let rows: Vec<u32> = collect_huds(ast)
         .into_iter()
-        .filter(|hud| validate(hud, logic_vars, ast).is_ok())
+        .filter(|hud| validate(hud, logic_vars, ast, columns).is_ok())
         .map(|hud| hud.row)
         .collect();
     let (Some(&min), Some(&max)) = (rows.iter().min(), rows.iter().max()) else {
@@ -204,11 +204,16 @@ pub fn render_init(hud: &HudSpec) -> String {
 }
 
 /// Atualizacao por quadro (so redesenha quando o valor muda).
-pub fn render_updates(ast: &AstOutput, logic_vars: &BTreeSet<String>, indent: usize) -> String {
+pub fn render_updates(
+    ast: &AstOutput,
+    logic_vars: &BTreeSet<String>,
+    indent: usize,
+    columns: u32,
+) -> String {
     let pad = " ".repeat(indent);
     let mut out = String::new();
     for hud in collect_huds(ast) {
-        let Ok(Some(expr)) = validate(&hud, logic_vars, ast) else {
+        let Ok(Some(expr)) = validate(&hud, logic_vars, ast, columns) else {
             continue;
         };
         let column = hud.column + hud.label.chars().count() as u32;

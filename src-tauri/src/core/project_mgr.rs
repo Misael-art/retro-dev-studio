@@ -122,6 +122,7 @@ pub struct ProjectSettingsPayload {
     pub target: String,
     pub region: String,
     pub video_standard: String,
+    pub video_width: Option<u32>,
     pub internal_rom_name: String,
     pub sram: SaveRamConfig,
     pub save_slots: u8,
@@ -134,6 +135,7 @@ pub struct ProjectSettingsSnapshot {
     pub target: String,
     pub region: String,
     pub video_standard: String,
+    pub video_width: Option<u32>,
     pub internal_rom_name: String,
     pub sram: SaveRamConfig,
     pub save_slots: u8,
@@ -16180,6 +16182,12 @@ pub fn update_project_target(project_dir: &Path, target: &str) -> Result<Project
 
     project.target = spec.target.to_string();
     project.resolution = spec.resolution();
+    if spec.target == "megadrive" {
+        project.resolution.width = project
+            .settings
+            .video_width
+            .unwrap_or(project.resolution.width);
+    }
     project.palette_mode = spec.palette_mode.to_string();
 
     save_project(project_dir, &project)?;
@@ -16192,6 +16200,7 @@ pub fn project_settings_snapshot(project: &Project) -> ProjectSettingsSnapshot {
         target: project.target.clone(),
         region: project.settings.region.clone(),
         video_standard: project.settings.video_standard.clone(),
+        video_width: project.settings.video_width,
         internal_rom_name: project.settings.internal_rom_name.clone(),
         sram: project.settings.sram.clone(),
         save_slots: project.settings.save_slots,
@@ -16218,9 +16227,14 @@ pub fn update_project_settings(
         "pal" => 50,
         _ => 60,
     };
+    let video_width = payload.video_width.or(project.settings.video_width);
+    if project.target == "megadrive" {
+        project.resolution.width = video_width.unwrap_or(project.resolution.width);
+    }
     project.settings = ProjectSettings {
         region: payload.region,
         video_standard: payload.video_standard,
+        video_width,
         internal_rom_name: payload.internal_rom_name.trim().to_string(),
         sram: payload.sram,
         save_slots: payload.save_slots,
@@ -17787,7 +17801,13 @@ pub fn validate_project(project: &Project) -> Result<(), LoadError> {
     }
 
     let spec = target_spec(&project.target)?;
-    let expected_resolution = spec.resolution();
+    let mut expected_resolution = spec.resolution();
+    if spec.target == "megadrive" {
+        expected_resolution.width = project
+            .settings
+            .video_width
+            .unwrap_or(expected_resolution.width);
+    }
     if project.resolution != expected_resolution {
         return Err(LoadError(format!(
             "project.rds: resolution invalida para '{}'. Esperado {}x{}, recebido {}x{}.",
@@ -17825,6 +17845,11 @@ pub fn validate_project(project: &Project) -> Result<(), LoadError> {
 }
 
 fn validate_project_settings(project: &Project) -> Result<(), LoadError> {
+    if !matches!(project.settings.video_width, None | Some(256 | 320)) {
+        return Err(LoadError(
+            "Largura do Mega Drive invalida. Use 256 (H32) ou 320 (H40).".into(),
+        ));
+    }
     match project.settings.region.as_str() {
         "world" | "usa" | "japan" | "europe" => {}
         other => {
@@ -24556,6 +24581,7 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
         project.settings = ProjectSettings {
             region: "europe".to_string(),
             video_standard: "pal".to_string(),
+            video_width: None,
             internal_rom_name: "SAVE READY RPG".to_string(),
             sram: SaveRamConfig {
                 enabled: true,
@@ -24598,6 +24624,7 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                 target: "megadrive".to_string(),
                 region: "world".to_string(),
                 video_standard: "ntsc".to_string(),
+                video_width: Some(256),
                 internal_rom_name: "  TRIMMED TITLE  ".to_string(),
                 sram: SaveRamConfig {
                     enabled: true,
@@ -24611,6 +24638,8 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
 
         let reloaded = load_project(&project_dir).expect("reload project settings");
         assert_eq!(snapshot.internal_rom_name, "TRIMMED TITLE");
+        assert_eq!(snapshot.video_width, Some(256));
+        assert_eq!(reloaded.resolution.width, 256);
         assert_eq!(reloaded.settings.internal_rom_name, "TRIMMED TITLE");
 
         let _ = fs::remove_dir_all(project_dir);

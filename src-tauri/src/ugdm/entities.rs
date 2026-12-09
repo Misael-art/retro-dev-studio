@@ -316,6 +316,8 @@ pub struct ProjectSettings {
     pub region: String,
     #[serde(default = "default_video_standard")]
     pub video_standard: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_width: Option<u32>,
     #[serde(default)]
     pub internal_rom_name: String,
     #[serde(default)]
@@ -331,6 +333,7 @@ impl Default for ProjectSettings {
         Self {
             region: default_region(),
             video_standard: default_video_standard(),
+            video_width: None,
             internal_rom_name: String::new(),
             sram: SaveRamConfig::default(),
             save_slots: default_save_slots(),

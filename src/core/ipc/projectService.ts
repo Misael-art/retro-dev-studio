@@ -78,6 +78,7 @@ export interface ProjectSettingsSnapshot {
   target: StudioVideoTarget;
   region: string;
   video_standard: string;
+  video_width?: number | null;
   internal_rom_name: string;
   sram: SaveRamConfig;
   save_slots: number;

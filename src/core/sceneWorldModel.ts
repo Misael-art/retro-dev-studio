@@ -96,7 +96,8 @@ export function legacyCameraLimits(entities: Entity[], frame: { width: number; h
 export function getSceneEntityBounds(
   entity: Entity,
   target: StudioVideoTarget,
-  entities: Entity[] = []
+  entities: Entity[] = [],
+  megadriveWidth?: number,
 ): { x: number; y: number; width: number; height: number; resizable: boolean } {
   if (entity.components?.tilemap) {
     return {
@@ -109,11 +110,11 @@ export function getSceneEntityBounds(
   }
 
   if (entity.components?.camera) {
-    const frame = getSceneViewportFrame(target);
+    const frame = getSceneViewportFrame(target, megadriveWidth);
     if (entity.components.camera.visual) {
       const followed = entities.find(e => e.entity_id === entity.components.camera?.follow_entity && e.components?.sprite);
       const position = sampleCamera(entity.components.camera, entity.transform, followed?.transform ?? null, target, undefined, 60,
-        Object.fromEntries(entities.filter(e=>e.components?.sprite).map(e=>[e.entity_id,e.transform])));
+        Object.fromEntries(entities.filter(e=>e.components?.sprite).map(e=>[e.entity_id,e.transform])), megadriveWidth);
       return { x: position.x, y: position.y, ...frame, resizable: false };
     }
     const offsetX = entity.components.camera.offset_x ?? 0;
@@ -186,9 +187,10 @@ function createInitialBounds(frame: SceneViewportFrame): SceneWorldBounds {
 
 export function resolveSceneWorldMetrics(
   scene: Scene | null | undefined,
-  target: StudioVideoTarget
+  target: StudioVideoTarget,
+  megadriveWidth?: number,
 ): SceneWorldMetrics {
-  const frame = getSceneViewportFrame(target);
+  const frame = getSceneViewportFrame(target, megadriveWidth);
   let bounds = createInitialBounds(frame);
   let dominantTilemapId: string | null = null;
   let dominantTilemapArea = 0;
@@ -206,7 +208,7 @@ export function resolveSceneWorldMetrics(
   }
 
   for (const entity of scene?.entities ?? []) {
-    const entityBounds = getSceneEntityBounds(entity, target, scene?.entities ?? []);
+    const entityBounds = getSceneEntityBounds(entity, target, scene?.entities ?? [], megadriveWidth);
     if (!usesVisual || (!entity.components?.camera && !entity.components?.hud)) {
       bounds = unionBounds(bounds, entityBounds);
     }

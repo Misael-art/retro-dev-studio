@@ -12,9 +12,9 @@ export const VISIBLE_NTSC_LINES = 224;
  * Master System: o corte modelado em vdp_snapshot.rs é a contagem de 8 sprites,
  * não uma soma de pixels. O teto de pixels fica aberto de propósito.
  */
-export function scanlinePixelLimit(target: StudioVideoTarget): number {
+export function scanlinePixelLimit(target: StudioVideoTarget, megadriveWidth = 320): number {
   if (target === "sms") return Number.MAX_SAFE_INTEGER;
-  return target === "snes" ? 272 : 320;
+  return target === "snes" ? 272 : megadriveWidth;
 }
 
 export interface ScanlineSpriteSpan {

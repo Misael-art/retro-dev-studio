@@ -7,7 +7,6 @@ use crate::ugdm::entities::{Entity, Scene};
 #[allow(dead_code)]
 pub const MD_VRAM_BYTES: u32 = 65_536; // 64 KB
 pub const MD_SPRITES_PER_SCREEN: u32 = 80;
-pub const MD_SPRITE_WARNING_THRESHOLD: u32 = MD_SPRITES_PER_SCREEN * 80 / 100;
 #[allow(dead_code)]
 pub const MD_SPRITES_PER_SCANLINE: u32 = 20;
 pub const MD_PALETTE_SLOTS: u8 = 4;
@@ -25,6 +24,56 @@ pub const MD_MANAGED_SPRITE_CELL_BUDGET: u32 = 32;
 pub const MD_RESOLUTION_W: u32 = 320;
 #[allow(dead_code)]
 pub const MD_RESOLUTION_H: u32 = 224;
+
+#[derive(Clone, Copy)]
+pub struct MdVideoProfile {
+    pub width: u32,
+    pub sprite_limit: u32,
+    pub scanline_limit: u32,
+    pub dma_limit: u32,
+}
+
+impl Default for MdVideoProfile {
+    fn default() -> Self {
+        Self::new(MD_RESOLUTION_W, 60)
+    }
+}
+
+impl MdVideoProfile {
+    pub fn for_project(project: &crate::ugdm::entities::Project) -> Self {
+        Self::new(project.resolution.width, project.fps)
+    }
+
+    pub fn new(width: u32, fps: u32) -> Self {
+        if width == 256 {
+            // SGDK's conservative frame budgets scaled by H32 vs H40 memory→VRAM bandwidth.
+            return Self {
+                width,
+                sprite_limit: 64,
+                scanline_limit: 16,
+                dma_limit: if fps == 50 { 6_500 } else { 6_000 },
+            };
+        }
+        Self {
+            width: MD_RESOLUTION_W,
+            sprite_limit: MD_SPRITES_PER_SCREEN,
+            scanline_limit: MD_SPRITES_PER_SCANLINE,
+            dma_limit: if fps == 50 {
+                8_000
+            } else {
+                MD_DMA_VBLANK_BYTES
+            },
+        }
+    }
+
+    fn mode(self) -> &'static str {
+        if self.width == 256 {
+            "H32"
+        } else {
+            "H40"
+        }
+    }
+}
 
 /// Limite de tiles por eixo para `CollisionMap` em nivel de mundo (scroll/plataforma).
 /// Nao confundir com viewport 320x224: mapas de colisao podem ser maiores que a area visivel.
@@ -471,6 +520,14 @@ pub fn validate_scene_with_source_kind(
     scene: &Scene,
     source_kind: Option<&str>,
 ) -> Vec<ValidationError> {
+    validate_scene_with_video(scene, source_kind, MdVideoProfile::default())
+}
+
+pub fn validate_scene_with_video(
+    scene: &Scene,
+    source_kind: Option<&str>,
+    video: MdVideoProfile,
+) -> Vec<ValidationError> {
     let mut errors: Vec<ValidationError> = Vec::new();
     let is_sgdk = is_sgdk_managed_source(source_kind);
 
@@ -480,17 +537,20 @@ pub fn validate_scene_with_source_kind(
         .filter(|entity| entity.components.sprite.is_some())
         .count() as u32;
 
-    if sprite_count > MD_SPRITES_PER_SCREEN {
+    if sprite_count > video.sprite_limit {
         errors.push(ValidationError::fatal(format!(
-            "Sprite overflow: a cena tem {} sprites. Limite do Mega Drive (H40): {}.",
-            sprite_count, MD_SPRITES_PER_SCREEN
-        )));
-    } else if sprite_count > MD_SPRITE_WARNING_THRESHOLD {
-        errors.push(ValidationError::warning(format!(
-            "Sprite Warning: a cena tem {} sprites ({}% do limite do Mega Drive (H40): {}). Pouca folga para efeitos e HUD.",
+            "Sprite overflow: a cena tem {} sprites. Limite do Mega Drive ({}): {}.",
             sprite_count,
-            sprite_count * 100 / MD_SPRITES_PER_SCREEN,
-            MD_SPRITES_PER_SCREEN
+            video.mode(),
+            video.sprite_limit
+        )));
+    } else if sprite_count > video.sprite_limit * 80 / 100 {
+        errors.push(ValidationError::warning(format!(
+            "Sprite Warning: a cena tem {} sprites ({}% do limite do Mega Drive ({}): {}). Pouca folga para efeitos e HUD.",
+            sprite_count,
+            sprite_count * 100 / video.sprite_limit,
+            video.mode(),
+            video.sprite_limit
         )));
     }
 
@@ -526,10 +586,10 @@ pub fn validate_scene_with_source_kind(
     }
 
     let max_scanline_sprites = estimate_max_scanline_sprites(scene);
-    if max_scanline_sprites > MD_SPRITES_PER_SCANLINE {
+    if max_scanline_sprites > video.scanline_limit {
         errors.push(ValidationError::warning(format!(
             "Sprite Scanline Warning: ha ate {} sprites alinhados horizontalmente. O Mega Drive exibe no maximo {} sprites por linha. Sprites extras piscarao (flicker).",
-            max_scanline_sprites, MD_SPRITES_PER_SCANLINE
+            max_scanline_sprites, video.scanline_limit
         )));
     }
 
@@ -559,7 +619,7 @@ pub fn validate_scene_with_source_kind(
             analysis.managed_sprite_cells_used,
             MD_MANAGED_SPRITE_CELL_BUDGET,
             MD_VRAM_BYTES / 1024,
-            MD_DMA_VBLANK_BYTES / 1024
+            video.dma_limit / 1024
         )));
     }
 
@@ -591,7 +651,7 @@ pub fn validate_scene_with_source_kind(
     }
 
     let dma_used = analysis.dma_frame_bytes;
-    if dma_used > (MD_DMA_VBLANK_BYTES * 80 / 100) {
+    if dma_used > (video.dma_limit * 80 / 100) {
         let prefix = if is_sgdk { "[SGDK Gerenciado] " } else { "" };
         let dma_ctx = if is_sgdk {
             format!(
@@ -612,8 +672,8 @@ pub fn validate_scene_with_source_kind(
             "{}DMA Warning: upload estimado em {}KB por frame ({}% do budget de {}KB no VBlank). Total={}KB / Residente={}KB / Streamable={}KB.{}",
             prefix,
             dma_used / 1024,
-            dma_used * 100 / MD_DMA_VBLANK_BYTES,
-            MD_DMA_VBLANK_BYTES / 1024,
+            dma_used * 100 / video.dma_limit,
+            video.dma_limit / 1024,
             analysis.project_asset_bytes / 1024,
             analysis.resident_vram_bytes / 1024,
             analysis.streamable_vram_bytes / 1024,
@@ -703,10 +763,10 @@ pub fn validate_scene_with_source_kind(
                     )));
                 }
 
-                if pixel_width > MD_RESOLUTION_W || pixel_height > MD_RESOLUTION_H {
+                if pixel_width > video.width || pixel_height > MD_RESOLUTION_H {
                     errors.push(ValidationError::warning(format!(
                         "CollisionMap: mapa de mundo {}x{} px excede viewport MD {}x{} px; exige scroll/camera no runtime (nao bloqueia build).",
-                        pixel_width, pixel_height, MD_RESOLUTION_W, MD_RESOLUTION_H
+                        pixel_width, pixel_height, video.width, MD_RESOLUTION_H
                     )));
                 }
             }
@@ -729,6 +789,14 @@ pub fn hw_status(scene: &Scene) -> HwStatus {
 
 /// Calcula o `HwStatus` com contexto de `source_kind` para projetos importados.
 pub fn hw_status_with_source_kind(scene: &Scene, source_kind: Option<&str>) -> HwStatus {
+    hw_status_with_video(scene, source_kind, MdVideoProfile::default())
+}
+
+pub fn hw_status_with_video(
+    scene: &Scene,
+    source_kind: Option<&str>,
+    video: MdVideoProfile,
+) -> HwStatus {
     let sprite_count = scene
         .entities
         .iter()
@@ -737,7 +805,7 @@ pub fn hw_status_with_source_kind(scene: &Scene, source_kind: Option<&str>) -> H
 
     let analysis = analyze_md_vram(scene, source_kind);
 
-    let validation = validate_scene_with_source_kind(scene, source_kind);
+    let validation = validate_scene_with_video(scene, source_kind, video);
     let errors: Vec<String> = validation
         .iter()
         .filter(|error| error.is_fatal)
@@ -767,11 +835,11 @@ pub fn hw_status_with_source_kind(scene: &Scene, source_kind: Option<&str>) -> H
         managed_sprite_banks_limit: MD_MANAGED_MAX_CONCURRENT_BANKS,
         managed_sprite_cells_budget: MD_MANAGED_SPRITE_CELL_BUDGET,
         sprite_count,
-        sprite_limit: MD_SPRITES_PER_SCREEN,
+        sprite_limit: video.sprite_limit,
         scanline_sprite_peak: estimate_max_scanline_sprites(scene),
-        scanline_sprite_limit: MD_SPRITES_PER_SCANLINE,
+        scanline_sprite_limit: video.scanline_limit,
         dma_used: analysis.dma_frame_bytes,
-        dma_limit: MD_DMA_VBLANK_BYTES,
+        dma_limit: video.dma_limit,
         palette_banks_used: count_palette_banks_used(scene),
         palette_banks_limit: MD_PALETTE_SLOTS as u32,
         bg_layers: scene.background_layers.len() as u32,
@@ -1008,7 +1076,7 @@ mod tests {
     #[test]
     fn warns_when_sprite_pressure_is_high() {
         let mut scene = empty_scene();
-        scene.entities = (0..=MD_SPRITE_WARNING_THRESHOLD)
+        scene.entities = (0..=(MD_SPRITES_PER_SCREEN * 80 / 100))
             .map(|index| sprite_entity(&format!("entity_{index}"), 8, 8, 0))
             .collect();
 

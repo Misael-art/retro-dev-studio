@@ -12,6 +12,7 @@
  * Mantido apenas para experimentacao local e estudos de compatibilidade.
  */
 
+import sgdkHardwareEvents from "../../../src-tauri/src/compiler/sgdk_hardware_events.h?raw";
 import type { NodeGraph, GraphNode, NodeEdge } from "./nodeTypes";
 
 // ── Node → C ─────────────────────────────────────────────────────────────────
@@ -722,9 +723,8 @@ function emitHardwareEventRegistration(
     case "event_vblank":
       return "    SYS_setVBlankCallback(retro_on_vblank);\n";
     case "event_hblank":
-      return "    SYS_setHIntCallback(retro_on_hblank);\n";
     case "event_dma_done":
-      return "    VDP_setDMACompleteCallback(retro_on_dma_done);\n";
+      return "";
   }
 }
 
@@ -971,6 +971,10 @@ export function compileGraphToC(
   const updateNodes = graph.nodes.filter((n: GraphNode) => n.type === "event_update");
   const fsmStates = collectFsmStates(graph);
   const hardwareEvents = collectHardwareEventNodes(graph);
+  const hardwareTypes = new Set(hardwareEvents.map(node => node.type));
+  const hblank = target === "megadrive" && hardwareTypes.has("event_hblank");
+  const dma = target === "megadrive" && hardwareTypes.has("event_dma_done");
+  const finishFrame = hblank || dma ? "rds_finish_frame();" : "SYS_doVBlankProcess();";
   const inputCommandNodes = collectInputCommandNodes(graph);
   const responses = target === "megadrive" ? graph.nodes.filter((node) =>
     node.type === "timeline_sequence" && node.params.run_mode === "event") : [];
@@ -1023,24 +1027,31 @@ export function compileGraphToC(
   }
   if (hardwareEvents.length > 0) {
     out += "\n";
-    for (const eventNode of hardwareEvents) {
-      const handlerName = hardwareEventHandlerName(eventNode.type);
-      out += `static void ${handlerName}(void) {\n`;
-      const nextEdge = findOutgoingExecEdge(graph, eventNode.id, "exec");
-      const nextNode = nextEdge ? findNode(graph, nextEdge.toNode) : undefined;
-      if (nextNode) {
-        out += emitExecChainFromNode(graph, nextNode, target, new Set([eventNode.id]));
+    for (const type of hardwareTypes) {
+      out += `static void ${hardwareEventHandlerName(type)}(void) {\n`;
+      for (const eventNode of hardwareEvents.filter(node => node.type === type)) {
+        const nextEdge = findOutgoingExecEdge(graph, eventNode.id, "exec");
+        const nextNode = nextEdge ? findNode(graph, nextEdge.toNode) : undefined;
+        if (nextNode) {
+          out += "    {\n";
+          out += emitExecChainFromNode(graph, nextNode, target, new Set([eventNode.id]), 8);
+          out += "    }\n";
+        }
       }
       out += "}\n";
     }
+    if (hblank) out += "#define RDS_EVENT_HBLANK\n";
+    if (dma) out += "#define RDS_EVENT_DMA\n";
+    if (hblank || dma) out += sgdkHardwareEvents;
   }
 
   out += emitInputCommandRuntime(graph, target);
 
   out += "\nint main() {\n";
-  for (const eventNode of hardwareEvents) {
-    out += emitHardwareEventRegistration(target, eventNode.type);
+  for (const type of hardwareTypes) {
+    out += emitHardwareEventRegistration(target, type);
   }
+  if (hblank || dma) out += "    rds_hardware_events_init();\n";
 
   for (const startNode of startNodes) {
     out += emitExecChainFromNode(graph, startNode, target);
@@ -1066,7 +1077,7 @@ export function compileGraphToC(
     for (const updateNode of updateNodes) {
       out += emitExecChainFromNode(graph, updateNode, target);
     }
-    out += "        SPR_update();\n        SYS_doVBlankProcess();\n    }\n";
+    out += `        SPR_update();\n        ${finishFrame}\n    }\n`;
     for (const node of responses) {
       const name = timelineCounter(node);
       const slots = collectTimelineSlots(graph, node);
@@ -1080,7 +1091,7 @@ export function compileGraphToC(
       }
       out += `            if (logic_var_${name}++ >= ${slots[slots.length - 1]?.delay ?? 0}) rds_${name}_running = 0;\n        }\n`;
     }
-    out += "        SPR_update();\n        SYS_doVBlankProcess();\n    }\n";
+    out += `        SPR_update();\n        ${finishFrame}\n    }\n`;
   }
 
   out += "\n    return 0;\n}\n";

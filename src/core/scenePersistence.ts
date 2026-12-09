@@ -79,7 +79,7 @@ export async function reloadSceneFromDisk(projectDir: string, scope: string): Pr
       return false;
     }
 
-    useEditorStore.setState({ projectFps: sceneData.project_fps || 60 });
+    useEditorStore.setState({ projectFps: sceneData.project_fps || 60, megadriveVideoWidth: sceneData.project_video_width ?? 320 });
     setActiveScenePath(sceneData.scene_path);
     setActiveScene(hydrated.resolvedScene, hydrated.sourceScene, hydrated.graphs);
     if (selectedEntityId) {

@@ -181,8 +181,8 @@ export const NODE_CATALOG: Record<NodeType, NodeCatalogEntry> = {
   code_block: entry("code_block", "action", "Código", "Código C", "chip", "Trecho de C do autor sem equivalente visual (Experimental). Executa uma única vez no lugar do nó; edite na vista Código.", ["summary"]),
   bridge_unconverted_source: entry("bridge_unconverted_source", "bridge_source_mapping", "Hardware", "Bridge de Fonte", "chip", "Trecho de codigo importado que ainda nao virou no editavel (somente leitura)."),
   event_vblank: entry("event_vblank", "vdp_dma_palette", "Eventos", "Evento VBlank", "flash", "Roda no intervalo vertical do video."),
-  event_hblank: entry("event_hblank", "vdp_dma_palette", "Eventos", "Evento HBlank", "flash", "Roda a cada linha horizontal do video."),
-  event_dma_done: entry("event_dma_done", "vdp_dma_palette", "Eventos", "Evento DMA", "flash", "Roda quando uma transferencia DMA termina."),
+  event_hblank: entry("event_hblank", "vdp_dma_palette", "Eventos", "Evento HBlank", "flash", "No Mega Drive, a interrupção horizontal sinaliza uma execução do grafo por quadro."),
+  event_dma_done: entry("event_dma_done", "vdp_dma_palette", "Eventos", "Evento DMA", "flash", "No Mega Drive, roda após processar um lote não vazio da fila DMA do SGDK."),
 };
 
 export const NODE_PALETTE_GROUP_ORDER = [

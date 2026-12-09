@@ -488,6 +488,7 @@ function parseArgs(argv) {
       if (
         ![
           "build-run",
+          "md-video-inspector",
           "live-ok",
           "live-overflow",
           "live-overflow-vram",
@@ -5008,6 +5009,53 @@ async function runBuildRunAndCollect(sessionId, label, timeoutMs, report, artifa
     rom_sha256: romSha256,
     framebuffer,
   };
+}
+
+async function runMdVideoInspectorScenario(sessionId, projectDir) {
+  if (!(await callAutomationApi(sessionId, "openProject", [projectDir]))) {
+    fail("O projeto Mega Drive de prova não abriu.");
+  }
+  await clickTopBarMenuAction(sessionId, "Configuracoes");
+  await waitFor(async () => executeScript(sessionId, `
+    const width = document.querySelector('[data-testid="project-settings-video-width"]');
+    if (!width) return false;
+    if (width.value !== "320") throw new Error("Projeto legado deveria abrir em H40.");
+    width.value = "256";
+    width.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  `), 10000, "O seletor H40/H32 não apareceu.");
+  await waitFor(async () => executeScript(sessionId, `
+    const button = [...document.querySelectorAll('[aria-labelledby="project-settings-title"] button')]
+      .find(item => item.textContent.trim() === "Salvar Configuracoes");
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  `), 10000, "As configurações de vídeo não puderam ser salvas.");
+  await waitFor(async () => {
+    const project = JSON.parse(await readFile(path.join(projectDir, "project.rds"), "utf8"));
+    return project.settings?.video_width === 256 && project.resolution?.width === 256;
+  }, 10000, "H32 não foi persistido.");
+  await waitFor(async () => executeScript(sessionId, `
+    if (!document.querySelector('[data-testid="md-video-profile"]')?.textContent.includes("H32")) return false;
+    const dialog = document.querySelector('[aria-labelledby="project-settings-title"]');
+    [...(dialog?.querySelectorAll("button") ?? [])].find(item => item.textContent.trim() === "Cancelar")?.click();
+    return true;
+  `), 10000, "O hardware da Cena não refletiu H32.");
+  const proof = await runBuildRunAndCollect(sessionId, "Mega Drive H32", 120000, { artifacts: [] }, "md-video-inspector");
+  await executeScript(sessionId, `
+    const inspector = document.querySelector('[data-testid="md-read-vdp"]')?.closest("details");
+    if (inspector) inspector.open = true;
+  `);
+  await clickByTestId(sessionId, "md-read-vdp");
+  const text = await waitFor(async () => {
+    const current = await executeScript(sessionId, `return document.querySelector('[data-testid="md-rom-vdp"]')?.textContent ?? "";`);
+    return current.includes("H32 · 256 × 224") && current.includes("64 possíveis") ? current : false;
+  }, 12000, "A leitura do VDP da ROM não confirmou H32.");
+  await waitFor(async () => executeScript(sessionId, `
+    return document.querySelector('[data-testid="viewport-performance-overlay"]')?.textContent.includes(" / 6KB");
+  `), 10000, "O overlay de Teste ainda usa o orçamento de DMA do modo anterior.");
+  const screenshot = await captureScreenshot(sessionId, "md-video-inspector-h32.png");
+  console.log(JSON.stringify({ scenario: "md-video-inspector", romSha256: proof.rom_sha256, vdp: text, screenshot }));
 }
 
 // ── MUGEN import pela interface (perfil mugen.character.v1, Experimental) ────────
@@ -30980,6 +31028,11 @@ async function main() {
       options.project = path.join(temporaryProjectDir, path.basename(sourceProject));
       await cp(sourceProject, options.project, { recursive: true });
       currentE2eRunContext.project = options.project;
+    }
+
+    if (options.scenario === "md-video-inspector") {
+      await runMdVideoInspectorScenario(sessionId, options.project);
+      return;
     }
 
     if (options.scenario === "logic-recovery") {

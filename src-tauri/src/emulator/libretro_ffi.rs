@@ -929,6 +929,19 @@ impl EmulatorCore {
         crate::emulator::vdp_snapshot::parse_gpgx_state(&state, &wram)
     }
 
+    pub fn megadrive_hardware_snapshot(
+        &self,
+    ) -> Result<crate::emulator::vdp_snapshot::VdpSnapshot, String> {
+        let runtime = self
+            .runtime
+            .as_ref()
+            .ok_or("Carregue uma ROM Mega Drive.")?;
+        if runtime.target != CoreTarget::MegaDrive {
+            return Err("A ROM em execução pertence a outro console.".to_string());
+        }
+        self.vdp_snapshot()
+    }
+
     /// VDP do Master System (modo 4) e os 8 KiB de RAM do Z80, lidos do core em execucao.
     /// Recusa quando a ROM carregada nao e de Master System.
     pub fn master_system_snapshot(

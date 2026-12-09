@@ -94,32 +94,46 @@ struct InputCommandSpec {
     unsupported_tokens: Vec<String>,
 }
 
-#[allow(dead_code)] // Used in tests; production code uses emit_sgdk_with_collision
+#[cfg(test)]
 pub fn emit_sgdk(ast: &AstOutput, project_name: &str) -> EmitOutput {
     emit_sgdk_with_collision(ast, project_name, None)
 }
 
-/// Gera código C (SGDK) a partir do AST + dados opcionais do collision map.
-/// Emite `rds_collision_map[]` como array estático se `collision_map_data` for Some.
-/// Como `emit_sgdk_with_collision`, cumprindo o plano de paletas (bancos, texto e trocas).
-pub fn emit_sgdk_with_palette_plan(
-    ast: &AstOutput,
-    project_name: &str,
-    collision_map_data: Option<&[u8]>,
-    palette: EmitPalette,
-) -> EmitOutput {
-    PALETTE.with(|p| *p.borrow_mut() = Some(palette));
-    let output = emit_sgdk_with_collision(ast, project_name, collision_map_data);
-    PALETTE.with(|p| *p.borrow_mut() = None);
-    output
-}
-
+#[cfg(test)]
 pub fn emit_sgdk_with_collision(
     ast: &AstOutput,
     project_name: &str,
     collision_map_data: Option<&[u8]>,
 ) -> EmitOutput {
-    let mut main_c = build_main_c_with_collision(ast, project_name, collision_map_data);
+    emit_sgdk_profile(ast, project_name, collision_map_data, 320)
+}
+
+pub fn emit_sgdk_with_video(
+    ast: &AstOutput,
+    project_name: &str,
+    collision_map_data: Option<&[u8]>,
+    project: &crate::ugdm::entities::Project,
+    palette: Option<EmitPalette>,
+) -> EmitOutput {
+    PALETTE.with(|p| *p.borrow_mut() = palette);
+    let output = emit_sgdk_profile(
+        ast,
+        project_name,
+        collision_map_data,
+        project.resolution.width,
+    );
+    PALETTE.with(|p| *p.borrow_mut() = None);
+    output
+}
+
+fn emit_sgdk_profile(
+    ast: &AstOutput,
+    project_name: &str,
+    collision_map_data: Option<&[u8]>,
+    screen_width: u32,
+) -> EmitOutput {
+    let mut main_c =
+        build_main_c_with_collision(ast, project_name, collision_map_data, screen_width);
     if ast
         .sprite_assets
         .iter()
@@ -143,6 +157,7 @@ fn build_main_c_with_collision(
     ast: &AstOutput,
     project_name: &str,
     collision_map_data: Option<&[u8]>,
+    screen_width: u32,
 ) -> String {
     // Tile ground/walls need rds_solid_at, which exists only with collision map data.
     let tile_helpers = collision_map_data.is_some_and(|data| !data.is_empty());
@@ -162,7 +177,7 @@ fn build_main_c_with_collision(
     WALL_BODIES.with(|cell| *cell.borrow_mut() = bodies);
     PATH_PLATFORMS.with(|cell| *cell.borrow_mut() = super::path_runtime::collect_platforms(ast));
     TILEMAP_PLANES.with(|cell| *cell.borrow_mut() = resolved_tilemap_planes(ast));
-    let main_c = build_main_c_inner(ast, project_name, collision_map_data);
+    let main_c = build_main_c_inner(ast, project_name, collision_map_data, screen_width);
     WALL_BODIES.with(|cell| cell.borrow_mut().clear());
     PATH_PLATFORMS.with(|cell| cell.borrow_mut().clear());
     TILEMAP_PLANES.with(|cell| cell.borrow_mut().clear());
@@ -173,6 +188,7 @@ fn build_main_c_inner(
     ast: &AstOutput,
     project_name: &str,
     collision_map_data: Option<&[u8]>,
+    screen_width: u32,
 ) -> String {
     let mut out = String::new();
     let collision_checks = collect_collision_checks(ast);
@@ -202,6 +218,18 @@ fn build_main_c_inner(
     let input_commands = collect_input_commands(ast);
     let unsupported_semantics = crate::compiler::ast_generator::collect_unsupported_semantics(ast);
     let hardware_event_scripts = collect_hardware_event_scripts(ast);
+    let has_event = |kind| {
+        hardware_event_scripts
+            .iter()
+            .any(|(event, _)| *event == kind)
+    };
+    let scoped_events =
+        has_event(HardwareEventKind::HBlank) || has_event(HardwareEventKind::DmaDone);
+    let finish_frame = if scoped_events {
+        "rds_finish_frame();"
+    } else {
+        "SYS_doVBlankProcess();"
+    };
     let logic_velocity_targets = collect_logic_velocity_targets(ast);
     let sfx_resources = collect_sfx_resources(ast);
     let bgm_tracks = collect_bgm_tracks(ast);
@@ -265,7 +293,7 @@ fn build_main_c_inner(
     if camera_follow {
         // Camera do mundo (Experimental): sprites e planos usam coordenadas de mundo; a tela mostra
         // mundo - camera. Limites = maior tilemap da cena (sem tilemap: so o limite inferior 0).
-        let (max_x, max_y) = camera_world_limits(ast, &tilemap_assets);
+        let (max_x, max_y) = camera_world_limits(ast, &tilemap_assets, screen_width);
         out.push_str(&format!(
             "static volatile s16 rds_camera_x = 0;\nstatic volatile s16 rds_camera_y = 0;\n#define RDS_CAMERA_MAX_X {max_x}\n#define RDS_CAMERA_MAX_Y {max_y}\n"
         ));
@@ -422,6 +450,7 @@ fn build_main_c_inner(
     out.push_str(&super::hud_runtime::render_decls(
         ast,
         &collect_logic_var_names(ast),
+        screen_width / 8,
     ));
     out.push_str(&super::path_runtime::render_decls(ast));
     if has_rom_addq_word {
@@ -472,6 +501,15 @@ fn build_main_c_inner(
     }
     if !hardware_event_scripts.is_empty() {
         render_sgdk_hardware_event_handlers(&mut out, &hardware_event_scripts);
+        if has_event(HardwareEventKind::HBlank) {
+            out.push_str("#define RDS_EVENT_HBLANK\n");
+        }
+        if has_event(HardwareEventKind::DmaDone) {
+            out.push_str("#define RDS_EVENT_DMA\n");
+        }
+        if scoped_events {
+            out.push_str(include_str!("sgdk_hardware_events.h"));
+        }
         out.push('\n');
     }
     if runtime_probe_enabled {
@@ -521,6 +559,9 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
         out.push_str(&super::camera_runtime::render_definitions(camera));
     }
     out.push_str("int main() {\n");
+    if screen_width == 256 {
+        out.push_str("    VDP_setScreenWidth256();\n    DMA_setMaxTransferSize(IS_PAL_SYSTEM ? 6500 : 6000);\n");
+    }
     if has_sprite_pages {
         out.push_str("    rds_init_sprite_pages();\n");
     }
@@ -542,14 +583,18 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
         out.push_str(&super::hud_runtime::render_window_setup(
             ast,
             &collect_logic_var_names(ast),
+            screen_width / 8,
         ));
     }
     out.push_str(&render_palette_init());
     let mut tilemap_draw_index = 0usize;
     let mut sprite_spawn_index = 0usize;
     let mut retrofx_initialized = false;
-    for (event, _) in &hardware_event_scripts {
-        out.push_str(&sgdk_event_registration(*event));
+    if has_event(HardwareEventKind::VBlank) {
+        out.push_str("    SYS_setVBlankCallback(retro_on_vblank);\n");
+    }
+    if scoped_events {
+        out.push_str("    rds_hardware_events_init();\n");
     }
     for node in &ast.nodes {
         match node {
@@ -793,7 +838,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                 }
             }
             AstNode::PlayBgm { resource_name, .. } => {
-                out.push_str("    SYS_doVBlankProcess();\n");
+                out.push_str(&format!("    {finish_frame}\n"));
                 out.push_str("#ifndef RDS_CORPUS_VISIBLE_SMOKE\n");
                 out.push_str(&format!("    XGM_startPlay({});\n", resource_name));
                 out.push_str("#endif\n");
@@ -885,7 +930,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     .into_iter()
                     .find(|h| matches!(node, AstNode::HudText { entity_id, .. } if *entity_id == h.entity_id))
                 {
-                    if super::hud_runtime::validate(&hud, &collect_logic_var_names(ast), ast).is_ok() {
+                    if super::hud_runtime::validate(&hud, &collect_logic_var_names(ast), ast, screen_width / 8).is_ok() {
                         out.push_str(&super::hud_runtime::render_init(&hud));
                     }
                 }
@@ -920,7 +965,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                 );
                 out.push_str("            SPR_update();\n");
                 super::pose_runtime::emit_events(&mut out, ast, 12);
-                out.push_str("            SYS_doVBlankProcess();\n");
+                out.push_str(&format!("            {finish_frame}\n"));
                 out.push_str("        }\n");
                 out.push_str("    }\n");
                 if has_rom_addq_word {
@@ -929,7 +974,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     out.push_str(
                         "        for (rds_logic_recovery_prelude_frame = 0; rds_logic_recovery_prelude_frame < 83; rds_logic_recovery_prelude_frame++) {\n",
                     );
-                    out.push_str("            SYS_doVBlankProcess();\n");
+                    out.push_str(&format!("            {finish_frame}\n"));
                     out.push_str("        }\n");
                     out.push_str("    }\n");
                 }
@@ -940,7 +985,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                 out.push_str("        VDP_setTextPalette(PAL0);\n");
                 out.push_str("        VDP_drawText(\"RDS SGDK corpus smoke\", 8, 12);\n");
                 out.push_str("    }\n");
-                out.push_str("    SYS_doVBlankProcess();\n");
+                out.push_str(&format!("    {finish_frame}\n"));
                 out.push_str("#endif\n");
                 if visual_camera.is_some() { out.push_str("    rds_visual_camera_init();\n"); }
                 out.push_str("\n    while (TRUE) {\n");
@@ -985,6 +1030,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     ast,
                     &collect_logic_var_names(ast),
                     8,
+                    screen_width / 8,
                 ));
                 out.push_str(&super::path_runtime::render_updates(ast, 8));
                 out.push_str(&super::path_runtime::render_platform_transport(ast, 8));
@@ -1021,7 +1067,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
             }
             AstNode::VSync => {
                 out.push_str(JOY_PREV_UPDATE_MARKER);
-                out.push_str("        SYS_doVBlankProcess();\n");
+                out.push_str(&format!("        {finish_frame}\n"));
             }
             AstNode::GameLoopEnd => {
                 out.push_str("    }\n");
@@ -1972,16 +2018,6 @@ fn collect_hardware_event_scripts(ast: &AstOutput) -> Vec<(HardwareEventKind, Ve
         .collect()
 }
 
-fn sgdk_event_registration(event: HardwareEventKind) -> String {
-    match event {
-        HardwareEventKind::VBlank => "    SYS_setVBlankCallback(retro_on_vblank);\n".to_string(),
-        HardwareEventKind::HBlank => "    SYS_setHIntCallback(retro_on_hblank);\n".to_string(),
-        HardwareEventKind::DmaDone => {
-            "    VDP_setDMACompleteCallback(retro_on_dma_done);\n".to_string()
-        }
-    }
-}
-
 fn sgdk_event_handler_name(event: HardwareEventKind) -> &'static str {
     match event {
         HardwareEventKind::VBlank => "retro_on_vblank",
@@ -1994,12 +2030,28 @@ fn render_sgdk_hardware_event_handlers(
     out: &mut String,
     scripts: &[(HardwareEventKind, Vec<LogicOp>)],
 ) {
-    for (event, ops) in scripts {
+    for kind in [
+        HardwareEventKind::VBlank,
+        HardwareEventKind::HBlank,
+        HardwareEventKind::DmaDone,
+    ] {
+        let mut handlers = scripts
+            .iter()
+            .filter(|(event, _)| *event == kind)
+            .peekable();
+        if handlers.peek().is_none() {
+            continue;
+        }
         out.push_str(&format!(
             "static void {}(void) {{\n",
-            sgdk_event_handler_name(*event)
+            sgdk_event_handler_name(kind)
         ));
-        render_logic_ops(out, ops, 4);
+        for (_, ops) in handlers {
+            // Each graph can declare the same local names.
+            out.push_str("    {\n");
+            render_logic_ops(out, ops, 8);
+            out.push_str("    }\n");
+        }
         out.push_str("}\n");
     }
 }
@@ -3639,7 +3691,11 @@ fn ast_has_camera_follow(ast: &AstOutput) -> bool {
 }
 
 /// Maior deslocamento de camera: mundo (maior tilemap) menos a tela 320x224 do Mega Drive.
-fn camera_world_limits(ast: &AstOutput, tilemaps: &[TilemapAsset]) -> (i32, i32) {
+fn camera_world_limits(
+    ast: &AstOutput,
+    tilemaps: &[TilemapAsset],
+    screen_width: u32,
+) -> (i32, i32) {
     let mut width = 0i32;
     let mut height = 0i32;
     for node in &ast.nodes {
@@ -3656,7 +3712,7 @@ fn camera_world_limits(ast: &AstOutput, tilemaps: &[TilemapAsset]) -> (i32, i32)
             }
         }
     }
-    ((width - 320).max(0), (height - 224).max(0))
+    ((width - screen_width as i32).max(0), (height - 224).max(0))
 }
 
 fn collect_camera_scroll_planes(ast: &AstOutput) -> Vec<&'static str> {
@@ -5202,7 +5258,7 @@ mod tests {
             .contains("SYS_setVBlankCallback(retro_on_vblank);"));
         assert!(output
             .main_c
-            .contains("SYS_setHIntCallback(retro_on_hblank);"));
+            .contains("SYS_setHIntCallback(rds_latch_hblank);"));
         assert!(output
             .main_c
             .contains("XGM_startPlayPCM(SFX_JUMP, 1, SOUND_PCM_CH2);"));

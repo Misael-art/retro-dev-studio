@@ -12,7 +12,7 @@ use crate::compiler::build_provenance::{
     SOURCE_MAP_FILE_NAME,
 };
 use crate::compiler::sgdk_emitter::{
-    emit_sgdk_with_collision, sprite_resource_pages, SGDK_SPRITE_CANVAS_MAX_PIXELS,
+    emit_sgdk_with_video, sprite_resource_pages, SGDK_SPRITE_CANVAS_MAX_PIXELS,
 };
 use crate::compiler::snes_emitter::emit_snes_with_collision;
 use crate::core::diagnostics::{build_diagnostics_from_log, ActionableDiagnostic};
@@ -193,6 +193,7 @@ fn is_sgdk_compatibility_source(source_kind: Option<&str>) -> bool {
 fn build_sgdk_compatibility_profile(
     scene: &Scene,
     source_kind: Option<&str>,
+    video: md_profile::MdVideoProfile,
 ) -> Option<SgdkCompatibilityProfile> {
     if !is_sgdk_compatibility_source(source_kind) {
         return None;
@@ -211,7 +212,7 @@ fn build_sgdk_compatibility_profile(
             culled_sprite_count: 0,
         }]
     } else {
-        let conservative_window = md_profile::MD_SPRITES_PER_SCANLINE as usize;
+        let conservative_window = video.scanline_limit as usize;
         let initial_limit = sprite_count.min(conservative_window.max(1));
         let mut limits = vec![initial_limit, 16, 8, 4, 1];
         limits.retain(|limit| *limit > 0 && *limit <= sprite_count);
@@ -237,7 +238,7 @@ fn build_sgdk_compatibility_profile(
                 culled_sprite_count: sprite_profile.culled_sprite_count,
             };
             let fatal_count =
-                md_profile::validate_scene_with_source_kind(&candidate.scene, source_kind)
+                md_profile::validate_scene_with_video(&candidate.scene, source_kind, video)
                     .into_iter()
                     .filter(|error| error.is_fatal)
                     .count();
@@ -986,8 +987,9 @@ where
         .template_metadata
         .as_ref()
         .map(|metadata| metadata.source_kind.as_str());
+    let md_video = md_profile::MdVideoProfile::for_project(project);
     if target.target == "megadrive" {
-        let md_status = md_profile::hw_status_with_source_kind(&resolved_scene, source_kind);
+        let md_status = md_profile::hw_status_with_video(&resolved_scene, source_kind, md_video);
         let managed_tail = if md_status.analysis_mode == "sgdk_managed" {
             format!(
                 " banks={}/{} cells={}/{}",
@@ -1022,10 +1024,12 @@ where
     let mut scene_for_build = resolved_scene.clone();
     let mut compatibility_profile_applied = false;
     let mut hw_errors = match target.target {
-        "megadrive" => md_profile::validate_scene_with_source_kind(&scene_for_build, source_kind)
-            .into_iter()
-            .map(|error| (error.message, error.is_fatal))
-            .collect::<Vec<_>>(),
+        "megadrive" => {
+            md_profile::validate_scene_with_video(&scene_for_build, source_kind, md_video)
+                .into_iter()
+                .map(|error| (error.message, error.is_fatal))
+                .collect::<Vec<_>>()
+        }
         "snes" => snes_profile::validate_scene_with_source_kind(&resolved_scene, source_kind)
             .into_iter()
             .map(|error| (error.message, error.is_fatal))
@@ -1041,9 +1045,11 @@ where
         && (needs_hardware_compatibility || needs_resource_compatibility)
         && is_sgdk_compatibility_source(source_kind)
     {
-        if let Some(profile) = build_sgdk_compatibility_profile(&resolved_scene, source_kind) {
+        if let Some(profile) =
+            build_sgdk_compatibility_profile(&resolved_scene, source_kind, md_video)
+        {
             let compat_errors =
-                md_profile::validate_scene_with_source_kind(&profile.scene, source_kind)
+                md_profile::validate_scene_with_video(&profile.scene, source_kind, md_video)
                     .into_iter()
                     .map(|error| (error.message, error.is_fatal))
                     .collect::<Vec<_>>();
@@ -1070,7 +1076,7 @@ where
                     )
                 );
                 let compat_status =
-                    md_profile::hw_status_with_source_kind(&profile.scene, source_kind);
+                    md_profile::hw_status_with_video(&profile.scene, source_kind, md_video);
                 emit!(
                     "info",
                     format!(
@@ -1217,15 +1223,13 @@ where
             }
         }
         _ => {
-            let output = match palette_plan.clone() {
-                Some(palette) => crate::compiler::sgdk_emitter::emit_sgdk_with_palette_plan(
-                    &ast,
-                    &project.name,
-                    collision_slice,
-                    palette,
-                ),
-                None => emit_sgdk_with_collision(&ast, &project.name, collision_slice),
-            };
+            let output = emit_sgdk_with_video(
+                &ast,
+                &project.name,
+                collision_slice,
+                project,
+                palette_plan.clone(),
+            );
             EmitArtifacts {
                 main_c: output.main_c,
                 resources_res: output.resources_res,
@@ -4648,7 +4652,7 @@ mod tests {
                 }
             }
         }
-        let emitted = emit_sgdk_with_collision(&ast, "Paged", None);
+        let emitted = crate::compiler::sgdk_emitter::emit_sgdk_with_collision(&ast, "Paged", None);
         assert_eq!(
             emitted
                 .resources_res
@@ -5658,6 +5662,7 @@ PY\n"
         project.settings = ProjectSettings {
             region: "europe".to_string(),
             video_standard: "pal".to_string(),
+            video_width: None,
             internal_rom_name: "SAVE SLOT TEST".to_string(),
             sram: SaveRamConfig {
                 enabled: true,

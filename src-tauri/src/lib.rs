@@ -23,7 +23,7 @@ use compiler::build_orch::{
     run_build, run_build_multi_target, BuildLogLine, BuildResult, MultiTargetBuildResult,
 };
 use compiler::build_provenance::{build_source_map, BuildSourceMap};
-use compiler::sgdk_emitter::emit_sgdk_with_collision;
+use compiler::sgdk_emitter::emit_sgdk_with_video;
 use compiler::snes_emitter::emit_snes_with_collision;
 use core::asset_quality::{
     inspect_asset_quality as inspect_asset_quality_impl, AssetQualityReport,
@@ -410,7 +410,7 @@ fn generate_c_code(project_dir: String) -> GenerateResult {
             }
         }
     };
-    let hw_status = match constraint_engine::hw_status_for_target(&project.target, &resolved_scene)
+    let hw_status = match constraint_engine::hw_status_for_project(&project, &resolved_scene, None)
     {
         Ok(status) => status,
         Err(error) => {
@@ -447,7 +447,7 @@ fn generate_c_code(project_dir: String) -> GenerateResult {
             (o.main_c, o.resources_res)
         }
         _ => {
-            let o = emit_sgdk_with_collision(&ast, &project.name, collision_slice);
+            let o = emit_sgdk_with_video(&ast, &project.name, collision_slice, &project, None);
             (o.main_c, o.resources_res)
         }
     };
@@ -2411,6 +2411,34 @@ fn emulator_vram_usage(emu: State<EmulatorCoreState>) -> Result<EmulatorVramUsag
         Ok(snapshot) => Ok(vram_usage_from_bytes(&snapshot.vram)),
         Err(_) => Ok(vram_usage_from_bytes(&[])),
     }
+}
+
+#[derive(serde::Serialize)]
+struct EmulatorMdHardwareInspection {
+    rom_sha256: String,
+    frame: u64,
+    #[serde(flatten)]
+    vdp: emulator::vdp_snapshot::MdVdpInspection,
+}
+
+#[tauri::command]
+fn emulator_md_hardware_inspection(
+    expected_sha256: String,
+    emu: State<EmulatorCoreState>,
+) -> Result<EmulatorMdHardwareInspection, String> {
+    let core = emu.0.lock().map_err(|error| error.to_string())?;
+    let (rom_sha256, _) = core
+        .loaded_rom_identity()
+        .ok_or("Carregue uma ROM Mega Drive.")?;
+    if rom_sha256 != expected_sha256 {
+        return Err("A ROM mudou. Leia o VDP novamente.".into());
+    }
+    let snapshot = core.megadrive_hardware_snapshot()?;
+    Ok(EmulatorMdHardwareInspection {
+        rom_sha256,
+        frame: core.frame_index(),
+        vdp: snapshot.inspect_hardware(),
+    })
 }
 
 /// Grava a tela atual do jogo (planos e sprites lidos do VDP) como cena do projeto.
@@ -4591,6 +4619,7 @@ pub struct SceneDataResult {
     pub project_name: String,
     pub target: String,
     pub project_fps: Option<u32>,
+    pub project_video_width: Option<u32>,
     pub scene_path: String,
     pub studio_context_json: Option<String>,
     pub source_kind: String,
@@ -4680,6 +4709,7 @@ fn switch_scene_impl(project_dir: String, scene_path: String) -> SceneDataResult
             project_name: String::new(),
             target: String::new(),
             project_fps: None,
+            project_video_width: None,
             scene_path,
             studio_context_json: None,
             source_kind: String::new(),
@@ -4699,6 +4729,7 @@ fn load_scene_result(project_dir: &Path, scene_path: Option<&str>) -> SceneDataR
             project_name: String::new(),
             target: String::new(),
             project_fps: None,
+            project_video_width: None,
             scene_path: String::new(),
             studio_context_json: None,
             source_kind: String::new(),
@@ -4717,6 +4748,7 @@ fn load_scene_result(project_dir: &Path, scene_path: Option<&str>) -> SceneDataR
                 project_name: String::new(),
                 target: String::new(),
                 project_fps: None,
+                project_video_width: None,
                 scene_path: String::new(),
                 studio_context_json: None,
                 source_kind: String::new(),
@@ -4755,6 +4787,7 @@ fn load_scene_result(project_dir: &Path, scene_path: Option<&str>) -> SceneDataR
                 project_name: project.name,
                 target: project.target,
                 project_fps: Some(project.fps),
+                project_video_width: project.settings.video_width,
                 scene_path: resolved_scene_path,
                 studio_context_json: None,
                 source_kind,
@@ -4777,6 +4810,7 @@ fn load_scene_result(project_dir: &Path, scene_path: Option<&str>) -> SceneDataR
         project_name: project.name,
         target: project.target,
         project_fps: Some(project.fps),
+        project_video_width: project.settings.video_width,
         scene_path: resolved_scene_path,
         studio_context_json,
         source_kind,
@@ -7375,6 +7409,7 @@ pub fn run() {
             read_legacy_project_file,
             sgdk_c_graph_index,
             emulator_vram_usage,
+            emulator_md_hardware_inspection,
             emulator_sms_sample,
             capture_rom_scene,
             rom_capture_links,
@@ -9431,6 +9466,90 @@ pub extern "C" fn retro_run() {
             copy_dir_all(&fixture_dir(fixture_name), &project_dir);
             assert_upstream_build_and_run(target, &project_dir);
             let _ = fs::remove_dir_all(project_dir);
+        }
+    }
+
+    #[test]
+    #[ignore = "Requires the official SGDK, JDK and Genesis Plus GX"]
+    fn megadrive_video_and_hardware_events_run_in_real_roms() {
+        let _serial = test_serial_guard();
+        for width in [320, 256] {
+            let dir = temp_dir(&format!("md-hardware-{width}"));
+            let mut project = create_project_skeleton(&dir, "VDP event test", "megadrive").unwrap();
+            project.settings.region = "usa".into();
+            project.settings.video_width = Some(width);
+            project.resolution.width = width;
+            crate::core::project_mgr::save_project(&dir, &project).unwrap();
+
+            // A queue-free frame is the control. The button requests exactly one
+            // transfer. Skip the per-frame SAT upload in this fixture so an empty
+            // queue remains observable after the SGDK boot frames.
+            let graph = serde_json::json!({
+                "version": 1,
+                "nodes": [
+                    {"id":"h","type":"event_hblank","label":"H","x":0,"y":0,"params":{}},
+                    {"id":"hc","type":"code_block","label":"H witness","x":0,"y":0,
+                     "params":{"code":"PAL_setColor(2, 0x00E0);"}},
+                    {"id":"d","type":"event_dma_done","label":"DMA","x":0,"y":0,"params":{}},
+                    {"id":"dc","type":"code_block","label":"DMA witness","x":0,"y":0,
+                     "params":{"code":"if (PAL_getColor(1) == 0x000E) PAL_setColor(3, PAL_getColor(3) + 2);"}},
+                    {"id":"u","type":"event_update","label":"Update","x":0,"y":0,"params":{}},
+                    {"id":"uc","type":"code_block","label":"Queue once","x":0,"y":0,
+                     "params":{"code":"static const u16 color = 0x000E; if ((JOY_readJoypad(JOY_1) & BUTTON_A) && !PAL_getColor(1)) PAL_setColors(1, &color, 1, DMA_QUEUE); rds_finish_frame(); continue;"}}
+                ],
+                "edges": [
+                    {"id":"h1","fromNode":"h","fromPort":"exec","toNode":"hc","toPort":"exec"},
+                    {"id":"d1","fromNode":"d","fromPort":"exec","toNode":"dc","toPort":"exec"},
+                    {"id":"u1","fromNode":"u","fromPort":"exec","toNode":"uc","toPort":"exec"}
+                ]
+            });
+            let mut scene = load_scene(&dir, &project.entry_scene).unwrap();
+            scene.entities = vec![serde_json::from_value(serde_json::json!({
+                "entity_id":"events", "transform":{"x":0,"y":0},
+                "components":{"logic":{"graph":graph.to_string()}}
+            }))
+            .unwrap()];
+            save_scene(&dir, &project.entry_scene, &scene).unwrap();
+            let build = run_build(&dir, |_| {});
+            assert!(build.ok, "SGDK {width}: {:?}", build.log);
+            let rom = dir.join(build.rom_path);
+            let mut core = EmulatorCore::new(None);
+            core.load_rom(&rom).unwrap();
+            for _ in 0..60 {
+                core.run_frame().unwrap();
+            }
+            let before = core.megadrive_hardware_snapshot().unwrap();
+            let inspection = before.inspect_hardware();
+            assert_eq!((inspection.width, inspection.height), (width, 224));
+            assert_eq!(inspection.sprite_limit, if width == 256 { 64 } else { 80 });
+            assert_eq!(before.cram[2], 0x038, "HBlank witness");
+            assert_eq!(before.cram[3], 0, "no DMA notification on an empty queue");
+            core.set_joypad(JoypadState {
+                y: true, // Libretro Y maps to the Mega Drive A button.
+                ..JoypadState::default()
+            })
+            .unwrap();
+            for _ in 0..16 {
+                core.run_frame().unwrap();
+            }
+            let after = core.megadrive_hardware_snapshot().unwrap();
+            assert_eq!(after.cram[1], 7, "queued color reached CRAM");
+            assert_eq!(
+                after.cram[3], 1,
+                "exactly one notification after that batch"
+            );
+            let (_, size, _) = core.get_framebuffer().unwrap();
+            assert_eq!(size.width, width);
+            eprintln!(
+                "MD {width}x224: core={}, sha256={}, HBlank=0x{:X}, DMA witness {} -> {}",
+                core.loaded_core_label().unwrap_or(""),
+                core.loaded_rom_identity().unwrap().0,
+                before.cram[2],
+                before.cram[3],
+                after.cram[3]
+            );
+            core.stop().unwrap();
+            fs::remove_dir_all(dir).unwrap();
         }
     }
 

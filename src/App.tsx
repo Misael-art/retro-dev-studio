@@ -314,6 +314,7 @@ function projectSettingsToPayload(
     target: settings.target,
     region: settings.region,
     video_standard: settings.video_standard,
+    video_width: settings.video_width,
     internal_rom_name: settings.internal_rom_name,
     sram: { ...settings.sram },
     save_slots: settings.save_slots,
@@ -3101,7 +3102,7 @@ export default function App() {
     if (sceneData.target === "megadrive" || sceneData.target === "snes" || sceneData.target === "sms") {
       setActiveTarget(sceneData.target);
     }
-    useEditorStore.setState({ projectFps: sceneData.project_fps || 60 });
+    useEditorStore.setState({ projectFps: sceneData.project_fps || 60, megadriveVideoWidth: sceneData.project_video_width ?? 320 });
     setActiveWorkspace("scene");
     setActiveViewportTab("scene");
     setRightPanelMode("inspector");
@@ -3672,13 +3673,14 @@ export default function App() {
       },
     };
     const localWarnings = projectSettingsWarnings(payload);
-    const previousTarget = activeTarget;
+    const previous = useEditorStore.getState();
 
     setProjectSettingsSaving(true);
     setProjectSettingsMessage("");
     setProjectSettingsError("");
     try {
       const result = await updateProjectSettings(activeProjectDir, payload);
+      if (useEditorStore.getState().activeProjectDir !== activeProjectDir) return;
       if (!result.ok) {
         setProjectSettingsError(result.message);
         logMessage("error", `[Projeto] ${result.message}`);
@@ -3690,11 +3692,24 @@ export default function App() {
         setProjectSettings(settings);
         setProjectSettingsDraft(projectSettingsToPayload(settings));
         if (settings.target === "megadrive" || settings.target === "snes" || settings.target === "sms") {
-          if (settings.target !== previousTarget) {
+          const width = settings.video_width ?? 320;
+          const fps = settings.fps ?? (settings.video_standard === "pal" ? 50 : 60);
+          if (settings.target !== previous.activeTarget ||
+              (settings.target === "megadrive" && width !== previous.megadriveVideoWidth) ||
+              fps !== previous.projectFps) {
             await resetEmulatorSession(true);
-            setHwStatus(await getHwStatus(activeProjectDir));
+            useEditorStore.setState(state => ({
+              projectSessionId: state.projectSessionId + 1,
+              lastBuildArtifact: null,
+              lastBuildSourceMap: null,
+              lastBuildTest: null,
+              lastBuildSceneRevision: null,
+              lastRuntimeLink: null,
+              hwStatus: null,
+            }));
           }
           setActiveTarget(settings.target);
+          useEditorStore.setState({ megadriveVideoWidth: width, projectFps: fps });
         }
       } else {
         setProjectSettingsDraft(payload);
@@ -5607,6 +5622,28 @@ export default function App() {
                       </select>
                     </label>
                   </div>
+
+                  {projectSettingsDraft.target === "megadrive" && (
+                    <label className="space-y-1 text-xs text-[#cdd6f4]">
+                      <span className="block font-semibold">Área de vídeo · Experimental</span>
+                      <select
+                        data-testid="project-settings-video-width"
+                        value={projectSettingsDraft.video_width ?? 320}
+                        onChange={(event) => {
+                          const video_width = Number(event.currentTarget.value);
+                          setProjectSettingsDraft(current => current ? { ...current, video_width } : current);
+                        }}
+                        className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2"
+                      >
+                        <option value={320}>H40 · 320 × 224 · 80 sprites</option>
+                        <option value={256}>H32 · 256 × 224 · 64 sprites</option>
+                      </select>
+                      <span className="block text-[#a6adc8]">
+                        Define a área da Cena e a largura da ROM autoral no próximo build.
+                        Em projetos C nativos, a ROM segue o código original.
+                      </span>
+                    </label>
+                  )}
 
                   <div className="grid gap-3 rounded border border-[#313244] bg-[#11111b] p-3 md:grid-cols-[1fr_10rem_8rem]">
                     <label className="flex items-center gap-2 text-xs font-semibold text-[#cdd6f4]">
