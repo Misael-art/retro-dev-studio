@@ -35,6 +35,7 @@ describe("predictScanlineFlicker", () => {
   it("uses the spec pixel ceilings", () => {
     expect(scanlinePixelLimit("megadrive")).toBe(320);
     expect(scanlinePixelLimit("snes")).toBe(272);
+    expect(scanlinePixelLimit("sms")).toBe(Number.MAX_SAFE_INTEGER);
   });
 });
 

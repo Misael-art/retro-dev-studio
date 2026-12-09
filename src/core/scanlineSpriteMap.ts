@@ -1,4 +1,6 @@
+import { naiveHardwareSpriteCount, sliceHardwareSprite } from "./hardwareSpriteSlice";
 import type { Scene } from "./ipc/sceneService";
+import type { StudioVideoTarget } from "./studioVideoMode";
 
 /** NTSC visível nos modos padrão do Mega Drive (H40) e do SNES. */
 export const VISIBLE_NTSC_LINES = 224;
@@ -7,8 +9,11 @@ export const VISIBLE_NTSC_LINES = 224;
  * O hardware deixa de desenhar a linha quando passa de um dos dois tetos
  * (docs/04_HARDWARE_SPECS.md): contagem de sprites ou soma das larguras.
  * Mega Drive: 20 sprites ou 320 px. SNES: 32 sprites ou 272 px.
+ * Master System: o corte modelado em vdp_snapshot.rs é a contagem de 8 sprites,
+ * não uma soma de pixels. O teto de pixels fica aberto de propósito.
  */
-export function scanlinePixelLimit(target: "megadrive" | "snes"): number {
+export function scanlinePixelLimit(target: StudioVideoTarget): number {
+  if (target === "sms") return Number.MAX_SAFE_INTEGER;
   return target === "snes" ? 272 : 320;
 }
 
@@ -117,6 +122,37 @@ function lineRange(span: ScanlineSpriteSpan, visibleLines: number): [number, num
   const end = Math.min(visibleLines, Math.ceil(span.y + span.height));
   if (end <= start) return null;
   return [start, end];
+}
+
+export interface HardwareSliceSaving {
+  id: string;
+  hardware: number;
+  naive: number;
+}
+
+/** Troca o quadro pelo conjunto de células de hardware. O corte de 8×8 fica só na comparação. */
+export function expandHardwareSpans(
+  spans: ScanlineSpriteSpan[],
+  target: StudioVideoTarget,
+): { spans: ScanlineSpriteSpan[]; slices: HardwareSliceSaving[] } {
+  const expanded: ScanlineSpriteSpan[] = [];
+  const slices: HardwareSliceSaving[] = [];
+  for (const span of spans) {
+    const cells = sliceHardwareSprite(span.width, span.height, target);
+    const naive = naiveHardwareSpriteCount(span.width, span.height);
+    if (naive > cells.length) slices.push({ id: span.id, hardware: cells.length, naive });
+    cells.forEach((cell, index) => {
+      expanded.push({
+        id: cells.length === 1 ? span.id : `${span.id}#${index}`,
+        x: span.x + cell.x,
+        y: span.y + cell.y,
+        width: cell.width,
+        height: cell.height,
+        meta: span.meta,
+      });
+    });
+  }
+  return { spans: expanded, slices };
 }
 
 /** Previsão de autoria. Não lê o framebuffer nem a SAT do core. */

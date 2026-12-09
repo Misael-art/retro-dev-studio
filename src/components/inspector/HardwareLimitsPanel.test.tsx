@@ -131,4 +131,26 @@ describe("HardwareLimitsPanel", () => {
     expect(container.querySelector("[data-testid='scanline-flicker-row']")).toBeNull();
     expect(container.querySelector("[data-testid='scanline-flicker-clear']")?.textContent).toContain("Pico 1");
   });
+
+  it("counts the hardware cells of a wide sprite instead of one metasprite or an 8x8 grid", async () => {
+    const scene = {
+      scene_id: "wide",
+      entities: [
+        {
+          entity_id: "boss",
+          transform: { x: 8, y: 48 },
+          components: { sprite: { asset: "boss", frame_width: 40, frame_height: 16, meta_sprite: true } },
+        },
+      ],
+      background_layers: [],
+    } as Scene;
+    useEditorStore.setState({ activeTarget: "megadrive", activeScene: scene, hwStatus: null });
+    await act(async () => {
+      root.render(<HardwareLimitsPanel />);
+      await flush();
+    });
+    expect(container.querySelector("[data-testid='hardware-sprite-slice']")?.textContent).toContain("2 sprites de hardware, 10 no corte de 8×8");
+    expect(container.querySelector("[data-testid='scanline-flicker-clear']")?.textContent).toContain("Pico 2");
+    expect(container.querySelector("[data-testid='scanline-flicker-meta']")).toBeNull();
+  });
 });

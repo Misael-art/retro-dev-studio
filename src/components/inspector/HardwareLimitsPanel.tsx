@@ -1,10 +1,12 @@
 import { resolveSceneWorldMetrics } from "../../core/sceneWorldModel";
 import {
+  expandHardwareSpans,
   partitionSpritesByView,
   predictScanlineFlicker,
   scanlinePixelLimit,
   spriteSpansFromScene,
   VISIBLE_NTSC_LINES,
+  type HardwareSliceSaving,
   type ScanlineFlickerPrediction,
 } from "../../core/scanlineSpriteMap";
 import {
@@ -104,7 +106,25 @@ function getValidationMessage({
   return "Sem preview ativo.";
 }
 
-function fallbackHwStatus(target: "megadrive" | "snes"): HwStatus {
+function fallbackHwStatus(target: "megadrive" | "snes" | "sms"): HwStatus {
+  if (target === "sms") {
+    return {
+      vram_used: 0,
+      vram_limit: 16384,
+      sprite_count: 0,
+      sprite_limit: 64,
+      scanline_sprite_peak: 0,
+      scanline_sprite_limit: 8,
+      dma_used: 0,
+      dma_limit: 0,
+      palette_banks_used: 0,
+      palette_banks_limit: 2,
+      bg_layers: 0,
+      bg_layers_limit: 1,
+      errors: [],
+      warnings: ["O modo 4 não tem orçamento de DMA neste painel."],
+    };
+  }
   const snes = target === "snes";
   return {
     vram_used: 0,
@@ -124,13 +144,13 @@ function fallbackHwStatus(target: "megadrive" | "snes"): HwStatus {
   };
 }
 
-function ScanlineFlickerMap({ prediction, spriteLimit, pixelLimit, camera }: { prediction: ScanlineFlickerPrediction; spriteLimit: number; pixelLimit: number; camera: { label: string; active: number; outside: number } | null }) {
+function ScanlineFlickerMap({ prediction, spriteLimit, pixelLimit, camera, slice, visibleLines = VISIBLE_NTSC_LINES }: { prediction: ScanlineFlickerPrediction; spriteLimit: number; pixelLimit: number; camera: { label: string; active: number; outside: number } | null; slice: { hardware: number; naive: number } | null; visibleLines?: number }) {
   const shown = prediction.overflows.slice(0, 8);
   const rest = prediction.overflows.length - shown.length;
   return (
     <div data-testid="scanline-flicker-map" className="border-b border-[#313244] px-3 py-1.5 text-[10px] text-[#a6adc8]">
       <div className="font-semibold uppercase tracking-[0.12em] text-[#bac2de]">Mapa de scanline · Experimental</div>
-      <p className="text-[#6c7086]">Previsão do editor nas {VISIBLE_NTSC_LINES} linhas NTSC. O core ainda não confirmou estas linhas.</p>
+      <p className="text-[#6c7086]">Previsão do editor nas {visibleLines} linhas NTSC. O core ainda não confirmou estas linhas.</p>
       <p data-testid="scanline-camera-cull">
         {camera
           ? `Câmera ${camera.label}: ${camera.active} na janela · ${camera.outside} fora, sem sprite nesta previsão.`
@@ -150,8 +170,8 @@ function ScanlineFlickerMap({ prediction, spriteLimit, pixelLimit, camera }: { p
           {rest > 0 ? <li data-testid="scanline-flicker-more">e mais {rest} linhas</li> : null}
         </ul>
       )}
-      {prediction.metaSpriteCount > 0 ? (
-        <p data-testid="scanline-flicker-meta">Metasprite conta como um sprite neste mapa. O corte em células ainda não entra na previsão.</p>
+      {slice ? (
+        <p data-testid="hardware-sprite-slice">Fatiamento: {slice.hardware} sprites de hardware, {slice.naive} no corte de 8×8. O core ainda não mediu.</p>
       ) : null}
     </div>
   );
@@ -169,15 +189,25 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
   } = useEditorStore();
 
   const status: HwStatus = hwStatus ?? fallbackHwStatus(activeTarget);
+  const visibleLines = VISIBLE_NTSC_LINES;
   const collected = spriteSpansFromScene(activeScene);
+  const expanded = expandHardwareSpans(collected.spans, activeTarget);
   const cameraFrame = activeScene ? resolveSceneWorldMetrics(activeScene, activeTarget).camera : null;
-  const windowed = partitionSpritesByView(collected.spans, cameraFrame);
+  const windowed = partitionSpritesByView(expanded.spans, cameraFrame);
+  const visibleIds = new Set(windowed.active.map((span) => span.id.split("#")[0]));
+  const visibleSlices = expanded.slices.filter((item) => visibleIds.has(item.id));
+  const slice = visibleSlices.length === 0
+    ? null
+    : visibleSlices.reduce<HardwareSliceSaving>(
+      (sum, item) => ({ id: "", hardware: sum.hardware + item.hardware, naive: sum.naive + item.naive }),
+      { id: "", hardware: 0, naive: 0 },
+    );
   const flicker = predictScanlineFlicker(
     windowed.active,
     {
       spriteLimit: status.scanline_sprite_limit,
       pixelLimit: scanlinePixelLimit(activeTarget),
-      visibleLines: VISIBLE_NTSC_LINES,
+      visibleLines,
     },
     windowed.active.filter((span) => span.meta).length,
   );
@@ -243,6 +273,8 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
             spriteLimit={status.scanline_sprite_limit}
             pixelLimit={scanlinePixelLimit(activeTarget)}
             camera={cameraCull}
+            slice={slice}
+            visibleLines={visibleLines}
           />
           {(status.errors[0] || status.warnings[0]) && (
             <p
@@ -322,6 +354,8 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
         spriteLimit={status.scanline_sprite_limit}
         pixelLimit={scanlinePixelLimit(activeTarget)}
         camera={cameraCull}
+        slice={slice}
+        visibleLines={visibleLines}
       />
       <GaugeRow
         label="DMA / frame"
