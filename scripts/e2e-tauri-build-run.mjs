@@ -11560,7 +11560,7 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
     const disabled = await executeScript(sessionId, `return document.querySelector('[data-testid="viewport-zoom-out"]')?.disabled ?? true;`);
     if (disabled) break;
     const previousZoom = edgeCell.zoom;
-    await clickButtonByTestIdNative(sessionId, "viewport-zoom-out", "expor margem da colisão no palco");
+    await clickButtonByTestIdNativeWhenReady(sessionId, "viewport-zoom-out", "expor margem da colisão no palco");
     await waitFor(async () => (await collisionCellPoint(39, 27)).zoom !== previousZoom,
       5000, "Controle de zoom não alterou a escala do palco.", 100);
     collisionZoomSteps += 1;
@@ -12488,9 +12488,13 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
     Math.max(1, Number(worldBounds?.maxX ?? 320) - Number(worldBounds?.minX ?? 0));
   const normalizedY = (targetWorldY - Number(worldBounds?.minY ?? 0)) /
     Math.max(1, Number(worldBounds?.maxY ?? 224) - Number(worldBounds?.minY ?? 0));
+  const paintOverlay = "[data-testid='viewport-scene-overlay']";
+  await clickButtonByTestIdNativeWhenReady(sessionId, "viewport-fit-scene", "enquadrar o tilemap da referência");
+  await waitFor(async () => (await nativeCanvasPoint(sessionId, paintOverlay, normalizedX, normalizedY))?.unobstructed,
+    5000, "A célula de referência ficou fora do Canvas após enquadrar a cena.", 100);
   const paintedClick = await clickCanvasPointNatively(
     sessionId,
-    "[data-testid='viewport-scene-overlay']",
+    paintOverlay,
     normalizedX,
     normalizedY,
     "pintar uma celula do tilemap"
@@ -13056,7 +13060,7 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
     5000, "A paleta não confirmou a seleção da célula vazia.");
   await clickButtonByTestIdNativeWhenReady(sessionId, "viewport-tile-flow-toggle", "recolher paleta para pintar o fosso");
   const fitPit = async () => {
-    await clickElement(sessionId, await findElement(sessionId, 'button[title="Resetar vista (zoom + pan)"]'));
+    await clickButtonByTestIdNativeWhenReady(sessionId, "viewport-fit-scene", "enquadrar a cena do fosso");
     const locate = () => Promise.all(pitCells.map(async ([col, row]) => {
       const point = await cellPoint(col, row);
       return nativeCanvasPoint(sessionId, pitOverlay, point.x, point.y);
@@ -17284,8 +17288,7 @@ async function selectPoseActorsOnCanvas(sessionId, actors = [["testemunha", 224]
   const before = await readAutomationState(sessionId);
   if (before.activeWorkspace !== "scene") await clickButtonByTestIdNativeWhenReady(sessionId, "workspace-rail-scene");
   if (before.editorMode !== "select") await clickButtonByTestIdNativeWhenReady(sessionId, "viewport-tool-select");
-  const fit = await findElement(sessionId, 'button[title="Resetar vista (zoom + pan)"]');
-  await clickElement(sessionId, fit);
+  await clickButtonByTestIdNativeWhenReady(sessionId, "viewport-fit-scene", "enquadrar a cena das poses");
   const overlay = '[data-testid="viewport-scene-overlay"]';
   // A sala pode abrir com a raposa selecionada. Visitar a testemunha primeiro
   // exige que o ponteiro altere a seleção nas duas vezes.
@@ -19967,7 +19970,7 @@ async function verifyAdvancedAuthoring(sessionId, projectDir, report, prefix, ti
   await input("material-friction", "16");
   await selectOptionByTestIdNative(sessionId, "material-step-sound", "passo");
   await click("material-save-rule");
-  await clickElement(sessionId, await findElement(sessionId, 'button[title="Resetar vista (zoom + pan)"]'));
+  await clickButtonByTestIdNativeWhenReady(sessionId, "viewport-fit-scene", "enquadrar a cena do terreno");
   const overlay = '[data-testid="viewport-scene-overlay"]';
   const cellCenters = () => executeScript(sessionId, `
     const c = document.querySelector(arguments[0]);

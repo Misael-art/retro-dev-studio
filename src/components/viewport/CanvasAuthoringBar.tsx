@@ -14,12 +14,11 @@ import Icon from "../common/Icon";
 export type CanvasPathTool = "edit" | "line" | "curve" | "ellipse" | "append";
 
 /** Access to existing authoring commands, never another source of scene data. */
-export function CanvasAuthoringBar({ onRoundPalette, pathTool, onPathToolChange, onInspectPoint, choosingPoint = false, compact = false, onDrawPriorityRegion }: {
+export function CanvasAuthoringBar({ onRoundPalette, pathTool, onPathToolChange, onInspectPoint, choosingPoint = false, onDrawPriorityRegion }: {
   onRoundPalette?: () => void;
   pathTool: CanvasPathTool; onPathToolChange: (tool: CanvasPathTool) => void;
   onInspectPoint?: () => void;
   choosingPoint?: boolean;
-  compact?: boolean;
   onDrawPriorityRegion?: (high: boolean) => void;
 }) {
   const state = useEditorStore();
@@ -41,7 +40,7 @@ export function CanvasAuthoringBar({ onRoundPalette, pathTool, onPathToolChange,
   };
   const button = "inline-flex shrink-0 items-center gap-1 rounded border border-[#45475a] px-2 py-1 text-[11px] font-semibold text-[#cdd6f4] hover:bg-[#313244] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#89b4fa] aria-pressed:border-[#89b4fa] aria-pressed:bg-[#89b4fa]/15";
   return <div className="shrink-0 border-b border-[#313244] bg-[#181825]" data-testid="canvas-authoring-tools">
-    <div className={`flex items-center gap-1 px-2 py-1 ${compact ? "overflow-x-auto whitespace-nowrap" : "flex-wrap"}`} role="group" aria-label="Autoria no Canvas">
+    <div className="flex flex-wrap items-center gap-1 px-2 py-1" role="group" aria-label="Autoria no Canvas">
       <button type="button" className={button} aria-pressed={editorMode === "path"} disabled={!!onRoundPalette} title={onRoundPalette ? "A receita do round fixa os trajetos." : undefined} data-testid="viewport-tool-path"
         onClick={() => { setPanel(null); onPathToolChange(entity?.components.path ? "edit" : "line"); state.setEditorMode(editorMode === "path" ? "select" : "path"); }}>
         <Icon name="path" size={16} /> Trajeto (P)

@@ -127,7 +127,7 @@
 
 @container animation-workspace (max-width: 46rem) or (max-height: 23rem) {
   .character-workspace-grid {
-    grid-template: "strip" auto "stage" auto "library" auto "properties" auto / minmax(0, 1fr);
+    grid-template: "strip" max-content "stage" max-content "library" max-content "properties" max-content / minmax(0, 1fr);
     align-content: start;
     overflow: auto;
   }
@@ -1107,8 +1107,8 @@
 }
 .rds-viewport-framing {
   flex: none;
+  flex-wrap: wrap;
   max-width: 100%;
-  overflow: auto;
   padding: 0.2rem 0.5rem;
   border-top: 1px solid var(--rds-border-subtle);
   background: var(--rds-surface-panel);

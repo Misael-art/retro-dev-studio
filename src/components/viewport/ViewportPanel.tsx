@@ -5341,9 +5341,9 @@ export default function ViewportPanel({
         </div>
       )}
 
-      <div className="relative flex-1 overflow-hidden bg-[#11111b] flex flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#11111b]">
         <div
-          className={`flex-1 overflow-hidden bg-[#11111b] h-full min-h-0 ${
+          className={`min-h-0 flex-1 overflow-hidden bg-[#11111b] ${
             activeViewportTab === "logic" || activeViewportTab === "retrofx" || activeViewportTab === "artstudio"
               ? "flex"
               : "flex flex-col"
@@ -5354,7 +5354,7 @@ export default function ViewportPanel({
             {/* Toolbar horizontal dedicada (V, B, E, C, G, Zoom) */}
             <div
               data-testid="viewport-scene-toolbar"
-              className={`flex min-w-0 shrink-0 items-center gap-1 border-b border-[#313244] bg-[#181825] px-2 py-1.5 [&>button]:shrink-0 [&>div]:shrink-0 [&>span]:shrink-0 ${compactTools ? "overflow-x-auto whitespace-nowrap" : "flex-wrap"}`}
+              className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b border-[#313244] bg-[#181825] px-2 py-1.5 [&>button]:shrink-0 [&>div]:shrink-0 [&>span]:shrink-0"
             >
               <button type="button" onClick={() => setShowSaveJourney(true)} disabled={!hasEmulatorSession}
                 data-testid="viewport-save-journey-open" title="Abrir os salvamentos persistentes da ROM carregada"
@@ -5459,7 +5459,9 @@ export default function ViewportPanel({
             </div>
 
             {movingRoundBand && roundMotion?.controls}
-            <CanvasAuthoringBar onRoundPalette={smsArt ? () => { setActiveWorkspace("artstudio"); setActiveViewportTab("artstudio"); } : undefined} compact={compactTools} pathTool={pathTool} onPathToolChange={(tool) => { cancelPriorityDrawing(); pathDragRef.current = null; setPathPreview(null); setPathTool(tool); }}
+            <div className="flex min-w-0 shrink-0 flex-wrap">
+              <div className="min-w-0 flex-1">
+            <CanvasAuthoringBar onRoundPalette={smsArt ? () => { setActiveWorkspace("artstudio"); setActiveViewportTab("artstudio"); } : undefined} pathTool={pathTool} onPathToolChange={(tool) => { cancelPriorityDrawing(); pathDragRef.current = null; setPathPreview(null); setPathTool(tool); }}
               onDrawPriorityRegion={(high) => {
                 setSceneProbeArmed(false);
                 setSceneProbe(null);
@@ -5471,6 +5473,27 @@ export default function ViewportPanel({
                 if (sceneProbeArmed) setSceneProbeArmed(false);
                 else inspectScenePoint(sceneMousePos ?? { x: sceneWorld.centerX, y: sceneWorld.centerY });
               } : undefined} />
+              </div>
+            {activeProjectDir && activeScene && !gameViewLight && !smsArt && <NewTilemapControl
+              key={`${projectSessionId}:${activeScenePath}`}
+              blocked={activeTarget !== "megadrive" ? "Criação de mapas indexados disponível para Mega Drive."
+                : tileEditing.busy || tileEditing.dirty ? "Finalize a edição de pixels antes de criar outro mapa." : undefined}
+              onCreated={(id, tileset) => {
+                tileEditing.close();
+                setActiveTilemapId(id);
+                setShowTilemaps(true);
+                setShowTilemapGrid(true);
+                if (tileset) {
+                  setTilePaintSize(8);
+                  setActiveBrush({ kind: "tile", id: "tile:1", assetPath: tileset, tileIndex: 1 });
+                  setEditorMode("paint");
+                  setTilePaletteOpen(true);
+                } else {
+                  setEditorMode("select");
+                  setNewTilemapId(id);
+                }
+              }} />}
+            </div>
             {drawingPriority ? <div role="status" className="flex shrink-0 items-center gap-2 px-3 text-[11px] text-[#a6adc8]">
               Arraste no tilemap para marcar prioridade {priorityBrush.high ? "alta" : "baixa"}.
               <button type="button" className="rounded border border-[#45475a] px-1 focus-visible:outline focus-visible:outline-[#89b4fa]" onClick={cancelPriorityDrawing}>Cancelar</button>
@@ -5645,6 +5668,14 @@ export default function ViewportPanel({
             {!compactTools && activeScene && !gameViewLight ? (
               <SceneAttentionPanel assets={{ missing: sceneAssetHealth.missing, failed: sceneAssetHealth.failed }} />
             ) : null}
+            {workbenchVisible && workbenchEntity && workbenchMap && <TilemapWorkbench
+              name={getEntityDisplayName(workbenchEntity)} map={workbenchMap} editing={tileEditing}
+              tileIndex={activeBrush?.kind === "tile" && activeBrush.assetPath === workbenchMap.tileset ? activeBrush.tileIndex : undefined}
+              referenceCount={workbenchReferenceCount} grid={showTilemapGrid} zoom={viewportZoom} libraryOpen={tileLibraryVisible && !tileEditing.draft}
+              blocked={tilePixelBlock} positioning={tilemapPlacement}
+              onLibrary={() => setTilePaletteOpen(!tileLibraryVisible)} onGrid={() => setShowTilemapGrid(!showTilemapGrid)}
+              onPosition={startTilePlacement} onEdit={startTilePixelMode} onFocus={focusActiveTilemapEntity} onZoom={setViewportZoom}
+              onClose={() => { tileEditing.close(); setEditorMode("select"); setActiveTilemapId(null); setDismissedTilemap(workbenchId ?? null); }} />}
             <div className="flex min-h-0 flex-1">
             {editorMode === "collision" && activeTarget === "megadrive" && showMaterialBrush && activeScene?.collision_map && (
               <MaterialBrushPanel dock={materialDock} map={activeScene.collision_map} entities={activeScene.entities}
@@ -5664,34 +5695,6 @@ export default function ViewportPanel({
                   commitHistoryCapture();
                 }} />
             )}
-            {activeProjectDir && activeScene && !gameViewLight && !smsArt && <NewTilemapControl
-              key={`${projectSessionId}:${activeScenePath}`}
-              blocked={activeTarget !== "megadrive" ? "Criação de mapas indexados disponível para Mega Drive."
-                : tileEditing.busy || tileEditing.dirty ? "Finalize a edição de pixels antes de criar outro mapa." : undefined}
-              onCreated={(id, tileset) => {
-                tileEditing.close();
-                setActiveTilemapId(id);
-                setShowTilemaps(true);
-                setShowTilemapGrid(true);
-                if (tileset) {
-                  setTilePaintSize(8);
-                  setActiveBrush({ kind: "tile", id: "tile:1", assetPath: tileset, tileIndex: 1 });
-                  setEditorMode("paint");
-                  setTilePaletteOpen(true);
-                } else {
-                  setEditorMode("select");
-                  setNewTilemapId(id);
-                }
-              }} />}
-            {workbenchVisible && workbenchEntity && workbenchMap && <TilemapWorkbench
-              name={getEntityDisplayName(workbenchEntity)} map={workbenchMap} editing={tileEditing}
-              tileIndex={activeBrush?.kind === "tile" && activeBrush.assetPath === workbenchMap.tileset ? activeBrush.tileIndex : undefined}
-              referenceCount={workbenchReferenceCount} grid={showTilemapGrid} zoom={viewportZoom} libraryOpen={tileLibraryVisible && !tileEditing.draft}
-              blocked={tilePixelBlock} positioning={tilemapPlacement}
-              onLibrary={() => setTilePaletteOpen(!tileLibraryVisible)} onGrid={() => setShowTilemapGrid(!showTilemapGrid)}
-              onPosition={startTilePlacement} onEdit={startTilePixelMode} onFocus={focusActiveTilemapEntity} onZoom={setViewportZoom}
-              onClose={() => { tileEditing.close(); setEditorMode("select"); setActiveTilemapId(null); setDismissedTilemap(workbenchId ?? null); }} />}
-            <div className="flex min-h-0 flex-1">
             {/* Área de canvas com overflow para mais espaço */}
             <div
               ref={sceneStageRef}
@@ -6260,7 +6263,15 @@ export default function ViewportPanel({
               (sceneAssetHealth.failed > 0 || sceneAssetHealth.missing > 0) && (
                 <SceneAssetHealthBadge health={sceneAssetHealth} />
               )}
-            <div className={compactTools ? "sr-only" : "absolute bottom-0 left-0 right-0 shrink-0 border-t border-[#313244] bg-[#181825]/90 px-2 py-1"}>
+            </div>
+            {workbenchVisible && tileLibraryVisible && !tileEditing.draft && activeProjectDir && workbenchMap && workbenchId ? (
+              <aside aria-label="Biblioteca de tiles" className="w-[min(30%,15rem)] min-w-32 shrink-0 overflow-y-auto border-l border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)]">
+                <TilePalette projectDir={activeProjectDir} tilesetAbsolutePath={resolveProjectAssetPath(activeProjectDir, workbenchMap.tileset)}
+                  tilesetRelativePath={workbenchMap.tileset} tileSize={8} tilemapEntityId={workbenchId} />
+              </aside>
+            ) : null}
+            </div>
+            <div className={compactTools ? "sr-only" : "min-w-0 shrink-0 truncate border-t border-[#313244] bg-[#181825] px-2 py-1"}>
             <span className="select-none text-[10px] text-[#6c7086]">
               {activeScene
                 ? `${activeScene.entities.length} entidade(s) | ${activeScene.background_layers.length} layer(s) | ${sceneGuides.length} guia(s) | ${gridSnap ? "snap 8px" : "snap livre"} | ${showGrid ? "grid on" : "grid off"}${
@@ -6277,15 +6288,6 @@ export default function ViewportPanel({
                   }`
                 : "Abra um projeto para visualizar a cena"}
             </span>
-            </div>
-            </div>
-            </div>
-            {workbenchVisible && tileLibraryVisible && !tileEditing.draft && activeProjectDir && workbenchMap && workbenchId ? (
-              <aside aria-label="Biblioteca de tiles" className="w-[min(30%,15rem)] min-w-32 shrink-0 overflow-y-auto border-l border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)]">
-                <TilePalette projectDir={activeProjectDir} tilesetAbsolutePath={resolveProjectAssetPath(activeProjectDir, workbenchMap.tileset)}
-                  tilesetRelativePath={workbenchMap.tileset} tileSize={8} tilemapEntityId={workbenchId} />
-              </aside>
-            ) : null}
             </div>
             <div role="group" aria-label="Enquadramento e zoom" className="rds-viewport-framing">
               <button
@@ -6343,6 +6345,7 @@ export default function ViewportPanel({
               <button
                 type="button"
                 onClick={resetSceneView}
+                data-testid="viewport-fit-scene"
                 className="rounded border border-[#313244] bg-[#11111b] px-2 py-1 text-[10px] font-semibold text-[#a6adc8] transition-colors hover:text-[#cdd6f4]"
                 title="Resetar vista (zoom + pan)"
               >

@@ -94,7 +94,7 @@ export default function NewTilemapControl({ blocked, onCreated }: { blocked?: st
     }
   }
 
-  return <div className="shrink-0 border-b border-[var(--rds-border-subtle)] bg-[var(--rds-surface-panel)] px-2 py-1">
+  return <div className={`shrink-0 border-b border-[var(--rds-border-subtle)] bg-[var(--rds-surface-panel)] px-2 py-1 ${expanded ? "basis-full" : ""}`}>
     <button type="button" data-testid="tilemap-new-toggle" className={button} aria-expanded={expanded} disabled={Boolean(blocked) || busy}
       title={blocked} onClick={() => { setExpanded(!expanded); setStatus(""); }}><Icon name="tilemap" size={14} /> Novo mapa de tiles</button>
     {expanded && <form onSubmit={event => void create(event)} className="mt-1 flex flex-wrap items-end gap-2 text-[11px]" aria-label="Criar mapa de tiles">
