@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AnimationDef, Entity, PaletteEntry, Scene } from "./ipc/sceneService";
 import { createSpriteEntityFromAsset, createTilemapEntityFromAsset } from "./editorEntityFactory";
 import { fetchPalettePlan, newErrors, type PalettePlan } from "./palettePlan";
-import { buildSheetIndices, deserializePixelDoc, exportSheetPng, mdColorToCss, serializePixelDoc, type PixelDoc, type PixelConversion } from "./pixelEditor";
+import { buildSheetIndices, deserializePixelDoc, exportPixelAsset, mdColorToCss, pixelFrameHeight, type PixelDoc, type PixelConversion } from "./pixelEditor";
 import { savePixelArtAsset } from "./ipc/artStudioService";
 
 export type ImageRole = "sprite" | "background";
@@ -117,14 +117,14 @@ export async function publishImage(projectDir: string, prepared: PreparedImage, 
   const doc = deserializePixelDoc(prepared.doc_json);
   const animation = role === "sprite" ? pixelDocAnimation(doc) : undefined;
   doc.name = `${prepared.name}_${crypto.randomUUID().replace(/-/g, "")}`;
-  const exported = await exportSheetPng(doc);
-  const saved = await savePixelArtAsset(projectDir, doc.name, exported.png, serializePixelDoc(doc));
+  const exported = await exportPixelAsset(doc);
+  const saved = await savePixelArtAsset(projectDir, doc.name, exported.png, exported.document);
   const common = { assetPath: saved.png_relative, existingEntityIds: scene.entities.map(e => e.entity_id), suggestedName: prepared.name, ...position };
   const entity = role === "background" ? createTilemapEntityFromAsset({ ...common, mapWidth: doc.width / 8, mapHeight: doc.height / 8 })
     : createSpriteEntityFromAsset({ ...common, target: "megadrive", includeStarterLogic: scene.entities.length === 0 && scene.background_layers.length === 0 });
   if (entity.components.tilemap) entity.components.tilemap.cells = Array.from({length: doc.width * doc.height / 64}, (_, i) => i + 1);
   if (entity.components.sprite) entity.components.sprite = {
-    ...entity.components.sprite, frame_width: doc.width, frame_height: doc.height, meta_sprite: doc.width > 32 || doc.height > 32,
+    ...entity.components.sprite, frame_width: doc.width, frame_height: pixelFrameHeight(doc), meta_sprite: doc.width > 32 || pixelFrameHeight(doc) > 32,
     animations: { idle: animation! },
   };
   entity.components.logic = { ...entity.components.logic, logic_hints: [...(entity.components.logic?.logic_hints ?? []), `pixel_art:document=${saved.doc_relative}`, ...(prepared.source_relative ? [`art_ingress:original=${prepared.source_relative}`] : [])] };
@@ -277,7 +277,7 @@ export function applyImageEdits(scene: Scene, id: string, asset: string, doc: Pi
       const logic = entity.components.logic;
       const mounted = tilemap && tilemap.cells?.every((cell,i) => cell === i + 1);
       return { ...entity, components: { ...entity.components,
-        ...(sprite ? { sprite: { ...sprite, asset, frame_width: doc.width, frame_height: doc.height, meta_sprite: doc.width > 32 || doc.height > 32,
+        ...(sprite ? { sprite: { ...sprite, asset, frame_width: doc.width, frame_height: pixelFrameHeight(doc), meta_sprite: doc.width > 32 || pixelFrameHeight(doc) > 32,
           animations: imageAnimations(entity.components.sprite?.animations, doc, previous) } } : {}),
         ...(tilemap ? { tilemap: { ...tilemap, tileset: asset, ...(mounted ? { map_width: doc.width / 8, map_height: doc.height / 8, cells: Array.from({length: doc.width * doc.height / 64}, (_,i) => i+1) } : {}) } } : {}),
         ...(document ? { logic: { ...logic, logic_hints: [

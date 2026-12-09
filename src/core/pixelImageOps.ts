@@ -1,5 +1,5 @@
 /** Image operations over the canonical indexed document. No second editor state. */
-import { addLayer, alignToTile, channelToMd, compositeFrame, enabledPixelPalettes, isPixelLayerLocked, isPixelLayerVisible, mdLevelTo8, newPixelId, pixelIndex, pixelLine, pixelPaletteUsage, quantizeRgba, requireUnlockedPixelLayers, type MdColor, type PixelDoc, type PixelRect, type PixelEditScope } from "./pixelEditor";
+import { addLayer, alignToTile, channelToMd, compositeFrame, enabledPixelPalettes, isPixelLayerLocked, isPixelLayerVisible, mdLevelTo8, newPixelId, pixelFrameHeight, pixelIndex, pixelLine, pixelPaletteUsage, quantizeRgba, readSpriteField, requireUnlockedPixelLayers, writeSpriteField, type MdColor, type PixelDoc, type PixelRect, type PixelEditScope, type SpriteField } from "./pixelEditor";
 export type { PixelEditScope } from "./pixelEditor";
 
 /** Publish through the existing writer under a new name; the prior resource
@@ -238,9 +238,29 @@ function dimensions(doc: PixelDoc, width: number, height: number): [number, numb
   return [w, h];
 }
 
+/** Geometry is expressed over logical sprite rows. Resampling either field
+ * independently keeps alternating lines intact after a resize or rotation. */
+function transformSpriteFields(doc: PixelDoc, transform: (field: PixelDoc) => PixelDoc): PixelDoc {
+  const fieldDoc = (field: SpriteField) => transform({
+    ...doc, spriteFields: undefined, height: pixelFrameHeight(doc),
+    frames: doc.frames.map(frame => ({ ...frame, cels: frame.cels.map(cel => readSpriteField(cel, doc.width, field)) })),
+  });
+  const even = fieldDoc(0), odd = fieldDoc(1);
+  if (even.width > 128 || even.height > 128 || even.width * even.height * even.frames.length * even.layers.length * 2 > 64 * 1024 * 1024)
+    throw new Error("Escolha até 128 × 128 pixels lógicos e 64 milhões de pixels somando os dois campos.");
+  return { ...even, spriteFields: true, height: even.height * 2,
+    frames: even.frames.map((frame, index) => ({ ...frame, cels: frame.cels.map((cel, layer) => {
+      const rows = new Uint8Array(cel.length * 2);
+      for (let start = 0; start < cel.length; start += even.width) rows.set(cel.subarray(start, start + even.width), start * 2);
+      return writeSpriteField(rows, even.width, 1, odd.frames[index].cels[layer]);
+    }) })),
+  };
+}
+
 /** Frame size is a fit operation. Cropping is a separate, explicit tool. Keep
  * every cel/timing and retain at least one sample from each nonempty cel. */
 export function fitPixelDoc(doc: PixelDoc, width: number, height: number): PixelDoc {
+  if (doc.spriteFields) return transformSpriteFields(doc, field => fitPixelDoc(field, width, Math.ceil(height / 2)));
   const [w, h] = dimensions(doc, width, height), scale = Math.min(w / doc.width, h / doc.height);
   const cw = Math.max(1, Math.min(w, Math.round(doc.width * scale))), ch = Math.max(1, Math.min(h, Math.round(doc.height * scale)));
   const ox = Math.floor((w - cw) / 2), oy = Math.floor((h - ch) / 2);
@@ -257,6 +277,10 @@ export function fitPixelDoc(doc: PixelDoc, width: number, height: number): Pixel
 }
 
 export function cropPixelDoc(doc: PixelDoc, rect: PixelRect): PixelDoc {
+  if (doc.spriteFields) {
+    const y = Math.floor(rect.y / 2);
+    return transformSpriteFields(doc, field => cropPixelDoc(field, { ...rect, y, h: Math.ceil((rect.y + rect.h) / 2) - y }));
+  }
   const x = clamp(Math.floor(rect.x), doc.width - 1), y = clamp(Math.floor(rect.y), doc.height - 1);
   const cw = Math.max(1, Math.min(doc.width - x, Math.round(rect.w))), ch = Math.max(1, Math.min(doc.height - y, Math.round(rect.h)));
   const [w, h] = dimensions(doc, cw, ch);
@@ -268,11 +292,13 @@ export function cropPixelDoc(doc: PixelDoc, rect: PixelRect): PixelDoc {
 }
 
 export function scalePixelDoc(doc: PixelDoc, width: number, height: number): PixelDoc {
+  if (doc.spriteFields) return transformSpriteFields(doc, field => scalePixelDoc(field, width, Math.ceil(height / 2)));
   const [w, h] = dimensions(doc, width, height);
   return { ...doc, width: w, height: h, frames: doc.frames.map(f => ({ ...f, cels: f.cels.map(c => Uint8Array.from({ length: w * h }, (_, i) => c[Math.floor(Math.floor(i / w) * doc.height / h) * doc.width + Math.floor((i % w) * doc.width / w)])) })) };
 }
 
 export function rotatePixelDoc(doc: PixelDoc): PixelDoc {
+  if (doc.spriteFields) return transformSpriteFields(doc, rotatePixelDoc);
   requireUnlockedPixelLayers(doc);
   return { ...doc, width: doc.height, height: doc.width, frames: doc.frames.map(f => ({ ...f, cels: f.cels.map(c => {
     const out = new Uint8Array(c.length);

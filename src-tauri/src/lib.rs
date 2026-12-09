@@ -9750,6 +9750,18 @@ pub extern "C" fn retro_run() {
     #[test]
     #[ignore = "Requires the official SGDK and Genesis Plus GX"]
     fn megadrive_mode2_sprites_move_animate_and_layer_in_real_rom() {
+        prove_megadrive_mode2_sprites(false);
+    }
+
+    #[test]
+    #[ignore = "Requires the official SGDK and Genesis Plus GX"]
+    fn megadrive_mode2_sprites_preserve_independent_fields_in_real_rom() {
+        prove_megadrive_mode2_sprites(true);
+    }
+
+    fn prove_megadrive_mode2_sprites(native: bool) {
+        use base64::prelude::{Engine as _, BASE64_STANDARD};
+
         let _serial = test_serial_guard();
         let dir = temp_dir("md-mode2-sprites");
         let mut project = create_project_skeleton(&dir, "Sprites interlaced", "megadrive").unwrap();
@@ -9769,7 +9781,16 @@ pub extern "C" fn retro_run() {
             [0, 255, 255, 255],
             [255, 0, 255, 255],
         ];
-        let sheet = "assets/sprites/fields-actor.png";
+        let name = if native {
+            "md-mode2-sprite-fields"
+        } else {
+            "md-mode2-sprites"
+        };
+        let sheet = if native {
+            "assets/sprites/pixel/fields_actor.png"
+        } else {
+            "assets/sprites/fields-actor.png"
+        };
         let atlas = "assets/tilesets/pixel/sprites_maptile_00000000000000000000000000000001.png";
         for path in [sheet, atlas] {
             fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
@@ -9784,6 +9805,71 @@ pub extern "C" fn retro_run() {
         })
         .save(dir.join(sheet))
         .unwrap();
+        let mut saved_art = Vec::new();
+        let mut control_sheet = sheet.to_string();
+        if native {
+            let mut colors = [[0u8; 3]; 16];
+            colors[0] = [255, 0, 128];
+            for (slot, color) in colors[1..].iter_mut().zip(palette) {
+                *slot = [color[0], color[1], color[2]];
+            }
+            let levels = colors
+                .map(|color| color.map(|channel| (u16::from(channel) * 7).div_ceil(255) as u8));
+            let pixel = |frame: usize, x: usize, y: usize| -> u8 {
+                let row = y / 2;
+                match (frame, x, row, y % 2) {
+                    (0, 1, 0, 1) => 3, // A blue line under the red line.
+                    (0, 0, 2, 1) => 0, // Only the odd field exposes the background.
+                    (0, 2..=3, 2..=3, _) => 0,
+                    (0, _, _, _) => (row / 8 * 2 + x / 8 + 1) as u8,
+                    (_, _, _, 0) => 5, // Equal even fields, distinct odd fields.
+                    _ => (4 + frame) as u8,
+                }
+            };
+            let packed = (0..32)
+                .flat_map(|y| {
+                    (0..24).map(move |x| {
+                        let col = x * 2;
+                        pixel(col / 16, col % 16, y) << 4 | pixel(col / 16, col % 16 + 1, y)
+                    })
+                })
+                .collect::<Vec<_>>();
+            let logical = (0..16)
+                .flat_map(|y| {
+                    (0..48).map(move |x| {
+                        let even = pixel(x / 16, x % 16, y * 2);
+                        if even == 0 {
+                            pixel(x / 16, x % 16, y * 2 + 1)
+                        } else {
+                            even
+                        }
+                    })
+                })
+                .collect::<Vec<_>>();
+            let frames = (0..3).map(|index| {
+                let cel = (0..32).flat_map(|y| (0..16).map(move |x| pixel(index, x, y))).collect::<Vec<_>>();
+                serde_json::json!({"id":format!("pose{index}"),"durationMs":125,"cels":[BASE64_STANDARD.encode(cel)]})
+            }).collect::<Vec<_>>();
+            let document = serde_json::json!({"schema":"retrodev.pixel/v1","target":"sprite","name":"fields_actor",
+                "width":16,"height":32,"spriteFields":true,"spriteFieldData":BASE64_STANDARD.encode(packed),"spriteFieldPalette":0,
+                "palettes":[levels,levels,levels,levels],"layers":[{"id":"art","name":"Arte","visible":true}],"frames":frames});
+            let png = crate::tools::asset_extractor::encode_indexed_png(&logical, 48, 16, &colors);
+            let saved =
+                write_pixel_art_asset(&dir, "fields_actor", &png, &document.to_string(), None)
+                    .unwrap();
+            saved_art.push(saved.doc_relative);
+            let control = vec![1u8; 16 * 16];
+            let png = crate::tools::asset_extractor::encode_indexed_png(&control, 16, 16, &colors);
+            let document = serde_json::json!({"schema":"retrodev.pixel/v1","target":"sprite","name":"fields_control",
+                "width":16,"height":16,"palettes":[levels,levels,levels,levels],
+                "layers":[{"id":"art","name":"Arte","visible":true}],
+                "frames":[{"id":"idle","durationMs":125,"cels":[BASE64_STANDARD.encode(control)]}]});
+            let saved =
+                write_pixel_art_asset(&dir, "fields_control", &png, &document.to_string(), None)
+                    .unwrap();
+            control_sheet = saved.png_relative;
+            saved_art.extend([saved.doc_relative, control_sheet.clone()]);
+        }
         image::RgbaImage::from_fn(8, 16, |_, y| image::Rgba(palette[3 + y as usize % 2]))
             .save(dir.join(atlas))
             .unwrap();
@@ -9803,7 +9889,7 @@ pub extern "C" fn retro_run() {
             ]
         });
         let mut scene = load_scene(&dir, &project.entry_scene).unwrap();
-        let actor: crate::ugdm::entities::Entity = serde_json::from_value(serde_json::json!({
+        let mut actor: crate::ugdm::entities::Entity = serde_json::from_value(serde_json::json!({
             "entity_id":"actor", "display_name":"Actor", "transform":{"x":48,"y":30},
             "components":{"sprite":{
                 "asset":sheet, "frame_width":16, "frame_height":16, "priority":"foreground",
@@ -9814,6 +9900,23 @@ pub extern "C" fn retro_run() {
         control.entity_id = "control".into();
         control.transform.x = 176;
         control.components.logic = None;
+        if native {
+            control.entity_id = "comparison_sprite".into();
+            control.display_name = Some("Controle dos campos".into());
+            actor
+                .components
+                .logic
+                .as_mut()
+                .unwrap()
+                .logic_hints
+                .push("pixel_art:document=assets/sprites/pixel/fields_actor.rdspixel.json".into());
+            let sprite = control.components.sprite.as_mut().unwrap();
+            sprite.asset = control_sheet;
+            sprite.animations.retain(|label, _| label == "idle");
+            control.components.logic = Some(serde_json::from_value(serde_json::json!({
+                "logic_hints":["pixel_art:document=assets/sprites/pixel/fields_control.rdspixel.json"]
+            })).unwrap());
+        }
         scene.entities = vec![
             serde_json::from_value(serde_json::json!({
                 "entity_id":"fields", "transform":{"x":48,"y":24},
@@ -9863,19 +9966,24 @@ pub extern "C" fn retro_run() {
         let idle = framebuffer(&core);
         for (x, y, color) in [
             (49, 60, 0),
-            (49, 61, 0),
+            (49, 61, if native { 2 } else { 0 }),
             (57, 60, 1),
             (49, 76, 2),
             (57, 76, 3),
             (50, 64, 3),
             (50, 65, 4),
             (177, 60, 0),
+            (177, 61, 0),
         ] {
             assert!(
                 matches_color(&idle, x, y, palette[color]),
                 "pixel ({x}, {y}) = {:?}",
                 pixel(&idle, x, y)
             );
+        }
+        if native {
+            assert!(matches_color(&idle, 48, 64, palette[0]));
+            assert!(matches_color(&idle, 48, 65, palette[4]));
         }
 
         let mut animation_frames = [None, None];
@@ -9889,7 +9997,8 @@ pub extern "C" fn retro_run() {
             let image = framebuffer(&core);
             for (i, seen) in animation_frames.iter_mut().enumerate() {
                 let color = palette[4 + i];
-                if matches_color(&image, 97, 128, color) && matches_color(&image, 97, 129, color) {
+                let even = if native { palette[4] } else { color };
+                if matches_color(&image, 97, 128, even) && matches_color(&image, 97, 129, color) {
                     assert!(matches_color(&image, 177, 60, palette[0]));
                     *seen = Some(image.clone());
                 }
@@ -9909,14 +10018,21 @@ pub extern "C" fn retro_run() {
         if let Some(output) = std::env::var_os("RDS_MD_VIDEO_PROOF_DIR") {
             let output = PathBuf::from(output);
             fs::create_dir_all(&output).unwrap();
-            fs::copy(&rom, output.join("md-mode2-sprites.bin")).unwrap();
+            fs::copy(&rom, output.join(format!("{name}.bin"))).unwrap();
             for (name, image) in [
                 ("idle", idle),
                 ("frame-1", animation_frames[0].take().unwrap()),
                 ("frame-2", animation_frames[1].take().unwrap()),
             ] {
                 image::save_buffer(
-                    output.join(format!("md-mode2-sprites-{name}.png")),
+                    output.join(format!(
+                        "{prefix}-{name}.png",
+                        prefix = if native {
+                            "md-mode2-sprite-fields"
+                        } else {
+                            "md-mode2-sprites"
+                        }
+                    )),
                     &image.rgba,
                     image.width,
                     image.height,
@@ -9924,14 +10040,22 @@ pub extern "C" fn retro_run() {
                 )
                 .unwrap();
             }
-            for relative in ["project.rds", project.entry_scene.as_str(), sheet, atlas] {
-                let destination = output.join("mode2-sprites-project").join(relative);
+            for relative in ["project.rds", project.entry_scene.as_str(), sheet, atlas]
+                .into_iter()
+                .chain(saved_art.iter().map(String::as_str))
+            {
+                let destination = output
+                    .join(format!("{}-project", name.trim_start_matches("md-")))
+                    .join(relative);
                 fs::create_dir_all(destination.parent().unwrap()).unwrap();
                 fs::copy(dir.join(relative), destination).unwrap();
             }
         }
-        eprintln!("MD modo 2 sprites: core={}, sha256={}, framebuffer=320x480, posição e animação conferidas",
-            core.loaded_core_label().unwrap(), core.loaded_rom_identity().unwrap().0);
+        eprintln!(
+            "{name}: core={}, sha256={}, framebuffer=320x480, posição e animação conferidas",
+            core.loaded_core_label().unwrap(),
+            core.loaded_rom_identity().unwrap().0
+        );
         core.stop().unwrap();
         fs::remove_dir_all(dir).unwrap();
     }

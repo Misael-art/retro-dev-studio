@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { chooseImagePath } from "../../core/sceneryImport";
 import { IMAGE_CONVERSIONS, prepareImage } from "../../core/imageIngress";
-import { addLayer, deserializePixelDoc, isPixelLayerLocked, isPixelLayerVisible, mdColorToCss, mdLevelTo8, packPixel, pixelLine, quantizeRgba, removePixelBackground, type PixelHardwareReport, type PixelConversion, type PixelDoc, type PixelRect, type PixelTileReuse } from "../../core/pixelEditor";
+import { addLayer, deserializePixelDoc, isPixelLayerLocked, isPixelLayerVisible, mdColorToCss, mdLevelTo8, packPixel, pixelLine, pixelTileHeight, quantizeRgba, removePixelBackground, type PixelHardwareReport, type PixelConversion, type PixelDoc, type PixelRect, type PixelTileReuse } from "../../core/pixelEditor";
 import { addPixelBorder, applyPixelEffect, collagePixelDoc, cropPixelDoc, ditherTransparency, effectRgb, makeColorTransparent, PIXEL_EFFECTS, rotateIndexedSelection, rotatePixelDoc, scalePixelDoc, unifyPixelPalettes, type PixelEditScope } from "../../core/pixelImageOps";
 import PixelDeformationPanel from "./PixelDeformationPanel";
 import type { SpriteSequenceBinding } from "../../core/pixelDeformation";
@@ -225,9 +225,9 @@ export default function PixelImagePanel(p: Props) {
         <summary className={`${button} cursor-pointer`} data-testid="pixel-open-seam-preview">Prévia de emenda</summary>
         {seamOpen ? <PixelSeamPreview doc={doc} frame={scope.frame} onSelectTile={(tile) => { p.onSelection(tile); p.onTileMap(true); }} /> : null}
       </details> : null}
-      <label className="flex gap-2"><input type="checkbox" data-testid="pixel-tile-map" checked={p.tileMap} onChange={e => p.onTileMap(e.target.checked)} />Mostrar mapa de tiles 8×8</label>
+      <label className="flex gap-2"><input type="checkbox" data-testid="pixel-tile-map" checked={p.tileMap} onChange={e => p.onTileMap(e.target.checked)} />Mostrar mapa de tiles 8×{pixelTileHeight(doc)}</label>
       <label>Destacar<select aria-label="Informação do mapa de tiles" value={p.tileView} onChange={e => p.onTileView(e.target.value as PixelTileView)} className={`${input} mt-1 w-full`}><option value="repeated">Padrões repetidos</option><option value="mirrored">Reutilização com espelho</option><option value="exclusive">Cores exclusivas de um tile</option><option value="conflicts">Mistura de paletas</option></select></label>
-      <p>{unique} padrões únicos / {visibleTiles.length} tiles visíveis. Economia potencial de {(Math.max(0, visibleTiles.length - unique) * 32 / 1024).toFixed(2)} KB em padrões deste quadro.</p>
+      <p>{unique} padrões únicos / {visibleTiles.length} tiles visíveis. Economia potencial de {(Math.max(0, visibleTiles.length - unique) * pixelTileHeight(doc) * 4 / 1024).toFixed(2)} KB em padrões deste quadro.</p>
       <p>{tileMatches} tiles correspondem ao destaque atual. Amplie para 3× para ver os números no mapa.</p>
       <p className="text-[#a6adc8]">Verde: repetição · roxo: espelho · amarelo: cor exclusiva · vermelho: conflito. Transparência não conta como cor. Clique num tile para inspecionar e editar.</p>
       {p.selectedTile && <div data-testid="pixel-tile-inspector" className="rounded border border-[#313244] p-2">Tile {p.selectedTile.id + 1} · ({p.selectedTile.tx}, {p.selectedTile.ty})<br />Padrão {p.selectedTile.pattern + 1} · {p.selectedTile.copies} usos · {p.selectedTile.flip}<br />{p.selectedTile.colors} cores · {p.selectedTile.exclusiveColors} exclusivas · paleta {p.selectedTile.lines.map(l => l + 1).join(", ") || "vazia"}</div>}

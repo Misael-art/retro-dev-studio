@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -1805,7 +1806,30 @@ fn prepare_workspace(
 
     fs::write(&main_c_path, &artifacts.main_c)
         .map_err(|e| format!("Falha ao gravar '{}': {}", main_c_path.display(), e))?;
-    fs::write(&resources_res_path, &artifacts.resources_res)
+    let native_sprites = if target.target == "megadrive"
+        && project.settings.video_interlace == Some(2)
+    {
+        super::sgdk_sprite_fields::stage_sprite_fields(project_dir, &src_dir, &ast.sprite_assets)?
+    } else {
+        HashSet::new()
+    };
+    let resources = if native_sprites.is_empty() {
+        artifacts.resources_res.clone()
+    } else {
+        artifacts
+            .resources_res
+            .lines()
+            .filter(|line| {
+                !line
+                    .strip_prefix("SPRITE ")
+                    .and_then(|entry| entry.split_whitespace().next())
+                    .is_some_and(|symbol| native_sprites.contains(symbol))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n"
+    };
+    fs::write(&resources_res_path, resources)
         .map_err(|e| format!("Falha ao gravar '{}': {}", resources_res_path.display(), e))?;
     let source_map_json = serialize_source_map(source_map)?;
     fs::write(&source_map_path, source_map_json)
@@ -1838,7 +1862,7 @@ fn prepare_workspace(
         }
         _ => {
             let mode2 = project.settings.video_interlace == Some(2);
-            stage_project_assets(project_dir, &res_dir, ast, !mode2)?;
+            stage_project_assets(project_dir, &res_dir, ast, !mode2, &native_sprites)?;
             if mode2 {
                 let video = md_profile::MdVideoProfile::for_project(project);
                 stage_sgdk_interlace_maps(project_dir, &src_dir, ast, video)?;
@@ -1864,6 +1888,7 @@ fn stage_project_assets(
     workspace_root: &Path,
     ast: &AstOutput,
     stage_tilemap_images: bool,
+    native_sprites: &HashSet<String>,
 ) -> Result<(), String> {
     let mut names: std::collections::HashSet<String> = ast
         .sprite_assets
@@ -1888,6 +1913,12 @@ fn stage_project_assets(
         }
 
         let pages = sprite_resource_pages(asset);
+        if pages
+            .iter()
+            .all(|page| native_sprites.contains(&page.resource_name))
+        {
+            continue;
+        }
         if pages.len() > 1 {
             let (source_image, seed) = open_sgdk_sprite_image(&source)?;
             // A single palette, in logical row/raster order, for every physical
@@ -4815,7 +4846,7 @@ mod tests {
             logic_scripts: vec![],
         };
         let resources = root.join("page-resources");
-        stage_project_assets(&root, &resources, &ast, true).unwrap();
+        stage_project_assets(&root, &resources, &ast, true, &HashSet::new()).unwrap();
         let (planned, quantized, colors) =
             sgdk_asset_palette(&root, &asset.asset_path, Some(&asset)).unwrap();
         assert_eq!((quantized, colors), (0, 4));

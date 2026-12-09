@@ -5075,8 +5075,65 @@ async function authorMdMode2Tile(sessionId, projectDir) {
   return swatches;
 }
 
+async function authorMdMode2SpriteFields(sessionId, projectDir) {
+  const readScene = async () => {
+    const project = JSON.parse(await readFile(path.join(projectDir, "project.rds"), "utf8"));
+    return JSON.parse(await readFile(path.join(projectDir, project.entry_scene), "utf8"));
+  };
+  const sprite = scene => scene.entities.find(entity => entity.entity_id === "comparison_sprite").components.sprite;
+  const original = sprite(await readScene());
+  await clickByTestId(sessionId, "workspace-rail-scene");
+  await clickByTestId(sessionId, "hierarchy-entity-comparison_sprite");
+  await clickByTestId(sessionId, "workspace-rail-artstudio");
+  const loaded = name => executeScript(sessionId, `
+    return document.querySelector('[data-testid="pixel-doc-name"]')?.value === arguments[0]
+      && document.querySelector('[data-testid="pixel-editor"]')?.dataset.dirty === 'false';
+  `, [name]);
+  await waitFor(() => loaded("fields_control"), 20000, "A arte do sprite de controle não abriu.");
+  await clickByTestId(sessionId, "pixel-enable-sprite-fields");
+  if (!await executeScript(sessionId, `return !!document.querySelector('[data-testid="pixel-slot-0-3"]')?.getClientRects().length;`))
+    await clickByTestId(sessionId, "pixel-toggle-options");
+  const canvas = '[data-testid="pixel-canvas"]';
+  for (const [field, color] of [3, 2].entries()) {
+    await clickByTestId(sessionId, `pixel-sprite-field-${field}`);
+    await clickByTestId(sessionId, `pixel-slot-0-${color}`);
+    await executeScript(sessionId, `document.querySelector(arguments[0]).scrollIntoView({block:"center",inline:"center"});`, [canvas]);
+    await clickCanvasPointNatively(sessionId, canvas, 1.5 / 16, 0.5 / 16, `Pintar campo ${field} do sprite`);
+  }
+  await clickByTestId(sessionId, "pixel-sprite-field-both");
+  await captureScreenshot(sessionId, "md-mode2-sprite-field-authoring.png");
+  await clickByTestId(sessionId, "pixel-save");
+  const saved = await waitFor(async () => {
+    const current = sprite(await readScene());
+    if (current.asset === original.asset) return false;
+    const docPath = current.asset.replace(/\.png$/, ".rdspixel.json");
+    const doc = JSON.parse(await readFile(path.join(projectDir, docPath), "utf8"));
+    const cel = Buffer.from(doc.frames[0].cels[0], "base64");
+    if (current.frame_width !== 16 || current.frame_height !== 16 || doc.height !== 32
+      || doc.spriteFields !== true || cel[1] !== 3 || cel[17] !== 2) {
+      fail("A cena ou o documento salvo perdeu o tamanho lógico ou os pixels dos campos.");
+    }
+    return doc.name;
+  }, 20000, "A nova arte dos campos não foi vinculada à cena.");
+  await clickByTestId(sessionId, "workspace-rail-scene");
+  await clickByTestId(sessionId, "workspace-rail-artstudio");
+  await waitFor(() => loaded(saved), 20000, "Os campos salvos não reabriram no editor.");
+  await clickByTestId(sessionId, "pixel-sprite-field-both");
+  const fields = await executeScript(sessionId, `
+    const c = document.querySelector(arguments[0]), scale = c.width / 16;
+    const ctx = c.getContext("2d");
+    return [0, 1].map(row => [...ctx.getImageData(Math.floor(1.5 * scale), Math.floor((row + 0.5) * scale), 1, 1).data].slice(0, 3));
+  `, [canvas]);
+  if (JSON.stringify(fields) !== JSON.stringify([[0, 0, 255], [0, 255, 0]])) {
+    fail(`A reabertura não restaurou os dois campos do sprite: ${JSON.stringify(fields)}.`);
+  }
+  await clickByTestId(sessionId, "workspace-rail-scene");
+  return fields;
+}
+
 async function runMdVideoInspectorScenario(sessionId, projectDir) {
-  const sprites = process.env.RDS_MD_VIDEO_PROOF === "mode2-sprites";
+  const separateFields = process.env.RDS_MD_VIDEO_PROOF === "mode2-sprite-fields";
+  const sprites = separateFields || process.env.RDS_MD_VIDEO_PROOF === "mode2-sprites";
   const mode2 = sprites || process.env.RDS_MD_VIDEO_PROOF === "mode2-authoring";
   const pal = mode2 || process.env.RDS_MD_VIDEO_PROOF === "pal-interlace";
   const interlace = mode2 ? 2 : 1;
@@ -5119,15 +5176,17 @@ async function runMdVideoInspectorScenario(sessionId, projectDir) {
     return true;
   `), 10000, "O hardware da Cena não refletiu H32.");
   const swatches = mode2 && !sprites ? await authorMdMode2Tile(sessionId, projectDir) : null;
+  const spriteSwatches = separateFields ? await authorMdMode2SpriteFields(sessionId, projectDir) : null;
   const proof = await runBuildRunAndCollect(sessionId, modeLabel, 120000, { artifacts: [] }, "md-video-inspector");
   const fields = swatches ? await waitFor(async () => {
     const pixels = await readMdMode2Fields(sessionId, "viewport-game-canvas");
     return pixels?.every((pixel, i) => pixel.every((channel, j) => Math.abs(channel - swatches[i][j]) <= 40)) && pixels;
   }, 10000, "Os dois campos da ROM não correspondem às cores pintadas.") : undefined;
   const spriteFields = sprites ? await waitFor(async () => {
-    const pixels = await readMdMode2Fields(sessionId, "viewport-game-canvas", { x: 49, lines: [60, 61] });
-    return pixels?.every(([red, green, blue]) => red > 200 && green < 24 && blue < 24) && pixels;
-  }, 10000, "O sprite da cena não apareceu vermelho nos dois campos da ROM.") : undefined;
+    const pixels = await readMdMode2Fields(sessionId, "viewport-game-canvas", { x: separateFields ? 177 : 49, lines: [60, 61] });
+    const expected = spriteSwatches ?? [[255, 0, 0], [255, 0, 0]];
+    return pixels?.every((pixel, i) => pixel.every((channel, j) => Math.abs(channel - expected[i][j]) <= 24)) && pixels;
+  }, 10000, "Os dois campos do sprite na ROM não correspondem às cores esperadas.") : undefined;
   await executeScript(sessionId, `
     const inspector = document.querySelector('[data-testid="md-read-vdp"]')?.closest("details");
     if (inspector) inspector.open = true;
@@ -5142,7 +5201,8 @@ async function runMdVideoInspectorScenario(sessionId, projectDir) {
   await waitFor(async () => executeScript(sessionId, `
     return document.querySelector('[data-testid="viewport-performance-overlay"]')?.textContent.includes(" / 6KB");
   `), 10000, "O overlay de Teste ainda usa o orçamento de DMA do modo anterior.");
-  const screenshot = await captureScreenshot(sessionId, sprites ? "md-video-inspector-mode2-sprites.png"
+  const screenshot = await captureScreenshot(sessionId, separateFields ? "md-video-inspector-mode2-sprite-fields.png"
+    : sprites ? "md-video-inspector-mode2-sprites.png"
     : mode2 ? "md-video-inspector-mode2.png" : pal ? "md-video-inspector-pal-240i.png" : "md-video-inspector-h32.png");
   console.log(JSON.stringify({ scenario: "md-video-inspector", romSha256: proof.rom_sha256, vdp: text, fields: spriteFields ?? fields, screenshot }));
 }

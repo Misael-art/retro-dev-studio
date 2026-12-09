@@ -14,7 +14,16 @@ vi.mock("../../core/ipc/artStudioService", () => ({
 }));
 vi.mock("../../core/pixelEditor", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../core/pixelEditor")>();
-  return { ...actual, zlibCompress: async () => new Uint8Array([1]), exportSheetPng: async () => ({ png: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), line: 0, width: 32, height: 32 }) };
+  return {
+    ...actual,
+    exportPixelAsset: async (doc: import("../../core/pixelEditor").PixelDoc) => ({
+      png: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+      line: 0,
+      width: doc.width,
+      height: actual.pixelFrameHeight(doc),
+      document: actual.serializePixelDoc(doc),
+    }),
+  };
 });
 
 import PixelEditor from "./PixelEditor";

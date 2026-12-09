@@ -655,7 +655,16 @@ pub fn pixel_asset_authoring(
             return None;
         }
         let width = u32::try_from(document["width"].as_u64()?).ok()?;
-        let height = u32::try_from(document["height"].as_u64()?).ok()?;
+        let stored_height = u32::try_from(document["height"].as_u64()?).ok()?;
+        let fields = !plane && document["spriteFields"] == true;
+        if fields && !stored_height.is_multiple_of(16) {
+            return None;
+        }
+        let height = if fields {
+            stored_height / 2
+        } else {
+            stored_height
+        };
         let frames = document["frames"].as_array()?;
         if frames.is_empty()
             || frames.len() > 255
@@ -668,8 +677,9 @@ pub fn pixel_asset_authoring(
         {
             return None;
         }
+        let sprite_limit = if fields { 128 } else { 64 };
         if plane && (frames.len() != 1 || width > 320 || height > 224)
-            || !plane && (width > 64 || height > 64)
+            || !plane && (width > sprite_limit || height > sprite_limit)
         {
             return None;
         }

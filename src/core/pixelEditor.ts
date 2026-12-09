@@ -41,6 +41,8 @@ export interface PixelFrame {
 export interface PixelDoc {
   /** Pattern height for a rectangular tile library saved as a plane. */
   tilePatternHeight?: 16;
+  /** Sprite cels contain alternating even and odd rows at native resolution. */
+  spriteFields?: true;
   name: string;
   originalSource?: string;
   conversionMethod?: PixelConversion;
@@ -53,6 +55,39 @@ export interface PixelDoc {
   layers: PixelLayerMeta[];
   layerGroups?: PixelLayerGroup[];
   frames: PixelFrame[];
+}
+
+export function pixelFrameHeight(doc: PixelDoc): number {
+  return doc.spriteFields ? doc.height / 2 : doc.height;
+}
+
+export function pixelTileHeight(doc: PixelDoc): number {
+  return doc.spriteFields ? 16 : doc.tilePatternHeight ?? TILE;
+}
+
+export function enableSpriteFields(doc: PixelDoc): PixelDoc {
+  if (doc.target !== "sprite" || doc.spriteFields) return doc;
+  if (doc.width > 128 || doc.height > 128) throw new Error("Use quadros de até 128 × 128 pixels lógicos para os sprites no modo 2.");
+  if (doc.width * doc.height * 2 * doc.frames.length * doc.layers.length > 64 * 1024 * 1024)
+    throw new Error("Separar os campos excederia 64 milhões de pixels somando quadros e camadas.");
+  return { ...doc, spriteFields: true, height: doc.height * 2, frames: doc.frames.map(frame => ({
+    ...frame, cels: frame.cels.map(cel => Uint8Array.from({ length: cel.length * 2 },
+      (_, i) => cel[Math.floor(i / (doc.width * 2)) * doc.width + i % doc.width])),
+  })) };
+}
+
+export type SpriteField = 0 | 1;
+
+export function readSpriteField(pixels: Uint8Array, width: number, field: SpriteField): Uint8Array {
+  return Uint8Array.from({ length: pixels.length / 2 },
+    (_, i) => pixels[(Math.floor(i / width) * 2 + field) * width + i % width]);
+}
+
+export function writeSpriteField(pixels: Uint8Array, width: number, field: SpriteField, edited: Uint8Array): Uint8Array {
+  const next = pixels.slice();
+  for (let start = 0; start < edited.length; start += width)
+    next.set(edited.subarray(start, start + width), 2 * start + field * width);
+  return next;
 }
 
 let idCounter = 0;
@@ -364,7 +399,7 @@ export function ungroupPixelLayers(doc: PixelDoc, id: string): PixelDoc {
 export function resizeDoc(doc: PixelDoc, width: number, height: number): PixelDoc {
   requireUnlockedPixelLayers(doc);
   const w = alignToTile(width);
-  const tileHeight = doc.tilePatternHeight ?? TILE;
+  const tileHeight = pixelTileHeight(doc);
   const h = Math.ceil(alignToTile(height) / tileHeight) * tileHeight;
   const resize = (cel: Uint8Array) => {
     const out = new Uint8Array(w * h);
@@ -701,28 +736,29 @@ function tileKey(tile: Uint8Array): string {
   return Array.from(tile).join(",");
 }
 
-function tilePixels(pixels: Uint8Array, width: number, tx: number, ty: number): Uint8Array {
-  const out = new Uint8Array(TILE * TILE);
-  for (let y = 0; y < TILE; y += 1) for (let x = 0; x < TILE; x += 1) out[y * TILE + x] = pixels[(ty * TILE + y) * width + tx * TILE + x];
+function tilePixels(pixels: Uint8Array, width: number, tx: number, ty: number, height: number): Uint8Array {
+  const out = new Uint8Array(TILE * height);
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < TILE; x += 1) out[y * TILE + x] = pixels[(ty * height + y) * width + tx * TILE + x];
   return out;
 }
 
-function tileVariants(tile: Uint8Array): string[] {
-  const h = flipCel(tile, TILE, TILE, true);
-  const v = flipCel(tile, TILE, TILE, false);
-  const hv = flipCel(h, TILE, TILE, false);
+function tileVariants(tile: Uint8Array, height: number): string[] {
+  const h = flipCel(tile, TILE, height, true);
+  const v = flipCel(tile, TILE, height, false);
+  const hv = flipCel(h, TILE, height, false);
   return [tile, h, v, hv].map(tileKey);
 }
 
 export function analyzeTiles(doc: PixelDoc, pixels: Uint8Array): PixelTileInfo[] {
   const tilesX = doc.width / TILE;
-  const tilesY = doc.height / TILE;
+  const height = pixelTileHeight(doc);
+  const tilesY = doc.height / height;
   const tiles: PixelTileInfo[] = [];
   for (let ty = 0; ty < tilesY; ty += 1)
     for (let tx = 0; tx < tilesX; tx += 1) {
       const lines = new Set<number>();
       const colors = new Set<number>();
-      for (const value of tilePixels(pixels, doc.width, tx, ty))
+      for (const value of tilePixels(pixels, doc.width, tx, ty, height))
         if (pixelIndex(value) !== 0) {
           lines.add(pixelLine(value));
           colors.add(value);
@@ -734,7 +770,8 @@ export function analyzeTiles(doc: PixelDoc, pixels: Uint8Array): PixelTileInfo[]
 
 export function analyzeHardware(doc: PixelDoc, frameIndex: number): PixelHardwareReport {
   const tilesX = doc.width / TILE;
-  const tilesY = doc.height / TILE;
+  const height = pixelTileHeight(doc);
+  const tilesY = doc.height / height;
   const current = compositeFrame(doc, frameIndex);
   const tiles = analyzeTiles(doc, current);
   const lineColors = Array.from({ length: PALETTE_LINES }, () => new Set<number>());
@@ -753,10 +790,10 @@ export function analyzeHardware(doc: PixelDoc, frameIndex: number): PixelHardwar
     if (frameLines.size > 1) framesWithMixedLines += 1;
     for (let ty = 0; ty < tilesY; ty += 1)
       for (let tx = 0; tx < tilesX; tx += 1) {
-        const tile = tilePixels(pixels, doc.width, tx, ty);
+        const tile = tilePixels(pixels, doc.width, tx, ty, height);
         if (tile.every((v) => pixelIndex(v) === 0)) continue;
         totalTiles += 1;
-        const variants = tileVariants(Uint8Array.from(tile, pixelIndex));
+        const variants = tileVariants(Uint8Array.from(tile, pixelIndex), height);
         if (variants.some((key) => seen.has(key))) continue;
         seen.add(variants[0]);
         uniqueTiles += 1;
@@ -790,7 +827,7 @@ export function analyzeHardware(doc: PixelDoc, frameIndex: number): PixelHardwar
     warnings.push(`${hwSpritesPerFrame} pecas de hardware por frame (limite ${MAX_SPRITES}).`);
   if (doc.target === "sprite" && spritesPerScanline > MAX_SPRITES_PER_LINE)
     warnings.push(`${spritesPerScanline} pecas na mesma linha (limite ${MAX_SPRITES_PER_LINE} por scanline).`);
-  const vramBytes = uniqueTiles * 32;
+  const vramBytes = uniqueTiles * height * 4;
   if (vramBytes > 64 * 1024) warnings.push("Os tiles unicos passam de 64 KB de VRAM.");
   return {
     tilesX,
@@ -900,15 +937,16 @@ export interface PixelTileReuse extends PixelTileInfo {
 
 /** VDP patterns contain four-bit indices; palette-bank bits live in the map. */
 export function analyzeTileReuse(doc: PixelDoc, pixels: Uint8Array): PixelTileReuse[] {
+  const height = pixelTileHeight(doc);
   const seen = new Map<string, number>();
   const uses = new Map<number, Set<number>>();
   const tiles = analyzeTiles(doc, pixels);
   const result = tiles.map((tile, id): PixelTileReuse => {
-    const values = tilePixels(pixels, doc.width, tile.tx, tile.ty);
+    const values = tilePixels(pixels, doc.width, tile.tx, tile.ty, height);
     for (const value of new Set(values)) if (pixelIndex(value)) {
       const set = uses.get(value) ?? new Set<number>(); set.add(id); uses.set(value, set);
     }
-    const variants = tileVariants(Uint8Array.from(values, pixelIndex));
+    const variants = tileVariants(Uint8Array.from(values, pixelIndex), height);
     const match = variants.findIndex(key => seen.has(key));
     const pattern = match < 0 ? id : seen.get(variants[match])!;
     if (match < 0) seen.set(variants[0], id);
@@ -952,7 +990,7 @@ export function resLine(doc: PixelDoc, relativePng: string): string {
   const symbol = sanitizeSymbol(doc.name);
   const ms = doc.frames[0]?.durationMs ?? 100;
   const ticks = Math.max(1, Math.round((ms * 60) / 1000));
-  return `SPRITE spr_${symbol} "${relativePng}" ${doc.width / TILE} ${doc.height / TILE} FAST ${ticks}`;
+  return `SPRITE spr_${symbol} "${relativePng}" ${doc.width / TILE} ${pixelFrameHeight(doc) / TILE} FAST ${ticks}`;
 }
 
 export function sanitizeSymbol(value: string): string {
@@ -1038,6 +1076,10 @@ export async function zlibCompress(raw: Uint8Array): Promise<Uint8Array> {
 }
 
 export async function exportSheetPng(doc: PixelDoc): Promise<{ png: Uint8Array; line: number; width: number; height: number }> {
+  return encodePixelSheet(doc, validatedSheetIndices(doc));
+}
+
+function validatedSheetIndices(doc: PixelDoc) {
   const sheet = buildSheetIndices(doc);
   // An indexed sheet has one palette. Do not silently discard bank bits when
   // the same index represents different RGB colors in visible artwork.
@@ -1048,8 +1090,32 @@ export async function exportSheetPng(doc: PixelDoc): Promise<{ png: Uint8Array; 
         throw new Error("A imagem mistura paletas com cores diferentes. Em Cores e filtros, visualize Unificar paletas antes de salvar; o documento e o original foram preservados.");
     }
   }
+  return sheet;
+}
+
+async function encodePixelSheet(doc: PixelDoc, sheet: ReturnType<typeof buildSheetIndices>) {
   const zlib = await zlibCompress(packIndexedScanlines(sheet.indices, sheet.width, sheet.height));
   return { png: encodeIndexedPng(sheet.width, sheet.height, doc.palettes[sheet.line], zlib), line: sheet.line, width: sheet.width, height: sheet.height };
+}
+
+/** Keep the scene PNG at logical size. The authoring file carries both native fields. */
+export async function exportPixelAsset(doc: PixelDoc) {
+  const sheet = validatedSheetIndices(doc);
+  const serialized = serializePixelDoc(doc);
+  if (!doc.spriteFields) return { ...await encodePixelSheet(doc, sheet), document: serialized };
+  const even = readSpriteField(sheet.indices, sheet.width, 0);
+  const odd = readSpriteField(sheet.indices, sheet.width, 1);
+  const projection = even.map((value, i) => value || odd[i]);
+  // Derived from the same composite as the PNG. Two indices fit in every byte.
+  const packed = Uint8Array.from({ length: sheet.indices.length / 2 },
+    (_, i) => sheet.indices[2 * i] << 4 | sheet.indices[2 * i + 1]);
+  const document = JSON.stringify({ ...JSON.parse(serialized), spriteFieldData: toBase64(packed), spriteFieldPalette: sheet.line });
+  if (new Blob([document]).size > 20 * 1024 * 1024)
+    throw new Error("O documento excede 20 MB. Reduza os quadros ou camadas antes de salvar os dois campos.");
+  return {
+    ...await encodePixelSheet(doc, { ...sheet, height: pixelFrameHeight(doc), indices: projection }),
+    document,
+  };
 }
 
 // ── Formato nativo (.rdspixel.json) ────────────────────────────────────────
@@ -1099,6 +1165,10 @@ export function deserializePixelDoc(json: string): PixelDoc {
   if (data.tilePatternHeight !== undefined && (data.tilePatternHeight !== 16 || data.target !== "plane" || data.height % 16 !== 0)) {
     throw new Error("A biblioteca de tiles 8 × 16 precisa de um plano com altura múltipla de 16 pixels.");
   }
+  if (data.spriteFields !== undefined && (data.spriteFields !== true || data.target !== "sprite"
+      || data.width > 128 || data.height > 256 || data.height % 16 !== 0)) {
+    throw new Error("Os campos do modo 2 precisam de um sprite de até 128 × 128 pixels lógicos, alinhado a 8 × 16 pixels nativos.");
+  }
   return {
     name: data.name,
     originalSource: data.originalSource,
@@ -1107,6 +1177,7 @@ export function deserializePixelDoc(json: string): PixelDoc {
     height: data.height,
     target: data.target,
     ...(data.tilePatternHeight === 16 ? { tilePatternHeight: 16 } : {}),
+    ...(data.spriteFields === true ? { spriteFields: true } : {}),
     palettes: data.palettes,
     paletteLines: Array.isArray(data.paletteLines) ? [...new Set(data.paletteLines.filter(line => Number.isInteger(line) && line >= 0 && line < 4))] : undefined,
     layers: data.layers,

@@ -1433,6 +1433,8 @@ fn build_resources_res(ast: &AstOutput, mode2: bool) -> String {
 
 fn render_mode2_sprite_adapter(out: &mut String) {
     out.push_str(r#"
+#include "rds_interlace_sprite_fields.h"
+
 // SGDK controls animations, callbacks, priority and metasprite grouping.
 // Reserve native pattern indices separately from its 32-byte VRAM allocator.
 static VRAMRegion rds_mode2_sprite_vram;
@@ -1481,17 +1483,26 @@ static void rds_mode2_upload_sprite(u16 base, const TileSet *tiles)
     // Generated SPRITE resources use NONE compression and column-major VDP tile order.
     const u16 count = tiles->numTile;
     const u16 size = count * 64;
-    const u32 *source = FAR_SAFE(tiles->tiles, count * 32);
+    const bool native = rds_mode2_native_tiles(tiles);
+    const u32 *source = FAR_SAFE(tiles->tiles, native ? size : count * 32);
     const u16 budget = DMA_getMaxTransferSize();
-    u32 *staging = NULL;
-    if (!budget || (u32) DMA_getQueueTransferSize() + size <= budget)
-        staging = DMA_allocateAndQueueDma(DMA_VRAM, base * 64, size / 2, 2);
-    if (staging) {
-        rds_mode2_expand_sprite_tiles(staging, source, count);
-        return;
+    if (!budget || (u32) DMA_getQueueTransferSize() + size <= budget) {
+        if (native) {
+            if (DMA_queueDma(DMA_VRAM, (void*) source, base * 64, size / 2, 2)) return;
+        } else {
+            u32 *staging = DMA_allocateAndQueueDma(DMA_VRAM, base * 64, size / 2, 2);
+            if (staging) {
+                rds_mode2_expand_sprite_tiles(staging, source, count);
+                return;
+            }
+        }
     }
 
     // A full queue must never publish new SAT entries with stale graphics.
+    if (native) {
+        VDP_loadTileData(source, base * 2, count * 2, CPU);
+        return;
+    }
     u32 patterns[4 * 16];
     for (u16 offset = 0; offset < count;) {
         const u16 remaining = count - offset;

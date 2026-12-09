@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   addFrame,
@@ -12,7 +13,9 @@ import {
   drawEllipse,
   drawRect,
   drawStroke,
+  enableSpriteFields,
   encodeIndexedPng,
+  exportPixelAsset,
   exportSheetPng,
   flipCel,
   floodFill,
@@ -21,7 +24,9 @@ import {
   packIndexedScanlines,
   packPixel,
   paletteToC,
+  pixelFrameHeight,
   quantizeRgba,
+  readSpriteField,
   removePixelBackground,
   replaceCel,
   resLine,
@@ -33,10 +38,34 @@ import {
   setPixelLayerGroup,
   transformDoc,
   ungroupPixelLayers,
+  writeSpriteField,
 } from "./pixelEditor";
-import { applyPixelEffect, cropPixelDoc, erasePixelRegion, mergePixelLayerDown } from "./pixelImageOps";
+import { applyPixelEffect, cropPixelDoc, erasePixelRegion, fitPixelDoc, mergePixelLayerDown } from "./pixelImageOps";
 
 describe("pixelEditor", () => {
+  it("persists independently edited sprite fields and keeps the scene PNG at logical size", async () => {
+    const original = createPixelDoc(8, 8, { frames: 2 });
+    original.frames[0].cels[0].fill(1);
+    let doc = enableSpriteFields(original);
+    const cel = doc.frames[0].cels[0];
+    const odd = readSpriteField(cel, 8, 1);
+    odd.set([2, 0]);
+    doc = replaceCel(doc, 0, 0, writeSpriteField(cel, 8, 1, odd));
+    expect(readSpriteField(doc.frames[0].cels[0], 8, 0)).toEqual(original.frames[0].cels[0]);
+    const saved = await exportPixelAsset(doc);
+    expect([saved.width, saved.height]).toEqual([16, 8]);
+    const raw = JSON.parse(saved.document);
+    expect(atob(raw.spriteFieldData).charCodeAt(8)).toBe(0x20);
+    const reopened = deserializePixelDoc(saved.document);
+    expect(reopened.frames.map(f => f.id)).toEqual(original.frames.map(f => f.id));
+    expect(readSpriteField(reopened.frames[0].cels[0], 8, 1)).toEqual(odd);
+    const enlarged = fitPixelDoc(reopened, 16, 32);
+    expect(pixelFrameHeight(enlarged)).toBe(16);
+    expect(readSpriteField(enlarged.frames[0].cels[0], 16, 0)[0]).toBe(1);
+    expect(readSpriteField(enlarged.frames[0].cels[0], 16, 1)[0]).toBe(2);
+    expect(analyzeHardware(doc, 0).vramBytes).toBe(64);
+  });
+
   it("clips indexed pixels through the layer below on each frame without changing the editable drawings", () => {
     const doc = addLayer(createPixelDoc(8, 8, { frames: 2 }), "Brilho");
     doc.frames[0].cels[0][0] = 1;
