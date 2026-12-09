@@ -8,6 +8,7 @@ import {
   assignPhases,
   describeAnimationRate,
   describeOccurrences,
+  editNativeOccurrence,
   frameDataDiagnostics,
   groundGapPx,
   moveOccurrence,
@@ -16,6 +17,7 @@ import {
   phaseSummary,
   replaceOccurrenceImage,
   setOccurrencesDuration,
+  setAnimationBaseFps,
   snapBasesToPivot,
   occurrenceBoxes,
   occurrenceIds,
@@ -187,12 +189,58 @@ describe("characterTimeline", () => {
     expect(cleared.ok && cleared.def.occurrence_phases).toBeUndefined();
   });
 
+  it("counts poses separately and measures elapsed combat time at the project rate", () => {
+    const original: AnimationDef = {
+      frames: [0, 1, 2], fps: 12, loop: false, frame_durations: [5, 3, 2],
+      occurrence_phases: ["startup", "active", "recovery"],
+    };
+    expect(phaseSummary(original, 50)).toMatchObject({
+      counts: { startup: 1, active: 1, recovery: 1 }, active: 3, activeMs: 60,
+    });
+    expect(setAnimationBaseFps(original, "25", 50)).toMatchObject({ def: { fps: 25, frame_durations: [5, 3, 2] } });
+    expect(setAnimationBaseFps(original, "25", 50, true)).toMatchObject({ def: { frame_durations: [2, 2, 2] } });
+    const withSound = addSoundEvent(original, "o1", 4, "hit", 50);
+    if (!withSound.ok) throw new Error(withSound.message);
+    expect(setAnimationBaseFps(withSound.def, "25", 50, true).ok).toBe(false);
+  });
+
+  it("duplicates a native pose with separate links and cleans them up on removal", () => {
+    const def: AnimationDef = {
+      frames: [0, 1], fps: 12, loop: true, loop_start: 1, frame_durations: [5, 3],
+      occurrence_phases: ["startup", "active"],
+      pose_alignment: { o2: { anchor: { x: 8, y: 19 }, offset: { x: 0, y: 2 } } },
+      hitboxes: [{ occurrence_id: "o2", frame: 1, kind: "attack", x: 1, y: 2, width: 3, height: 4 }],
+      frame_events: [{ id: "hit-event", occurrence: "o2", tick: 2, kind: "sound", sound: "hit" }],
+    };
+    const duplicated = editNativeOccurrence(def, "o2", "duplicate");
+    if (!duplicated.ok) throw new Error(duplicated.message);
+    const clone = occurrenceIds(duplicated.def)[2];
+    expect(clone).not.toBe("o2");
+    expect(duplicated.def).toMatchObject({
+      frames: [0, 1, 1], frame_durations: [5, 3, 3], occurrence_phases: ["startup", "active", "active"],
+      pose_alignment: { [clone]: def.pose_alignment!.o2 },
+    });
+    expect(duplicated.def.hitboxes?.[1].occurrence_id).toBe(clone);
+    expect(duplicated.def.frame_events?.[1]).toMatchObject({ occurrence: clone, tick: 2 });
+    expect(duplicated.def.frame_events?.[1].id).not.toBe("hit-event");
+    const removed = editNativeOccurrence(duplicated.def, "o2", "remove");
+    if (!removed.ok) throw new Error(removed.message);
+    expect(occurrenceIds(removed.def)).toEqual(["o1", clone]);
+    expect(removed.def.frame_events).toHaveLength(1);
+    expect(removed.def.hitboxes).toHaveLength(1);
+    expect(removed.def.pose_alignment?.o2).toBeUndefined();
+    expect(removed.def.loop_start).toBe(1);
+  });
+
   it("snaps the cell base onto the pivot and warns when the base floats", () => {
     const def: AnimationDef = { frames: [0, 1], fps: 60, loop: false, occurrence_ids: ["o1", "o2"] };
     expect(groundGapPx(def, "o1", 32, 32)).toBe(0);
     expect(groundGapPx({ ...def, pose_alignment: { o1: { anchor: { x: 0, y: 31 }, offset: { x: 0, y: -4 } } } }, "o1", 32, 32)).toBe(4);
     const snapped = snapBasesToPivot(def, ["o1"], 0, 32);
     expect(snapped.ok && snapped.def.pose_alignment?.o1.offset).toEqual({ x: 0, y: -32 });
+    const visible = snapBasesToPivot(def, ["o1"], 26, 32, () => 21);
+    expect(visible.ok && groundGapPx(visible.def, "o1", 26, 32, 21)).toBe(0);
+    expect(snapBasesToPivot(def, ["o1", "o2"], 26, 32, (id) => id === "o1" ? 21 : null).ok).toBe(false);
     const floating = frameDataDiagnostics(def, { pivotY: 32, frameHeight: 32 });
     expect(floating.some((item) => item.code === "float")).toBe(false);
     const lifted = frameDataDiagnostics({

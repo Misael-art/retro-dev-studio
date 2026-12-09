@@ -204,8 +204,27 @@ describe("CharacterTimelinePanel", () => {
     expect(anim("ken").occurrence_phases).toEqual(["active", "", ""]);
     expect(anim("dummy").occurrence_phases).toEqual(["active", "", ""]);
     expect(useEditorStore.getState().undoStack).toHaveLength(1);
-    await act(async () => useEditorStore.getState().undo());
+    await act(async () => {
+      const phase = q("character-phase") as HTMLSelectElement;
+      phase.value = "";
+      phase.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await render();
     expect(anim("ken").occurrence_phases).toBeUndefined();
+    const source = useEditorStore.getState().activeSceneSource!;
+    expect(source.entities[0].components.sprite?.animations?.action_200.occurrence_phases).toBeUndefined();
+    await act(async () => useEditorStore.getState().undo());
+    expect(anim("ken").occurrence_phases).toEqual(["active", "", ""]);
+  });
+
+  it("keeps the overlay poses on the stage and the telemetry outside it", async () => {
+    await act(async () => q("character-occurrence-o2").click());
+    await act(async () => q("character-onion").click());
+    const stage = q("character-preview");
+    expect(stage.contains(q("character-onion-previous"))).toBe(true);
+    expect(stage.contains(q("character-onion-next"))).toBe(true);
+    expect(stage.contains(q("character-telemetry"))).toBe(false);
+    expect(q("character-telemetry").textContent).toContain("Quadro 2/3");
   });
 
   it("reorders occurrences carrying identity and boxes", async () => {

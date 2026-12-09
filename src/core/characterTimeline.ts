@@ -186,6 +186,7 @@ export function moveOccurrence(def: AnimationDef, occurrence: string, toIndex: n
     ...def,
     frames: order.map((index) => def.frames[index]),
     occurrence_ids: order.map((index) => ids[index]),
+    ...(def.loop_start !== undefined ? { loop_start: Math.max(0, order.indexOf(def.loop_start)) } : {}),
     ...(def.frame_durations || def.mugen_frames ? { frame_durations: permute(occurrenceDurations(def)) } : {}),
     ...(def.mugen_frames ? { mugen_frames: permute(def.mugen_frames) } : {}),
     // A fase viaja com a identidade da ocorrência. Slot novo não existe neste movimento.
@@ -194,6 +195,56 @@ export function moveOccurrence(def: AnimationDef, occurrence: string, toIndex: n
       : {}),
   };
   return { ok: true, def: next };
+}
+
+/** Authoring keeps the selection, timing, and all pose links tied to an occurrence ID. */
+export function editNativeOccurrence(def: AnimationDef, id: string, action: "duplicate" | "remove"): TimelineResult {
+  const ids = occurrenceIds(def);
+  const index = ids.indexOf(id);
+  if (index < 0 || isMugenAnimation(def)) return { ok: false, message: "Esta ocorrência não pode ser alterada aqui." };
+  if (action === "remove" && ids.length <= 1) return { ok: false, message: "A animação precisa de pelo menos um quadro." };
+  if (action === "duplicate" && ids.length >= 255) return { ok: false, message: "A animação já tem 255 ocorrências." };
+
+  const duplicate = action === "duplicate" ? `pose-${crypto.randomUUID()}` : null;
+  const order = ids.map((_, position) => position);
+  if (duplicate) order.splice(index + 1, 0, index);
+  else order.splice(index, 1);
+  const nextIds = order.map((oldIndex, position) => duplicate && position === index + 1 ? duplicate : ids[oldIndex]);
+  const kept = new Set(nextIds);
+  const frames = order.map((oldIndex) => def.frames[oldIndex]);
+  const nextEvents = (def.frame_events ?? []).filter((event) => kept.has(event.occurrence));
+  if (duplicate) {
+    for (const event of def.frame_events ?? []) {
+      if (event.occurrence === id) nextEvents.push({ ...event, id: newEventId(nextEvents), occurrence: duplicate });
+    }
+  }
+  const mapPoseData = <T,>(data: Record<string, T>) => Object.fromEntries(
+    nextIds.flatMap((nextId) => {
+      const sourceId = nextId === duplicate ? id : nextId;
+      return Object.prototype.hasOwnProperty.call(data, sourceId) ? [[nextId, data[sourceId]]] : [];
+    }),
+  );
+  const loopIndex = def.loop_start === undefined ? -1 : nextIds.indexOf(ids[def.loop_start]);
+  const durations = def.frame_durations;
+  return {
+    ok: true,
+    def: {
+      ...def,
+      frames,
+      occurrence_ids: nextIds,
+      ...(def.loop_start !== undefined ? { loop_start: loopIndex >= 0 ? loopIndex : Math.min(index, nextIds.length - 1) } : {}),
+      ...(durations ? { frame_durations: order.map((oldIndex) => durations[oldIndex]) } : {}),
+      ...(def.occurrence_phases ? { occurrence_phases: order.map((oldIndex) => def.occurrence_phases?.[oldIndex] ?? "") } : {}),
+      ...(def.frame_events ? { frame_events: nextEvents } : {}),
+      ...(def.hitboxes ? { hitboxes: [
+        ...def.hitboxes.filter((box) => box.occurrence_id ? kept.has(box.occurrence_id) : frames.includes(box.frame)),
+        ...(duplicate ? def.hitboxes.filter((box) => box.occurrence_id === id).map((box) => ({ ...box, occurrence_id: duplicate })) : []),
+      ] } : {}),
+      ...(def.pose_alignment ? { pose_alignment: mapPoseData(def.pose_alignment) } : {}),
+      ...(def.pose_sockets ? { pose_sockets: mapPoseData(def.pose_sockets) } : {}),
+      ...(def.pose_code_drafts ? { pose_code_drafts: Object.fromEntries(Object.entries(def.pose_code_drafts).filter(([key]) => kept.has(key))) } : {}),
+    },
+  };
 }
 
 let eventCounter = 0;
@@ -344,7 +395,7 @@ export function moveBoxBy(box: MugenCollisionBox, dx: number, dy: number): Mugen
 }
 
 // ── Frame data (Experimental, FRAME01–FRAME06) ────────────────────────────────
-// O tick de 1/60 s continua a unidade. O milissegundo mostrado é só ticks × 1000/60.
+// A ocorrência continua medindo ticks da taxa de execução do projeto.
 
 export const COMBAT_PHASES = ["startup", "active", "recovery"] as const;
 export type CombatPhase = (typeof COMBAT_PHASES)[number];
@@ -385,19 +436,37 @@ export function assignPhases(def: AnimationDef, ids: readonly string[], phase: C
 export function phaseSummary(def: AnimationDef, projectFps = 60) {
   const durations = occurrenceDurations(def, projectFps);
   const ticks = { startup: 0, active: 0, recovery: 0 };
+  const counts = { startup: 0, active: 0, recovery: 0 };
   occurrencePhases(def).forEach((phase, index) => {
     if (phase === "startup" || phase === "active" || phase === "recovery") {
+      counts[phase] += 1;
       const value = durations[index] ?? 0;
       if (value > 0) ticks[phase] += value;
     }
   });
-  const ms = (value: number) => Math.round((value * 1000) / 60);
+  const ms = (value: number) => Math.round((value * 1000) / projectFps);
   return {
     ...ticks,
+    counts,
     startupMs: ms(ticks.startup),
     activeMs: ms(ticks.active),
     recoveryMs: ms(ticks.recovery),
   };
+}
+
+export function setAnimationBaseFps(def: AnimationDef, raw: string, projectFps: number, uniform = false): TimelineResult {
+  if (isMugenAnimation(def)) return { ok: false, message: "A duração de animações AIR é editada por ocorrência." };
+  const fps = Number(raw);
+  if (!Number.isInteger(fps) || fps < 1 || fps > projectFps) {
+    return { ok: false, message: `Use um FPS inteiro de 1 a ${projectFps}.` };
+  }
+  if (!uniform) return { ok: true, def: { ...def, fps } };
+  const base = occurrenceDurations({ ...def, fps, frame_durations: undefined }, projectFps)[0];
+  const conflicts = (def.frame_events ?? []).filter((event) => event.tick >= base);
+  if (conflicts.length > 0) {
+    return { ok: false, message: "Reposicione os eventos que ficariam fora do novo tempo antes de uniformizar o FPS." };
+  }
+  return { ok: true, def: { ...def, fps, frame_durations: def.frames.map(() => base) } };
 }
 
 /** `Nq · fps` a partir da soma dos ticks. Quadro parado (-1) mostra "parado". */
@@ -413,28 +482,29 @@ export function describeAnimationRate(def: AnimationDef, projectFps = 60): strin
 }
 
 /**
- * Folga da base da célula em relação ao pivô/chão, em px.
- * Positivo = a base está acima do chão. O eixo Y da prévia autoral cresce para baixo,
- * então `offset.y` positivo desce a imagem: folga = pivô.y − altura − offset.y.
+ * Distância da base da arte ao chão. Um valor positivo indica que a pose está acima dele.
+ * A altura da célula é a referência quando o chamador não dispõe dos pixels.
  */
-export function groundGapPx(def: AnimationDef, occurrence: string, pivotY: number, frameHeight: number): number | null {
+export function groundGapPx(def: AnimationDef, occurrence: string, pivotY: number, frameHeight: number, visibleBase = frameHeight): number | null {
   const index = occurrenceIds(def).indexOf(occurrence);
   if (index < 0) return null;
   const offsetY = def.pose_alignment?.[occurrence]?.offset.y ?? 0;
-  return pivotY - frameHeight - offsetY;
+  return pivotY - visibleBase - offsetY;
 }
 
-/** Encosta a base da célula no pivô: offset.y = pivô.y − altura. O X do deslocamento fica. */
-export function snapBasesToPivot(def: AnimationDef, ids: readonly string[], pivotY: number, frameHeight: number): TimelineResult {
+/** Encaixa a base no pivô, preservando o deslocamento horizontal. */
+export function snapBasesToPivot(def: AnimationDef, ids: readonly string[], pivotY: number, frameHeight: number, visibleBase?: (id: string) => number | null): TimelineResult {
   const known = occurrenceIds(def);
   if (ids.length === 0 || ids.some((id) => !known.includes(id))) {
     return { ok: false, message: "Uma das ocorrências selecionadas não existe nesta animação." };
   }
   const poseAlignment = { ...def.pose_alignment };
   for (const id of ids) {
+    const base = visibleBase ? visibleBase(id) : frameHeight;
+    if (base === null) return { ok: false, message: "O quadro precisa ter pixels visíveis para encaixar no chão. Use o alinhamento manual." };
     const current = poseAlignment[id];
-    const anchor = current?.anchor ?? { x: 0, y: Math.max(0, frameHeight - 1) };
-    const offset = { x: current?.offset.x ?? 0, y: pivotY - frameHeight };
+    const anchor = current?.anchor ?? { x: 0, y: Math.max(0, base - 1) };
+    const offset = { x: current?.offset.x ?? 0, y: pivotY - base };
     if (![offset.x, offset.y, anchor.x, anchor.y].every((pixel) => Number.isSafeInteger(pixel) && Math.abs(pixel) <= BOX_LIMIT)) {
       return { ok: false, message: `O deslocamento precisa ficar entre -${BOX_LIMIT} e ${BOX_LIMIT} px em cada eixo.` };
     }
@@ -476,10 +546,11 @@ export function setOccurrencesDuration(def: AnimationDef, ids: readonly string[]
 }
 
 /** Troca a célula da folha desta ocorrência. Índice já importado, não geração de imagem. */
-export function replaceOccurrenceImage(def: AnimationDef, occurrence: string, image: number): TimelineResult {
+export function replaceOccurrenceImage(def: AnimationDef, occurrence: string, image: number, sheetFrames?: number): TimelineResult {
   if (!Number.isInteger(image) || image < 0 || image > 4095) {
     return { ok: false, message: "A célula precisa ser um índice inteiro de 0 a 4095." };
   }
+  if (sheetFrames !== undefined && image >= sheetFrames) return { ok: false, message: "Esta célula está fora da folha." };
   const index = occurrenceIds(def).indexOf(occurrence);
   if (index < 0) return { ok: false, message: `Ocorrência '${occurrence}' não existe nesta animação.` };
   return {
@@ -487,6 +558,7 @@ export function replaceOccurrenceImage(def: AnimationDef, occurrence: string, im
     def: {
       ...withOccurrenceIds(def),
       frames: def.frames.map((frame, position) => (position === index ? image : frame)),
+      ...(def.hitboxes ? { hitboxes: def.hitboxes.map((box) => box.occurrence_id === occurrence ? { ...box, frame: image } : box) } : {}),
     },
   };
 }
@@ -506,7 +578,7 @@ export interface FrameDiagnostic {
 /** Avisos antes de gravar. Não altera a animação. */
 export function frameDataDiagnostics(
   def: AnimationDef,
-  options: { pivotY: number; frameHeight: number; sheetFrames?: number },
+  options: { pivotY: number; frameHeight: number; sheetFrames?: number; visibleBase?: (image: number) => number | null },
 ): FrameDiagnostic[] {
   const messages: FrameDiagnostic[] = [];
   const phases = def.occurrence_phases;
@@ -536,7 +608,8 @@ export function frameDataDiagnostics(
   });
   if (!def.aerial) {
     ids.forEach((id, index) => {
-      const gap = groundGapPx(def, id, options.pivotY, options.frameHeight);
+      const base = options.visibleBase ? options.visibleBase(def.frames[index]) : options.frameHeight;
+      const gap = base === null ? null : groundGapPx(def, id, options.pivotY, options.frameHeight, base);
       if (gap !== null && gap > 0) {
         messages.push({ code: "float", message: `Ocorrência ${index + 1} flutua ${gap} px acima do chão.` });
       }

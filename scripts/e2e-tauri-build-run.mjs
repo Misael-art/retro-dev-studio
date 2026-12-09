@@ -17574,8 +17574,10 @@ async function authorPosePlaybackThroughDesktop(sessionId, prefix, report) {
   await waitFor(async () => executeScript(sessionId, `
     const preview = document.querySelector('[data-testid="character-preview"]');
     return preview?.dataset.shownOccurrence === 'o2'
-      && Boolean(preview.querySelector('[aria-hidden="true"].opacity-30'));
-  `), 10000, "A imagem anterior não apareceu na prévia da segunda ocorrência.", 100);
+      && Boolean(preview.querySelector('[data-testid="character-onion-previous"]'))
+      && Boolean(preview.querySelector('[data-testid="character-onion-next"]'))
+      && !preview.contains(document.querySelector('[data-testid="character-telemetry"]'));
+  `), 10000, "A prévia precisa mostrar as duas poses vizinhas e manter a telemetria fora da imagem.", 100);
   addReportArtifact(report, await captureScreenshot(sessionId, `${prefix}-onion.png`), "Pose e imagem anterior sobrepostas");
   await toggle("character-loop", false);
   await click("character-play");

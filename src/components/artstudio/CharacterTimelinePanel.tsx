@@ -1,5 +1,5 @@
 import Icon from "../common/Icon";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 
 import {
   addOccurrenceBox,
@@ -8,8 +8,10 @@ import {
   assignPhases,
   describeAnimationRate,
   describeOccurrences,
+  editNativeOccurrence,
   frameDataDiagnostics,
   groundGapPx,
+  nativeAnimationNames,
   moveBoxBy,
   nudgeOccurrenceOffsets,
   occurrencePhases,
@@ -18,6 +20,7 @@ import {
   removeOccurrenceBox,
   replaceOccurrenceImage,
   setAerial,
+  setAnimationBaseFps,
   setOccurrenceBox,
   setOccurrencesDuration,
   snapBasesToPivot,
@@ -34,11 +37,10 @@ import {
   type TimelineOccurrence,
   type TimelineResult,
 } from "../../core/characterTimeline";
-import { isEditableTarget } from "../../core/keyboardFocus";
 import { getEntityDisplayName } from "../../core/entityDisplay";
 import { resolveLinkedPixelAsset } from "../../core/entityAuthoring";
 import { useCodeFocusStore } from "../../core/codeFocusStore";
-import type { AnimationDef, Entity, MugenAnimationFrame, MugenCollisionBox, SpriteComponent, Transform } from "../../core/ipc/sceneService";
+import type { AnimationDef, Entity, MugenAnimationFrame, MugenCollisionBox, Scene, SpriteComponent, Transform } from "../../core/ipc/sceneService";
 import { describeTicks, isMugenAnimation } from "../../core/mugenAnimationTiming";
 import { useEditorStore } from "../../core/store/editorStore";
 import { useProjectAssetVisualState } from "../../core/useProjectAssetVisualState";
@@ -51,7 +53,13 @@ export function modelUsers(entities: Entity[], sprite: SpriteComponent): Entity[
   return entities.filter((entity) => entity.components.sprite?.asset === sprite.asset);
 }
 
-type SheetGeometry = { width: number; height: number } | null;
+type PixelBounds = { left: number; top: number; right: number; bottom: number };
+type SheetGeometry = {
+  width: number;
+  height: number;
+  src: string;
+  bounds: (image: number, width: number, height: number) => PixelBounds | null;
+} | null;
 
 const TICK_PIXELS = 12;
 /** Célula de sprite do Mega Drive é múltiplo de 8 px. A grade da bancada usa esse passo. */
@@ -61,6 +69,8 @@ const PHASE_COLOR: Record<string, string> = {
   active: "#EF4444",
   recovery: "#3B82F6",
 };
+const PHASE_LABEL = { startup: "Startup", active: "Active", recovery: "Recovery" };
+const CANDIDATES_PER_PAGE = 12;
 
 function useSheetGeometry(src: string | null): SheetGeometry {
   const [size, setSize] = useState<SheetGeometry>(null);
@@ -68,15 +78,64 @@ function useSheetGeometry(src: string | null): SheetGeometry {
     if (!src) return;
     let cancelled = false;
     const image = new Image();
+    let canReadPixels = true;
+    image.crossOrigin = "anonymous";
+    image.onerror = () => {
+      if (cancelled || !canReadPixels) return;
+      canReadPixels = false;
+      image.removeAttribute("crossorigin");
+      image.src = src;
+    };
     image.onload = () => {
-      if (!cancelled) setSize({ width: image.naturalWidth, height: image.naturalHeight });
+      if (cancelled) return;
+      const canvas = document.createElement("canvas");
+      const cache = new Map<string, PixelBounds | null>();
+      setSize({
+        width: image.naturalWidth, height: image.naturalHeight, src,
+        bounds(index, width, height) {
+          const key = `${index}/${width}/${height}`;
+          if (cache.has(key)) return cache.get(key) ?? null;
+          const columns = Math.ceil(image.naturalWidth / width);
+          const x = (index % columns) * width;
+          const y = Math.floor(index / columns) * height;
+          const cropWidth = Math.min(width, image.naturalWidth - x);
+          const cropHeight = Math.min(height, image.naturalHeight - y);
+          let bounds: PixelBounds | null = null;
+          if (canReadPixels && index >= 0 && cropWidth > 0 && cropHeight > 0 && width * height <= 262144) {
+            canvas.width = cropWidth;
+            canvas.height = cropHeight;
+            try {
+              const context = canvas.getContext("2d", { willReadFrequently: true });
+              if (context) {
+                context.drawImage(image, x, y, cropWidth, cropHeight, 0, 0, cropWidth, cropHeight);
+                const { data } = context.getImageData(0, 0, cropWidth, cropHeight);
+                const extents = { left: cropWidth, top: cropHeight, right: 0, bottom: 0 };
+                for (let row = 0; row < cropHeight; row += 1) {
+                  for (let col = 0; col < cropWidth; col += 1) {
+                    if (!data[(row * cropWidth + col) * 4 + 3]) continue;
+                    extents.left = Math.min(extents.left, col);
+                    extents.top = Math.min(extents.top, row);
+                    extents.right = Math.max(extents.right, col + 1);
+                    extents.bottom = row + 1;
+                  }
+                }
+                if (extents.bottom) bounds = extents;
+              }
+            } catch {
+              canReadPixels = false;
+            }
+          }
+          cache.set(key, bounds);
+          return bounds;
+        },
+      });
     };
     image.src = src;
     return () => {
       cancelled = true;
     };
   }, [src]);
-  return src ? size : null;
+  return size?.src === src ? size : null;
 }
 
 function SocketPreview({ entity, projectDir, x, y, scale }: {
@@ -148,20 +207,21 @@ interface Props {
   inspection?: CharacterTimelineInspection;
 }
 
-function TimelineLayout({ entity, animation, occurrence, children }: {
-  entity: Entity; animation: string; occurrence?: string; children: ReactNode;
+function TimelineLayout({ entity, animation, occurrence, children, panelRef }: {
+  entity: Entity; animation: string; occurrence?: string; children: ReactNode; panelRef?: Ref<HTMLDivElement>;
 }) {
-  return <div
+  return <div className="character-workspace"><div
     data-testid="character-timeline"
+    ref={panelRef}
     data-entity-id={entity.entity_id}
     data-animation={animation}
     data-occurrence-id={occurrence ?? ""}
-    className="grid h-full min-h-0 grid-cols-[clamp(108px,14vw,200px)_minmax(0,1fr)_clamp(184px,21vw,260px)] grid-rows-[minmax(0,1fr)_auto] gap-2 bg-[#0b1120] p-2 text-[11px] text-[#cbd5e1]"
-  >{children}</div>;
+    className="character-workspace-grid"
+  >{children}</div></div>;
 }
 
 function TimelineStrip({ children }: { children: ReactNode }) {
-  return <section aria-label="Linha do tempo" className="col-start-2 overflow-x-auto rounded border border-[#27272a] p-2">
+  return <section aria-label="Linha do tempo" className="character-filmstrip">
     <ol className="flex gap-1" data-testid="character-occurrences">{children}</ol>
   </section>;
 }
@@ -183,7 +243,7 @@ function TimelineInspection({ entity, inspection, onAnimateInScene }: {
   }
 
   return <TimelineLayout entity={entity} animation={inspection.animation} occurrence={selected.id}>
-    <aside aria-label="Animações do personagem" className="row-span-2 min-h-0 overflow-y-auto rounded border border-[#27272a] p-2">
+    <aside aria-label="Animações do personagem" className="character-library">
       <h2 className="mb-2 text-xs font-semibold text-[color:var(--rds-text-primary)]">Animações</h2>
       <p className="mb-2 text-[10px] text-[#94a3b8]">{getEntityDisplayName(entity)}</p>
       <button type="button" aria-pressed="true" data-testid={`character-anim-${inspection.animation}`}
@@ -193,7 +253,7 @@ function TimelineInspection({ entity, inspection, onAnimateInScene }: {
       <button type="button" data-testid="character-open-pixels" disabled title="A gravação de pixels desta receita ainda não está integrada."
         className="mt-2 rounded border border-[#45475a] px-2 py-1 disabled:opacity-50">Editar pixels do atlas</button>
     </aside>
-    <section aria-label="Prévia do quadro" className="flex min-h-0 flex-col rounded border border-[#27272a]">
+    <section aria-label="Prévia do quadro" className="character-stage">
       <div className="flex flex-wrap items-center gap-2 border-b border-[#27272a] px-2 py-1">
         <button type="button" data-testid="character-play" disabled title={inspection.reason}
           className="rounded border border-[#334155] px-2 py-0.5 disabled:opacity-50" aria-label="Reproduzir animação"><Icon name="play" size={16} /></button>
@@ -214,7 +274,7 @@ function TimelineInspection({ entity, inspection, onAnimateInScene }: {
         {onAnimateInScene && <button type="button" data-testid="character-preview-in-scene" className="rounded border px-2 py-1"
           onClick={onAnimateInScene} title="Abrir a cena com a timeline na mesa Animar">Ver timeline na cena</button>}
       </div>
-      <div data-testid="character-preview" data-shown-occurrence={selected.id} className="grid min-h-0 flex-1 place-items-center overflow-auto">
+      <div data-testid="character-preview" data-shown-occurrence={selected.id} className="grid min-h-32 flex-1 place-items-center overflow-auto">
         <div className="relative">
           {onion && index > 0 && <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-30">
             {inspection.preview(inspection.poses[index - 1], zoom)}
@@ -223,7 +283,7 @@ function TimelineInspection({ entity, inspection, onAnimateInScene }: {
         </div>
       </div>
     </section>
-    <aside aria-label="Propriedades da ocorrência" className="row-span-2 min-h-0 space-y-3 overflow-y-auto rounded border border-[#27272a] p-2">
+    <aside aria-label="Propriedades da ocorrência" className="character-properties">
       <div data-testid="character-scope" className="rounded border px-2 py-1 text-[10px]">Ocorrências em leitura</div>
       <div>
         <h3 className="text-xs font-semibold">{selected.label}</h3>
@@ -259,12 +319,16 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
   const activeScene = useEditorStore((state) => state.activeScene);
   const projectFps = useEditorStore((state) => state.projectFps);
   const activeTarget = useEditorStore((state) => state.activeTarget);
+  const projectSourceKind = useEditorStore((state) => state.projectSourceKind);
+  const setSelectedEntityId = useEditorStore((state) => state.setSelectedEntityId);
   const studio = useEditorStore((state) => state.studio);
   const refineStudioFocus = useEditorStore((state) => state.refineStudioFocus);
   const openStudioEditor = useEditorStore((state) => state.openStudioEditor);
   const updateEntity = useEditorStore((state) => state.updateEntity);
-  const beginHistoryCapture = useEditorStore((state) => state.beginHistoryCapture);
-  const commitHistoryCapture = useEditorStore((state) => state.commitHistoryCapture);
+  const undo = useEditorStore((state) => state.undo);
+  const redo = useEditorStore((state) => state.redo);
+  const canUndo = useEditorStore((state) => state.undoStack.length > 0);
+  const canRedo = useEditorStore((state) => state.redoStack.length > 0);
   const logMessage = useEditorStore((state) => state.logMessage);
 
   const sprite = entity.components.sprite!;
@@ -340,6 +404,11 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
   const [batchDy, setBatchDy] = useState("0");
   const [batchTicks, setBatchTicks] = useState("");
   const [candidateCell, setCandidateCell] = useState("");
+  const [candidatePage, setCandidatePage] = useState(0);
+  const [compareZoom, setCompareZoom] = useState(1);
+  const [fpsDraft, setFpsDraft] = useState<string | null>(null);
+  const draggedOccurrence = useRef<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const playTick = useRef(0);
   const [, forceRender] = useState(0);
 
@@ -442,6 +511,8 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
   });
 
   function selectAnimation(name: string) {
+    setFpsDraft(null);
+    setCandidateCell("");
     setPlaying(false);
     setPausedPreviewTick(null);
     setDurationDraft(null);
@@ -465,6 +536,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
       return;
     }
     setPicked([occ.id]);
+    setCandidateCell("");
     setPlaying(false);
     setPausedPreviewTick(null);
     setDurationDraft(null);
@@ -515,16 +587,23 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
       return false;
     }
     if (!animationName) return false;
-    beginHistoryCapture();
-    for (const user of users) {
-      const userSprite = user.components.sprite!;
-      updateEntity(
-        user.entity_id,
-        { components: { sprite: { ...userSprite, animations: { ...userSprite.animations, [animationName]: result.def } } } },
-        { recordHistory: false }
-      );
-    }
-    commitHistoryCapture();
+    const editor = useEditorStore.getState();
+    const scene = editor.activeScene;
+    if (!scene) return false;
+    const source = editor.activeSceneSource?.scene_id === scene.scene_id ? editor.activeSceneSource : scene;
+    const sprites = new Map(users.map((user) => [user.entity_id, user.components.sprite!]));
+    const replaceAnimation = (current: Scene): Scene => ({
+      ...current, entities: current.entities.map((actor) => {
+        const initial = sprites.get(actor.entity_id);
+        if (!initial) return actor;
+        const currentSprite = actor.components.sprite ?? initial;
+        return { ...actor, components: {
+          ...actor.components,
+          sprite: { ...currentSprite, animations: { ...currentSprite.animations, [animationName]: result.def } },
+        } };
+      }),
+    });
+    editor.replaceScenesWithHistory(replaceAnimation(scene), replaceAnimation(source));
     setMessage({ tone: "info", text: description });
     logMessage("info", `[Personagem] ${description}${authored ? "" : ` (${users.length} uso(s) do modelo)`}`);
     return true;
@@ -534,8 +613,13 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
     if (!def || !animationName) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isEditableTarget(event.target)) return;
+      const target = event.target;
+      const panel = panelRef.current;
+      if (!panel || !(target instanceof Element)) return;
+      if (!panel.contains(target) && (target !== document.body || document.querySelector('[data-testid="character-timeline"]') !== panel)) return;
+      if (target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable="true"]')) return;
       if (event.key === " " || event.code === "Space") {
+        if (target.closest("button, input, summary")) return;
         event.preventDefault();
         togglePlay();
         return;
@@ -628,16 +712,55 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
   const sheetCells = sheet
     ? Math.ceil(sheet.width / sprite.frame_width) * Math.ceil(sheet.height / sprite.frame_height)
     : undefined;
+  const measureBounds = (index: number) => sheet?.bounds(index, sprite.frame_width, sprite.frame_height) ?? null;
+  const visibleBase = (index: number) => measureBounds(index)?.bottom ?? null;
+  const bounds = shown ? measureBounds(shown.image) : null;
   const diagnostics = frameDataDiagnostics(def, {
     pivotY: pivot.y,
     frameHeight: sprite.frame_height,
     sheetFrames: sheetCells,
+    visibleBase,
   });
   const shownPhase = shown ? phases[shown.index] ?? "" : "";
   const attackGated = phaseInUse(def);
   const savedAnchor = authored && shown ? def.pose_alignment?.[shown.id]?.anchor : null;
   const boxOrigin = authored && shown ? imageAt(shownFrame, shown) : { left: axis.x, top: axis.y };
   const selectedBoxData = selected && selectedBox ? occurrenceBoxes(def, selected.id, selectedBox.kind)[selectedBox.index] : null;
+  const query = animQuery.trim().toLocaleLowerCase();
+  const entityName = getEntityDisplayName(entity);
+  const candidateIndex = candidateCell.trim() === "" ? null : Number(candidateCell);
+  const candidateCount = Math.min(sheetCells ?? 0, 4096);
+  const page = Math.min(candidatePage, Math.max(0, Math.ceil(candidateCount / CANDIDATES_PER_PAGE) - 1));
+  const pageStart = page * CANDIDATES_PER_PAGE;
+  const candidateValid = candidateIndex !== null && Number.isInteger(candidateIndex) && candidateIndex >= 0 && candidateIndex < candidateCount;
+  const otherActors = authored ? (activeScene?.entities ?? []).filter((actor) =>
+    actor.entity_id !== entity.entity_id && nativeAnimationNames(actor.components.sprite, activeTarget, projectSourceKind).length > 0
+  ).filter((actor) => {
+    const names = nativeAnimationNames(actor.components.sprite, activeTarget, projectSourceKind);
+    return !query || getEntityDisplayName(actor).toLocaleLowerCase().includes(query) || names.some((name) => name.toLocaleLowerCase().includes(query));
+  }) : [];
+
+  function editSequence(occ: TimelineOccurrence, action: "duplicate" | "remove") {
+    if (!def) return;
+    const result = editNativeOccurrence(def, occ.id, action);
+    if (commit(result, action === "duplicate" ? "Quadro duplicado." : "Quadro removido.") && result.ok) {
+      const index = action === "duplicate" ? occ.index + 1 : Math.min(occ.index, result.def.frames.length - 1);
+      const nextId = occurrenceIds(result.def)[index];
+      setPlaying(false);
+      setPausedPreviewTick(null);
+      setDurationDraft(null);
+      setCandidateCell("");
+      setSelectedBox(null);
+      setPicked([nextId]);
+      refineStudioFocus({ occurrenceId: nextId, boxKey: null, eventId: null });
+    }
+  }
+
+  function applyBaseFps(uniform = false) {
+    if (!def) return;
+    const result = setAnimationBaseFps(def, fpsDraft ?? String(def.fps), tickRate, uniform);
+    if (commit(result, uniform ? "FPS base aplicado a todos os quadros." : "FPS base atualizado.")) setFpsDraft(null);
+  }
   function commitTicks(occ: TimelineOccurrence, ticks: number) {
     if (ticks !== occ.ticks) {
       commit(setOccurrenceDuration(def!, occ.id, String(ticks), tickRate),
@@ -645,27 +768,36 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
     }
   }
 
+  function openInspectorSection(section: string) {
+    const target = panelRef.current?.querySelector<HTMLElement>(`[data-animation-section="${section}"]`);
+    if (!target) return;
+    if (target instanceof HTMLDetailsElement) target.open = true;
+    target.scrollIntoView({ block: "start" });
+    (target.querySelector("summary") ?? target).focus({ preventScroll: true });
+  }
+
   return (
-    <TimelineLayout entity={entity} animation={animationName} occurrence={selected?.id}>
-      <aside aria-label="Animações do personagem" className="row-span-2 min-h-0 overflow-y-auto rounded border border-[#27272a] p-2">
+    <TimelineLayout entity={entity} animation={animationName} occurrence={selected?.id} panelRef={panelRef}>
+      <aside aria-label="Animações do personagem" className="character-library">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-xs font-semibold text-[color:var(--rds-text-primary)]">Animações</h2>
           <span className="rounded bg-[#1e293b] px-1 text-[9px] uppercase text-[#94a3b8]">Experimental</span>
         </div>
         <p className="mb-2 text-[10px] text-[#94a3b8]" data-testid="character-breadcrumb">
-          {getEntityDisplayName(entity)} · {animationName} · ocorrência {selected ? selected.index + 1 : "—"}
+          {entityName} · {animationName} · ocorrência {selected ? selected.index + 1 : "—"}
           {authored ? "" : " · MUGEN importado"}
         </p>
         <input
           data-testid="character-anim-search"
           type="search"
           value={animQuery}
-          placeholder="Buscar animação"
+          aria-label={authored ? "Buscar personagem ou animação" : "Buscar animação"}
+          placeholder={authored ? "Personagem ou animação" : "Buscar animação"}
           onChange={(event) => setAnimQuery(event.target.value)}
           className="mb-2 w-full rounded border border-[#334155] bg-[#11111b] px-1 py-0.5"
         />
         <ul className="space-y-1">
-          {animations.filter(([name]) => name.toLowerCase().includes(animQuery.trim().toLowerCase())).map(([name, anim]) => (
+          {animations.filter(([name]) => name.toLocaleLowerCase().includes(query) || entityName.toLocaleLowerCase().includes(query)).map(([name, anim]) => (
             <li key={name}>
               <button
                 type="button"
@@ -680,6 +812,16 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             </li>
           ))}
         </ul>
+        {otherActors.length > 0 && <ul aria-label="Outros personagens" className="character-other-actors">
+          {otherActors.map((actor) => {
+            const names = nativeAnimationNames(actor.components.sprite, activeTarget, projectSourceKind);
+            const match = query ? names.find((name) => name.toLocaleLowerCase().includes(query)) : undefined;
+            return <li key={actor.entity_id}><button type="button" onClick={() => {
+              setSelectedEntityId(actor.entity_id);
+              refineStudioFocus({ entityId: actor.entity_id, animation: match ?? names[0], occurrenceId: null, boxKey: null, eventId: null });
+            }}>{getEntityDisplayName(actor)} <small>{names.length} {names.length === 1 ? "ação" : "ações"}</small></button></li>;
+          })}
+        </ul>}
         {authored && selected ? <button
           type="button" data-testid="character-open-pixels"
           className="mt-2 rounded border border-[#45475a] px-2 py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#89b4fa]"
@@ -687,16 +829,17 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
         >{resolveLinkedPixelAsset(entity) ? "Editar pixels do atlas" : "Abrir editor de pixels"}</button> : null}
       </aside>
 
-      <section aria-label="Prévia do quadro" className="flex min-h-0 flex-col rounded border border-[#27272a]">
-        <div className="flex flex-wrap items-center gap-2 border-b border-[#27272a] px-2 py-1">
+      <section aria-label="Prévia do quadro" className="character-stage">
+        <div className="character-transport">
           <button
             type="button"
             data-testid="character-step-back"
+            aria-label="Quadro anterior"
             title="Ocorrência anterior"
             onClick={() => stepOccurrence(-1)}
             className="rounded border border-[#334155] px-2 py-0.5"
           >
-            ◂
+            <Icon name="previous-frame" size={15} />
           </button>
           <button
             type="button"
@@ -715,11 +858,17 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             onClick={() => stepOccurrence(1)}
             className="rounded border border-[#334155] px-2 py-0.5"
           >
-            Próximo quadro ▸
+            <Icon name="next-frame" size={15} />
+            <span className="sr-only">Próximo quadro</span>
           </button>
-          <span data-testid="character-speed" className="font-mono text-[10px] text-[#94a3b8]" title="Velocidade só da inspeção. O tick gravado não muda.">
-            {playbackSpeed}×
-          </span>
+          <label className="flex items-center gap-1">
+            <span>Velocidade</span>
+            <select data-testid="character-speed" value={playbackSpeed}
+              onChange={(event) => setPlaybackSpeed(Number(event.target.value))}
+              title="Velocidade da prévia">
+              {[0.25, 0.5, 1, 2, 4].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
+            </select>
+          </label>
           <label className="flex items-center gap-1">
             <input type="checkbox" data-testid="character-onion" checked={onion} onChange={(e) => setOnion(e.target.checked)} />
             Onion
@@ -749,7 +898,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
           ) : null}
           <div className="flex items-center gap-1" role="group" aria-label="Zoom da prévia">
             <button type="button" data-testid="character-scale-1x" title={`${sprite.frame_width}×${sprite.frame_height} px nativos`}
-              onClick={() => setPreviewZoom(1)} className="rounded border border-[#45475a] px-1 py-0.5">1×</button>
+              onClick={() => setPreviewZoom(1)} aria-pressed={previewZoom === 1} className="rounded border border-[#45475a] px-1 py-0.5">1×</button>
             <span className="font-mono text-[10px] text-[#94a3b8]">{sprite.frame_width}×{sprite.frame_height}</span>
             <button type="button" aria-label="Reduzir zoom da prévia" disabled={previewZoom <= 1}
               onClick={() => setPreviewZoom((zoom) => zoom - 1)} className="min-h-6 min-w-6 rounded border border-[#45475a] disabled:opacity-45">−</button>
@@ -759,17 +908,12 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
           </div>
           {authored && onAnimateInScene && <button type="button" data-testid="character-preview-in-scene" className="rounded border px-2 py-1"
             onClick={onAnimateInScene} title="Abrir a cena e a timeline na mesa Animar">Ver pose na cena</button>}
-          <span data-testid="character-total-ticks" className="ml-auto text-[#94a3b8]">
-            {occurrences.length} ocorrências ·{" "}
-            {total === null ? (authored ? "termina parada" : "termina parada (-1)") : `${total} ticks = ${(total / tickRate).toFixed(3).replace(".", ",")} s`} ·
-            prévia aproximada; ROM é a referência
-          </span>
         </div>
-        <div className="flex min-h-0 flex-1 overflow-auto">
+        <div className="character-stage-scroll" tabIndex={0} aria-label="Palco da animação">
           <div
             data-testid="character-preview"
             data-shown-occurrence={shown?.id ?? ""}
-            className="relative mx-auto mb-1 mt-auto shrink-0 bg-[repeating-conic-gradient(#1e293b_0_25%,#0f172a_0_50%)] [background-size:16px_16px]"
+            className="character-sprite-stage"
             style={{ width: stage.w, height: stage.h }}
           >
             {showGround ? (
@@ -779,7 +923,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
               <div
                 aria-hidden="true"
                 data-testid="character-onion-previous"
-                className="absolute opacity-45 outline outline-1 outline-[#EF4444]"
+                className="character-ghost character-ghost-previous"
                 style={{ ...imageAt(def.mugen_frames?.[previous.index], previous), ...cellStyle(src, sheet, sprite, previous.image, scale) }}
               />
             ) : null}
@@ -787,7 +931,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
               <div
                 aria-hidden="true"
                 data-testid="character-onion-next"
-                className="absolute opacity-45 outline outline-1 outline-[#22D3EE]"
+                className="character-ghost character-ghost-next"
                 style={{ ...imageAt(def.mugen_frames?.[nextOccurrence.index], nextOccurrence), ...cellStyle(src, sheet, sprite, nextOccurrence.image, scale) }}
               />
             ) : null}
@@ -940,29 +1084,39 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             {showPivot ? (
               <div data-testid="character-pivot" aria-hidden="true" className="absolute h-2 w-2 -translate-x-1 -translate-y-1 rounded-full bg-[#10B981]" style={{ left: axis.x, top: axis.y }} title="Pivô" />
             ) : null}
-            <div
-              data-testid="character-telemetry"
-              className="absolute top-1 left-1 max-w-[220px] rounded bg-black/70 p-1 text-[9px] leading-4 text-white"
-            >
-              <div>{getEntityDisplayName(entity)} · {animationName}</div>
-              <div>Ocorrência {shown ? shown.index + 1 : "—"}/{occurrences.length} · {shownPhase || "sem fase"} · {shown?.ticks ?? 0}q</div>
-              <div>{shown ? `${Math.round(((shown.ticks > 0 ? shown.ticks : 0) * 1000) / 60)} ms a 60 Hz` : ""} · {describeAnimationRate(def, tickRate)}</div>
-              <div>
-                Célula {shown?.image ?? "—"} · pivô {pivot.x},{pivot.y} · chão {shown ? `${groundGapPx(def, shown.id, pivot.y, sprite.frame_height) ?? "—"} px` : "—"}
-                · caixas {shown?.attackBoxes ?? 0} ataque / {shown?.bodyBoxes ?? 0} corpo
-              </div>
-              <div>S {summary.startup}q/{summary.startupMs} ms · A {summary.active}q/{summary.activeMs} ms · R {summary.recovery}q/{summary.recoveryMs} ms</div>
-              <div>Inspeção {playbackSpeed}× · prévia {previewZoom}× · nativo {sprite.frame_width}×{sprite.frame_height}</div>
-            </div>
-            {!authored ? <ul className="absolute right-1 top-1 space-y-0.5 rounded bg-black/60 p-1 text-[9px] text-white">
-              <li><span className="mr-1 inline-block h-2 w-2 border border-[#3b82f6]" />Corpo (Clsn2)</li>
-              <li><span className="mr-1 inline-block h-2 w-2 border border-dashed border-[#f97316]" />Ataque (Clsn1)</li>
-            </ul> : null}
           </div>
+        </div>
+        <div data-testid="character-telemetry" className="character-telemetry">
+          <div>
+            <strong>Quadro {shown ? shown.index + 1 : "—"}/{occurrences.length}</strong>
+            {shownPhase && PHASE_COLOR[shownPhase] && ` · ${PHASE_LABEL[shownPhase as CombatPhase]}`}
+            {shown && (shown.ticks > 0 ? ` · ${shown.ticks} ticks · ${Math.round(shown.ticks * 1000 / tickRate)} ms` : " · Mantido")}
+            <span data-testid="character-total-ticks"> · Ciclo {total === null ? "sem fim" : `${total} ticks · ${Math.round(total * 1000 / tickRate)} ms`}</span>
+          </div>
+          <div>Célula {shown?.image ?? "—"} · {sprite.frame_width}×{sprite.frame_height} px · Pivô {pivot.x}, {pivot.y}
+            {bounds && shown ? ` · Arte ${bounds.right - bounds.left}×${bounds.bottom - bounds.top} em ${bounds.left}, ${bounds.top}${authored ? ` · Chão ${groundGapPx(def, shown.id, pivot.y, sprite.frame_height, bounds.bottom)} px` : ""}` : " · Limites da arte indisponíveis"}
+          </div>
+          <div>
+            Ataque {attackGated && shownPhase !== "active" ? "inativo" : shown?.attackBoxes ?? 0} · Corpo {shown?.bodyBoxes ?? 0}
+            {!authored && " · Ataque (Clsn1) · Corpo (Clsn2)"}
+          </div>
+          {attackGated && <ul className="character-combat-summary" aria-label="Tempos de combate">
+            {(["startup", "active", "recovery"] as const).map((phase) => (
+              <li key={phase} style={{ borderColor: PHASE_COLOR[phase] }}>
+                <strong>{PHASE_LABEL[phase]}</strong> {summary.counts[phase]}q · {summary[phase]}t · {summary[`${phase}Ms`]} ms
+              </li>
+            ))}
+          </ul>}
         </div>
       </section>
 
-      <aside aria-label="Propriedades da ocorrência" className="row-span-2 min-h-0 space-y-3 overflow-y-auto rounded border border-[#27272a] p-2">
+      <aside aria-label="Propriedades da ocorrência" className="character-properties">
+        <nav aria-label="Ferramentas de animação" className="character-inspector-nav character-control-group">
+          <button type="button" onClick={() => openInspectorSection("frame")}>Quadro</button>
+          <button type="button" onClick={() => openInspectorSection("boxes")}>Caixas</button>
+          <button type="button" onClick={() => openInspectorSection("candidates")}>Candidatos</button>
+          <button type="button" onClick={() => openInspectorSection("diagnostics")}>Diagnóstico{diagnostics.length > 0 ? ` (${diagnostics.length})` : ""}</button>
+        </nav>
         <div
           data-testid="character-scope"
           className="rounded border border-[color:var(--rds-border-default)] bg-[color:var(--rds-surface-active)] px-2 py-1 text-[10px] font-medium text-[color:var(--rds-text-primary)]"
@@ -971,10 +1125,60 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
         >
           {authored ? "Editar esta instância" : `Editar modelo — ${users.length} uso${users.length === 1 ? "" : "s"}`}
         </div>
+        <div className="character-control-group" role="group" aria-label="Histórico da cena">
+          <button type="button" className="inline-flex items-center gap-1" disabled={!canUndo} onClick={undo}>
+            <Icon name="undo" size={14} /> Desfazer
+          </button>
+          <button type="button" className="inline-flex items-center gap-1" disabled={!canRedo} onClick={redo}>
+            <Icon name="redo" size={14} /> Refazer
+          </button>
+        </div>
+        {message ? (
+          <div
+            role={message.tone === "error" ? "alert" : "status"}
+            data-testid={`character-message-${message.tone}`}
+            className={`rounded border px-2 py-1 text-[10px] ${message.tone === "error" ? "border-[#f38ba8] text-[#f38ba8]" : "border-[#334155] text-[#a6e3a1]"}`}
+          >
+            {message.text}
+            {message.conflicts && selected && durationDraft ? (
+              <button
+                type="button"
+                data-testid="character-retime-events"
+                onClick={() => {
+                  const ticks = Number(durationDraft);
+                  const retimed = retimeEventsToFit(def, selected.id, ticks);
+                  if (commit(setOccurrenceDuration(retimed, selected.id, durationDraft, tickRate), `eventos ajustados e duração ${durationDraft}`)) {
+                    setDurationDraft(null);
+                  }
+                }}
+                className="ml-1 rounded border border-[#f38ba8] px-1"
+              >
+                Ajustar eventos
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {selected ? (
           <>
+            {authored && <div className="character-control-group">
+              <label>FPS base <input type="number" min={1} max={tickRate} data-testid="character-base-fps"
+                value={fpsDraft ?? String(def.fps)} onChange={(event) => setFpsDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    applyBaseFps();
+                  }
+                }} />
+              </label>
+              <button type="button" disabled={fpsDraft === null || fpsDraft === String(def.fps)} onClick={() => applyBaseFps()}>
+                Aplicar FPS
+              </button>
+              {def.frame_durations && <><p>Durações por quadro têm prioridade.</p><button type="button" onClick={() => applyBaseFps(true)}>
+                Usar FPS base em todos
+              </button></>}
+            </div>}
             <div>
-              <h3 className="text-xs font-semibold text-[color:var(--rds-text-primary)]">Ocorrência {selected.index + 1}</h3>
+              <h3 tabIndex={-1} data-animation-section="frame" className="text-xs font-semibold text-[color:var(--rds-text-primary)]">Ocorrência {selected.index + 1}</h3>
               <p className="text-[10px] text-[#94a3b8]" data-testid="character-occurrence-origin">
                 id {selected.id} · imagem {selected.image}
                 {selected.source ? ` · SFF ${selected.source.group},${selected.source.image} (importado)` : authored ? " · Atlas do projeto" : " (origem desconhecida)"}
@@ -1059,9 +1263,15 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             ) : null}
             <div className="flex flex-wrap items-center gap-1">
               <button type="button" data-testid="character-snap-ground" className="rounded border border-[#10B981] px-1 py-0.5"
+                disabled={!authored || !sheet}
+                title={authored ? "Alinha a última linha visível ao chão." : "O eixo do quadro importado vem do arquivo AIR."}
                 onClick={() => {
                   const targets = picked.length > 0 ? picked : [selected.id];
-                  commit(snapBasesToPivot(def, targets, pivot.y, sprite.frame_height), "Bases encaixadas no pivô.");
+                  commit(snapBasesToPivot(def, targets, pivot.y, sprite.frame_height, (id) => {
+                    const occurrence = occurrences.find((item) => item.id === id);
+                    if (!occurrence) return null;
+                    return visibleBase(occurrence.image);
+                  }), "Base visível encaixada no chão.");
                 }}>
                 Encaixar no chão
               </button>
@@ -1071,17 +1281,53 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                 Aérea
               </label>
             </div>
-            <div className="flex flex-wrap items-end gap-1">
-              <label className="flex flex-col text-[10px]">Célula da folha
-                <input data-testid="character-candidate-cell" value={candidateCell} inputMode="numeric"
-                  onChange={(event) => setCandidateCell(event.target.value)}
-                  className="w-16 rounded border border-[#45475a] bg-[#11111b] px-1 font-mono" />
-              </label>
-              <button type="button" data-testid="character-candidate-apply" className="rounded border border-[#334155] px-1 py-0.5"
-                onClick={() => commit(replaceOccurrenceImage(def, selected.id, Number(candidateCell)), `Ocorrência ${selected.index + 1} usa a célula ${candidateCell}.`)}>
-                Trocar célula
-              </button>
-            </div>
+            <details className="character-disclosure" data-animation-section="candidates">
+              <summary><Icon name="compare-frames" size={15} /> Comparar e trocar quadro</summary>
+              {candidateCount > 0 ? <>
+                <div className="character-candidate-pair">
+                  <figure><figcaption>Atual · {selected.image}</figcaption><div className="character-candidate-preview">
+                    <div style={cellStyle(src, sheet, sprite, selected.image, compareZoom)} />
+                  </div></figure>
+                  <figure><figcaption>Candidato {candidateValid ? `· ${candidateIndex}` : ""}</figcaption><div className="character-candidate-preview">
+                    {candidateValid ? <div data-testid="character-candidate-preview" style={cellStyle(src, sheet, sprite, candidateIndex, compareZoom)} /> : <span>Escolha abaixo</span>}
+                  </div></figure>
+                </div>
+                <div className="character-control-group">
+                  <label>Escala <select value={compareZoom} onChange={(event) => setCompareZoom(Number(event.target.value))}>
+                    <option value={1}>1×</option><option value={2}>2×</option>
+                  </select></label>
+                  <label>Célula <input type="number" min={0} max={candidateCount - 1} data-testid="character-candidate-cell" value={candidateCell}
+                    onChange={(event) => {
+                      const raw = event.target.value;
+                      setCandidateCell(raw);
+                      if (raw.trim() && Number(raw) >= 0 && Number(raw) < candidateCount) setCandidatePage(Math.floor(Number(raw) / CANDIDATES_PER_PAGE));
+                    }} /></label>
+                </div>
+                <div className="character-candidate-grid" aria-label="Células da folha">
+                  {Array.from({ length: Math.min(CANDIDATES_PER_PAGE, candidateCount - pageStart) }, (_, index) => {
+                    const cell = pageStart + index;
+                    const zoom = Math.min(1, 28 / Math.max(sprite.frame_width, sprite.frame_height));
+                    return <button type="button" key={cell} aria-label={`Célula ${cell}`} aria-pressed={candidateIndex === cell}
+                      onClick={() => setCandidateCell(String(cell))}><span style={cellStyle(src, sheet, sprite, cell, zoom)} /><span>{cell}</span></button>;
+                  })}
+                </div>
+                <div className="character-control-group">
+                  <button type="button" aria-label="Células anteriores" disabled={page === 0} onClick={() => setCandidatePage(page - 1)}>‹</button>
+                  <span>{pageStart + 1}–{Math.min(pageStart + CANDIDATES_PER_PAGE, candidateCount)} de {candidateCount}</span>
+                  <button type="button" aria-label="Próximas células" disabled={pageStart + CANDIDATES_PER_PAGE >= candidateCount}
+                    onClick={() => setCandidatePage(page + 1)}>›</button>
+                </div>
+                <button type="button" data-testid="character-candidate-apply" disabled={!candidateValid || selected.image === candidateIndex}
+                  onClick={() => {
+                    if (!candidateValid) return;
+                    if (commit(replaceOccurrenceImage(def, selected.id, candidateIndex, candidateCount), `Ocorrência ${selected.index + 1} usa a célula ${candidateIndex}.`)) {
+                      setPlaying(false);
+                      setPausedPreviewTick(null);
+                      setCandidateCell("");
+                    }
+                  }}>Aplicar candidato</button>
+              </> : <p>Carregue a folha para comparar as células.</p>}
+            </details>
             {authored ? (
               <div className="space-y-1">
                 <button type="button" data-testid="character-open-duration-code"
@@ -1141,9 +1387,9 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                   ...def, pose_sockets: { ...def.pose_sockets, [selected.id]: points },
                 } }, "Ponto de encaixe atualizado nesta pose.")} />
             )}
-            <div data-testid="character-occurrence-boxes" className="space-y-1">
+            <div data-testid="character-occurrence-boxes" data-animation-section="boxes" tabIndex={-1} className="space-y-1">
               <p className="text-[10px] text-[#94a3b8]">
-                Caixas: {selected.bodyBoxes} corpo · {selected.attackBoxes} ataque ({authored ? "desta ocorrência" : def.mugen_frames?.[selected.index]?.clsn_edited ? "editadas no Studio" : "importadas"})
+                Caixas: {selected.bodyBoxes} corpo · {attackGated && phases[selected.index] !== "active" ? "ataque inativo" : `${selected.attackBoxes} ataque`}
               </p>
               <div className="flex gap-1">
                 {(["clsn1", "clsn2"] as BoxKind[]).map((kind) => (
@@ -1227,7 +1473,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                 <p className="text-[9px] text-[#94a3b8]">Clique numa caixa na prévia para editar.</p>
               )}
             </div>
-            {!authored ? <div className="flex gap-1">
+            <div className="character-control-group" aria-label="Organizar quadros">
               <button
                 type="button"
                 data-testid="character-move-left"
@@ -1250,7 +1496,11 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
               >
                 Mover ▸
               </button>
-            </div> : null}
+              {authored && <>
+                <button type="button" disabled={occurrences.length >= 255} onClick={() => editSequence(selected, "duplicate")}>Duplicar quadro</button>
+                <button type="button" disabled={occurrences.length <= 1} onClick={() => editSequence(selected, "remove")}>Remover quadro</button>
+              </>}
+            </div>
             <div>
               <h3 className="mb-1 text-xs font-semibold text-[color:var(--rds-text-primary)]">Eventos (autorais)</h3>
               <ul className="space-y-1" data-testid="character-events">
@@ -1342,42 +1592,30 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             </div>
           </>
         ) : null}
-        <ul data-testid="character-diagnostics" className="space-y-1 text-[10px] text-[#fbbf24]">
-          {diagnostics.map((item) => <li key={item.code + item.message}>{item.message}</li>)}
-        </ul>
-        <p data-testid="character-shortcuts" className="text-[9px] text-[#64748b]">
+        <details className="character-disclosure" data-animation-section="diagnostics" open={diagnostics.length > 0 || undefined}>
+          <summary><Icon name="studio-debug" size={15} /> Diagnóstico {diagnostics.length > 0 && `· ${diagnostics.length}`}</summary>
+          <ul data-testid="character-diagnostics">
+            {diagnostics.map((item) => <li key={item.code + item.message}>{item.message}</li>)}
+            {diagnostics.length === 0 && <li>Sem avisos para esta animação.</li>}
+          </ul>
+        </details>
+        <p data-testid="character-shortcuts" className="character-shortcuts">
           Espaço reproduz. Setas ou , . andam 1 quadro. Cima/baixo mudam a velocidade. G grade, O onion, 1/2/3 fase.
         </p>
-        {message ? (
-          <div
-            role={message.tone === "error" ? "alert" : "status"}
-            data-testid={`character-message-${message.tone}`}
-            className={`rounded border px-2 py-1 text-[10px] ${message.tone === "error" ? "border-[#f38ba8] text-[#f38ba8]" : "border-[#334155] text-[#a6e3a1]"}`}
-          >
-            {message.text}
-            {message.conflicts && selected && durationDraft ? (
-              <button
-                type="button"
-                data-testid="character-retime-events"
-                onClick={() => {
-                  const ticks = Number(durationDraft);
-                  const retimed = retimeEventsToFit(def, selected.id, ticks);
-                  if (commit(setOccurrenceDuration(retimed, selected.id, durationDraft, tickRate), `eventos ajustados e duração ${durationDraft}`)) {
-                    setDurationDraft(null);
-                  }
-                }}
-                className="ml-1 rounded border border-[#f38ba8] px-1"
-              >
-                Ajustar eventos
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+
       </aside>
 
       <TimelineStrip>
           {occurrences.map((occ) => (
-            <li key={occ.id} className="relative flex shrink-0">
+            <li key={occ.id} className="relative flex shrink-0"
+              onDragOver={(event) => { if (draggedOccurrence.current) event.preventDefault(); }}
+              onDrop={(event) => {
+                const moved = draggedOccurrence.current;
+                if (!moved) return;
+                event.preventDefault();
+                draggedOccurrence.current = null;
+                if (moved !== occ.id) commit(moveOccurrence(def, moved, occ.index), "Quadro reordenado.");
+              }}>
               <button
                 type="button"
                 data-testid={`character-occurrence-${occ.id}`}
@@ -1386,7 +1624,14 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                 data-phase={phases[occ.index] || ""}
                 data-picked={picked.includes(occ.id) ? "true" : "false"}
                 aria-pressed={occ.id === selected?.id}
-                aria-label={`Ocorrência ${occ.index + 1}, imagem ${occ.image}, ${occ.ticks} ticks`}
+                aria-label={`Ocorrência ${occ.index + 1}, imagem ${occ.image}, ${occ.ticks} ticks${phases[occ.index] ? `, ${phases[occ.index]}` : ""}`}
+                draggable
+                onDragStart={(event) => {
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("application/x-rds-occurrence", occ.id);
+                  draggedOccurrence.current = occ.id;
+                }}
+                onDragEnd={() => { draggedOccurrence.current = null; }}
                 onClick={(event) => selectOccurrence(occ, event)}
                 style={{
                   ...(authored ? { minWidth: Math.min(240, Math.max(48, (durationPreview?.id === occ.id ? durationPreview.ticks : occ.ticks) * TICK_PIXELS)) } : {}),
@@ -1401,7 +1646,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                   {durationPreview?.id === occ.id ? `${durationPreview.ticks}t` : occ.ticks <= 0 ? "parado" : `${occ.ticks}t`}
                 </span>
                 <span className="flex items-center gap-0.5 text-[9px]">
-                  {occ.attackBoxes > 0 ? <span title="Tem caixa de ataque" className="inline-flex text-[#f97316]"><Icon name="sword" size={11} /></span> : null}
+                  {occ.attackBoxes > 0 && (!attackGated || phases[occ.index] === "active") ? <span title="Tem caixa de ataque" className="inline-flex text-[#f97316]"><Icon name="sword" size={11} /></span> : null}
                   {occ.events.map((event) => (
                     <span key={event.id} title={`Som ${event.sound} no tick ${event.tick}`} className="inline-flex text-[#fab387]"><Icon name="sound" size={11} /></span>
                   ))}
