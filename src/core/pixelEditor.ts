@@ -39,6 +39,8 @@ export interface PixelFrame {
 }
 
 export interface PixelDoc {
+  /** Pattern height for a rectangular tile library saved as a plane. */
+  tilePatternHeight?: 16;
   name: string;
   originalSource?: string;
   conversionMethod?: PixelConversion;
@@ -358,11 +360,12 @@ export function ungroupPixelLayers(doc: PixelDoc, id: string): PixelDoc {
   return { ...doc, layers, layerGroups: usedLayerGroups(doc, layers) };
 }
 
-/** Redimensiona o canvas ancorado no canto superior esquerdo (sempre multiplo de 8). */
+/** Redimensiona o canvas, preservando o alinhamento da grade do documento. */
 export function resizeDoc(doc: PixelDoc, width: number, height: number): PixelDoc {
   requireUnlockedPixelLayers(doc);
   const w = alignToTile(width);
-  const h = alignToTile(height);
+  const tileHeight = doc.tilePatternHeight ?? TILE;
+  const h = Math.ceil(alignToTile(height) / tileHeight) * tileHeight;
   const resize = (cel: Uint8Array) => {
     const out = new Uint8Array(w * h);
     for (let y = 0; y < Math.min(h, doc.height); y += 1)
@@ -1093,6 +1096,9 @@ export function deserializePixelDoc(json: string): PixelDoc {
     throw new Error("O vínculo de ocorrência da variante de pixels é inválido.");
   }
   if (data.schema === "retrodev.pixel/v2") validatePixelLayerGroups(data);
+  if (data.tilePatternHeight !== undefined && (data.tilePatternHeight !== 16 || data.target !== "plane" || data.height % 16 !== 0)) {
+    throw new Error("A biblioteca de tiles 8 × 16 precisa de um plano com altura múltipla de 16 pixels.");
+  }
   return {
     name: data.name,
     originalSource: data.originalSource,
@@ -1100,6 +1106,7 @@ export function deserializePixelDoc(json: string): PixelDoc {
     width: data.width,
     height: data.height,
     target: data.target,
+    ...(data.tilePatternHeight === 16 ? { tilePatternHeight: 16 } : {}),
     palettes: data.palettes,
     paletteLines: Array.isArray(data.paletteLines) ? [...new Set(data.paletteLines.filter(line => Number.isInteger(line) && line >= 0 && line < 4))] : undefined,
     layers: data.layers,

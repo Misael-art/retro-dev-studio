@@ -2717,6 +2717,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "background_tilemap".to_string(),
                     asset_path: "assets/tilesets/level.ppm".to_string(),
                     map_width: 64,
@@ -3249,6 +3250,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "level_bg".to_string(),
                     asset_path: "assets/tilesets/level.png".to_string(),
                     map_width: 32,
@@ -3328,6 +3330,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "level_bg".to_string(),
                     asset_path: "assets/tilesets/level.png".to_string(),
                     map_width: 32,
@@ -3345,6 +3348,7 @@ mod tests {
                     priority_regions: Vec::new(),
                 },
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "foreground".to_string(),
                     asset_path: "assets/tilesets/foreground.png".to_string(),
                     map_width: 32,

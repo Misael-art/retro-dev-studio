@@ -5689,11 +5689,11 @@ export default function App() {
                             }} className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2">
                             <option value={0}>Progressiva</option>
                             <option value={1}>Entrelaçamento 1</option>
-                            <option value={2} disabled>Entrelaçamento 2 · C nativo</option>
+                            <option value={2}>Entrelaçamento 2 · Tiles de 8 × 16</option>
                           </select>
                         </label>
                       </div>
-                      <p className="text-[#a6adc8]">A Cena usa a área ativa. Projetos C nativos controlam o VDP pelo código original. O modo 2 usa tiles de 8 × 16.</p>
+                      <p className="text-[#a6adc8]">Em Entrelaçamento 2, crie um mapa de tiles na Cena para desenhar as 16 linhas de cada padrão. Projetos C nativos controlam o VDP pelo código original.</p>
                     </fieldset>
                   )}
 

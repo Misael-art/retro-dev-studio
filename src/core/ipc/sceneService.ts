@@ -305,6 +305,8 @@ export interface TilePriorityRegion {
 }
 
 export interface TilemapComponent {
+  /** Height in the source atlas. The logical map cell stays 8 pixels tall. */
+  pattern_height?: 8 | 16;
   tileset: string;
   map_width: number;
   map_height: number;

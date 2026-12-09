@@ -10,7 +10,7 @@ import Button from "../common/Button";
 import EmulatorSaveJourneyDialog from "./EmulatorSaveJourneyDialog";
 import CameraConfigurator from "../inspector/CameraConfigurator";
 import { hudBand, mdHudGrid } from "../../core/hudText";
-import { cellsOnLine, stampTilemapCells, terrainFromBrush, tilemapEraseCell, TILESET_UPDATED_EVENT, type TerrainBrush, type TilesetUpdate } from "../../core/tilemapCells";
+import { cellsOnLine, stampTilemapCells, terrainFromBrush, tilemapEraseCell, tilemapPatternHeight, TILESET_UPDATED_EVENT, type TerrainBrush, type TilesetUpdate } from "../../core/tilemapCells";
 import { defaultPath, dropOffset, ellipsePath, hitPathHandleOrControl, pathBlockedReason, pathIssue, pathWorldPoints, removePoint, sampleSegment, withPoint } from "../../core/objectPath";
 import { describeEntityEditLock, entityEditLock, escapeExitsIsolation, layerCompositionEntities, resolvedTilemapPlanes, restoreTemplateEntityPositions, translateCollisionMap, tilePriorityBands, priorityRegionBetween, type TemplatePositionChange } from "../../core/sceneComposition";
 import { type ReactNode, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -374,6 +374,7 @@ export default function ViewportPanel({
     activeTarget,
     megadriveVideoWidth,
     megadriveVideoHeight,
+    megadriveVideoInterlace,
     projectFps,
     emulPaused,
     setEmulPaused,
@@ -874,16 +875,22 @@ export default function ViewportPanel({
         : activeTarget !== "megadrive" ? "Edição de pixels no mapa disponível para planos indexados do Mega Drive."
           : workbenchMap ? tilemapPixelBlocked(workbenchMap) : undefined;
   const openTilePixels = tileEditing.open;
+  const nativeTilePixels = workbenchMap?.pattern_height === 16;
+  const sceneFieldScale = activeTarget === "megadrive" && megadriveVideoInterlace === 2 ? 2 : 1;
+  const openTilePixelsAtEditingZoom = useCallback(() => {
+    if (nativeTilePixels && useEditorStore.getState().viewportZoom < 2) setViewportZoom(2);
+    void openTilePixels();
+  }, [nativeTilePixels, setViewportZoom, openTilePixels]);
   useEffect(() => {
     if (!newTilemapId || newTilemapId !== workbenchId) return;
     setNewTilemapId(null);
-    if (!tilePixelBlock) void openTilePixels();
-  }, [newTilemapId, workbenchId, tilePixelBlock, openTilePixels]);
+    if (!tilePixelBlock) openTilePixelsAtEditingZoom();
+  }, [newTilemapId, workbenchId, tilePixelBlock, openTilePixelsAtEditingZoom]);
   const startTilePixelMode = () => {
     if (tilePixelBlock || tileEditing.busy) return;
     setShowTilemaps(true);
     setEditorMode("select");
-    void tileEditing.open();
+    openTilePixelsAtEditingZoom();
   };
   const startTilePlacement = () => {
     if (!workbenchId || !workbenchMap || tileEditing.dirty || tileEditing.busy) return;
@@ -2652,12 +2659,13 @@ export default function ViewportPanel({
     artworkPasses.current = [];
 
     canvas.width = sceneWidth;
-    canvas.height = sceneHeight;
+    canvas.height = sceneHeight * sceneFieldScale;
 
     const context = canvas.getContext("2d");
     if (!context) return;
 
     context.imageSmoothingEnabled = false;
+    context.scale(1, sceneFieldScale);
     context.clearRect(0, 0, sceneWidth, sceneHeight);
     context.fillStyle = "#060816";
     context.fillRect(0, 0, sceneWidth, sceneHeight);
@@ -3078,6 +3086,7 @@ export default function ViewportPanel({
     activeViewportTab,
     assetCacheVersion,
     tilePixelPreview,
+    sceneFieldScale,
     workbenchId,
     movingRoundBand,
     getViewportAsset,
@@ -4145,7 +4154,10 @@ export default function ViewportPanel({
     if (tileEditing.draft && workbenchEntity) {
       if (event.button === 0 || event.button === 2) {
         const bounds = getEntityBounds(workbenchEntity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
-        tileEditing.start({ x: Math.floor(mx - bounds.x), y: Math.floor(my - bounds.y) }, event.button === 2);
+        tileEditing.start({
+          x: Math.floor(mx - bounds.x),
+          y: Math.floor((my - bounds.y) * tileEditing.draft.patternHeight / 8),
+        }, event.button === 2);
       }
       return;
     }
@@ -4494,7 +4506,10 @@ export default function ViewportPanel({
     if (tileEditing.draft && workbenchEntity && !isPanning) {
       if (event.buttons & 3) {
         const bounds = getEntityBounds(workbenchEntity, frameTarget, activeScene?.entities);
-        tileEditing.move({ x: Math.floor(mx - bounds.x), y: Math.floor(my - bounds.y) });
+        tileEditing.move({
+          x: Math.floor(mx - bounds.x),
+          y: Math.floor((my - bounds.y) * tileEditing.draft.patternHeight / 8),
+        });
       }
       return;
     }
@@ -5095,7 +5110,8 @@ export default function ViewportPanel({
     && lastBuildArtifact.sha256 === emulatorRomIdentity?.sha256;
   const workbenchAsset = workbenchMap && workbenchVisible ? getViewportAsset(workbenchMap.tileset) : null;
   const workbenchReferenceCount = useMemo(() => workbenchMap && workbenchAsset?.status === "loaded"
-    ? countTilemapReferences(workbenchMap, Math.floor((workbenchAsset.width ?? 0) / 8), Math.floor((workbenchAsset.height ?? 0) / 8)).size
+    ? countTilemapReferences(workbenchMap, Math.floor((workbenchAsset.width ?? 0) / 8),
+      Math.floor((workbenchAsset.height ?? 0) / tilemapPatternHeight(workbenchMap))).size
     : undefined, [workbenchMap, workbenchAsset]);
   const sceneAssetHealth = (() => {
     if (!activeScene || (!activeProjectDir && !preparedArtwork)) {
@@ -5777,7 +5793,7 @@ export default function ViewportPanel({
                 ref={sceneCanvasRef}
                 data-testid="viewport-scene-canvas"
                 width={sceneWidth}
-                height={sceneHeight}
+                height={sceneHeight * sceneFieldScale}
                 className="absolute border border-[#45475a]"
                 style={{
                   // Transparent source tiles must keep a neutral stage surface

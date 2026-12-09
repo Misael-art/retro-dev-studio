@@ -3877,6 +3877,7 @@ mod tests {
         world.transform = crate::ugdm::entities::Transform { x: 0, y: 0 };
         world.components = Default::default();
         world.components.tilemap = Some(crate::ugdm::components::TilemapComponent {
+            pattern_height: None,
             tileset: "assets/tilesets/cenario.png".into(),
             map_width: 80,
             map_height: 28,
@@ -4178,6 +4179,7 @@ mod tests {
         world.transform = crate::ugdm::entities::Transform { x: 0, y: 0 };
         world.components = Default::default();
         world.components.tilemap = Some(crate::ugdm::components::TilemapComponent {
+            pattern_height: None,
             tileset: tileset.to_string(),
             map_width: 80,
             map_height: 28,

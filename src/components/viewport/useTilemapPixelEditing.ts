@@ -30,7 +30,7 @@ function refreshSharedTileset(project: string, tileset: string) {
 }
 
 export function useTilemapPixelEditing(project: string | null, scenePath: string | null, entityId: string | undefined, map: TilemapComponent | undefined) {
-  const key = JSON.stringify([project, scenePath, entityId, map?.tileset]);
+  const key = JSON.stringify([project, scenePath, entityId, map?.tileset, map?.pattern_height]);
   const [session, setSession] = useState<Session | null>(null);
   const [sync, setSync] = useState(false);
   const [shared, setShared] = useState(false);
@@ -117,8 +117,8 @@ export function useTilemapPixelEditing(project: string | null, scenePath: string
   const start = (point: Point, erase: boolean) => {
     if (!active || busy || !sameMap(active.map)) return;
     const { x, y } = point;
-    if (x < 0 || y < 0 || x >= active.draft.columns * 8 || y >= active.draft.rows * 8) return;
-    const cell = Math.floor(y / 8) * active.draft.columns + Math.floor(x / 8);
+    if (x < 0 || y < 0 || x >= active.draft.columns * 8 || y >= active.draft.rows * active.draft.patternHeight) return;
+    const cell = Math.floor(y / active.draft.patternHeight) * active.draft.columns + Math.floor(x / 8);
     setSelection(cell);
     if (tool === "picker" && !erase) { setColor(tilemapDraftPixel(active.draft, x, y)); setTool("pencil"); return; }
     if (shared && active.draft.cells[cell] === TILEMAP_CELL_EMPTY) {
@@ -210,7 +210,7 @@ export function useTilemapPixelEditing(project: string | null, scenePath: string
     if (!draft) return null;
     const canvas = document.createElement("canvas");
     canvas.width = draft.columns * 8;
-    canvas.height = draft.rows * 8;
+    canvas.height = draft.rows * draft.patternHeight;
     const context = canvas.getContext("2d");
     if (!context) return null;
     const image = context.createImageData(canvas.width, canvas.height);

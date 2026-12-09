@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { insertImageEntity } from "../../core/imageIngress";
 import { loadPixelArtDoc, savePixelArtAsset } from "../../core/ipc/artStudioService";
-import type { Entity } from "../../core/ipc/sceneService";
+import type { Entity, TilemapComponent } from "../../core/ipc/sceneService";
 import { listProjectAssets, type ProjectAssetEntry } from "../../core/ipc/toolsService";
 import { deserializePixelDoc, exportSheetPng, serializePixelDoc } from "../../core/pixelEditor";
 import { persistActiveScene } from "../../core/scenePersistence";
@@ -15,6 +15,7 @@ const input = "rounded border border-[var(--rds-border-default)] bg-[var(--rds-s
 
 export default function NewTilemapControl({ blocked, onCreated }: { blocked?: string; onCreated: (id: string, reusedTileset?: string) => void }) {
   const projectDir = useEditorStore(state => state.activeProjectDir);
+  const videoInterlace = useEditorStore(state => state.megadriveVideoInterlace);
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -42,6 +43,7 @@ export default function NewTilemapControl({ blocked, onCreated }: { blocked?: st
       const current = useEditorStore.getState();
       return current.activeProjectDir === project && current.activeScenePath === activeScenePath
         && current.projectSessionId === projectSessionId && current.activeTarget === "megadrive"
+        && current.megadriveVideoInterlace === initial.megadriveVideoInterlace
         && !current.pendingHistorySnapshot ? current : null;
     };
     const fields = new FormData(event.currentTarget);
@@ -54,18 +56,29 @@ export default function NewTilemapControl({ blocked, onCreated }: { blocked?: st
     setBusy(true);
     setStatus("");
     try {
-      let tilemap;
+      let tilemap: TilemapComponent;
       if (reuse) {
         const documentPath = libraries?.find(entry => entry.relative_path === reuse)?.sgdk_resource?.pixel_document;
         if (!documentPath) throw Error("Escolha um tileset da biblioteca deste projeto.");
-        tilemap = { tileset: reuse, map_width: columns, map_height: rows, cells: emptyTilemapCells(columns, rows) };
-        createTilemapPixelDraft(tilemap, deserializePixelDoc(await loadPixelArtDoc(project, documentPath)));
+        const document = deserializePixelDoc(await loadPixelArtDoc(project, documentPath));
+        if (document.tilePatternHeight === 16 && initial.megadriveVideoInterlace !== 2) {
+          throw Error("Escolha o entrelaçamento 2 nas Configurações para usar esta biblioteca de 8 × 16.");
+        }
+        tilemap = {
+          tileset: reuse, map_width: columns, map_height: rows, cells: emptyTilemapCells(columns, rows),
+          ...(document.tilePatternHeight ? { pattern_height: document.tilePatternHeight } : {}),
+        };
+        createTilemapPixelDraft(tilemap, document);
       } else {
-        const { document, cells } = createEmptyTilemap(newTilemapAtlasName(name), columns, rows);
+        const patternHeight = initial.megadriveVideoInterlace === 2 ? 16 : 8;
+        const { document, cells } = createEmptyTilemap(newTilemapAtlasName(name), columns, rows, patternHeight);
         const { png } = await exportSheetPng(document);
         if (!currentScene()) { setStatus("A cena mudou. Abra Novo mapa na cena de destino."); return; }
         const saved = await savePixelArtAsset(project, document.name, png, serializePixelDoc(document));
-        tilemap = { tileset: saved.png_relative, map_width: columns, map_height: rows, cells };
+        tilemap = {
+          tileset: saved.png_relative, map_width: columns, map_height: rows, cells,
+          ...(patternHeight === 16 ? { pattern_height: 16 } : {}),
+        };
       }
       const current = currentScene();
       const resolved = current?.activeScene;
@@ -108,7 +121,7 @@ export default function NewTilemapControl({ blocked, onCreated }: { blocked?: st
           return <option key={path} value={path} title={path}>{stem?.replace(/_/g, " ")} · {id?.slice(0, 6)}</option>;
         })}
       </select></label>
-      <span className="self-end py-1 text-[var(--rds-text-secondary)]">{libraries === null ? "Carregando biblioteca…" : catalogError ? "Biblioteca indisponível" : "Tiles de 8 × 8 · Experimental"}</span>
+      <span className="self-end py-1 text-[var(--rds-text-secondary)]">{libraries === null ? "Carregando biblioteca…" : catalogError ? "Biblioteca indisponível" : `Novos tiles de 8 × ${videoInterlace === 2 ? 16 : 8} · Experimental`}</span>
       <button type="submit" className={button} disabled={busy || Boolean(blocked)}>{busy ? "Criando…" : "Criar mapa"}</button>
     </form>}
     {status && <p role="status" className="text-[11px]">{status}</p>}

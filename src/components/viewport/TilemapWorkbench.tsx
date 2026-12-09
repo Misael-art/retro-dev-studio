@@ -1,5 +1,6 @@
 import type { TilemapComponent } from "../../core/ipc/sceneService";
 import { mdColorToCss } from "../../core/pixelEditor";
+import { tilemapPatternHeight } from "../../core/tilemapCells";
 import Icon, { type IconName } from "../common/Icon";
 import type { useTilemapPixelEditing } from "./useTilemapPixelEditing";
 
@@ -35,6 +36,7 @@ export default function TilemapWorkbench({ name, map, editing, tileIndex, refere
   const selectedId = selection === null ? null : draft?.cells[selection];
   const selectedTile = selectedId == null ? null : draft?.tiles[selectedId - 1];
   const palette = draft?.source.palettes[draft.line];
+  const nativePixels = draft?.patternHeight === 16;
   return <section data-testid="viewport-tile-paint-flow-strip" data-tile-index={tileIndex} aria-label="Autoria de tilemap"
     className="shrink-0 border-b border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)] text-[11px] text-[var(--rds-text-primary)]">
     <div className="flex min-w-0 flex-wrap items-center gap-1 px-2 py-1">
@@ -44,14 +46,16 @@ export default function TilemapWorkbench({ name, map, editing, tileIndex, refere
       <button type="button" data-testid="viewport-tile-flow-toggle" className={button} onClick={onLibrary} aria-expanded={libraryOpen} disabled={Boolean(draft)} title={draft ? "A biblioteca de posicionamento volta ao fechar a edição de pixels." : undefined}><Icon name="folder" size={14} /> Biblioteca</button>
       <button type="button" className={button} onClick={onGrid} aria-pressed={grid}><Icon name="tilemap" size={14} /> Grade</button>
       <div className="flex items-center gap-0.5" aria-label="Zoom inteiro do mapa">
-        {[1, 2, 4].map(scale => <button type="button" key={scale} className={button} aria-pressed={zoom === scale} onClick={() => onZoom(scale)}>{scale}×</button>)}
+        {[1, 2, 4].map(scale => <button type="button" key={scale} className={button} aria-pressed={zoom === scale}
+          disabled={nativePixels && scale === 1} title={nativePixels && scale === 1 ? "Use 2× ou mais para desenhar nos dois campos." : undefined}
+          onClick={() => onZoom(scale)}>{scale}×</button>)}
       </div>
       <button type="button" data-testid="viewport-tile-flow-exit-paint" className={`${button} ml-auto`} onClick={onClose} disabled={editing.busy || editing.dirty} aria-label="Sair do modo tilemap" title="Sair do modo tilemap"><Icon name="close" size={14} /></button>
       {editing.canUndoShared && <button type="button" className={button} onClick={() => void editing.undoShared()} disabled={editing.busy}><Icon name="undo" size={14} /> Reverter edição compartilhada</button>}
     </div>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pb-1 text-[var(--rds-text-secondary)]">
-      <span>{map.map_width} × {map.map_height} tiles · 8 × 8 px</span>
-      {draft ? <><span>Edição de pixels · Experimental</span><span>{editing.unique} padrões em uso · {editing.unique * 32} B estimados de padrões (4 bpp)</span>
+      <span>{map.map_width} × {map.map_height} tiles · 8 × {tilemapPatternHeight(map)} px</span>
+      {draft ? <><span>Edição de pixels · Experimental</span><span>{editing.unique} padrões em uso · {editing.unique * draft.patternHeight * 4} B estimados de padrões (4 bpp)</span>
         <span>{selection !== null ? `Célula ${selection % draft.columns + 1}, ${Math.floor(selection / draft.columns) + 1}` : "Clique no mapa"}</span></>
         : <><span>{referenceCount === undefined ? "Carregando tileset" : `${referenceCount} índices em uso`}</span>
           {tileIndex !== undefined && <span>{tileIndex === 0xffffffff ? "Célula vazia" : tileIndex === 0 ? "Arte-base" : `Tile #${tileIndex}`}</span>}</>}
@@ -77,9 +81,12 @@ export default function TilemapWorkbench({ name, map, editing, tileIndex, refere
           className="size-5 rounded border border-[var(--rds-border-default)] focus-visible:outline focus-visible:outline-2 aria-pressed:scale-90 aria-pressed:outline aria-pressed:outline-2 aria-pressed:outline-[var(--rds-studio-accent)]"
           style={{ background: mdColorToCss(color) }} />)}
       </div>
-      {selectedTile && <div className="ml-1 grid size-7 grid-cols-8 overflow-hidden rounded border border-[var(--rds-border-default)]" role="img" aria-label="Prévia da célula selecionada">
-        {Array.from(selectedTile, (value, i) => <span key={i} style={{ background: value ? mdColorToCss(palette[value]) : "transparent" }} />)}
-      </div>}
+      <div className="ml-1 flex size-7 shrink-0 items-center justify-center">
+        {selectedTile && <div className="grid h-full grid-cols-8 overflow-hidden rounded border border-[var(--rds-border-default)]"
+          style={{ aspectRatio: 8 / draft.patternHeight }} role="img" aria-label="Prévia da célula selecionada">
+          {Array.from(selectedTile, (value, i) => <span key={i} style={{ background: value ? mdColorToCss(palette[value]) : "transparent" }} />)}
+        </div>}
+      </div>
       <button type="button" className={button} disabled={!selectedTile || editing.busy} onClick={() => editing.flip(true)} title="Espelhar o desenho da célula horizontalmente">Flip H</button>
       <button type="button" className={button} disabled={!selectedTile || editing.busy} onClick={() => editing.flip(false)} title="Espelhar o desenho da célula verticalmente">Flip V</button>
       <button type="button" className={button} disabled={editing.busy || editing.shared} onClick={editing.optimize} title={editing.shared

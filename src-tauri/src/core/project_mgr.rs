@@ -1428,6 +1428,7 @@ fn add_saci_portable_stage(scene: &mut Scene) -> Result<(), LoadError> {
         transform: Transform { x: 0, y: 0 },
         components: Components {
             tilemap: Some(TilemapComponent {
+                pattern_height: None,
                 tileset: SACI_BACKGROUND_ASSET.into(),
                 map_width: 32,
                 map_height: 24,
@@ -4534,6 +4535,7 @@ fn build_sgdk_tilemap_entity(
         transform: crate::ugdm::entities::Transform { x: 0, y: 0 },
         components: Components {
             tilemap: Some(TilemapComponent {
+                pattern_height: None,
                 tileset: destination.to_string(),
                 map_width,
                 map_height,
@@ -6471,6 +6473,7 @@ fn platformer_tilemap_prefab_with_dims(map_width: u32, map_height: u32) -> Entit
         transform: crate::ugdm::entities::Transform { x: 0, y: 0 },
         components: Components {
             tilemap: Some(TilemapComponent {
+                pattern_height: None,
                 tileset: PLATFORMER_TILESET_ASSET.to_string(),
                 map_width,
                 map_height,
@@ -8950,6 +8953,7 @@ fn static_mugen_sprite_entity(
                 commands: Vec::new(),
             }),
             tilemap: Some(TilemapComponent {
+                pattern_height: None,
                 tileset: asset_rel.to_string(),
                 map_width,
                 map_height,
@@ -11291,6 +11295,7 @@ fn import_gamemaker_tile_layer_entities(
             transform: crate::ugdm::entities::Transform { x: 0, y: 0 },
             components: Components {
                 tilemap: Some(TilemapComponent {
+                    pattern_height: None,
                     tileset: asset,
                     map_width: layer.map_width,
                     map_height: layer.map_height,
@@ -16026,6 +16031,7 @@ fn imported_tilemap_entity(
         transform: crate::ugdm::entities::Transform { x, y },
         components: Components {
             tilemap: Some(TilemapComponent {
+                pattern_height: None,
                 tileset: asset,
                 map_width,
                 map_height,
@@ -16896,6 +16902,7 @@ fn reference_tilemap_prefab() -> Entity {
         transform: Transform { x: 0, y: 0 },
         components: Components {
             tilemap: Some(TilemapComponent {
+                pattern_height: None,
                 tileset: REFERENCE_PLATFORMER_TILESET_ASSET.to_string(),
                 map_width: 40,
                 map_height: 28,
@@ -17882,8 +17889,11 @@ fn validate_project_settings(project: &Project) -> Result<(), LoadError> {
             "Altura do Mega Drive inválida. Use 224 ou 240 linhas.".into(),
         ));
     }
-    if !matches!(project.settings.video_interlace, None | Some(0 | 1)) {
-        return Err(LoadError("O projeto autoral do Mega Drive oferece progressivo e entrelaçamento 1. O modo 2 exige padrões de 8 × 16 no código nativo.".into()));
+    if !matches!(project.settings.video_interlace, None | Some(0..=2)) {
+        return Err(LoadError(
+            "Varredura do Mega Drive inválida. Escolha progressiva ou entrelaçamento 1 ou 2."
+                .into(),
+        ));
     }
     if project.target == "megadrive"
         && project.settings.video_height == Some(240)
@@ -18676,6 +18686,19 @@ pub fn validate_scene(scene: &Scene) -> Result<(), LoadError> {
         return Err(LoadError(
             "scene: campo 'scene_id' nao pode ser vazio.".into(),
         ));
+    }
+    for entity in &scene.entities {
+        if entity
+            .components
+            .tilemap
+            .as_ref()
+            .is_some_and(|map| !matches!(map.pattern_height, None | Some(8 | 16)))
+        {
+            return Err(LoadError(format!(
+                "Mapa '{}': use padrões de 8 × 8 ou 8 × 16.",
+                entity.entity_id
+            )));
+        }
     }
 
     ensure_unique_ids(

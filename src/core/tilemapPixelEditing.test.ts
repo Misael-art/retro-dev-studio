@@ -3,7 +3,7 @@ import type { TilemapComponent } from "./ipc/sceneService";
 import { createPixelDoc, deserializePixelDoc, packPixel, serializePixelDoc } from "./pixelEditor";
 import { stampTilemapCells, tileStampFromAtlas, TILEMAP_CELL_EMPTY } from "./tilemapCells";
 import {
-  countTilemapPatterns, countTilemapReferences, createTilemapPixelDraft, drawTilemapPixels, flipTilemapPixels,
+  countTilemapPatterns, countTilemapReferences, createEmptyTilemap, createTilemapPixelDraft, drawTilemapPixels, flipTilemapPixels,
   optimizeTilemapDraft, packSharedTilemapDraft, packTilemapDraft, tilemapDraftPixel, tilemapDraftRgba,
 } from "./tilemapPixelEditing";
 
@@ -18,6 +18,24 @@ function floorAtlas() {
 }
 
 describe("tilemap pixel authoring", () => {
+  it("preserves separate mode 2 field pixels and stable indices in a shared 8 × 16 atlas", () => {
+    const { document } = createEmptyTilemap("modo2", 1, 1, 16);
+    document.frames[0].cels[0][0] = 1;
+    const first: TilemapComponent = { ...fixture, map_width: 2, cells: [1, 1], pattern_height: 16 };
+    const second: TilemapComponent = { ...first, map_width: 1, map_height: 2 };
+    const initial = createTilemapPixelDraft(first, document);
+    const painted = drawTilemapPixels(initial, { x: 0, y: 1 }, { x: 0, y: 1 }, 2, true, true);
+    expect(tilemapDraftPixel(painted, 8, 0)).toBe(1);
+    expect(tilemapDraftPixel(painted, 8, 1)).toBe(2);
+    const flipped = flipTilemapPixels(painted, 0, false, true);
+    const shared = deserializePixelDoc(serializePixelDoc(packSharedTilemapDraft(flipped, initial)));
+    expect([shared.width, shared.height, shared.tilePatternHeight]).toEqual([8, 16, 16]);
+    const reopened = createTilemapPixelDraft(second, shared);
+    expect(reopened.cells).toEqual([1, 1]);
+    expect(tilemapDraftPixel(reopened, 0, 30)).toBe(2);
+    expect(tilemapDraftPixel(reopened, 0, 31)).toBe(1);
+  });
+
   it("publishes the same tile IDs and atlas geometry to maps with different layouts", () => {
     const source = floorAtlas();
     source.frames[0].cels[0][16] = 4;

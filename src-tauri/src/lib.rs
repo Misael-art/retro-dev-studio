@@ -9659,6 +9659,95 @@ pub extern "C" fn retro_run() {
     }
 
     #[test]
+    #[ignore = "Requires the official SGDK and Genesis Plus GX"]
+    fn megadrive_mode2_authoring_renders_native_tile_fields() {
+        let _serial = test_serial_guard();
+        let dir = temp_dir("md-mode2-authored-tiles");
+        let mut project = create_project_skeleton(&dir, "Tiles 8x16", "megadrive").unwrap();
+        project.settings.region = "europe".into();
+        project.settings.video_standard = "pal".into();
+        project.settings.video_height = Some(240);
+        project.settings.video_interlace = Some(2);
+        project.resolution.height = 240;
+        project.fps = 50;
+        crate::core::project_mgr::save_project(&dir, &project).unwrap();
+
+        let atlas = "assets/tilesets/pixel/fields_maptile_00000000000000000000000000000001.png";
+        let asset_path = dir.join(atlas);
+        fs::create_dir_all(asset_path.parent().unwrap()).unwrap();
+        image::RgbaImage::from_fn(16, 16, |x, y| {
+            image::Rgba(match (x < 8, y % 2 == 0) {
+                (true, true) | (false, false) => [255, 0, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+                (false, true) => [0, 255, 0, 255],
+            })
+        })
+        .save(&asset_path)
+        .unwrap();
+        let mut scene = load_scene(&dir, &project.entry_scene).unwrap();
+        scene.entities = vec![serde_json::from_value(serde_json::json!({
+            "entity_id":"fields", "transform":{"x":32,"y":24},
+            "components":{"tilemap":{
+                "tileset":atlas, "map_width":3, "map_height":1,
+                "pattern_height":16, "cells":[u32::MAX,2,1]
+            }}
+        }))
+        .unwrap()];
+        save_scene(&dir, &project.entry_scene, &scene).unwrap();
+
+        let build = run_build(&dir, |_| {});
+        assert!(build.ok, "{:?}", build.log);
+        let rom = dir.join(build.rom_path);
+        let mut core = EmulatorCore::new(None);
+        core.load_rom(&rom).unwrap();
+        for _ in 0..120 {
+            core.run_frame().unwrap();
+        }
+        let vdp = core.megadrive_hardware_snapshot().unwrap();
+        assert_eq!(vdp.interlace_mode(), 2);
+        assert_eq!(vdp.screen_height(), 240);
+        let (raw, size, format) = core.get_framebuffer().unwrap();
+        assert_eq!((size.width, size.height), (320, 480));
+        let frame = framebuffer_to_rgba(&raw, size, format);
+        let rgb = |x: usize, y: usize| &frame.rgba[(y * 320 + x) * 4..][..3];
+        for (x, y, channel) in [(40, 48, 1), (40, 49, 0), (48, 48, 0), (48, 49, 2)] {
+            let pixel = rgb(x, y);
+            assert!(
+                pixel[channel] > 200 && pixel.iter().filter(|&&v| v > 24).count() == 1,
+                "({x}, {y}) = {pixel:?}"
+            );
+        }
+        assert!(rgb(32, 48).iter().all(|&value| value < 24));
+        assert!(
+            rgb(296, 48).iter().all(|&value| value < 24),
+            "H40 wrapped the small map inside the visible frame"
+        );
+
+        if let Some(output) = std::env::var_os("RDS_MD_VIDEO_PROOF_DIR") {
+            let output = PathBuf::from(output);
+            fs::create_dir_all(&output).unwrap();
+            fs::copy(&rom, output.join("md-mode2-authored-tiles.bin")).unwrap();
+            image::save_buffer(
+                output.join("md-mode2-authored-tiles.png"),
+                &frame.rgba,
+                size.width,
+                size.height,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+        eprintln!(
+            "MD modo 2 autoral: core={}, sha256={}, framebuffer={}x{}",
+            core.loaded_core_label().unwrap(),
+            core.loaded_rom_identity().unwrap().0,
+            size.width,
+            size.height
+        );
+        core.stop().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     #[ignore = "Requires provisioned official SGDK, JDK and a real Libretro Mega Drive core; writes persistent validation artifacts"]
     fn official_sgdk_nocode_game_builds_and_runs_with_real_toolchain() {
         let _serial = test_serial_guard();

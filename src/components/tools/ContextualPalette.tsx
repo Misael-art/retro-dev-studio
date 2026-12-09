@@ -1,5 +1,5 @@
 import { decodePpm } from "../../core/ppmImage";
-import { terrainFromBrush, tilemapEraseCell, tileStampFromAtlas, TILEMAP_CELL_EMPTY, TILESET_UPDATED_EVENT, type TilesetUpdate } from "../../core/tilemapCells";
+import { terrainFromBrush, tilemapEraseCell, tilemapPatternHeight, tileStampFromAtlas, TILEMAP_CELL_EMPTY, TILESET_UPDATED_EVENT, type TilesetUpdate } from "../../core/tilemapCells";
 import { countTilemapReferences } from "../../core/tilemapPixelEditing";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -293,13 +293,14 @@ export function TilePalette({
     };
   }, [projectDir, tilesetAbsolutePath, tilesetRelativePath, tilesetVersion, url]);
 
+  const patternHeight = tilemapPatternHeight(map) === 16 ? 16 : tileSize;
   const grid = useMemo(() => {
     if (!dims || tileSize <= 0) return null;
     const cols = Math.max(0, Math.floor(dims.w / tileSize));
-    const rows = Math.max(0, Math.floor(dims.h / tileSize));
+    const rows = Math.max(0, Math.floor(dims.h / patternHeight));
     if (cols === 0 || rows === 0) return null;
     return { cols, rows };
-  }, [dims, tileSize]);
+  }, [dims, tileSize, patternHeight]);
   const counts = useMemo(() => map && grid ? countTilemapReferences(map, grid.cols, grid.rows) : new Map<number, number>(), [map, grid]);
   const usedIds = useMemo(() => [...counts.keys()].sort((a, b) => a - b), [counts]);
   const slots = (grid?.cols ?? 0) * (grid?.rows ?? 0);
@@ -458,13 +459,14 @@ export function TilePalette({
         className="mt-2 rounded border border-[var(--rds-border-subtle)] p-2 text-[10px]"
         onToggle={(event) => setShowSeam(event.currentTarget.open)}>
         <summary className="cursor-pointer font-semibold">Prévia de emenda <span className="text-[var(--rds-text-secondary)]">Experimental</span></summary>
-        {showSeam && <TileSeamPreview key={JSON.stringify([projectDir, scenePath, tilemapEntityId, map.tileset, map.map_width, map.map_height])}
+        {showSeam && (patternHeight === 16 ? <p>A análise de emendas está disponível para tiles de 8 × 8.</p>
+          : <TileSeamPreview key={JSON.stringify([projectDir, scenePath, tilemapEntityId, map.tileset, map.map_width, map.map_height])}
           project={projectDir} entityId={tilemapEntityId} map={map} tileCount={grid ? grid.cols * grid.rows : 0}
           onLocate={(index) => {
             setOnlyUsed(false);
             setPageIndex(Math.floor((index - 1) / pageSize));
             requestAnimationFrame(() => paletteGrid.current?.querySelector<HTMLButtonElement>(`[data-testid="tile-palette-${index}"]`)?.focus());
-          }} />}
+          }} />)}
       </details>}
 
       {grid ? (
@@ -525,7 +527,8 @@ export function TilePalette({
                     : ""
                 }`}
               >
-                <span aria-hidden="true" className="block aspect-square" style={{
+                <span aria-hidden="true" className="block" style={{
+                  aspectRatio: tileSize / patternHeight,
                   backgroundImage: `url(${tileImageUrl})`,
                   backgroundSize: `${grid.cols * 100}% ${grid.rows * 100}%`,
                   backgroundPosition: `${(col * 100) / Math.max(1, grid.cols - 1)}% ${
@@ -542,7 +545,7 @@ export function TilePalette({
         </>
       ) : (
         <p className="mt-2 text-[9px] text-[#45475a]">
-          Carregando tileset ou dimensões não-múltiplas de {tileSize}px.
+          Carregando tileset ou dimensões incompatíveis com tiles de {tileSize} × {patternHeight} px.
         </p>
       )}
       {map && <details className="mt-2 rounded border border-[var(--rds-border-subtle)] p-2 text-[10px]">

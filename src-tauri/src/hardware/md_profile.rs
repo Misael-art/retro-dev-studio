@@ -265,7 +265,7 @@ fn md_entity_hud_overlay_hint(entity: &Entity) -> bool {
     false
 }
 
-fn tilemap_entity_resident_bytes(entity: &Entity) -> u32 {
+fn tilemap_entity_resident_bytes(entity: &Entity, mode2: bool) -> u32 {
     let Some(tilemap) = entity.components.tilemap.as_ref() else {
         return 0;
     };
@@ -280,6 +280,23 @@ fn tilemap_entity_resident_bytes(entity: &Entity) -> u32 {
     // ate um tile por celula. Celulas pintadas por cima = tiles da imagem base (limite superior:
     // um por celula do mapa) MAIS os tiles distintos da sobreposicao, carregados depois deles.
     let total_cells = tilemap.map_width.saturating_mul(tilemap.map_height);
+    let pattern_bytes = if mode2 { 64 } else { MD_TILE_BYTES };
+    if mode2 {
+        let base = if tilemap.cells.len() != total_cells as usize {
+            total_cells
+        } else {
+            tilemap.cells.iter().filter(|&&slot| slot == 0).count() as u32
+        };
+        let used = tilemap
+            .cells
+            .iter()
+            .copied()
+            .filter(|&slot| slot != 0 && slot != u32::MAX)
+            .collect::<std::collections::HashSet<_>>()
+            .len() as u32;
+        return map_bytes_capped
+            .saturating_add(base.saturating_add(used).saturating_mul(pattern_bytes));
+    }
     let tileset_bytes = if tilemap.cells.is_empty() {
         0
     } else if crate::compiler::ast_generator::is_mounted_image_cells(
@@ -314,11 +331,11 @@ fn tilemap_entity_resident_bytes(entity: &Entity) -> u32 {
 }
 
 /// Retorna `(total_tilemap_resident, hud_tilemap_resident)` com HUD derivado de `md_entity_hud_overlay_hint`.
-fn estimate_tilemap_resident_bytes_split(scene: &Scene) -> (u32, u32) {
+fn estimate_tilemap_resident_bytes_split(scene: &Scene, mode2: bool) -> (u32, u32) {
     let mut total: u32 = 0;
     let mut hud: u32 = 0;
     for entity in &scene.entities {
-        let bytes = tilemap_entity_resident_bytes(entity);
+        let bytes = tilemap_entity_resident_bytes(entity, mode2);
         if bytes == 0 {
             continue;
         }
@@ -477,7 +494,7 @@ fn analyze_md_vram(
     }
 
     let (tilemap_resident_bytes, hud_tilemap_resident_bytes) =
-        estimate_tilemap_resident_bytes_split(scene);
+        estimate_tilemap_resident_bytes_split(scene, video.interlace == 2);
     let hud_resident_bytes = hud_sprite_resident_bytes.saturating_add(hud_tilemap_resident_bytes);
     let project_asset_bytes = project_sprite_bytes.saturating_add(tilemap_resident_bytes);
     let resident_vram_bytes = resident_sprite_bytes.saturating_add(tilemap_resident_bytes);
@@ -550,6 +567,25 @@ pub fn validate_scene_with_video(
         .iter()
         .filter(|entity| entity.components.sprite.is_some())
         .count() as u32;
+
+    if video.interlace == 2 && sprite_count > 0 {
+        errors.push(ValidationError::fatal(
+            "A autoria do entrelaçamento 2 usa planos de tiles. Para compilar cenas com sprites, selecione entrelaçamento 1 ou progressivo.",
+        ));
+    }
+    if video.interlace != 2
+        && scene.entities.iter().any(|entity| {
+            entity
+                .components
+                .tilemap
+                .as_ref()
+                .is_some_and(|map| map.pattern_height == Some(16))
+        })
+    {
+        errors.push(ValidationError::fatal(
+            "Há um mapa com padrões de 8 × 16. Selecione entrelaçamento 2 nas Configurações para compilar esta cena.",
+        ));
+    }
 
     if sprite_count > video.sprite_limit {
         errors.push(ValidationError::fatal(format!(
@@ -1439,6 +1475,7 @@ mod tests {
             transform: Transform { x: 0, y: 0 },
             components: Components {
                 tilemap: Some(crate::ugdm::components::TilemapComponent {
+                    pattern_height: None,
                     tileset: "assets/tilesets/ceu.png".to_string(),
                     map_width: 40,
                     map_height: 28,
@@ -1455,7 +1492,7 @@ mod tests {
         let map = 40 * 28 * 2;
         let mounted: Vec<u32> = (1..=1120).collect();
         assert_eq!(
-            tilemap_entity_resident_bytes(&layer(mounted.clone())),
+            tilemap_entity_resident_bytes(&layer(mounted.clone()), false),
             map + 1120 * MD_TILE_BYTES
         );
         let mut painted = vec![0u32; 1120];
@@ -1463,7 +1500,7 @@ mod tests {
         painted[1] = 3;
         painted[2] = u32::MAX; // celula vazia explicita nao carrega tile
         assert_eq!(
-            tilemap_entity_resident_bytes(&layer(painted)),
+            tilemap_entity_resident_bytes(&layer(painted), false),
             map + (1120 + 1) * MD_TILE_BYTES
         );
         // duas camadas montadas de tela inteira passam do orcamento e sao sinalizadas
@@ -1485,6 +1522,7 @@ mod tests {
             transform: Transform { x: 0, y: 0 },
             components: Components {
                 tilemap: Some(crate::ugdm::components::TilemapComponent {
+                    pattern_height: None,
                     tileset: "assets/tilesets/hud.png".to_string(),
                     map_width: 8,
                     map_height: 8,

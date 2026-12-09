@@ -74,7 +74,7 @@ export default function SceneArtwork({ scene, project, target, probe, camera }: 
         {band ? <clipPath id={clip}>
           {band.map((area) => <rect key={`${area.x}:${area.y}`} x={area.x * 8} y={area.y * 8} width={area.width * 8} height={area.height * 8} />)}
         </clipPath> : null}
-        <image href={href} width={width} height={height} clipPath={band ? `url(#${clip})` : undefined} style={{ imageRendering: "pixelated" }}><title>{getEntityDisplayName(entity)}</title></image>
+        <image href={href} width={width} height={height} preserveAspectRatio="none" clipPath={band ? `url(#${clip})` : undefined} style={{ imageRendering: "pixelated" }}><title>{getEntityDisplayName(entity)}</title></image>
       </g>
         : <g key={entity.entity_id}><rect x={x} y={y} width={width} height={height} fill="none" stroke="currentColor" strokeDasharray="2 2"/><text x={x + 2} y={y + 12} fontSize="10" fill="currentColor">{getEntityDisplayName(entity)} · {["loaded","error","missing"].includes(assets[entity.components.tilemap?.tileset ?? entity.components.sprite!.asset]?.status ?? "loading") ? "imagem indisponível nesta prévia; veja no editor" : "carregando arte"}</text></g>;
     })}

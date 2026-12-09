@@ -3,6 +3,7 @@ import type { RetroFXWaveBand, TilemapComponent } from "../../core/ipc/sceneServ
 import { entityEditLock, entityLockScopeKey, resolvedTilemapPlanes } from "../../core/sceneComposition";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { useEditorStore } from "../../core/store/editorStore";
+import { tilemapPatternHeight } from "../../core/tilemapCells";
 import { getTilemapArtwork, loadSceneArtworkAsset } from "../viewport/sceneArtworkRenderer";
 
 const screen = { width: 320, height: 224 };
@@ -39,7 +40,7 @@ export default function WaveBandEditor() {
   const [loading, setLoading] = useState(false);
   const [original, setOriginal] = useState(false);
   const [playing, setPlaying] = useState(false);
-  const [artwork, setArtwork] = useState<{ id: string; x: number; y: number; image: HTMLCanvasElement }[]>([]);
+  const [artwork, setArtwork] = useState<{ id: string; x: number; y: number; image: HTMLCanvasElement; fieldScale: number }[]>([]);
   const [drag, setDrag] = useState<[number, number] | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const entities = scene?.entities;
@@ -56,7 +57,7 @@ export default function WaveBandEditor() {
         const map: TilemapComponent = entity.components.tilemap!;
         const asset = await loadSceneArtworkAsset(project, map.tileset);
         const image = getTilemapArtwork(asset, map);
-        return image ? [{ id: entityId, x: entity.transform.x, y: entity.transform.y, image }] : [];
+        return image ? [{ id: entityId, x: entity.transform.x, y: entity.transform.y, image, fieldScale: tilemapPatternHeight(map) / 8 }] : [];
       })).then(layers => { if (!cancelled) setArtwork(layers.flat()); })
         .catch(() => { if (!cancelled) setMessage("Abra um cenário com arte disponível para ver a faixa."); });
     }
@@ -77,14 +78,15 @@ export default function WaveBandEditor() {
       if (tick !== previousTick) {
         context.clearRect(0, 0, screen.width, screen.height);
         context.imageSmoothingEnabled = false;
-        for (const { id, image, x, y } of artwork) {
+        for (const { id, image, x, y, fieldScale } of artwork) {
+          const height = image.height / fieldScale;
           if (original || id !== wave.entity_id) {
-            context.drawImage(image, x, y);
+            context.drawImage(image, x, y, image.width, height);
             continue;
           }
-          for (let line = Math.max(0, y); line < Math.min(y + image.height, screen.height); line += 1) {
+          for (let line = Math.max(0, y); line < Math.min(y + height, screen.height); line += 1) {
             const offset = line < top || line > bottom ? 0 : waveLineOffset(wave, line - top, tick);
-            context.drawImage(image, 0, line - y, image.width, 1, x + offset, line, image.width, 1);
+            context.drawImage(image, 0, (line - y) * fieldScale, image.width, fieldScale, x + offset, line, image.width, 1);
           }
         }
         context.fillStyle = "#45eed728";

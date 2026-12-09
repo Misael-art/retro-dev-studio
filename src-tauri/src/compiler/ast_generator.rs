@@ -19,6 +19,7 @@ pub enum AstNode {
     LoadTilemap {
         resource_name: String,
         asset_path: String,
+        pattern_height: u8,
         map_width: u32,
         map_height: u32,
         cells: Vec<u32>,
@@ -304,6 +305,7 @@ pub(crate) fn uses_explicit_atlas_layout(
 pub struct TilemapAsset {
     pub resource_name: String,
     pub asset_path: String,
+    pub pattern_height: u8,
     pub map_width: u32,
     pub map_height: u32,
     pub cells: Vec<u32>,
@@ -865,6 +867,7 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
         }
 
         if let Some(tilemap) = &entity.components.tilemap {
+            let pattern_height = tilemap.pattern_height.unwrap_or(8);
             let cells = if is_authored_tilemap_atlas(&tilemap.tileset) {
                 tilemap.cells.clone()
             } else {
@@ -872,6 +875,7 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
             };
             let reusable = tilemap_assets.iter().find(|asset| {
                 asset.asset_path == tilemap.tileset
+                    && asset.pattern_height == pattern_height
                     && asset.map_width == tilemap.map_width
                     && asset.map_height == tilemap.map_height
                     && asset.cells == cells
@@ -883,6 +887,7 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
                 tilemap_assets.push(TilemapAsset {
                     resource_name: resource_name.clone(),
                     asset_path: tilemap.tileset.clone(),
+                    pattern_height,
                     map_width: tilemap.map_width,
                     map_height: tilemap.map_height,
                     cells: cells.clone(),
@@ -890,6 +895,7 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
                 nodes.push(AstNode::LoadTilemap {
                     resource_name: resource_name.clone(),
                     asset_path: tilemap.tileset.clone(),
+                    pattern_height,
                     map_width: tilemap.map_width,
                     map_height: tilemap.map_height,
                     cells,
@@ -4101,12 +4107,14 @@ pub fn collect_tilemap_assets(ast: &AstOutput) -> Vec<TilemapAsset> {
             AstNode::LoadTilemap {
                 resource_name,
                 asset_path,
+                pattern_height,
                 map_width,
                 map_height,
                 cells,
             } => Some(TilemapAsset {
                 resource_name: resource_name.clone(),
                 asset_path: asset_path.clone(),
+                pattern_height: *pattern_height,
                 map_width: *map_width,
                 map_height: *map_height,
                 cells: cells.clone(),
@@ -4847,6 +4855,7 @@ mod tests {
                 transform: Transform { x: 16, y: 24 },
                 components: Components {
                     tilemap: Some(crate::ugdm::components::TilemapComponent {
+                        pattern_height: None,
                         tileset: "assets/tilesets/level.ppm".to_string(),
                         map_width: 32,
                         map_height: 32,
@@ -4940,6 +4949,7 @@ mod tests {
             transform: Transform { x: 0, y: 0 },
             components: Components {
                 tilemap: Some(crate::ugdm::components::TilemapComponent {
+                    pattern_height: None,
                     tileset: format!("assets/tilesets/pixel/{id}.png"),
                     map_width: 40,
                     map_height: 28,
@@ -7164,6 +7174,7 @@ mod tests {
                     transform: Transform { x: 0, y: 0 },
                     components: Components {
                         tilemap: Some(crate::ugdm::components::TilemapComponent {
+                            pattern_height: None,
                             tileset: "assets/tilemaps/stage.png".to_string(),
                             map_width: 64,
                             map_height: 32,

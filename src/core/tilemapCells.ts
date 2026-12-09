@@ -1,15 +1,20 @@
 import type { TileStampPattern } from "./store/editorStore";
+import type { TilemapComponent } from "./ipc/sceneService";
 
 /**
  * Tilemap cell values (shared editor/compiler contract):
  * - 0: no change over the base map (the tileset image drawn as the stage picture);
  * - TILEMAP_CELL_EMPTY: the cell is explicitly empty (blank tile in the ROM);
- * - N > 0: tile N-1 of the tileset image in row-major 8x8 order.
+ * - N > 0: pattern N-1 of the tileset image in row-major order.
  * Projects saved before the empty value existed only use 0 and N, so they are unchanged.
  */
 export const TILEMAP_CELL_BASE = 0;
 export const TILEMAP_CELL_EMPTY = 0xffffffff;
 export const TILESET_UPDATED_EVENT = "rds:tileset-updated";
+
+export function tilemapPatternHeight(map?: Pick<TilemapComponent, "pattern_height"> | null): 8 | 16 {
+  return map?.pattern_height === 16 ? 16 : 8;
+}
 
 export interface TilesetUpdate {
   project: string;

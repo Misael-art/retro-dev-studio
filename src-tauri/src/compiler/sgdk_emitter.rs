@@ -154,7 +154,7 @@ fn emit_sgdk_profile(
     }
     EmitOutput {
         main_c,
-        resources_res: build_resources_res(ast),
+        resources_res: build_resources_res(ast, video.interlace == 2),
     }
 }
 
@@ -197,6 +197,7 @@ fn build_main_c_inner(
 ) -> String {
     let screen_width = video.width;
     let screen_height = video.height;
+    let mode2 = video.interlace == 2;
     let mut out = String::new();
     let collision_checks = collect_collision_checks(ast);
     let physics_applications = collect_physics_applications(ast);
@@ -267,7 +268,7 @@ fn build_main_c_inner(
             .any(|node| matches!(node, AstNode::DrawText { .. })))
         as u8;
     let include_resources = !ast.sprite_assets.is_empty()
-        || !tilemap_assets.is_empty()
+        || (!mode2 && !tilemap_assets.is_empty())
         || !sfx_resources.is_empty()
         || !bgm_tracks.is_empty();
 
@@ -279,6 +280,9 @@ fn build_main_c_inner(
     ));
     if include_resources {
         out.push_str("#include \"resources.h\"\n");
+    }
+    if mode2 {
+        render_interlace_mode2(&mut out);
     }
     out.push('\n');
     if super::pose_runtime::needs_screen_position(ast) {
@@ -585,14 +589,23 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
         out.push_str("    rds_probe_last_tick = getTick();\n");
         out.push_str("    rds_probe_emulation_status = 1;\n");
     }
-    if let Some(error) = plane_size_error(&tilemap_assets) {
+    if let Some(error) = plane_size_error(&tilemap_assets, video) {
         out.push_str(&error);
     }
-    if let Some((plane_width, plane_height)) = plane_size_for_tilemaps(&tilemap_assets) {
+    if let Some((plane_width, plane_height)) = plane_size_for_tilemaps(&tilemap_assets, video) {
         out.push_str(&format!(
             "    VDP_setPlaneSize({}, {}, TRUE);\n",
             plane_width, plane_height
         ));
+    }
+    if mode2 {
+        out.push_str(
+            "    VDP_setReg(12, (VDP_getReg(12) & ~0x06) | 0x06);\n    rds_mode2_prepare_vram();\n",
+        );
+        for asset in &tilemap_assets {
+            let resource = &asset.resource_name;
+            out.push_str(&format!("    if (rds_{resource}_count) VDP_loadTileData(rds_{resource}_patterns, 2 * rds_{resource}_base, 2 * rds_{resource}_count, CPU);\n"));
+        }
     }
 
     if camera_follow {
@@ -736,6 +749,35 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     None => ("PAL0".to_string(), "TRUE"),
                 };
                 let asset = tilemap_assets.iter().find(|asset| asset.resource_name == *resource_name);
+                if mode2 {
+                    if let Some(asset) = asset {
+                        let width = asset.map_width;
+                        let height = asset.map_height;
+                        if load_palette == "TRUE" {
+                            out.push_str(&format!("    PAL_setPalette({tile_palette}, rds_{resource_name}_palette, CPU);\n"));
+                        }
+                        out.push_str(&format!(
+                            "    rds_mode2_draw_map({plane}, rds_{resource_name}_map, {width}, {origin_x}, {origin_y}, 0, 0, {width}, {height}, TILE_ATTR({tile_palette}, {tile_priority}, FALSE, FALSE));\n"
+                        ));
+                        for region in priority_regions {
+                            let priority = if region.high { "TRUE" } else { "FALSE" };
+                            let dest_x = origin_x as u32 + region.x;
+                            let dest_y = origin_y as u32 + region.y;
+                            out.push_str(&format!(
+                                "    rds_mode2_draw_map({plane}, rds_{resource_name}_map, {width}, {dest_x}, {dest_y}, {x}, {y}, {w}, {h}, TILE_ATTR({tile_palette}, {priority}, FALSE, FALSE));\n",
+                                x = region.x, y = region.y, w = region.width, h = region.height,
+                            ));
+                        }
+                    }
+                    if *scroll_x != 0 {
+                        out.push_str(&format!("    VDP_setHorizontalScroll({plane}, {scroll_x});\n"));
+                    }
+                    if *scroll_y != 0 {
+                        out.push_str(&format!("    VDP_setVerticalScroll({plane}, {scroll_y});\n"));
+                    }
+                    tilemap_draw_index += 1;
+                    continue;
+                }
                 let explicit = asset.is_some_and(explicit_tilemap_layout);
                 if explicit {
                     if load_palette == "TRUE" {
@@ -1279,11 +1321,65 @@ fn resolve_runtime_state_markers(out: String) -> String {
         .replace(JOY_PREV_UPDATE_MARKER, &updates)
 }
 
-fn build_resources_res(ast: &AstOutput) -> String {
+fn render_interlace_mode2(out: &mut String) {
+    out.push_str(r#"
+#include <libres.h>
+#include "rds_interlace_maps.h"
+
+static u16 rds_mode2_font_base;
+
+static void rds_mode2_prepare_vram(void)
+{
+    u32 source[FONT_LEN * 8];
+    TileSet font = { .tiles = source };
+    const u16 font_length = font_default.numTile;
+    // SGDK addresses 32-byte tiles; mode 2 name tables address 64-byte patterns.
+    rds_mode2_font_base = (TILE_FONT_INDEX / 2) - FONT_LEN;
+    VDP_fillTileData(0, 0, 2, TRUE);
+    unpackTileSet(&font_default, &font);
+    for (u16 glyph = 0; glyph < font_length; glyph++) {
+        u32 pattern[16];
+        for (u16 line = 0; line < 16; line++)
+            pattern[line] = source[glyph * 8 + line / 2];
+        VDP_loadTileData(pattern, 2 * (rds_mode2_font_base + glyph), 2, CPU);
+    }
+}
+
+static inline void rds_mode2_draw_map(VDPPlane plane, const u16 *cells, u16 stride,
+    u16 x, u16 y, u16 source_x, u16 source_y, u16 width, u16 height, u16 attrs)
+{
+    const u16 plane_width = plane == WINDOW ? (VDP_getScreenWidth() == 320 ? 64 : 32) : VDP_getPlaneWidth();
+    const u16 plane_height = plane == WINDOW ? 32 : VDP_getPlaneHeight();
+    for (u16 row = 0; row < height && y + row < plane_height; row++) {
+        const u16 *line = &cells[(source_y + row) * stride + source_x];
+        for (u16 column = 0; column < width && x + column < plane_width; column++)
+            VDP_setTileMapXY(plane, attrs | line[column], x + column, y + row);
+    }
+}
+
+static inline void rds_mode2_draw_text(const char *text, u16 x, u16 y)
+{
+    const VDPPlane plane = VDP_getTextPlane();
+    const u16 width = plane == WINDOW ? (VDP_getScreenWidth() == 320 ? 64 : 32) : VDP_getPlaneWidth();
+    const u16 attrs = TILE_ATTR(VDP_getTextPalette(), VDP_getTextPriority(), FALSE, FALSE);
+    while (*text && x < width) {
+        const u8 ch = (u8) *text++;
+        const u16 glyph = ch >= 32 && ch < 128 ? ch - 32 : 0;
+        VDP_setTileMapXY(plane, attrs | (rds_mode2_font_base + glyph), x++, y);
+    }
+}
+
+#define VDP_drawText(text, x, y) rds_mode2_draw_text((text), (x), (y))
+#define VDP_setVerticalScroll(plane, y) VDP_setVerticalScroll((plane), (s32) (y) * 2)
+#define VDP_setVerticalScrollVSync(plane, y) VDP_setVerticalScrollVSync((plane), (s32) (y) * 2)
+"#);
+}
+
+fn build_resources_res(ast: &AstOutput, mode2: bool) -> String {
     let mut out = String::new();
     out.push_str("// Generated by RetroDev Studio - DO NOT EDIT\n\n");
 
-    for asset in collect_tilemap_assets(ast) {
+    for asset in collect_tilemap_assets(ast).into_iter().filter(|_| !mode2) {
         out.push_str(&format!(
             "IMAGE {} \"{}\" NONE\n",
             asset.resource_name,
@@ -3528,7 +3624,10 @@ fn sgdk_button_mask(button: &str) -> Option<&'static str> {
     }
 }
 
-fn plane_size_for_tilemaps(tilemap_assets: &[TilemapAsset]) -> Option<(u16, u16)> {
+pub(crate) fn plane_size_for_tilemaps(
+    tilemap_assets: &[TilemapAsset],
+    video: MdVideoProfile,
+) -> Option<(u16, u16)> {
     if tilemap_assets.is_empty() {
         return None;
     }
@@ -3544,11 +3643,18 @@ fn plane_size_for_tilemaps(tilemap_assets: &[TilemapAsset]) -> Option<(u16, u16)
             32
         }
     };
+    // A 32-cell plane wraps at pixel 256 and repeats content inside an H40 frame.
+    let minimum_width = if video.interlace == 2 && video.width > 256 {
+        64
+    } else {
+        32
+    };
     let max_width = tilemap_assets
         .iter()
         .map(|a| size(a.map_width))
         .max()
-        .unwrap_or(32);
+        .unwrap_or(32)
+        .max(minimum_width);
     let max_height = tilemap_assets
         .iter()
         .map(|a| size(a.map_height))
@@ -3558,8 +3664,8 @@ fn plane_size_for_tilemaps(tilemap_assets: &[TilemapAsset]) -> Option<(u16, u16)
 }
 
 /// Mapa que nao cabe num plano do VDP: erro explicito em vez de dar a volta.
-fn plane_size_error(tilemap_assets: &[TilemapAsset]) -> Option<String> {
-    let (w, h) = plane_size_for_tilemaps(tilemap_assets)?;
+fn plane_size_error(tilemap_assets: &[TilemapAsset], video: MdVideoProfile) -> Option<String> {
+    let (w, h) = plane_size_for_tilemaps(tilemap_assets, video)?;
     let too_big = tilemap_assets
         .iter()
         .any(|a| a.map_width > 128 || a.map_height > 128);
@@ -3854,7 +3960,7 @@ fn tilemap_resident_terms(asset: &TilemapAsset) -> Vec<String> {
 }
 
 /// Cell value meaning "no change over the base map".
-const TILEMAP_CELL_BASE: u32 = 0;
+pub(crate) const TILEMAP_CELL_BASE: u32 = 0;
 /// Cell value meaning "explicitly empty" (blank tile), distinct from the base map.
 pub(crate) const TILEMAP_CELL_EMPTY: u32 = u32::MAX;
 
@@ -4246,6 +4352,7 @@ mod tests {
     fn resources_res_emits_image_resource_for_tilemap_assets() {
         let ast = AstOutput {
             nodes: vec![AstNode::LoadTilemap {
+                pattern_height: 8,
                 resource_name: "background_tilemap".to_string(),
                 asset_path: "assets/tilesets/level.ppm".to_string(),
                 map_width: 32,
@@ -4468,6 +4575,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "background_tilemap".to_string(),
                     asset_path: "assets/tilesets/level.ppm".to_string(),
                     map_width: 64,
@@ -4510,6 +4618,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "pillar".into(),
                     asset_path: "assets/pillar.png".into(),
                     map_width: 2,
@@ -4570,6 +4679,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "background_tilemap".to_string(),
                     asset_path: "assets/tilesets/level.ppm".to_string(),
                     map_width: 2,
@@ -4762,6 +4872,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "level_bg".to_string(),
                     asset_path: "assets/tilesets/level.png".to_string(),
                     map_width: 32,
@@ -4850,6 +4961,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "level_bg".to_string(),
                     asset_path: "assets/tilesets/level.png".to_string(),
                     map_width: 32,
@@ -4867,6 +4979,7 @@ mod tests {
                     priority_regions: Vec::new(),
                 },
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "foreground".to_string(),
                     asset_path: "assets/tilesets/foreground.png".to_string(),
                     map_width: 32,

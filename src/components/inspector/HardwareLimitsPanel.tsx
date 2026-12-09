@@ -204,7 +204,7 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
   const status: HwStatus = hwStatus ?? fallback;
   const pixelLimit = scanlinePixelLimit(activeTarget, megadriveVideoWidth);
   const profile = activeTarget === "megadrive"
-    ? `H${megadriveVideoWidth / 8} · ${megadriveVideoWidth} × ${megadriveVideoHeight} · ${projectFps} Hz de projeto${megadriveVideoInterlace === 1 ? " · Entrelaçamento 1" : ""}`
+    ? `H${megadriveVideoWidth / 8} · ${megadriveVideoWidth} × ${megadriveVideoHeight} · ${projectFps} Hz de projeto${megadriveVideoInterlace ? ` · Entrelaçamento ${megadriveVideoInterlace}` : ""}`
     : null;
   const visibleLines = activeTarget === "megadrive" ? megadriveVideoHeight
     : activeTarget === "sms" ? 192 : VISIBLE_NTSC_LINES;

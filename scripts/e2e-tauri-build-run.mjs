@@ -5011,10 +5011,76 @@ async function runBuildRunAndCollect(sessionId, label, timeoutMs, report, artifa
   };
 }
 
+const mdMode2Probe = { x: 122, lines: [238, 239] };
+
+async function readMdMode2Fields(sessionId, testId) {
+  return executeScript(sessionId, `
+    const canvas = document.querySelector('[data-testid="' + arguments[0] + '"]');
+    if (!(canvas instanceof HTMLCanvasElement) || canvas.height !== 480) return null;
+    const ctx = canvas.getContext('2d');
+    const { x, lines } = arguments[1];
+    return lines.map(y => Array.from(ctx.getImageData(x, y, 1, 1).data).slice(0, 3));
+  `, [testId, mdMode2Probe]);
+}
+
+async function authorMdMode2Tile(sessionId, projectDir) {
+  await clickByTestId(sessionId, "tilemap-new-toggle");
+  const form = await findElement(sessionId, 'form[aria-label="Criar mapa de tiles"] button[type="submit"]');
+  await clickElement(sessionId, form);
+  const workbench = '[data-testid="viewport-tile-paint-flow-strip"]';
+  await waitFor(async () => executeScript(sessionId, `
+    const workbench = document.querySelector(arguments[0]);
+    return workbench?.textContent.includes("8 × 16 px") && !!workbench.querySelector('[aria-label="Cor 2 de PAL0"]');
+  `, [workbench]), 15000, "O mapa novo não abriu na edição de pixels de 8 × 16.");
+  const zoom = await findElement(sessionId, `${workbench} [aria-label="Zoom inteiro do mapa"] button:last-child`);
+  await clickElement(sessionId, zoom);
+  const overlay = '[data-testid="viewport-scene-overlay"]';
+  const swatches = [];
+  for (const [i, color] of [6, 11].entries()) {
+    const field = mdMode2Probe.lines[i];
+    const selector = `${workbench} [aria-label="Cor ${color} de PAL0"]`;
+    const swatch = await findElement(sessionId, selector);
+    await clickElement(sessionId, swatch);
+    swatches.push(await executeScript(sessionId, `
+      return getComputedStyle(document.querySelector(arguments[0])).backgroundColor.match(/\\d+/g).map(Number);
+    `, [selector]));
+    const point = await executeScript(sessionId, `
+      const canvas = document.querySelector(arguments[0]);
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (arguments[1] + 0.5 - Number(canvas.dataset.worldMinX)) / Number(canvas.dataset.worldWidth),
+        y: ((arguments[2] + 0.5) / 2 - Number(canvas.dataset.worldMinY)) / Number(canvas.dataset.worldHeight),
+      };
+    `, [overlay, mdMode2Probe.x, field]);
+    await clickCanvasPointNatively(sessionId, overlay, point.x, point.y, `Pintar linha ${field} do tile`);
+  }
+  if (JSON.stringify(swatches[0]) === JSON.stringify(swatches[1])) fail("A prova precisa de duas cores distintas.");
+  await waitFor(async () => JSON.stringify(await readMdMode2Fields(sessionId, "viewport-scene-canvas")) === JSON.stringify(swatches),
+    5000, "A prévia não manteve as duas linhas pintadas.");
+  await captureScreenshot(sessionId, "md-mode2-tile-authoring.png");
+  await executeScript(sessionId, `
+    const apply = [...document.querySelector(arguments[0]).querySelectorAll('button')].find(button => button.textContent.trim() === 'Aplicar');
+    if (!apply || apply.disabled) throw new Error('A edição do mapa não está pronta para gravação.');
+    apply.click();
+  `, [workbench]);
+  await waitFor(async () => {
+    const project = JSON.parse(await readFile(path.join(projectDir, "project.rds"), "utf8"));
+    const scene = JSON.parse(await readFile(path.join(projectDir, project.entry_scene), "utf8"));
+    return scene.entities.some(({ components: { tilemap } }) => {
+      if (tilemap?.pattern_height !== 16) return false;
+      const cell = Math.floor(mdMode2Probe.lines[0] / 16) * tilemap.map_width + Math.floor(mdMode2Probe.x / 8);
+      return tilemap.cells[cell] === 1;
+    });
+  }, 10000, "A cena salva não contém o tile pintado.");
+  return swatches;
+}
+
 async function runMdVideoInspectorScenario(sessionId, projectDir) {
-  const pal = process.env.RDS_MD_VIDEO_PROOF === "pal-interlace";
+  const mode2 = process.env.RDS_MD_VIDEO_PROOF === "mode2-authoring";
+  const pal = mode2 || process.env.RDS_MD_VIDEO_PROOF === "pal-interlace";
+  const interlace = mode2 ? 2 : 1;
   const lines = pal ? 240 : 224;
-  const modeLabel = pal ? "Mega Drive H32 PAL, entrelaçamento 1" : "Mega Drive H32";
+  const modeLabel = pal ? `Mega Drive H32 PAL, entrelaçamento ${interlace}` : "Mega Drive H32";
   if (!(await callAutomationApi(sessionId, "openProject", [projectDir]))) {
     fail("O projeto Mega Drive de prova não abriu.");
   }
@@ -5030,7 +5096,7 @@ async function runMdVideoInspectorScenario(sessionId, projectDir) {
   if (pal) {
     await selectOptionByTestIdNative(sessionId, "project-settings-video-standard", "pal");
     await selectOptionByTestIdNative(sessionId, "project-settings-video-height", "240");
-    await selectOptionByTestIdNative(sessionId, "project-settings-video-interlace", "1");
+    await selectOptionByTestIdNative(sessionId, "project-settings-video-interlace", String(interlace));
   }
   await waitFor(async () => executeScript(sessionId, `
     const button = [...document.querySelectorAll('[aria-labelledby="project-settings-title"] button')]
@@ -5043,7 +5109,7 @@ async function runMdVideoInspectorScenario(sessionId, projectDir) {
     const project = JSON.parse(await readFile(path.join(projectDir, "project.rds"), "utf8"));
     return project.settings?.video_width === 256 && project.resolution?.width === 256 &&
       project.resolution?.height === lines && (!pal || (project.fps === 50 &&
-        project.settings?.region === "europe" && project.settings?.video_interlace === 1));
+        project.settings?.region === "europe" && project.settings?.video_interlace === interlace));
   }, 10000, "O perfil de vídeo não foi persistido.");
   await waitFor(async () => executeScript(sessionId, `
     if (!document.querySelector('[data-testid="md-video-profile"]')?.textContent.includes("H32")) return false;
@@ -5051,7 +5117,12 @@ async function runMdVideoInspectorScenario(sessionId, projectDir) {
     [...(dialog?.querySelectorAll("button") ?? [])].find(item => item.textContent.trim() === "Cancelar")?.click();
     return true;
   `), 10000, "O hardware da Cena não refletiu H32.");
+  const swatches = mode2 ? await authorMdMode2Tile(sessionId, projectDir) : null;
   const proof = await runBuildRunAndCollect(sessionId, modeLabel, 120000, { artifacts: [] }, "md-video-inspector");
+  const fields = swatches ? await waitFor(async () => {
+    const pixels = await readMdMode2Fields(sessionId, "viewport-game-canvas");
+    return pixels?.every((pixel, i) => pixel.every((channel, j) => Math.abs(channel - swatches[i][j]) <= 40)) && pixels;
+  }, 10000, "Os dois campos da ROM não correspondem às cores pintadas.") : undefined;
   await executeScript(sessionId, `
     const inspector = document.querySelector('[data-testid="md-read-vdp"]')?.closest("details");
     if (inspector) inspector.open = true;
@@ -5060,13 +5131,13 @@ async function runMdVideoInspectorScenario(sessionId, projectDir) {
   const text = await waitFor(async () => {
     const current = await executeScript(sessionId, `return document.querySelector('[data-testid="md-rom-vdp"]')?.textContent ?? "";`);
     return current.includes(`H32 · 256 × ${lines}`) && current.includes("64 possíveis") &&
-      (!pal || (current.includes("Entrelaçamento 1") && current.includes("256 × 480"))) ? current : false;
+      (!pal || (current.includes(`Entrelaçamento ${interlace}`) && current.includes("256 × 480"))) ? current : false;
   }, 12000, "A leitura do VDP da ROM não confirmou o perfil escolhido.");
   await waitFor(async () => executeScript(sessionId, `
     return document.querySelector('[data-testid="viewport-performance-overlay"]')?.textContent.includes(" / 6KB");
   `), 10000, "O overlay de Teste ainda usa o orçamento de DMA do modo anterior.");
-  const screenshot = await captureScreenshot(sessionId, pal ? "md-video-inspector-pal-240i.png" : "md-video-inspector-h32.png");
-  console.log(JSON.stringify({ scenario: "md-video-inspector", romSha256: proof.rom_sha256, vdp: text, screenshot }));
+  const screenshot = await captureScreenshot(sessionId, mode2 ? "md-video-inspector-mode2.png" : pal ? "md-video-inspector-pal-240i.png" : "md-video-inspector-h32.png");
+  console.log(JSON.stringify({ scenario: "md-video-inspector", romSha256: proof.rom_sha256, vdp: text, fields, screenshot }));
 }
 
 // ── MUGEN import pela interface (perfil mugen.character.v1, Experimental) ────────

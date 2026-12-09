@@ -652,6 +652,9 @@ pub struct TilemapComponent {
     pub tileset: String,
     pub map_width: u32,
     pub map_height: u32,
+    /// Height in the source atlas. Placement still uses an 8-pixel logical cell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern_height: Option<u8>,
     #[serde(default, deserialize_with = "deserialize_f64_to_i32")]
     pub scroll_x: i32,
     #[serde(default, deserialize_with = "deserialize_f64_to_i32")]
@@ -681,6 +684,7 @@ mod tilemap_tests {
     #[test]
     fn tilemap_without_cells_roundtrips_without_field() {
         let tm = TilemapComponent {
+            pattern_height: None,
             tileset: "assets/tilesets/bg.png".into(),
             map_width: 4,
             map_height: 2,
@@ -703,6 +707,7 @@ mod tilemap_tests {
     #[test]
     fn tilemap_with_cells_roundtrips() {
         let tm = TilemapComponent {
+            pattern_height: None,
             tileset: "assets/tilesets/bg.png".into(),
             map_width: 3,
             map_height: 2,

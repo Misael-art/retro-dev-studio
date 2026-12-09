@@ -129,6 +129,17 @@ fn vram_bytes(scene: &Scene) -> u32 {
 
 pub fn validate_scene(scene: &Scene) -> Vec<ValidationError> {
     let mut errors = Vec::new();
+    if scene.entities.iter().any(|entity| {
+        entity
+            .components
+            .tilemap
+            .as_ref()
+            .is_some_and(|map| map.pattern_height == Some(16))
+    }) {
+        errors.push(ValidationError::fatal(
+            "Master System: o modo 4 não usa padrões de 8 × 16 nos planos. Selecione uma biblioteca de 8 × 8.",
+        ));
+    }
     let sprites = sprite_count(scene);
     if sprites > SMS_SPRITES_PER_SCREEN {
         errors.push(ValidationError::fatal(format!(
