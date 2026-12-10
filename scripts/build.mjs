@@ -27,8 +27,11 @@ import {
   copyFile,
   cp,
   mkdir,
+  mkdtemp,
   readFile,
   readdir,
+  realpath,
+  rename,
   rm,
   stat,
   utimes,
@@ -777,6 +780,24 @@ async function writeBuildReport(buildResults) {
   }
 }
 
+async function recordLinuxDebugIdentity() {
+  if (await realpath(DEBUG_EXE) !== DEBUG_EXE) {
+    throw new Error("O executável de desenvolvimento deve estar no caminho canônico.");
+  }
+  const identity = execFileSync("stat", ["-c", "%d:%i:%s:%y:%z", "--", DEBUG_EXE], {
+    encoding: "utf8",
+    env: { ...process.env, TZ: "UTC", LC_ALL: "C" },
+  }).trim();
+  const staging = await mkdtemp(path.join(VALIDATION_DIR, ".debug-build-"));
+  try {
+    const temp = path.join(staging, "identity");
+    await writeFile(temp, `rds-debug-v1 ${identity}\n`, { flag: "wx", mode: 0o600 });
+    await rename(temp, path.join(VALIDATION_DIR, "debug-build.identity"));
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
 async function writeFailedBuildReport(mode, error, buildResults = []) {
   const report = buildReportTemplate();
   report.executedModes = buildResults.map((result) => result.mode);
@@ -936,6 +957,9 @@ async function main() {
 
     await reportArtifacts(artifacts, buildResults);
     await assertArtifactsGenerated(artifacts, buildStartedAt);
+    if (process.platform === "linux" && buildResults.some((result) => result.mode === "debug")) {
+      await recordLinuxDebugIdentity();
+    }
     await maybeOpenArtifactDirectories(artifacts, openDirEnabled);
     process.exit(0);
   } catch (error) {

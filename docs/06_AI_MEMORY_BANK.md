@@ -70,6 +70,19 @@ No Deck, fmt, Clippy, 1.245 testes Rust com a regressão do callback e as cinco 
 
 **ROM autoral dos campos no Deck.** `megadrive_mode2_sprites_preserve_independent_fields_in_real_rom` compilou com SGDK 2.11 e conferiu no Genesis Plus GX 1.7.4 (`46a5521`) o framebuffer H40 de 320 × 480 em PAL, duas cores em linhas adjacentes, transparência por campo, movimento e duas poses com o mesmo campo par e campos ímpares diferentes. O sprite de controle manteve os dois campos iguais. ROM SHA-256 `101c9c7740ccda123b521db84cdeade3496c1dfb55aab14570c6ab4f212138af`. Passaram também as provas dos sprites convencionais, da autoria dos planos e de HBlank/DMA. Artefatos em `~/RetroDevStudio-work/sessions/md-mode2-fields-iinoc9CT/roms/`. Foram executados 1.246 testes Rust com um job. Os símbolos de depuração do crate principal foram desativados nessa execução para reduzir o pico de memória. Recibo `2026-12-09T22-20-01-377Z-342163`.
 
+**Abertura após adiamento pelo Fôlego, 09/12/2026.** O build nativo já
+validado tinha sido registrado fora do atalho Linux. O recibo antigo
+continuava apontando para a identidade anterior do executável, por isso
+o launcher perdeu a opção de abertura mesmo com um editor válido em disco.
+O script de build agora registra a identidade canônica após a validação do
+artefato. Se o preflight adiar a atualização, o atalho abre o último
+binário verificado e informa o motivo. `--prepare` continua aguardando o
+build atual. Recusas de um arquivo sem recibo e de um arquivo alterado
+passaram com fixtures, ao lado da abertura em fallback e do modo
+`--prepare`. No KDE/Wayland, o caminho padrão abriu a janela do Studio
+com o SHA-256 `3c0e7c489100cf5c0d7b4dc24519d03e52d3e423a1371827adeb5fa725107645`.
+A recompilação da árvore atual continua sujeita à margem de RAM.
+
 <a id="abertura-kde-deck"></a>
 
 **Tela de abertura do atalho KDE, 09/12/2026.** `scripts/open-development.sh` inicia `scripts/retrodev-bootsplash.qml` antes de conferir a versão local. A mesma operação informa quando consulta o Fôlego, compila ou abre o editor. A janela de abertura sai quando o launcher encontra a janela do processo que iniciou, quando há erro ou após 35 segundos na etapa de abertura do editor. `Esc` e **Ocultar** dispensam a tela sem cancelar a operação. Em host sem as ferramentas gráficas usadas pelo atalho, valem a abertura e as mensagens normais do launcher.

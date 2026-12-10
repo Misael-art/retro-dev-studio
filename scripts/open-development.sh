@@ -5,6 +5,7 @@ cd -- "$(dirname -- "$0")/.."
 work=${RDS_WORK_ROOT:-"$HOME/RetroDevStudio-work"}
 state="$work/desktop-launcher"
 exe="$PWD/src-tauri/target-test/debug/retro-dev-studio"
+record="$PWD/src-tauri/target-test/validation/debug-build.identity"
 mode=${1:-}
 case $mode in
   ""|--prepare|--last-built) ;;
@@ -83,8 +84,19 @@ release_lock() {
   flock -u 9
   exec 9>&-
 }
-has_recorded_build() {
+has_current_record() {
   [[ -x $exe && -n $exe_identity && ${stamp%% *} =~ ^[[:xdigit:]]{64}$ && ${stamp#* } == "$exe_identity" ]]
+}
+has_recorded_build() {
+  [[ -f $exe && -x $exe && -O $exe && $(realpath -e -- "$exe") == "$exe" ]] || return 1
+  exe_identity=$(stat -c '%i:%s:%y' -- "$exe" 2>/dev/null || :)
+  if has_current_record; then return 0; fi
+  [[ -f $record && -O $record && $(realpath -e -- "$record") == "$record" ]] || return 1
+  local maximum=512 expected identity
+  [[ $(stat -c %s -- "$record") -le $maximum ]] || return 1
+  IFS= read -r expected < "$record" || return 1
+  identity=$(TZ=UTC LC_ALL=C stat -c '%d:%i:%s:%y:%z' -- "$exe") || return 1
+  [[ $expected == "rds-debug-v1 $identity" ]]
 }
 show_problem() {
   local message=$1 allow_previous=${2:-yes}
@@ -107,6 +119,10 @@ show_problem() {
 }
 open_editor() {
   local session deadline
+  if ! has_recorded_build; then
+    release_lock
+    show_problem 'O executável mudou durante a abertura. A versão registrada foi preservada para revisão.' no
+  fi
   if [[ $mode == --last-built ]]; then set_phase previous; else set_phase editor; fi
   release_lock
   bash scripts/new-host.sh --run "$exe" > "$state/open.log" 2>&1 &
@@ -120,6 +136,18 @@ open_editor() {
   if ! wait "$session"; then
     show_problem "Não foi possível abrir o editor. Consulte $state/open.log." no
   fi
+}
+defer_update() {
+  local message=$1
+  if [[ $mode != --prepare ]] && has_recorded_build; then
+    printf '%s\n' "$message" >&2
+    notify "$message Abrindo o último build verificado."
+    mode=--last-built
+    open_editor
+    exit 0
+  fi
+  release_lock
+  show_problem "$message"
 }
 fingerprint() {
   git ls-files --cached --others --exclude-standard -z -- src src-tauri/src src-tauri/icons src-tauri/capabilities \
@@ -146,11 +174,10 @@ if [[ $mode == --last-built ]]; then
   show_problem 'A última versão registrada não está disponível neste checkout.'
 fi
 revision=$(fingerprint)
-if ! has_recorded_build || [[ ${stamp%% *} != "$revision" ]]; then
+if ! has_current_record || [[ ${stamp%% *} != "$revision" ]]; then
   folego=${FOLEGO_BIN:-"$HOME/Projects/Folego/.dev/venv-headless/bin/folego"}
   if [[ ! -x $folego ]]; then
-    release_lock
-    show_problem 'Fôlego indisponível para atualizar a versão.'
+    defer_update 'Fôlego indisponível para atualizar a versão.'
   fi
   # An existing native build can reuse the managed Cargo artifacts. The one-job
   # rebuild peaked at 2160 MiB on the Deck. Keep the larger cold-build allowance
@@ -162,8 +189,7 @@ if ! has_recorded_build || [[ ${stamp%% *} != "$revision" ]]; then
   limits=(--ram-mib "$ram_mib" --disk-mib 6000 --destination "$work")
   set_phase capacity
   if ! "$folego" session capacity "${limits[@]}" > "$state/capacity.log" 2>&1; then
-    release_lock
-    show_problem "Atualização adiada pelo Fôlego. $(cat "$state/capacity.log")"
+    defer_update "Atualização adiada pelo Fôlego. $(cat "$state/capacity.log")"
   fi
   set_phase build
   if [[ -z $splash_pid ]] || ! kill -0 "$splash_pid" 2>/dev/null; then
@@ -181,6 +207,7 @@ if ! has_recorded_build || [[ ${stamp%% *} != "$revision" ]]; then
   [[ -x $exe && "$(fingerprint)" == "$revision" ]] || { notify 'As fontes mudaram durante o build. Abra novamente.'; exit 1; }
   printf '%s %s\n' "$revision" "$(stat -c '%i:%s:%y' "$exe")" > "$state/current.tmp"
   mv -- "$state/current.tmp" "$state/current"
+  stamp=$(cat "$state/current")
 fi
 if [[ $mode == --prepare ]]; then exit 0; fi
 open_editor
