@@ -1748,6 +1748,10 @@ Notas históricas de proposta/documentação descrevem o baseline; quando encami
 
 Rodada exclusivamente documental, entrada `78261cae565f89e7f25da4824a762f4e33ac5e3d`; roadmap e jornada reconciliados quanto a VIS07. Nenhuma implementação foi iniciada nem transferida automaticamente para outra tarefa. Validação e publicação no recibo `RDS_WORK_ROOT/sessions/tutorial-megadrive-20261105/mockups-contextuais/prompt-integral-20261106/fechamento.json`; preservar topo operacional e alterações alheias em AGENTS. Próximo agente: receber o prompt como missão de execução, carregar contexto atual e iniciar matriz/contratos, seguindo até o aceite integral comprovado.
 
+### Descoberta das ferramentas da Cena — 09/12/2026
+
+O esboço do operador foi comparado às capturas fornecidas e ao código de `69ed8da9`. O [estudo](studio_grafico/ESTUDO_NAVEGACAO_E_FERRAMENTAS_2026-12-09.md) registra navegação global selecionada, Projeto/Camadas recolhível, ferramentas verticais, troca Cena/Pixels/Animar, visibilidade por perfil e diagnóstico fora da imagem do jogo. O [roadmap](03_ROADMAP_MVP.md#descoberta-ferramentas-canvas) ordena a implementação e seus aceites. A próxima etapa é capturar a linha de base em Tauri e inventariar as ações existentes. A abertura no Deck ficou pendente pela reserva de memória.
+
 ### Revisão R7: conservar capacidades e ampliar ferramentas visuais — 2026-11-06
 
 Pedido do operador: jogos de grande complexidade e qualidade com ferramentas amigáveis e robustas, sem perder funções. [R7](studio_grafico/JORNADA_MEGA_DRIVE_2026-11-05.md#r7-ferramentas-visuais) complementa R5/R6: paleta contextual expansível com PAL0–3 e troca rápida, perfis semânticos por plataforma; seleção de oclusão/primeiro plano (pilastra e personagem atrás de faixa); pincel de ondulação/distorção modulável; Fantasma/translucidez com técnicas possíveis no alvo, inclusive investigação de composição/software/paletas/shadow-highlight. Não confundir máscara de inspeção, recorte, prioridade, colisão e efeito exportado. Sete ferramentas complementares propostas na mesma seção. Futuro SMS/PCE não significa suporte entregue.
