@@ -1,6 +1,7 @@
 use crate::core::diagnostics::{ActionableDiagnostic, DiagnosticArea, DiagnosticSeverity};
 use crate::core::project_capability::capability_diagnostic;
 use std::fs;
+use std::io::{self, Read};
 use std::path::Path;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -325,6 +326,10 @@ fn snes_header_score(bytes: &[u8], offset: usize) -> u8 {
 }
 
 pub(crate) fn sha256_hex(data: &[u8]) -> String {
+    sha256_reader(data).expect("reading a byte slice is infallible")
+}
+
+pub(crate) fn sha256_reader(mut input: impl Read) -> io::Result<String> {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -347,15 +352,7 @@ pub(crate) fn sha256_hex(data: &[u8]) -> String {
         0x1f83d9ab,
         0x5be0cd19,
     ];
-    let bit_len = (data.len() as u64) * 8;
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-
-    for chunk in msg.chunks(64) {
+    let mut compress = |chunk: &[u8]| {
         let mut w = [0u32; 64];
         for (i, word) in w.iter_mut().take(16).enumerate() {
             let j = i * 4;
@@ -405,11 +402,41 @@ pub(crate) fn sha256_hex(data: &[u8]) -> String {
         h[5] = h[5].wrapping_add(f);
         h[6] = h[6].wrapping_add(g);
         h[7] = h[7].wrapping_add(hh);
+    };
+
+    let mut buffer = [0; 16 * 1024];
+    let mut pending = 0;
+    let mut byte_len = 0u64;
+    loop {
+        let count = match input.read(&mut buffer[pending..]) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if count == 0 {
+            break;
+        }
+        byte_len = byte_len.wrapping_add(count as u64);
+        pending += count;
+        let full = pending / 64 * 64;
+        for chunk in buffer[..full].chunks_exact(64) {
+            compress(chunk);
+        }
+        buffer.copy_within(full..pending, 0);
+        pending -= full;
     }
-    h.iter()
+
+    let mut tail = [0; 128];
+    tail[..pending].copy_from_slice(&buffer[..pending]);
+    tail[pending] = 0x80;
+    let end = if pending < 56 { 64 } else { 128 };
+    tail[end - 8..end].copy_from_slice(&byte_len.wrapping_mul(8).to_be_bytes());
+    for chunk in tail[..end].chunks_exact(64) {
+        compress(chunk);
+    }
+    Ok(h.iter()
         .map(|word| format!("{word:08x}"))
         .collect::<Vec<_>>()
-        .join("")
+        .join(""))
 }
 
 #[cfg(test)]
@@ -418,6 +445,45 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn sha256_accepts_short_reads_across_the_padding_and_buffer_boundaries() {
+        struct ShortReads<'a>(&'a [u8]);
+
+        impl Read for ShortReads<'_> {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                let size = buffer.len().min(7);
+                self.0.read(&mut buffer[..size])
+            }
+        }
+
+        for (size, expected) in [
+            (
+                0,
+                "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            ),
+            (
+                55,
+                "463eb28e72f82e0a96c0a4cc53690c571281131f672aa229e0d45ae59b598b59",
+            ),
+            (
+                56,
+                "da2ae4d6b36748f2a318f23e7ab1dfdf45acdc9d049bd80e59de82a60895f562",
+            ),
+            (
+                64,
+                "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108",
+            ),
+            (
+                16421,
+                "d4cc764821eb57cbfff27c890ae26b2648a3f7a5c296698831124f02b25c3529",
+            ),
+        ] {
+            let data: Vec<u8> = (0..size).map(|index| (index % 251) as u8).collect();
+            assert_eq!(sha256_hex(&data), expected);
+            assert_eq!(sha256_reader(ShortReads(&data)).unwrap(), expected);
+        }
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let stamp = SystemTime::now()

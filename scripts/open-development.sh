@@ -36,7 +36,7 @@ stop_splash() {
     splash_pid=
   fi
   if [[ -n $splash_state ]]; then
-    rm -f -- "$splash_state/phase" "$splash_state/next"
+    rm -f -- "$splash_state/phase" "$splash_state/next" "$splash_state/editor-paint"
     rmdir -- "$splash_state" || :
     splash_state=
   fi
@@ -118,20 +118,34 @@ show_problem() {
   exit 1
 }
 open_editor() {
-  local session deadline
+  local session deadline paint_file= visible_since=-1
   if ! has_recorded_build; then
     release_lock
     show_problem 'O executável mudou durante a abertura. A versão registrada foi preservada para revisão.' no
   fi
   if [[ $mode == --last-built ]]; then set_phase previous; else set_phase editor; fi
   release_lock
-  bash scripts/new-host.sh --run "$exe" > "$state/open.log" 2>&1 &
+  if [[ -n $splash_state ]] && kill -0 "$splash_pid" 2>/dev/null; then
+    paint_file="$splash_state/editor-paint"
+  fi
+  RDS_STARTUP_PAINT_FILE="$paint_file" bash scripts/new-host.sh --run "$exe" > "$state/open.log" 2>&1 &
   session=$!
   deadline=$((SECONDS + 35))
   while [[ -n $splash_pid && $SECONDS -lt $deadline ]] && kill -0 "$splash_pid" "$session" 2>/dev/null; do
-    if editor_visible "$session"; then break; fi
+    if [[ -f $paint_file ]]; then
+      if [[ $(cat -- "$paint_file" 2>/dev/null) == ready ]] && editor_visible "$session"; then break; fi
+    elif editor_visible "$session"; then
+      # Already-verified executables built before the paint handshake.
+      if ((visible_since < 0)); then visible_since=$SECONDS; fi
+      if ((SECONDS - visible_since >= 3)); then break; fi
+    else
+      visible_since=-1
+    fi
     sleep 0.25
   done
+  if [[ -n $splash_pid && $SECONDS -ge $deadline ]] && kill -0 "$splash_pid" "$session" 2>/dev/null; then
+    notify "A interface demorou mais que o esperado. Consulte $state/open.log."
+  fi
   stop_splash
   if ! wait "$session"; then
     show_problem "Não foi possível abrir o editor. Consulte $state/open.log." no
@@ -169,6 +183,7 @@ if [[ $mode == --last-built ]]; then
   if has_recorded_build; then
     notify 'Abrindo a última versão registrada. As mudanças atuais ainda aguardam compilação.'
     open_editor
+    exit 0
   fi
   release_lock
   show_problem 'A última versão registrada não está disponível neste checkout.'

@@ -5,7 +5,7 @@ Window {
     id: splash
     title: "RetroDev Studio · Iniciando"
     visible: true
-    flags: Qt.Dialog | Qt.FramelessWindowHint
+    flags: Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     width: Math.min(860, screen.desktopAvailableWidth - 32,
                     (screen.desktopAvailableHeight - 32) * 860 / 466)
     height: Math.round(width * 466 / 860)

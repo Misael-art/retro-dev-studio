@@ -62,7 +62,8 @@ use core::project_mgr::{
     ProjectTemplateSummary, SceneInfo, DEFAULT_ENTRY_SCENE,
 };
 use core::rom_mastering::{
-    inspect_rom_mastering as inspect_rom_mastering_impl, sha256_hex, RomMasteringReport,
+    inspect_rom_mastering as inspect_rom_mastering_impl, sha256_hex, sha256_reader,
+    RomMasteringReport,
 };
 use core::runtime_contracts::{
     inspect_runtime_contracts as inspect_runtime_contracts_impl, RuntimeContractsReport,
@@ -330,20 +331,28 @@ pub struct ProjectAssetsChangedEvent {
 
 /// PLAT01: identidade efetiva do binário aberto (fonte embutida + hash do executável).
 #[tauri::command]
-fn app_build_identity() -> serde_json::Value {
-    let exe = std::env::current_exe().ok();
-    let exe_sha256 = exe
-        .as_ref()
-        .and_then(|p| std::fs::read(p).ok())
-        .map(|bytes| sha256_hex(&bytes));
-    serde_json::json!({
-        "version": env!("CARGO_PKG_VERSION"),
-        "source_sha": env!("RDS_SOURCE_SHA"),
-        "source_dirty": env!("RDS_SOURCE_DIRTY") == "true",
-        "debug": cfg!(debug_assertions),
-        "executable": exe.map(|p| p.display().to_string()),
-        "executable_sha256": exe_sha256,
+async fn app_build_identity() -> Result<serde_json::Value, String> {
+    static IDENTITY: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    run_heavy_result_command("app_build_identity", || {
+        Ok(IDENTITY
+            .get_or_init(|| {
+                let exe = std::env::current_exe().ok();
+                let exe_sha256 = exe
+                    .as_ref()
+                    .and_then(|path| fs::File::open(path).ok())
+                    .and_then(|file| sha256_reader(file).ok());
+                serde_json::json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "source_sha": env!("RDS_SOURCE_SHA"),
+                    "source_dirty": env!("RDS_SOURCE_DIRTY") == "true",
+                    "debug": cfg!(debug_assertions),
+                    "executable": exe.map(|p| p.display().to_string()),
+                    "executable_sha256": exe_sha256,
+                })
+            })
+            .clone())
     })
+    .await
 }
 
 #[tauri::command]
@@ -7128,6 +7137,57 @@ fn close_studio_panel(
     Ok(true)
 }
 
+struct StartupPaint(Option<PathBuf>);
+
+fn prepare_startup_paint_file() -> Option<PathBuf> {
+    use std::io::Write as _;
+
+    let path = std::env::var_os("RDS_STARTUP_PAINT_FILE")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(b"loading\n"))
+        .ok()?;
+    Some(path)
+}
+
+#[tauri::command]
+fn studio_startup_paint(
+    window: tauri::WebviewWindow,
+    startup: tauri::State<'_, StartupPaint>,
+    painted: bool,
+) -> Result<bool, String> {
+    use std::io::Write as _;
+
+    let Some(file) = &startup.inner().0 else {
+        return Ok(false);
+    };
+    if window.label() != "main" {
+        return Ok(false);
+    }
+    if painted {
+        match fs::OpenOptions::new().write(true).truncate(true).open(file) {
+            Ok(mut marker) => marker
+                .write_all(b"ready\n")
+                .map_err(|error| error.to_string())?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.to_string()),
+        }
+        let _ = window.set_focus();
+    } else {
+        // The user may already have dismissed the external splash.
+        window.show().map_err(|error| error.to_string())?;
+        if !file.is_file() {
+            let _ = window.set_focus();
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // WebKitGTK nao repinta bitmaps de <img> em janela destruida/recriada sob
@@ -7137,6 +7197,10 @@ pub fn run() {
 
     tauri::Builder::default()
         .setup(|app| {
+            let paint_file = prepare_startup_paint_file();
+            #[cfg(desktop)]
+            let coordinated = paint_file.is_some();
+            app.manage(StartupPaint(paint_file));
             #[cfg(desktop)]
             if app.get_webview_window("main").is_none() {
                 use tauri::{webview::NewWindowResponse, WebviewUrl, WebviewWindowBuilder};
@@ -7149,6 +7213,7 @@ pub fn run() {
                     .find(|window| window.label == "main")
                     .ok_or("Configuração da janela principal ausente")?;
                 let main = WebviewWindowBuilder::from_config(app, config)?
+                    .visible(config.visible && !coordinated)
                     .on_new_window(move |url, features| {
                         if cfg!(target_os = "windows") && url.as_str() == "about:blank" {
                             // The related blank document inherits the opener's origin. A
@@ -7213,6 +7278,18 @@ pub fn run() {
                         }
                     })
                     .build()?;
+                if coordinated {
+                    let window = main.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(32));
+                        // Keep a failed frontend boot from stranding the process
+                        // with no window to inspect or close.
+                        if window.is_visible().is_ok_and(|visible| !visible) {
+                            eprintln!("[Abertura] Tempo limite aguardando a interface do editor.");
+                            let _ = window.show();
+                        }
+                    });
+                }
                 main.on_window_event({
                     let handle = app.handle().clone();
                     move |event| {
@@ -7272,6 +7349,7 @@ pub fn run() {
             compiler::smsforge::preview::smsforge_sprite_library,
             compiler::smsforge::preview::smsforge_preview_pose,
             close_studio_panel,
+            studio_startup_paint,
             app_build_identity,
             // Build pipeline
             validate_project,
