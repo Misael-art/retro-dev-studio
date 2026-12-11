@@ -11,6 +11,9 @@ import {
 } from "./core/validation/liveValidationController";
 
 const mocks = vi.hoisted(() => ({
+  isTauri: vi.fn(() => false),
+  toggleWindowMaximize: vi.fn(),
+  closeWindow: vi.fn(),
   buildProject: vi.fn(),
   validateProject: vi.fn(),
   generateCCode: vi.fn(),
@@ -545,8 +548,12 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
-  isTauri: () => false,
+  isTauri: mocks.isTauri,
   convertFileSrc: mocks.convertFileSrc,
+}));
+
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({ toggleMaximize: mocks.toggleWindowMaximize, close: mocks.closeWindow }),
 }));
 
 vi.mock("./core/ipc/buildService", () => ({
@@ -2760,6 +2767,32 @@ describe("App build flow", () => {
     const state = useEditorStore.getState();
     expect(state.activeWorkspace).toBe("artstudio");
     expect(state.consoleEntries[state.consoleEntries.length - 1]?.message).toContain("Importar Asset");
+  });
+
+  it("routes the Janela menu to native controls without closing the project in the editor", async () => {
+    const projectDir = useEditorStore.getState().activeProjectDir;
+    mocks.isTauri.mockReturnValue(true);
+    try {
+      await act(async () => {
+        root.render(<App />);
+        await flush();
+      });
+      for (const action of ["maximize", "close"]) {
+        await act(async () => {
+          container.querySelector<HTMLButtonElement>('[data-testid="unified-topbar-menu-trigger"]')!.click();
+          await flush();
+        });
+        await act(async () => {
+          container.querySelector<HTMLButtonElement>(`[data-testid="menu-action-window-${action}"]`)!.click();
+          await flush();
+        });
+      }
+      expect(mocks.toggleWindowMaximize).toHaveBeenCalledOnce();
+      expect(mocks.closeWindow).toHaveBeenCalledOnce();
+      expect(useEditorStore.getState().activeProjectDir).toBe(projectDir);
+    } finally {
+      mocks.isTauri.mockReturnValue(false);
+    }
   });
 
   it("offers the MUGEN report from the menu and explains when the project has none", async () => {

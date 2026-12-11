@@ -13,6 +13,7 @@ import StudioAppearancePicker from "./components/common/StudioAppearancePicker";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useFloatingStudioPanels } from "./components/common/useFloatingStudioPanels";
 import { APP_COMMAND_EVENT, requestAppCommand, useSceneAttentionStore } from "./core/sceneAttentionStore";
 import { dispatchGraphHistory } from "./core/nodegraph/graphHistory";
@@ -2875,7 +2876,34 @@ export default function App() {
       : activeScenePath || workspaceMeta.label,
     ...(activeWorkspace === "explorer" && explorerBreadcrumb ? [explorerBreadcrumb] : []),
   ];
+  async function runWindowAction(action: "toggleMaximize" | "close") {
+    try {
+      const desktopWindow = getCurrentWindow();
+      await desktopWindow[action]();
+    } catch (error) {
+      const description = action === "close" ? "fechar o RetroDev Studio" : "maximizar ou restaurar a janela";
+      logMessage("error", `[Janela] Não foi possível ${description}. ${String(error)}`);
+    }
+  }
+
+  const desktopWindowMenu: UnifiedTopBarSection = {
+    title: "Janela",
+    actions: [
+      {
+        label: "Maximizar ou restaurar janela",
+        onClick: () => void runWindowAction("toggleMaximize"),
+        testId: "menu-action-window-maximize",
+      },
+      {
+        label: "Fechar RetroDev Studio",
+        onClick: () => void runWindowAction("close"),
+        accent: "danger",
+        testId: "menu-action-window-close",
+      },
+    ],
+  };
   const topBarMenuSections: UnifiedTopBarSection[] = [
+    ...(isTauri() ? [desktopWindowMenu] : []),
     {
       title: "Projeto",
       actions: [
@@ -6278,9 +6306,9 @@ export default function App() {
             </div>
             </details>
             <ToolbarButton
-              iconOnly icon="maximize" label={focusedShell ? "Sair do foco" : "Focus"}
+              iconOnly icon="dock-layout" label={focusedShell ? "Sair do modo foco" : "Focar área de trabalho"}
               onClick={toggleFocusMode}
-              title={getShortcutTitle("layout.focus", "Maximizar ou restaurar a area central", shortcuts)}
+              title={getShortcutTitle("layout.focus", "Recolher ou restaurar os painéis do editor", shortcuts)}
               testId="workspace-focus"
             />
             <ToolbarButton
