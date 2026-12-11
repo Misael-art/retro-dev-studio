@@ -5187,6 +5187,7 @@ async function runMdVideoInspectorScenario(sessionId, projectDir) {
     const expected = spriteSwatches ?? [[255, 0, 0], [255, 0, 0]];
     return pixels?.every((pixel, i) => pixel.every((channel, j) => Math.abs(channel - expected[i][j]) <= 24)) && pixels;
   }, 10000, "Os dois campos do sprite na ROM não correspondem às cores esperadas.") : undefined;
+  await clickByTestId(sessionId, "viewport-game-diagnostics-toggle");
   await executeScript(sessionId, `
     const inspector = document.querySelector('[data-testid="md-read-vdp"]')?.closest("details");
     if (inspector) inspector.open = true;
@@ -6359,11 +6360,9 @@ async function verifyPagedKenBuild(sessionId, project, animations) {
 // of cells/dedup. This catches an imported image that exists but is scrambled.
 async function verifySgdkMountedImages(sessionId, project, ledger, report, prefix) {
   const state = () => readAutomationState(sessionId);
-  await clickElement(sessionId, await findElement(sessionId, '[data-testid="viewport-view-options"] > summary'));
   const spriteToggle = await findElement(sessionId, 'button[title="Mostrar sprites"]');
   const spritesWereVisible = await executeScript(sessionId, `return document.querySelector('button[title="Mostrar sprites"]')?.getAttribute('aria-pressed') === 'true';`);
   if (spritesWereVisible) await clickElement(sessionId, spriteToggle);
-  await clickElement(sessionId, await findElement(sessionId, '[data-testid="viewport-view-options"] > summary'));
   let checked = 0;
   for (const descriptor of ledger.scenes) {
     const scene = JSON.parse(await readFile(path.join(project, descriptor.scene_path), "utf8"));
@@ -6415,9 +6414,7 @@ async function verifySgdkMountedImages(sessionId, project, ledger, report, prefi
   await clickElement(sessionId, main);
   await waitFor(async () => (await state())?.activeScenePath === "scenes/main.json", 30000, "Primary scene did not reactivate.", 100);
   if (spritesWereVisible) {
-    await clickElement(sessionId, await findElement(sessionId, '[data-testid="viewport-view-options"] > summary'));
     await clickElement(sessionId, await findElement(sessionId, 'button[title="Mostrar sprites"]'));
-    await clickElement(sessionId, await findElement(sessionId, '[data-testid="viewport-view-options"] > summary'));
   }
   addReportStep(report, "all_mounted_images_match_source", "passed", { checked });
 }
@@ -9405,6 +9402,7 @@ async function runStudioPaletasScenario(sessionId, timeoutMs, uiBootstrapTimeout
   await click("behavior-apply", "aplicar golpe");
   await waitFor(async () => js(`return [...document.querySelectorAll('[data-testid^="behavior-instance-"]')].some((el) => /golpe/i.test(el.textContent ?? ""));`), 10000, "Instancia do golpe nao apareceu.", 150);
   await clickByTestId(sessionId, "workspace-rail-scene");
+  await revealProjectControl(sessionId, "hierarchy-add-hud");
   await waitFor(async () => (await state())?.activeWorkspace === "scene" && await exists("hierarchy-add-hud"),
     10000, "Cena/Hierarquia nao ficaram prontas para adicionar texto.", 100);
   await click("hierarchy-add-hud", "Adicionar texto");
@@ -11266,6 +11264,9 @@ async function verifyReferenceMotionTrace(sessionId, projectDir, timeoutMs, repo
   const state = () => readAutomationState(sessionId);
   const core = (command, args) => invokeCoreObserveCommand(sessionId, command, args);
   const openTrace = async () => {
+    const diagnosis = '[data-testid="viewport-game-diagnostics-toggle"]';
+    const open = await executeScript(sessionId, 'return document.querySelector(arguments[0])?.getAttribute("aria-expanded") === "true";', [diagnosis]);
+    if (!open) await clickElement(sessionId, await findElement(sessionId, diagnosis));
     const summary = '[data-testid="viewport-motion-trace"] > summary';
     if (!await executeScript(sessionId, `return document.querySelector(arguments[0])?.parentElement.open;`, [summary])) {
       await clickElement(sessionId, await findElement(sessionId, summary));
@@ -13654,6 +13655,7 @@ async function runStudioAppearanceScenario(initialSessionId, appPath, timeoutMs,
     await setSessionWindowRect(sessionId, 2048, 864);
     await closeVisibleConsoleDrawer(sessionId, "matriz visual do Inspector");
     await click("workspace-rail-scene");
+    await revealProjectControl(sessionId, "hierarchy-entity-player");
     await waitFor(() => js(`return !!document.querySelector('[data-testid="hierarchy-entity-player"]');`),
       10000, "Player não apareceu na Hierarquia após abrir Cena.", 100);
     await clickElement(sessionId, await findElement(sessionId, '[data-testid="hierarchy-entity-player"]'));
@@ -13740,10 +13742,8 @@ async function runStudioAppearanceScenario(initialSessionId, appPath, timeoutMs,
             }, 3000, `Roda nativa não rolou o Inspector em ${themeId}.`, 100);
             await click("compact-shell-tab-canvas");
             await key("\uE014");
-            const hierarchyFocused = await js(`return document.activeElement?.dataset.testid==='compact-shell-tab-hierarchy' && document.activeElement?.getAttribute('aria-selected')==='true';`);
-            await key("\uE014");
             const inspectorFocused = await js(`return document.activeElement?.dataset.testid==='compact-shell-tab-inspector' && document.activeElement?.getAttribute('aria-selected')==='true';`);
-            if (!hierarchyFocused || !inspectorFocused) fail(`Teclado não navegou pelas abas compactas em ${themeId}.`);
+            if (!inspectorFocused) fail(`Teclado não navegou pelas abas compactas em ${themeId}.`);
             report.steps.push({ step: `compact_inspector_wheel_and_keyboard_${themeId}`, status: "passed", scrollBefore: scrollBefore.top, scrollAfter });
           }
         }
@@ -17851,24 +17851,34 @@ async function verifyAuthoringDesk(sessionId, report, prefix) {
     await click("compact-shell-tab-inspector");
     await key("\uE014");
     await check(`return document.activeElement?.id === 'compact-shell-tab-canvas';`, "A seta não levou o foco ao Canvas.");
-    await key("\uE014");
-    await check(`return document.activeElement?.id === 'compact-shell-tab-hierarchy';`, "A seta não levou o foco a Projeto.");
   } else {
     await check(`return document.querySelector('[data-testid="workspace-properties-panel"]')?.closest('[data-panel]')?.id === 'left';`,
       "Propriedades não mudou de lado.");
-    await click("workspace-sidebar-right");
-    await check(`return document.getElementById('right')?.getBoundingClientRect().width <= 1
-      && document.querySelector('[data-testid="workspace-sidebar-right"]')?.getAttribute('aria-expanded') === 'false';`,
-      "Projeto e camadas não foram recolhidos.");
-    await click("workspace-sidebar-right");
-    await check(`return document.getElementById('right')?.getBoundingClientRect().width >= 199
-      && document.querySelector('[data-testid="workspace-sidebar-right"]')?.getAttribute('aria-expanded') === 'true';`,
-      "Projeto e camadas não foram fixados novamente.");
     const initialWidth = await panelSize("left");
     if (!await focus("workspace-divider-left")) fail("O divisor esquerdo não recebe foco.");
     await key("\uE014");
     await waitFor(async () => (await panelSize("left")) > initialWidth + 6, 10000, "A seta não expandiu Propriedades.", 100);
   }
+  await check(`return document.querySelector('[data-testid="workspace-rail-scene"]')?.getAttribute('aria-current') === 'page'
+    && document.querySelector('[data-testid="workspace-project-toggle"]')?.getAttribute('aria-expanded') === 'false';`,
+    "Cena ativa ou Projeto e camadas recolhido não foi identificado.");
+  await click("workspace-project-toggle");
+  await capture("projeto-temporario");
+  await click("workspace-project-tab-scene");
+  await key("\uE00C");
+  await check(`return document.activeElement?.dataset.testid === 'workspace-project-toggle'
+    && document.activeElement.getAttribute('aria-expanded') === 'false';`, "Escape não devolveu o foco a Projeto e camadas.");
+  await click("workspace-project-toggle");
+  await click("workspace-rail-scene");
+  await check(`return document.querySelector('[data-testid="workspace-project-toggle"]')?.getAttribute('aria-expanded') === 'false';`,
+    "Retomar a Cena não recolheu o painel temporário.");
+  await click("workspace-project-toggle");
+  await click("workspace-project-pin");
+  await click("workspace-rail-scene");
+  await check(`return document.querySelector('[data-testid="workspace-project-toggle"]')?.getAttribute('aria-expanded') === 'true';`,
+    "Retomar a Cena recolheu o painel fixado.");
+  if (!narrow) await check(`return document.getElementById('right')?.getBoundingClientRect().width >= 199;`,
+    "O painel fixado não ocupou seu encaixe à direita.");
   await click("workspace-project-tab-scene");
   await key("\uE014");
   await check(`return document.activeElement?.id === 'workspace-project-tab-layers'
@@ -17882,7 +17892,8 @@ async function verifyAuthoringDesk(sessionId, report, prefix) {
     && !document.getElementById('workspace-timeline');`, "O padrão não restaurou Compor fase.");
   await menu("workspace-restore-layout");
   await check(`return document.querySelector('[data-testid="studio-workspace-shell"]').dataset.propertiesSide === 'left'
-    && document.getElementById('workspace-timeline') && document.getElementById('workspace-project-tab-layers')?.getAttribute('aria-selected') === 'true';`,
+    && document.getElementById('workspace-timeline') && document.getElementById('workspace-project-tab-layers')?.getAttribute('aria-selected') === 'true'
+    && document.querySelector('[data-testid="workspace-project-pin"]')?.getAttribute('aria-pressed') === 'true';`,
     "A disposição salva não restaurou Animar, Camadas e o lado de Propriedades.");
   if (narrow) await click("compact-shell-tab-canvas");
   const beforeFocus = await panelSize("workspace-timeline", "height");
@@ -18028,8 +18039,7 @@ async function verifyPointAndOcclusion(sessionId, projectDir, report, prefix, ti
     return edits();
   };
   const closeProbe = async () => {
-    const close = await findElement(sessionId, '[data-testid="scene-point-inspector"] button[aria-label="Fechar diálogo"]');
-    await clickElement(sessionId, close);
+    await click("scene-probe-close");
   };
   const save = async () => {
     await clickTopBarMenuAction(sessionId, "Salvar");
@@ -19257,9 +19267,9 @@ async function verifySceneGuides(sessionId, projectDir, report, prefix, timeoutM
   const click = (id) => clickButtonByTestIdNativeWhenReady(sessionId, id);
   const state = () => readAutomationState(sessionId);
   const actor = async (id) => (await state())?.activeScene?.entities.find((item) => item.id === id);
-  const opened = () => executeScript(sessionId, 'return Boolean(document.querySelector(arguments[0])?.open);', [view]);
+  const opened = () => executeScript(sessionId, 'return document.querySelector(arguments[0])?.getAttribute("aria-expanded") === "true";', [view]);
   const toggleDetails = async (open) => {
-    if (await opened() !== open) await clickElement(sessionId, await findElement(sessionId, view + " > summary"));
+    if (await opened() !== open) await clickElement(sessionId, await findElement(sessionId, view));
     await waitFor(async () => (await opened()) === open, 5000, "O menu Visualização não alternou.", 100);
   };
   const choices = () => executeScript(sessionId, `
@@ -20317,6 +20327,7 @@ async function verifyWorkspaceCommandAccess(sessionId, report, prefix) {
   report.workspaceReview = [];
   await setSessionWindowRect(sessionId, 1920, 1080);
   await selectPoseActorsOnCanvas(sessionId);
+  await revealProjectControl(sessionId, "workspace-project-tab-layers");
   await capture("01-cena", "Selecionar a raposa mantendo a hierarquia e as camadas acessíveis",
     ["viewport-tool-select", "workspace-project-tab-layers"]);
   await click("viewport-open-animation");
@@ -20519,10 +20530,112 @@ async function verifyFloatingStudioPanels(sessionId, projectDir, report, prefix,
   addReportStep(report, "closing_the_native_window_restores_the_dock", "passed");
 }
 
+async function verifyCanvasLayout(sessionId, report, prefix, timeoutMs) {
+  const click = (id) => clickButtonByTestIdNativeWhenReady(sessionId, id);
+  const narrow = process.env.RDS_POSE_VIEWPORT === "949x593";
+  await setSessionWindowRect(sessionId, ...(narrow ? [949, 593] : [1366, 768]));
+  await selectPoseActorsOnCanvas(sessionId);
+  const state = () => readAutomationState(sessionId);
+  const readLayout = (stage, panel) => executeScript(sessionId, `
+    const byId = id => document.querySelector('[data-testid="' + id + '"]');
+    const stage = byId(arguments[0])?.getBoundingClientRect();
+    const panel = byId(arguments[1])?.getBoundingClientRect();
+    const select = byId("viewport-tool-select")?.getBoundingClientRect();
+    const paint = byId("viewport-tool-paint")?.getBoundingClientRect();
+    const vertical = Boolean(select && paint && Math.abs(select.left - paint.left) <= 1 && select.bottom <= paint.top);
+    const separate = Boolean(stage?.width && stage.height && panel?.width && panel.height &&
+      (stage.right <= panel.left + 1 || stage.bottom <= panel.top + 1));
+    return { vertical, separate };
+  `, [stage, panel]);
+
+  const resizeWithKeyboard = async (name) => {
+    const selector = '[role="separator"][aria-controls="' + name + '-diagnostics"]';
+    const before = await executeScript(sessionId, `
+      const splitter = document.querySelector(arguments[0]);
+      splitter?.focus();
+      return splitter && {
+        size: Number(splitter.getAttribute("aria-valuenow")),
+        max: Number(splitter.getAttribute("aria-valuemax")),
+        vertical: splitter.getAttribute("aria-orientation") === "vertical",
+      };
+    `, [selector]);
+    if (!before) fail("Divisor de diagnóstico ausente em " + name);
+    const grow = before.size < before.max;
+    const key = before.vertical ? (grow ? "\uE012" : "\uE014") : (grow ? "\uE013" : "\uE015");
+    await webdriverRequest("POST", `/session/${sessionId}/actions`, { actions: [{
+      type: "key", id: "canvas-diagnostics-resize", actions: [
+        { type: "keyDown", value: key }, { type: "keyUp", value: key },
+      ],
+    }] });
+    return waitFor(async () => {
+      const size = await executeScript(sessionId,
+        'return Number(document.querySelector(arguments[0])?.getAttribute("aria-valuenow"));', [selector]);
+      return size > 0 && size !== before.size ? { from: before.size, to: size } : false;
+    }, 5000, "O divisor de diagnóstico não respondeu ao teclado em " + name, 100);
+  };
+
+  const before = await state();
+  await click("viewport-show-sprites");
+  await click("viewport-show-BG_A");
+  const hidden = await executeScript(sessionId, `
+    return ["sprites", "BG_A"].every(id => document.querySelector('[data-testid="viewport-show-' + id + '"]')?.getAttribute("aria-pressed") === "false")
+      && document.querySelector('[data-testid="viewport-show-BG_B"]')?.getAttribute("aria-pressed") === "true";
+  `);
+  const after = await state();
+  if (!hidden || before.sceneRevision !== after.sceneRevision || before.selectedEntityId !== after.selectedEntityId) {
+    fail("A visibilidade dos componentes mudou a cena ou o estado de outro plano.");
+  }
+  await click("viewport-show-BG_A");
+  await click("viewport-show-sprites");
+  await click("viewport-view-options");
+  const sceneLayout = await waitFor(async () => {
+    const layout = await readLayout("viewport-scene-stage", "viewport-scene-diagnostics");
+    return layout.vertical && layout.separate && layout;
+  }, 10000, "Ferramentas ou diagnóstico da Cena fora da disposição esperada.");
+  const sceneResize = await resizeWithKeyboard("scene");
+  addReportArtifact(report, await captureScreenshot(sessionId, prefix + "-canvas-scene.png"), "Cena com ferramentas verticais, visibilidade e diagnóstico");
+  await click("viewport-view-options");
+
+  await click("viewport-open-animation");
+  await click("character-occurrence-o2");
+  await click("viewport-open-pixels");
+  await waitFor(async () => (await state())?.studio?.focus?.task === "pixels", 10000, "Pixels não abriu pelo seletor.");
+  await waitFor(() => executeScript(sessionId, `return Boolean(document.querySelector('[data-testid="pixel-canvas"]')); `),
+    12000, "O Canvas de Pixels não carregou.", 100);
+  addReportArtifact(report, await captureScreenshot(sessionId, prefix + "-canvas-pixels.png"), "Pixels mantém o sprite e a ocorrência selecionados");
+  await click("viewport-workspace-scene");
+  await waitFor(async () => {
+    const current = await state();
+    return current?.activeWorkspace === "scene" && current.selectedEntityId === "raposa" && current.studio?.focus?.occurrenceId === "o2";
+  }, 10000, "A volta à Cena perdeu a raposa ou a ocorrência.");
+  await click("workspace-rail-game");
+  await click("viewport-game-diagnostics-toggle");
+  const gameLayout = await waitFor(async () => {
+    const layout = await readLayout("viewport-game-stage", "viewport-game-diagnostics");
+    return layout.separate && layout;
+  }, 10000, "Diagnóstico do Teste sobre a imagem.");
+  const gameResize = await resizeWithKeyboard("game");
+  addReportArtifact(report, await captureScreenshot(sessionId, prefix + "-canvas-test.png"), "Diagnóstico separado da imagem do Teste");
+  addReportStep(report, "canvas_vertical_switch_visibility_and_diagnostics", "passed", { narrow, sceneLayout, gameLayout, sceneResize, gameResize });
+  if (process.env.RDS_CANVAS_PROOF_ROM === "1") {
+    const rom = await runBuildRunAndCollect(sessionId, "Canvas e diagnóstico da ROM", timeoutMs, report, prefix, { nativeClick: true });
+    const isOpen = await executeScript(sessionId,
+      'return document.querySelector(\'[data-testid="viewport-game-diagnostics-toggle"]\')?.getAttribute("aria-expanded") === "true";');
+    if (!isOpen) await click("viewport-game-diagnostics-toggle");
+    const layout = await waitFor(async () => {
+      const current = await readLayout("viewport-game-stage", "viewport-game-diagnostics");
+      return current.separate && current;
+    }, 10000, "O diagnóstico sobrepôs a imagem da ROM.");
+    addReportArtifact(report, await captureScreenshot(sessionId, prefix + "-canvas-rom.png"), "ROM em execução com diagnóstico externo");
+    addReportStep(report, "canvas_diagnostics_with_loaded_rom", "passed", { narrow, layout, sha256: rom.rom_sha256 });
+  }
+
+}
+
 async function runPoseCadenceScenario(sessionId, projectDir, app, timeoutMs) {
   const revision = process.env.RDS_POSE_PROOF || "baseline";
   const occlusionModes = ["occlusion", "occlusion-region", "occlusion-motion"];
-  if (!["baseline", "aligned-4", "journey", "events", "boxes", "playback", "workspace", "linked-atlas", "asset-replace", "terrain", "seam", "wave", "hud", "guides", "lighting", "advanced", "advanced-flash", "floating", "ring", "water-tile", "ice-path", ...occlusionModes, ...indexedEffectModes].includes(revision)) {
+  if (!["baseline", "aligned-4", "journey", "events", "boxes", "playback", "workspace", "canvas-layout", "linked-atlas", "asset-replace", "terrain", "seam", "wave", "hud", "guides", "lighting", "advanced", "advanced-flash", "floating", "ring", "water-tile", "ice-path", ...occlusionModes, ...indexedEffectModes].includes(revision)) {
     fail(`RDS_POSE_PROOF desconhecido: ${revision}.`);
   }
   const prefix = `pose-cadence-${artifactTimestamp()}`;
@@ -20545,6 +20658,13 @@ async function runPoseCadenceScenario(sessionId, projectDir, app, timeoutMs) {
       await waitFor(async () => (await readAutomationState(sessionId))?.activeProjectDir === projectDir, 60000, "A sala não abriu.");
       if (revision === "water-tile") await verifyWaterTile(sessionId, projectDir, report, prefix);
       else await verifyIcePath(sessionId, projectDir, report, prefix, timeoutMs);
+      report.status = "passed";
+      return;
+    }
+    if (revision === "canvas-layout") {
+      await openSavedProjectWizard(sessionId, projectDir);
+      await waitFor(async () => (await readAutomationState(sessionId))?.activeProjectDir === projectDir, 60000, "A sala de poses não abriu.");
+      await verifyCanvasLayout(sessionId, report, prefix, timeoutMs);
       report.status = "passed";
       return;
     }
@@ -22675,7 +22795,21 @@ function formatLiveStatus(status) {
   ].join("\n");
 }
 
+async function revealProjectControl(sessionId, testId) {
+  if (!testId?.startsWith("hierarchy-") && !testId?.startsWith("workspace-project-tab-")) return;
+  const opener = '[data-testid="workspace-project-toggle"]';
+  if (await executeScript(sessionId, `return document.querySelector(arguments[0])?.getAttribute("aria-expanded") === "false";`, [opener])) {
+    await clickElement(sessionId, await findElement(sessionId, opener));
+  }
+  const projectTab = '[data-testid="workspace-project-tab-scene"]';
+  if (testId.startsWith("hierarchy-") && await executeScript(sessionId,
+    `return document.querySelector(arguments[0])?.getAttribute("aria-selected") === "false";`, [projectTab])) {
+    await clickElement(sessionId, await findElement(sessionId, projectTab));
+  }
+}
+
 async function findElement(sessionId, selector) {
+  await revealProjectControl(sessionId, /^\[data-testid=["']([\w-]+)["']\]/.exec(selector)?.[1]);
   const response = await webdriverRequest("POST", `/session/${sessionId}/element`, {
     using: "css selector",
     value: selector,
@@ -22695,6 +22829,7 @@ async function clickElement(sessionId, elementId) {
 }
 
 async function clickByTestId(sessionId, testId) {
+  await revealProjectControl(sessionId, testId);
   const result = await executeScript(
     sessionId,
     `
@@ -22720,6 +22855,7 @@ async function clickByTestId(sessionId, testId) {
 }
 
 async function setInputByTestIdNative(sessionId, testId, value) {
+  await revealProjectControl(sessionId, testId);
   const focused = await executeScript(
     sessionId,
     `
@@ -22741,6 +22877,7 @@ async function setInputByTestIdNative(sessionId, testId, value) {
 }
 
 async function activateByTestIdWithEnter(sessionId, testId) {
+  await revealProjectControl(sessionId, testId);
   const visible = await executeScript(
     sessionId,
     `const element = document.querySelector('[data-testid="' + String(arguments[0]) + '"]'); if (!(element instanceof HTMLElement)) return false; element.scrollIntoView({ block: "center", inline: "center" }); element.focus(); return true;`,
@@ -22834,6 +22971,7 @@ async function inspectNativeButtonTarget(sessionId, testId) {
 }
 
 async function clickButtonByTestIdNative(sessionId, testId, label = testId, options = {}) {
+  await revealProjectControl(sessionId, testId);
   if (testId.startsWith("shell-persona-") && !options.expectBlocked) {
     const closed = await executeScript(sessionId, `return document.querySelector('[data-testid="shell-persona-selector"]')?.closest('details')?.open === false;`);
     if (closed) {
@@ -22860,6 +22998,7 @@ async function clickButtonByTestIdNative(sessionId, testId, label = testId, opti
 }
 
 async function clickButtonByTestIdNativeWhenReady(sessionId, testId, label = testId, timeoutMs = 30000) {
+  await revealProjectControl(sessionId, testId);
   let lastDiagnostic = null;
   try {
     await waitFor(
@@ -30465,6 +30604,7 @@ async function clickButtonByTextAtCoordinates(sessionId, expectedText) {
 }
 
 async function clickButtonByTestId(sessionId, testId) {
+  await revealProjectControl(sessionId, testId);
   const clicked = await executeScript(
     sessionId,
     `

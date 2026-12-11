@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import Icon from "../common/Icon";
 
 import { getEntityDisplayName } from "../../core/entityDisplay";
@@ -40,10 +41,18 @@ export default function RuntimeInspectOverlay({
   canvas,
   renderedFrames,
   paused,
+  toolbarTarget,
+  diagnosticsTarget,
+  diagnosticsOpen = true,
+  onInspect,
 }: {
   canvas: HTMLCanvasElement | null;
   renderedFrames: number;
   paused: boolean;
+  toolbarTarget?: HTMLElement | null;
+  diagnosticsTarget?: HTMLElement | null;
+  diagnosticsOpen?: boolean;
+  onInspect?: () => void;
 }) {
   const link = useEditorStore((state) => state.lastRuntimeLink);
   const romSha256 = useEditorStore((state) => state.emulatorRomIdentity?.sha256 ?? null);
@@ -52,7 +61,8 @@ export default function RuntimeInspectOverlay({
   const openStudioEditor = useEditorStore((state) => state.openStudioEditor);
   const logMessage = useEditorStore((state) => state.logMessage);
 
-  const [active, setActive] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
+  const active = inspecting && diagnosticsOpen;
   const [layers, setLayers] = useState<Record<InspectLayer, boolean>>({
     scene: true,
     characters: true,
@@ -260,16 +270,16 @@ export default function RuntimeInspectOverlay({
   };
   const currentPixel = readingPixel && paused && pixel?.frame === renderedFrames && pixel.epoch === coreEpoch && pixel.rom === romSha256 ? pixel : null;
 
-  return (
-    <>
-      <div className="absolute -top-8 left-0 flex items-center gap-2 text-[10px]" data-testid="inspect-toolbar">
+  const toolbar = (
+      <div className="flex items-center gap-2 text-[10px]" data-testid="inspect-toolbar">
         <button
           type="button"
           data-testid="inspect-toggle"
           aria-pressed={active}
           title="Inspecionar: destacar e selecionar elementos do quadro pausado"
           onClick={() => {
-            setActive((value) => !value);
+            if (!active) onInspect?.();
+            setInspecting(!active);
             setChoices(null);
             setMessage(null);
             setReadingPixel(false);
@@ -279,6 +289,10 @@ export default function RuntimeInspectOverlay({
         >
           ◎ Inspecionar
         </button>
+      </div>
+  );
+  const details = active ? <div className="grid gap-2">
+        <div className="flex flex-wrap gap-2 text-[10px]">
         {active ? <button type="button" disabled={!paused} aria-pressed={readingPixel} data-testid="inspect-read-pixel"
           onClick={() => { setReadingPixel((current) => !current); setPixel(null); setChoices(null); setMessage(null); }}
           className="rounded border border-[#45475a] px-2 py-0.5 text-[#cdd6f4] aria-pressed:border-[#f97316] disabled:opacity-50">
@@ -304,79 +318,16 @@ export default function RuntimeInspectOverlay({
               </label>
             ))
           : null}
-      </div>
-      {active ? (
-        <div
-          data-testid="inspect-overlay"
-          data-sampled-frame={sample?.at.renderedFrames ?? ""}
-          data-candidates={visible.length}
-          className="absolute inset-0 cursor-crosshair"
-          style={{ margin: canvas?.clientLeft ?? 0 }}
-          onClick={handleClick}
-        >
-          {layers.collisions && sample && sample.at.renderedFrames === renderedFrames && linkMatches
-            ? sample.boxes.map((box, index) => (
-                <div
-                  key={`box-${index}`}
-                  data-testid={`inspect-collision-${box.kind}`}
-                  data-entity={box.entity_id}
-                  className={`pointer-events-none absolute border ${box.kind === "attack" ? "border-dashed border-[#ef4444]" : box.kind === "body" ? "border-[#3b82f6]" : "border-[#a3a3a3] bg-[#a3a3a3]/15"}`}
-                  style={{ left: box.rect.x * scaleX, top: box.rect.y * scaleY, width: box.rect.w * scaleX, height: box.rect.h * scaleY }}
-                />
-              ))
-            : null}
-          {layers.audio && sample && sample.at.renderedFrames === renderedFrames && linkMatches ? (
-            <ul
-              data-testid="inspect-audio-events"
-              data-frame={sample.at.renderedFrames}
-              className="absolute right-1 top-1 max-w-[50%] space-y-0.5 rounded bg-black/80 p-1 text-[9px] text-[#fde68a]"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {sample.audio.length === 0 ? <li>Nenhum evento sonoro no build.</li> : null}
-              {sample.audio.map((row) => (
-                <li key={row.entity_id} data-testid={`inspect-audio-${row.entity_id}`} data-fired={row.fired} data-last={row.last?.id ?? ""} className="flex items-center gap-1">
-                  <Icon name="sound" size={11} className="shrink-0" />
-                  <span>
-                    {name(row.entity_id)}: {row.fired} disparo(s)
-                    {row.last ? ` · último “${row.last.sound}” em ${row.last.occurrence}, tick ${row.last.tick}` : ""}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {visible.map((candidate) => (
-            <div
-              key={`${candidate.kind}-${candidate.entity_id}`}
-              data-testid={`inspect-box-${candidate.entity_id}`}
-              data-kind={candidate.kind}
-              data-palette-bank={link?.palette?.entities[candidate.entity_id]?.[0] ?? ""}
-              className={`pointer-events-none absolute border-2 ${candidate.kind === "tilemap" ? "border-[#22d3ee]" : candidate.kind === "hud" ? "border-[#ec4899]" : "border-[#f97316]"}`}
-              style={{
-                left: candidate.rect.x * scaleX,
-                top: candidate.rect.y * scaleY,
-                width: candidate.rect.w * scaleX,
-                height: candidate.rect.h * scaleY,
-              }}
-            >
-              <span
-                className={`absolute -top-4 left-0 whitespace-nowrap px-1 text-[9px] font-semibold text-black ${candidate.kind === "tilemap" ? "bg-[#22d3ee]" : candidate.kind === "hud" ? "bg-[#ec4899]" : "bg-[#f97316]"}`}
-              >
-                {candidate.kind === "tilemap" ? "BG" : candidate.kind === "hud" ? "TEXTO" : "SPRITE"} · {name(candidate.entity_id)}
-                {link?.palette?.entities[candidate.entity_id]
-                  ? ` · paleta ${link.palette.entities[candidate.entity_id][2]} (banco ${link.palette.entities[candidate.entity_id][0]}, planejado)`
-                  : ""}
-              </span>
-            </div>
-          ))}
+        </div>
           {status ? (
-            <div data-testid="inspect-status" className="absolute bottom-1 left-1 rounded bg-black/80 px-2 py-1 text-[10px] text-[#fbbf24]">
+            <div data-testid="inspect-status" className="rounded border border-[var(--rds-border-default)] px-2 py-1 text-[10px] text-[var(--rds-status-warning)]">
               {status}
             </div>
           ) : null}
           {!linkMatches && romSha256 ? (
             <div
               data-testid="inspect-rex"
-              className="absolute left-1 top-1 max-w-[70%] rounded border border-[#45475a] bg-[#11111b]/95 p-1.5 text-[10px] text-[#cdd6f4]"
+              className="rounded border border-[var(--rds-border-default)] p-1.5 text-[10px]"
               onClick={(e) => e.stopPropagation()}
             >
               <p className="font-semibold">ROM sem vínculo deste projeto</p>
@@ -416,12 +367,12 @@ export default function RuntimeInspectOverlay({
             </div>
           ) : null}
           {message ? (
-            <div role="alert" data-testid="inspect-message" className="absolute bottom-1 right-1 max-w-[60%] rounded bg-black/80 px-2 py-1 text-[10px] text-[#f38ba8]">
+            <div role="alert" data-testid="inspect-message" className="rounded border border-[var(--rds-border-default)] px-2 py-1 text-[10px] text-[var(--rds-status-warning)]">
               {message}
             </div>
           ) : null}
           {currentPixel ? (
-            <div role="status" data-testid="inspect-pixel-result" className="absolute bottom-1 right-1 max-w-[60%] rounded bg-black/85 px-2 py-1 text-[10px] text-[#f8fafc]">
+            <div role="status" data-testid="inspect-pixel-result" className="rounded border border-[var(--rds-border-default)] px-2 py-1 text-[10px]">
               ({currentPixel.x}, {currentPixel.y}) · <span className="font-mono">{currentPixel.color}</span> · quadro {currentPixel.frame}.
               <p>Origem do pixel desconhecida. Os candidatos vêm do vínculo e da posição dos objetos.</p>
             </div>
@@ -431,7 +382,7 @@ export default function RuntimeInspectOverlay({
               role="dialog"
               aria-label="Escolha o elemento"
               data-testid="inspect-choices"
-              className="absolute left-1 top-1 rounded border border-[#45475a] bg-[#11111b] p-1 text-[10px]"
+              className="rounded border border-[var(--rds-border-default)] p-1 text-[10px]"
               onClick={(e) => e.stopPropagation()}
             >
               <p className="mb-1 text-[#a6adc8]">{readingPixel ? "Abrir um candidato do vínculo" : "Vários elementos aqui — escolha"}</p>
@@ -449,6 +400,75 @@ export default function RuntimeInspectOverlay({
               ))}
             </div>
           ) : null}
+          {layers.audio && sample && sample.at.renderedFrames === renderedFrames && linkMatches ? (
+            <ul
+              data-testid="inspect-audio-events"
+              data-frame={sample.at.renderedFrames}
+              className="space-y-0.5 rounded border border-[var(--rds-border-default)] p-1 text-[10px]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {sample.audio.length === 0 ? <li>Nenhum evento sonoro no build.</li> : null}
+              {sample.audio.map((row) => (
+                <li key={row.entity_id} data-testid={`inspect-audio-${row.entity_id}`} data-fired={row.fired} data-last={row.last?.id ?? ""} className="flex items-center gap-1">
+                  <Icon name="sound" size={11} className="shrink-0" />
+                  <span>
+                    {name(row.entity_id)}: {row.fired} disparo(s)
+                    {row.last ? ` · último “${row.last.sound}” em ${row.last.occurrence}, tick ${row.last.tick}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+  </div> : null;
+
+  return (
+    <>
+      {toolbarTarget === undefined ? toolbar : toolbarTarget && createPortal(toolbar, toolbarTarget)}
+      {diagnosticsTarget === undefined ? details : diagnosticsTarget && createPortal(details, diagnosticsTarget)}
+      {active ? (
+        <div
+          data-testid="inspect-overlay"
+          data-sampled-frame={sample?.at.renderedFrames ?? ""}
+          data-candidates={visible.length}
+          className="absolute inset-0 cursor-crosshair"
+          style={{ margin: canvas?.clientLeft ?? 0 }}
+          onClick={handleClick}
+        >
+          {layers.collisions && sample && sample.at.renderedFrames === renderedFrames && linkMatches
+            ? sample.boxes.map((box, index) => (
+                <div
+                  key={`box-${index}`}
+                  data-testid={`inspect-collision-${box.kind}`}
+                  data-entity={box.entity_id}
+                  className={`pointer-events-none absolute border ${box.kind === "attack" ? "border-dashed border-[#ef4444]" : box.kind === "body" ? "border-[#3b82f6]" : "border-[#a3a3a3] bg-[#a3a3a3]/15"}`}
+                  style={{ left: box.rect.x * scaleX, top: box.rect.y * scaleY, width: box.rect.w * scaleX, height: box.rect.h * scaleY }}
+                />
+              ))
+            : null}
+          {visible.map((candidate) => (
+            <div
+              key={`${candidate.kind}-${candidate.entity_id}`}
+              data-testid={`inspect-box-${candidate.entity_id}`}
+              data-kind={candidate.kind}
+              data-palette-bank={link?.palette?.entities[candidate.entity_id]?.[0] ?? ""}
+              className={`pointer-events-none absolute border-2 ${candidate.kind === "tilemap" ? "border-[#22d3ee]" : candidate.kind === "hud" ? "border-[#ec4899]" : "border-[#f97316]"}`}
+              style={{
+                left: candidate.rect.x * scaleX,
+                top: candidate.rect.y * scaleY,
+                width: candidate.rect.w * scaleX,
+                height: candidate.rect.h * scaleY,
+              }}
+            >
+              <span
+                className={`absolute -top-4 left-0 whitespace-nowrap px-1 text-[9px] font-semibold text-black ${candidate.kind === "tilemap" ? "bg-[#22d3ee]" : candidate.kind === "hud" ? "bg-[#ec4899]" : "bg-[#f97316]"}`}
+              >
+                {candidate.kind === "tilemap" ? "BG" : candidate.kind === "hud" ? "TEXTO" : "SPRITE"} · {name(candidate.entity_id)}
+                {link?.palette?.entities[candidate.entity_id]
+                  ? ` · paleta ${link.palette.entities[candidate.entity_id][2]} (banco ${link.palette.entities[candidate.entity_id][0]}, planejado)`
+                  : ""}
+              </span>
+            </div>
+          ))}
         </div>
       ) : null}
     </>

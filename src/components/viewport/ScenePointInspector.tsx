@@ -1,4 +1,3 @@
-import Dialog from "../common/Dialog";
 import type { SceneArtworkOrigin, SceneArtworkSample } from "./sceneArtworkRenderer";
 
 export type SceneProbePoint = { x: number; y: number };
@@ -12,9 +11,13 @@ export default function ScenePointInspector({ probe, onClose, onRead, onPick, on
   onOpen: (origin: SceneArtworkOrigin, target: "asset" | "logic" | "layer" | "palette") => void;
 }) {
   return (
-    <Dialog title="Inspecionar este ponto" open={probe !== null} onClose={onClose} testId="scene-point-inspector"
-      description="Contribuições do Canvas, da frente para trás. Consulte o quadro pausado para ver o pixel apresentado pelo core.">
-      {probe ? (
+    probe ? <section aria-label="Inspecionar este ponto" data-testid="scene-point-inspector" className="space-y-2 border-b border-[var(--rds-border-default)] pb-2">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold">Inspecionar este ponto</h3>
+        <button type="button" onClick={onClose} data-testid="scene-probe-close" className="rds-command-button">Fechar</button>
+      </div>
+      <p className="text-xs text-[var(--rds-text-secondary)]">Contribuições do Canvas, da frente para trás. Consulte o quadro pausado para ver o pixel apresentado pelo core.</p>
+
         <div className="space-y-3">
           <form key={`${probe.point.x},${probe.point.y}`} className="flex flex-wrap items-end gap-2 text-xs" onSubmit={(event) => {
             event.preventDefault();
@@ -54,7 +57,6 @@ export default function ScenePointInspector({ probe, onClose, onRead, onPick, on
             </ol>
           ) : !probe.error ? <p role="status" className="text-sm">Nenhum recurso visível nesse ponto.</p> : null}
         </div>
-      ) : null}
-    </Dialog>
+    </section> : null
   );
 }

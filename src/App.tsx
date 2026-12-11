@@ -37,6 +37,7 @@ import Console from "./components/common/Console";
 import LayoutSplitter, { type LayoutResizeIntent } from "./components/common/LayoutSplitter";
 import WorkspaceTabs from "./components/common/WorkspaceTabs";
 import SceneWorkspaceDock from "./components/common/SceneWorkspaceDock";
+import { useTransientProjectPane } from "./components/common/useTransientProjectPane";
 import { PaletteSummary } from "./components/inspector/PalettePanel";
 import { StudioContextBar } from "./components/common/StudioContextBar";
 import SceneHistoryDialog from "./components/common/SceneHistoryDialog";
@@ -1728,7 +1729,31 @@ export default function App() {
   const propertiesDrag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   const propertiesDropClick = useRef(false);
   const [focusedShell, setFocusedShell] = useState(false);
-  const [compactPanel, setCompactPanel] = useState<"hierarchy" | "canvas" | "inspector">("canvas");
+  const [compactPanel, setCompactPanel] = useState<"canvas" | "inspector">("canvas");
+  const [projectPeek, setProjectPeek] = useState(false);
+  const projectPaneTrigger = useRef<HTMLButtonElement>(null);
+  const [projectPaneHost] = useState(() => {
+    const host = document.createElement("div");
+    host.className = "h-full min-h-0";
+    return host;
+  });
+  const [projectDockHosts] = useState(() => {
+    const project = document.createElement("div");
+    const layers = document.createElement("div");
+    project.className = layers.className = "h-full min-h-0";
+    return { project, layers };
+  });
+  const mountProjectPane = useCallback((node: HTMLDivElement | null) => {
+    if (node) node.append(projectPaneHost);
+    else projectPaneHost.remove();
+  }, [projectPaneHost]);
+  const mountProjectTree = useCallback((node: HTMLDivElement | null) => {
+    if (node) node.append(projectDockHosts.project);
+  }, [projectDockHosts]);
+  const mountProjectLayers = useCallback((node: HTMLDivElement | null) => {
+    if (node) node.append(projectDockHosts.layers);
+  }, [projectDockHosts]);
+  const closeProjectPeek = useCallback(() => setProjectPeek(false), []);
   const [materialDock, setMaterialDock] = useState<HTMLDivElement | null>(null);
   const [hiddenSidePanels, setHiddenSidePanels] = useState({ left: false, right: false });
   const [shellWidth, setShellWidth] = useState(
@@ -2016,31 +2041,42 @@ export default function App() {
   const layoutKey = workspaceLayoutKey(activeWorkspace, shellDensity);
   const compactShell = shellWidth < 960;
   const propertiesLeft = activeWorkspace === "scene" && sceneDesk.propertiesLeft;
-  const layoutRevision = `${layoutKey}:${propertiesLeft}:${focusedShell}`;
+  const projectPaneAvailable = activeWorkspace === "scene" && !focusedShell && !showProjectWizard;
+  const projectPinned = projectPaneAvailable && sceneDesk.projectPinned === true;
+  const projectTemporary = projectPaneAvailable && !projectPinned && projectPeek;
+  const projectSide = propertiesLeft ? "right" : "left";
+  const layoutRevision = `${layoutKey}:${propertiesLeft}:${focusedShell}:${projectPinned}`;
   const splitTimeline = activeWorkspace === "scene" && activeViewportTab === "scene" && sceneDesk.desk === "animate" && !focusedShell;
   const sceneDocks = activeWorkspace === "scene" && !focusedShell ? sceneDesk.docks : undefined;
+  const projectDockVisible = !sceneDocks || (["project", "layers"] as const).some((panel) => {
+    const target = sceneDocks.destinations[panel];
+    return target === "floating" || (target !== "hidden" && !sceneDocks.collapsed.includes(target)
+      && sceneDocks.active[target] === panel);
+  });
   const floating = useFloatingStudioPanels(useCallback((reason: string) => {
     useEditorStore.getState().logMessage("error", "O painel não abriu em outra janela. A disposição atual foi recuperada. " + reason);
   }, []));
   const leftMinimum = propertiesLeft ? 320 : 200;
   const rightMinimum = propertiesLeft ? 200 : 320;
-  const leftAvailable = propertiesLeft ? shellConfig.showRight : shellConfig.showLeft;
-  const rightAvailable = propertiesLeft ? shellConfig.showLeft : shellConfig.showRight;
+  const leftAvailable = propertiesLeft ? shellConfig.showRight : projectPinned;
+  const rightAvailable = propertiesLeft ? projectPinned : shellConfig.showRight;
   const workspaceDefaultLayout = placeScenePanels(shellConfig.panels, propertiesLeft);
   const compactVisiblePanel = focusedShell ||
-    (compactPanel === "hierarchy" && !shellConfig.showLeft) ||
     (compactPanel === "inspector" && !shellConfig.showRight)
     ? "canvas"
     : compactPanel;
-  const compactTabs: ["canvas" | "hierarchy" | "inspector", string][] = [
+  const compactTabs: ["canvas" | "inspector", string][] = [
     ...(propertiesLeft && !focusedShell ? [["inspector", "Propriedades"]] as ["inspector", string][] : []),
     ["canvas", workspaceMeta.label],
-    ...(shellConfig.showLeft && !focusedShell ? [["hierarchy", "Projeto e camadas"]] as ["hierarchy", string][] : []),
     ...(shellConfig.showRight && !propertiesLeft && !focusedShell ? [["inspector", "Propriedades"]] as ["inspector", string][] : []),
   ];
   useEffect(() => {
     setCompactPanel(activeWorkspace === "debug" && shellConfig.showRight ? "inspector" : "canvas");
   }, [activeWorkspace, compactShell, shellConfig.showRight]);
+  useEffect(() => {
+    if (!projectPaneAvailable) closeProjectPeek();
+  }, [projectPaneAvailable, closeProjectPeek]);
+  useTransientProjectPane(projectTemporary, closeProjectPeek, projectPaneTrigger);
   const defaultRightMode = shellConfig.defaultRightMode;
   const shortcutConflicts = findShortcutConflicts(shortcuts);
   const paletteCommands = useMemo(() => getPaletteCommands(shortcuts).filter((command) =>
@@ -2308,7 +2344,17 @@ export default function App() {
     if (!group || !element || !("center" in group.getLayout())) return;
     const width = Array.from(element.children).reduce((sum, pane) =>
       pane instanceof HTMLElement && pane.hasAttribute("data-panel") ? sum + pane.offsetWidth : sum, 0);
-    const fitted = fitWorkspaceLayout(nextLayout, width, leftAvailable ? leftMinimum : 0, rightAvailable ? rightMinimum : 0);
+    let visibleLayout = nextLayout;
+    if (activeWorkspace === "scene") {
+      const projectWidth = nextLayout[projectSide];
+      const reservedProjectWidth = projectPinned
+        ? projectWidth || Math.min(nextLayout.center - 20, workspaceDefaultLayout[projectSide])
+        : 0;
+      visibleLayout = {
+        ...nextLayout, [projectSide]: reservedProjectWidth, center: nextLayout.center + projectWidth - reservedProjectWidth,
+      };
+    }
+    const fitted = fitWorkspaceLayout(visibleLayout, width, leftAvailable ? leftMinimum : 0, rightAvailable ? rightMinimum : 0);
     updateHiddenSidePanels(group.setLayout(fitted));
   }
 
@@ -2343,6 +2389,29 @@ export default function App() {
     localStorage.setItem(`${layoutKey}::current`, JSON.stringify({ layout: semanticWidths }));
   }
 
+  function layoutWithProjectWidth(layout: LayoutMap): LayoutMap {
+    if (activeWorkspace !== "scene" || projectPinned || layout[projectSide] > 0) return layout;
+    const width = Math.min(layout.center - 20, getRememberedLayout()[projectSide]);
+    if (width <= 0) return layout;
+    return { ...layout, [projectSide]: width, center: layout.center - width };
+  }
+
+  function changeProjectPin(pinned: boolean) {
+    setProjectPeek(false);
+    setSceneDesk((current) => {
+      const panel = current.projectTab === "layers" ? "layers" : "project";
+      const target = current.docks?.destinations[panel];
+      return {
+        ...current,
+        projectPinned: pinned,
+        docks: pinned && current.docks && target
+          ? moveSceneDockPanel(current.docks, panel, target === "hidden" ? projectSide : target)
+          : current.docks,
+      };
+    });
+    if (!pinned) projectPaneTrigger.current?.focus();
+  }
+
   function changeSceneDesk(desk: SceneDesk) {
     setSceneDesk((current) => ({
       ...current, desk,
@@ -2357,7 +2426,7 @@ export default function App() {
 
   function moveProperties() {
     const previous = getCurrentLayout() ?? getRememberedLayout();
-    rememberLayout(previous);
+    rememberLayout(layoutWithProjectWidth(previous));
     setSceneDesk((current) => ({ ...current, propertiesLeft: !current.propertiesLeft }));
     if (compactShell) setCompactPanel("inspector");
   }
@@ -2369,6 +2438,10 @@ export default function App() {
   }
 
   function sidebarAction(side: "left" | "right", intent?: LayoutResizeIntent) {
+    if (activeWorkspace === "scene" && side === projectSide && !intent) {
+      changeProjectPin(false);
+      return;
+    }
     const panel = side === "left" ? leftPanelRef.current : rightPanelRef.current;
     if (!panel) return;
     const size = panel.getSize();
@@ -2395,7 +2468,7 @@ export default function App() {
     const layout = getCurrentLayout();
     if (layout) {
       updateHiddenSidePanels(layout);
-      rememberLayout(layout);
+      rememberLayout(layoutWithProjectWidth(layout));
     }
   }
 
@@ -2403,7 +2476,7 @@ export default function App() {
     setPropertiesDock(null);
     if (!focusedShell) {
       const currentLayout = getCurrentLayout();
-      if (currentLayout) rememberLayout(currentLayout);
+      if (currentLayout) rememberLayout(layoutWithProjectWidth(currentLayout));
       compactBeforeFocus.current = compactPanel;
       setFocusedShell(true);
       if (consoleVisible) {
@@ -2417,7 +2490,8 @@ export default function App() {
   }
 
   function saveCurrentLayout(name?: string) {
-    const layout = (!focusedShell && getCurrentLayout()) || getRememberedLayout();
+    const current = !focusedShell && getCurrentLayout();
+    const layout = current ? layoutWithProjectWidth(current) : getRememberedLayout();
     const savedName = name?.trim().slice(0, 60) || readWorkspaceLayout(localStorage.getItem(layoutKey))?.name || "Minha disposição";
     localStorage.setItem(layoutKey, JSON.stringify({ layout, scene: sceneDesk, name: savedName, timelinePercent: timelineShareRef.current }));
     logMessage("success", `[Layout] ${savedName} salva para a densidade ${shellDensity}.`);
@@ -2475,7 +2549,7 @@ export default function App() {
       window.cancelAnimationFrame(frame);
       window.cancelAnimationFrame(secondFrame);
     };
-  }, [layoutKey, propertiesLeft, compactShell, focusedShell, showProjectWizard]);
+  }, [layoutRevision, compactShell, sceneDocks !== undefined, showProjectWizard]);
 
   useEffect(() => {
     if (focusedShell) {
@@ -5197,8 +5271,8 @@ export default function App() {
     };
   }, [automationEnabled, rightPanelMode]);
 
-  const hierarchyPanelContent = shellConfig.showLeft ? (
-    <div className="flex h-full min-h-0 flex-col" data-testid="workspace-project-panel">
+  const hierarchyPanelContent = activeWorkspace === "scene" && !(sceneDocks && projectPinned) ? (
+    <div id="workspace-project-pane" className="flex h-full min-h-0 flex-col" data-testid="workspace-project-panel" data-project-pane>
       <WorkspaceTabs<ProjectPanelTab>
         name="workspace-project"
         label="Painéis do projeto"
@@ -5207,13 +5281,9 @@ export default function App() {
         onChange={(projectTab) => setSceneDesk((current) => ({ ...current, projectTab }))}
       />
       <div id="workspace-project-panel-scene" role="tabpanel" aria-labelledby="workspace-project-tab-scene"
-        className="min-h-0 flex-1 overflow-hidden" hidden={sceneDesk.projectTab !== "scene"}>
-        <HierarchyPanel onOpenProject={() => void handleOpenProject()} />
-      </div>
+        className="min-h-0 flex-1 overflow-hidden" hidden={sceneDesk.projectTab !== "scene"} ref={mountProjectTree} />
       <div id="workspace-project-panel-layers" role="tabpanel" aria-labelledby="workspace-project-tab-layers"
-        className="min-h-0 flex-1 overflow-hidden" hidden={sceneDesk.projectTab !== "layers"}>
-        <fieldset className="h-full min-w-0" disabled={Boolean(sms.project)} title={sms.project ? "A receita deste round fixa as camadas de cenário e lutadores." : undefined}><LayerPanel /></fieldset>
-      </div>
+        className="min-h-0 flex-1 overflow-hidden" hidden={sceneDesk.projectTab !== "layers"} ref={mountProjectLayers} />
     </div>
   ) : null;
   const transportAtGame = activeWorkspace === "game" && activeViewportTab === "game"
@@ -5450,12 +5520,13 @@ export default function App() {
     return (
       <Panel key={side} id={side}
         panelRef={left ? leftPanelRef : rightPanelRef}
-        defaultSize={`${workspaceDefaultLayout[side]}%`}
+        defaultSize={available ? `${workspaceDefaultLayout[side]}%` : 0}
         minSize={available && !focusedShell ? (left ? leftMinimum : rightMinimum) : 0}
-        collapsible
-        className={`overflow-hidden ${left ? "border-r" : "border-l"} border-[#313244]`}>
+        collapsible={showProperties || !projectPinned || focusedShell}
+        className={`overflow-hidden ${available ? left ? "border-r" : "border-l" : ""} border-[#313244]`}>
         <div className="h-full min-h-0" inert={!available || focusedShell || hiddenSidePanels[side]}>
-          {showProperties ? inspectorPanelContent : hierarchyPanelContent}
+          {showProperties ? inspectorPanelContent
+            : projectPinned ? <div className="h-full" ref={mountProjectPane} /> : null}
         </div>
       </Panel>
     );
@@ -5473,6 +5544,15 @@ export default function App() {
       data-floating-timeline={floating.open.timeline ? "true" : "false"}
       className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--rds-surface-panel-strong)] text-[var(--rds-text-primary)]"
     >
+      {hierarchyPanelContent && createPortal(hierarchyPanelContent, projectPaneHost, "project-pane")}
+      {activeWorkspace === "scene" && createPortal(
+        <HierarchyPanel onOpenProject={() => void handleOpenProject()} />, projectDockHosts.project, "project-tree",
+      )}
+      {activeWorkspace === "scene" && createPortal(
+        <fieldset className="h-full min-w-0" disabled={Boolean(sms.project)}
+          title={sms.project ? "A receita deste round fixa as camadas de cenário e lutadores." : undefined}><LayerPanel /></fieldset>,
+        projectDockHosts.layers, "project-layers",
+      )}
       {((splitTimeline && !sceneDocks) || floating.open.timeline) && createPortal(timelineContent, floating.hosts.timeline, "studio-timeline")}
       {(liveInspector || floating.open.properties) && createPortal(
         <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Inspector..." />}>
@@ -6301,7 +6381,33 @@ export default function App() {
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <WorkspaceActivityBar activeWorkspace={activeWorkspace} handleWorkspaceSelect={handleWorkspaceSelect}
           unavailable={sms.project ? sms.unavailable : undefined}
-          visible={workspace => Boolean(sms.project) || showAllAreas || isSurfaceVisibleForPersona(workspace, shellPersona)}>
+          visible={workspace => Boolean(sms.project) || showAllAreas || isSurfaceVisibleForPersona(workspace, shellPersona)}
+          projectControls={projectPaneAvailable ? (
+            <div data-project-pane className="rds-project-pane-controls">
+              <button type="button" ref={projectPaneTrigger} data-testid="workspace-project-toggle"
+                className="rds-dock-entry" aria-expanded={projectTemporary || (projectPinned && projectDockVisible)}
+                aria-controls={projectPinned && sceneDocks ? "scene-custom-docks"
+                  : projectTemporary || projectPinned ? "workspace-project-pane" : undefined}
+                onClick={(event) => {
+                  if (projectPinned) changeProjectPin(!projectDockVisible);
+                  else if (projectTemporary) closeProjectPeek();
+                  else {
+                    setProjectPeek(true);
+                    if (event.detail === 0) requestAnimationFrame(() => {
+                      projectPaneHost.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+                    });
+                  }
+                }}>
+                <Icon name="studio-files" size={20} /><span>Projeto e camadas</span>
+              </button>
+              {(projectTemporary || projectPinned) && (
+                <button type="button" className="rds-project-pane-pin" aria-pressed={projectPinned}
+                  data-testid="workspace-project-pin" onClick={() => changeProjectPin(!projectPinned)}>
+                  <Icon name="pin" size={14} /><span>Fixar</span>
+                </button>
+              )}
+            </div>
+          ) : undefined}>
           <div className="flex shrink-0 flex-wrap justify-center gap-1 border-t border-[var(--rds-border-subtle)] p-1.5">
             {activeWorkspace === "scene" && !focusedShell && !sceneDocks && (
               <button type="button" title="Personalizar painéis do espaço de trabalho" data-testid="workspace-customize-docks"
@@ -6324,7 +6430,8 @@ export default function App() {
             {!compactShell && !focusedShell && !sceneDocks ? (["left", "right"] as const).map((side) => {
               if (!(side === "left" ? leftAvailable : rightAvailable)) return null;
               const isProperties = propertiesLeft === (side === "left");
-              const name = isProperties ? (activeWorkspace === "debug" ? "Ferramentas" : "Propriedades") : "Projeto e camadas";
+              if (!isProperties) return null;
+              const name = activeWorkspace === "debug" ? "Ferramentas" : "Propriedades";
               const expanded = !hiddenSidePanels[side];
               const label = `${expanded ? "Recolher" : "Fixar"} ${name}`;
               return <button key={side} type="button" title={label} aria-label={label} aria-expanded={expanded} aria-controls={side}
@@ -6356,30 +6463,41 @@ export default function App() {
           </div>
         ) : null}
         {sceneDocks ? (
-          <SceneWorkspaceDock layout={sceneDocks}
-            onChange={(docks) => setSceneDesk((current) => ({ ...current, docks }))}
+          <SceneWorkspaceDock layout={sceneDocks} showProjectPanels={projectPinned} projectHosts={projectDockHosts}
+            onChange={(docks, selected) => {
+              const projectTab = selected === "layers" ? "layers" : selected === "project" ? "scene" : undefined;
+              const pin = (selected === "project" || selected === "layers") && docks.destinations[selected] !== "hidden";
+              if (pin) closeProjectPeek();
+              setSceneDesk((current) => ({
+                ...current, docks,
+                projectTab: projectTab ?? current.projectTab,
+                projectPinned: pin || current.projectPinned,
+              }));
+            }}
             onReset={() => setSceneDesk((current) => ({ ...current, docks: undefined }))}
             canvas={workspaceEditor}
             panels={{
-              project: <HierarchyPanel onOpenProject={() => void handleOpenProject()} />,
-              layers: <fieldset className="h-full min-w-0" disabled={Boolean(sms.project)}
-                title={sms.project ? "A receita deste round fixa as camadas de cenário e lutadores." : undefined}><LayerPanel /></fieldset>,
+              project: null,
+              layers: null,
               colors: <div className="h-full overflow-auto">{sms.project ? sms.palettes : <PaletteSummary />}</div>,
               properties: inspectorPanelContent,
               timeline: timelineContent,
             }}
           />
         ) : compactShell ? (
-          <div data-testid="compact-workspace-shell" className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            <WorkspaceTabs name="compact-shell" label="Painéis do workspace" tabs={compactTabs}
-              value={compactVisiblePanel} onChange={setCompactPanel} />
-            {(["canvas", "hierarchy", "inspector"] as const).map((panel) => (
-              <div key={panel} id={`compact-shell-panel-${panel}`} role="tabpanel"
-                aria-labelledby={`compact-shell-tab-${panel}`} hidden={compactVisiblePanel !== panel}
-                className="min-h-0 min-w-0 flex-1 overflow-hidden">
-                {panel === "canvas" ? workspacePanelContent : panel === "hierarchy" ? hierarchyPanelContent : inspectorPanelContent}
-              </div>
-            ))}
+          <div className="flex min-w-0 flex-1">
+            {projectPinned && <div className={`rds-project-pane-compact ${propertiesLeft ? "order-last" : ""}`} ref={mountProjectPane} />}
+            <div data-testid="compact-workspace-shell" className="flex min-w-0 flex-1 flex-col overflow-hidden">
+              <WorkspaceTabs name="compact-shell" label="Painéis do workspace" tabs={compactTabs}
+                value={compactVisiblePanel} onChange={setCompactPanel} />
+              {(["canvas", "inspector"] as const).map((panel) => (
+                <div key={panel} id={`compact-shell-panel-${panel}`} role="tabpanel"
+                  aria-labelledby={`compact-shell-tab-${panel}`} hidden={compactVisiblePanel !== panel}
+                  className="min-h-0 min-w-0 flex-1 overflow-hidden">
+                  {panel === "canvas" ? workspacePanelContent : inspectorPanelContent}
+                </div>
+              ))}
+            </div>
           </div>
         ) : (
         <Group
@@ -6399,7 +6517,7 @@ export default function App() {
             if (!focusedShell && settledLayoutRef.current === layoutRevision && draggedLayoutRef.current === layoutRevision) {
               draggedLayoutRef.current = null;
               const next = { left: layout.left ?? 0, center: layout.center ?? 100, right: layout.right ?? 0 };
-              rememberLayout(next);
+              rememberLayout(layoutWithProjectWidth(next));
             }
           }}
         >
@@ -6414,6 +6532,8 @@ export default function App() {
           {renderSidePanel("right")}
         </Group>
         )}
+        {projectTemporary && <div className="rds-project-pane-peek" data-side={projectSide}
+          data-project-pane ref={mountProjectPane} />}
       </div>
 
       <ProductionStatusBar

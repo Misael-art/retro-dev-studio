@@ -72,7 +72,7 @@ function WorkspaceRailButton({
       <span aria-hidden="true" className="rds-workspace-icon">
         <Icon name={icon} size={32} />
       </span>
-      <span className="text-[11px] font-medium leading-tight">{label}</span>
+      <span className="rds-workspace-label">{label}</span>
       {badge ? (
         <span
           aria-hidden="true"
@@ -86,11 +86,12 @@ function WorkspaceRailButton({
   return disabled ? <span tabIndex={0} title={title} aria-label={label + ". " + title}>{control}</span> : control;
 }
 
-export default function WorkspaceActivityBar({ activeWorkspace, handleWorkspaceSelect, visible = () => true, unavailable, children }: {
+export default function WorkspaceActivityBar({ activeWorkspace, handleWorkspaceSelect, visible = () => true, unavailable, projectControls, children }: {
   activeWorkspace: EditorWorkspace;
   handleWorkspaceSelect: (id: EditorWorkspace) => void;
   visible?: (surface: typeof WORKSPACE_ITEMS[number]) => boolean;
   unavailable?: (id: EditorWorkspace) => string | undefined;
+  projectControls?: ReactNode;
   children?: ReactNode;
 }) {
   return (
@@ -99,6 +100,7 @@ export default function WorkspaceActivityBar({ activeWorkspace, handleWorkspaceS
           aria-label="Áreas do projeto"
           className="flex w-[88px] shrink-0 flex-col border-r border-[var(--rds-border-subtle)] bg-[var(--rds-surface-base)]"
         >
+          {projectControls}
           <div className="flex flex-1 flex-col gap-3.5 overflow-x-hidden overflow-y-auto px-1.5 py-3">
             {WORKSPACE_GROUPS.map((group) => {
               const groupItems = WORKSPACE_ITEMS.filter(

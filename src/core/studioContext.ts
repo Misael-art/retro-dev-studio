@@ -105,6 +105,7 @@ export function returnLabelFor(task: StudioTask): string {
 export interface StudioNavigation {
   /** Destino; campos omitidos herdam da origem só quando são da mesma entidade. */
   focus: Partial<StudioFocus> & { task: StudioTask };
+  mode?: "switch";
 }
 
 /**
@@ -126,8 +127,17 @@ export function navigateStudio(
   const base = sameEntity ? { ...state.focus } : emptyStudioFocus(nav.focus.task);
   const nextFocus: StudioFocus = { ...base, ...nav.focus };
   const cameras = from.camera ? { ...state.cameras, [from.workspace]: { ...from.camera } } : state.cameras;
-  const returnStack = [...state.returnStack, origin].slice(-STUDIO_RETURN_STACK_LIMIT);
-  return { focus: nextFocus, returnStack, cameras, restoreSeq: state.restoreSeq };
+  let returnStack = [...state.returnStack, origin].slice(-STUDIO_RETURN_STACK_LIMIT);
+  const workspace = STUDIO_TASK_WORKSPACE[nextFocus.task];
+  if (nav.mode === "switch") {
+    const previous = state.returnStack[state.returnStack.length - 1];
+    if (workspace === from.workspace) returnStack = state.returnStack;
+    else if (previous?.workspace === workspace && previous.focus.entityId === nextFocus.entityId) {
+      returnStack = state.returnStack.slice(0, -1);
+    }
+  }
+  const restoreCamera = nav.mode === "switch" && workspace === "scene" && workspace !== from.workspace;
+  return { focus: nextFocus, returnStack, cameras, restoreSeq: state.restoreSeq + (restoreCamera ? 1 : 0) };
 }
 
 export type StudioReturnResult =

@@ -496,17 +496,19 @@ Ordem cumprida no editor: FRAME01, FRAME02, FRAME03, FRAME04, FRAME05, FRAME06. 
 
 <a id="descoberta-ferramentas-canvas"></a>
 
-### Descoberta das ferramentas e espaço de trabalho do Canvas — 09/12/2026, planejado
+### Descoberta das ferramentas e espaço de trabalho do Canvas — 11/12/2026, Experimental
 
-O [estudo do esboço](studio_grafico/ESTUDO_NAVEGACAO_E_FERRAMENTAS_2026-12-09.md) detalha ferramentas, atalhos, estado da interface e limites de Mega Drive, Master System e Super Nintendo. A sequência dá continuidade a [R5](#autoria-visual-robusta-r5) e [R7](#ferramentas-visuais-r7), usando o contexto de edição e o encaixe existentes. A disposição proposta mantém as áreas globais acessíveis e reserva espaço central para o Canvas.
+O [estudo e a matriz da versão atual](studio_grafico/ESTUDO_NAVEGACAO_E_FERRAMENTAS_2026-12-09.md#matriz-versao-atual) registram caminhos, atalhos, estados da interface e limites de Mega Drive, Master System e Super Nintendo. A sequência dá continuidade a [R5](#autoria-visual-robusta-r5) e [R7](#ferramentas-visuais-r7), usando o contexto de edição e o encaixe existentes.
 
-| Ordem | Entrega futura | Aceite |
+| Ordem | Entrega | Aceite |
 | --- | --- | --- |
-| 1 | Contorno do bloco ativo e Projeto/Camadas recolhível, temporário ou fixado. | Reconhecer a área ativa e abrir Projeto/Camadas em um clique. Recolher ao retomar o Canvas. Preservar edição, foco e disposição. |
-| 2 | Coluna de ferramentas e troca rápida Cena · Pixels · Animar. | Encontrar as ferramentas existentes, com nomes, atalhos e motivos de indisponibilidade. Alternar bancadas com a mesma entidade e ocorrência, preservando edição pendente e histórico. |
-| 3 | Divisórias visuais de Sprites, planos e cor de fundo no topo. | Alternar a prévia por componente conforme alvo, modo e receita. A seleção visual mantém o projeto salvo e a saída do build. Expor controles por plano no Teste quando o core oferecer suporte verificado. |
-| 4 | Diagnóstico e inspeção redimensionáveis à direita. | Manter Tilemaps, Colisões, Guias magnéticas e inspeção acessíveis fora da imagem. Adaptar a disposição em janela estreita preservando a área útil, a vista e a operação por teclado. |
+| 1 | Contorno do bloco ativo e Projeto/Camadas recolhível, temporário ou fixado. Implementação Experimental, com aceite Tauri pendente. | Reconhecer a área ativa e abrir Projeto/Camadas em um clique. Recolher ao retomar o Canvas. Preservar edição, foco e disposição. |
+| 2 | Coluna de ferramentas, opções contextuais e troca rápida Cena · Pixels · Animar. Implementação Experimental. | Encontrar as ferramentas existentes, com nomes, atalhos e motivos de indisponibilidade. Alternar bancadas com a mesma entidade e ocorrência, preservando edição pendente e histórico. |
+| 3 | Divisórias de visibilidade da prévia por alvo para Sprites, planos e cor de fundo. Implementação Experimental na Cena. | Alternar a prévia por componente conforme alvo, modo e receita. A seleção visual mantém o projeto salvo e a saída do build. Expor controles por plano no Teste quando o core oferecer suporte verificado. |
+| 4 | Diagnóstico e inspeção redimensionáveis ao lado do Canvas e da imagem do Teste, com encaixe abaixo em janela compacta. Implementação Experimental. | Manter Tilemaps, Colisões, Guias magnéticas e inspeção acessíveis fora da imagem. Adaptar a disposição em janela estreita preservando a área útil, a vista e a operação por teclado. |
 | 5 | Aceite da jornada em Tauri e com iniciantes. | Comparar com a linha de base usando a tarefa Cena → Pixels → Animar → Teste. Validar MD, SMS e uma receita SNES suportada. Registrar acesso às ferramentas, persistência e evidência no emulador para operações que alteram a ROM. |
+
+**Prova no Deck, 11/12/2026.** As etapas 2 a 4 passaram no roteiro Tauri da sala de poses em 949 × 593 e 1366 × 768, com troca de bancada, abas independentes e redimensionamento por teclado. O teste maior compilou a ROM Mega Drive e conferiu o painel ao lado da imagem em execução. A prova por receita de SMS e SNES e o teste com iniciantes continuam abertos.
 
 ### Cels e camadas no editor de pixels — 08/12/2026, Experimental
 

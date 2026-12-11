@@ -2956,6 +2956,50 @@ describe("App build flow", () => {
     expect(container.querySelector("[data-testid='inspector']")).toBeNull();
   });
 
+  it("opens Projeto e camadas temporarily, restores keyboard focus, and remembers its pinned tab", async () => {
+    const button = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
+    const trigger = button("workspace-project-toggle");
+    expect(button("workspace-rail-scene").getAttribute("aria-current")).toBe("page");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => trigger.click());
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => button("workspace-project-tab-layers").click());
+    const layers = button("workspace-project-tab-layers");
+    await act(async () => {
+      layers.focus();
+      layers.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+
+    await act(async () => trigger.click());
+    expect(button("workspace-project-tab-layers")).toBe(layers);
+    expect(layers.getAttribute("aria-selected")).toBe("true");
+    const workspace = container.querySelector("[data-testid='studio-workspace-shell']")!;
+    await act(async () => {
+      workspace.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 20 }));
+      workspace.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 70 }));
+      workspace.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, clientX: 70 }));
+      await flush();
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => {
+      workspace.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 20 }));
+      workspace.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, clientX: 20 }));
+      await flush();
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => trigger.click());
+    await act(async () => button("workspace-project-pin").click());
+    await act(async () => button("workspace-rail-game").click());
+    expect(button("workspace-rail-game").getAttribute("aria-current")).toBe("page");
+    await act(async () => button("workspace-rail-scene").click());
+    expect(button("workspace-project-pin").getAttribute("aria-pressed")).toBe("true");
+    expect(button("workspace-project-tab-layers").getAttribute("aria-selected")).toBe("true");
+  });
+
   it("renders the persona selector with pro default and gates the rail per persona", async () => {
     const selector = container.querySelector("[data-testid='shell-persona-selector']");
     expect(selector).toBeInstanceOf(HTMLElement);

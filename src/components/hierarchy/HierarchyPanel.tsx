@@ -600,8 +600,9 @@ export default function HierarchyPanel({
       {/* ── Modal: Nova Entidade ── */}
       {showAddDialog && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-          <div className="bg-[#181825] border border-[#313244] rounded-lg p-4 w-60 flex flex-col gap-3 shadow-2xl">
-            <h2 className="text-xs font-bold text-[#cba6f7]">Nova Entidade</h2>
+          <div role="dialog" aria-modal="true" aria-labelledby="hierarchy-add-entity-title"
+            className="bg-[#181825] border border-[#313244] rounded-lg p-4 w-60 flex flex-col gap-3 shadow-2xl">
+            <h2 id="hierarchy-add-entity-title" className="text-xs font-bold text-[#cba6f7]">Nova Entidade</h2>
             <input
               autoFocus
               type="text"
@@ -633,7 +634,7 @@ export default function HierarchyPanel({
       )}
 
       <Panel
-        title="Hierarchy"
+        title="Árvore da cena"
         className="h-full"
         headerActions={
           <div className="flex gap-1">

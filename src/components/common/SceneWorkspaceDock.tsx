@@ -34,13 +34,16 @@ function PanelHost({ host }: { host: HTMLElement }) {
   return <div ref={mount} className="rds-dock-content" />;
 }
 
-export default function SceneWorkspaceDock({ layout, onChange, onReset, canvas, panels }: {
+export default function SceneWorkspaceDock({ layout, onChange, onReset, canvas, panels, showProjectPanels = true, projectHosts }: {
   layout: SceneDockPreferences;
-  onChange: (layout: SceneDockPreferences) => void;
+  onChange: (layout: SceneDockPreferences, selected?: SceneDockPanel) => void;
   onReset: () => void;
   canvas: ReactNode;
   panels: Record<SceneDockPanel, ReactNode>;
+  showProjectPanels?: boolean;
+  projectHosts?: Record<"project" | "layers", HTMLElement>;
 }) {
+  const visiblePanels = SCENE_DOCK_PANELS.filter((panel) => showProjectPanels || (panel !== "project" && panel !== "layers"));
   const [hosts] = useState(() => {
     const result = {} as Record<SceneDockPanel, HTMLElement>;
     for (const panel of SCENE_DOCK_PANELS) {
@@ -57,6 +60,10 @@ export default function SceneWorkspaceDock({ layout, onChange, onReset, canvas, 
 
   const gesture = useRef<DockGesture | null>(null);
   const suppressClick = useRef<HTMLButtonElement | null>(null);
+
+  function hostFor(panel: SceneDockPanel) {
+    return projectHosts && (panel === "project" || panel === "layers") ? projectHosts[panel] : hosts[panel];
+  }
 
   function dropTarget(x: number, y: number): SceneDockTarget | undefined {
     const destination = document.elementFromPoint(x, y)
@@ -111,7 +118,7 @@ export default function SceneWorkspaceDock({ layout, onChange, onReset, canvas, 
           }
           setFront(panel);
         }
-        onChange(next);
+        onChange(next, panel);
       },
       onLostPointerCapture: finishDrag,
       onPointerCancel: finishDrag,
@@ -119,7 +126,7 @@ export default function SceneWorkspaceDock({ layout, onChange, onReset, canvas, 
   }
 
   function renderEdge(edge: SceneDockEdge) {
-    const members = SCENE_DOCK_PANELS.filter((panel) => layout.destinations[panel] === edge);
+    const members = visiblePanels.filter((panel) => layout.destinations[panel] === edge);
     if (!members.length) return null;
     const active = members.find((panel) => panel === layout.active[edge]) ?? members[0];
     const collapsed = layout.collapsed.includes(edge);
@@ -136,15 +143,15 @@ export default function SceneWorkspaceDock({ layout, onChange, onReset, canvas, 
         </button>
         {collapsed ? members.map((panel) => <button key={panel} type="button" className="rds-dock-icon-button"
           aria-label={`Abrir ${PANELS[panel][0]}`} title={PANELS[panel][0]} {...dragProps(panel)}
-          onClick={() => onChange(moveSceneDockPanel(layout, panel, edge))}><Icon name={PANELS[panel][1]} size={19} /></button>)
+          onClick={() => onChange(moveSceneDockPanel(layout, panel, edge), panel)}><Icon name={PANELS[panel][1]} size={19} /></button>)
           : <WorkspaceTabs name={name} label={`Abas · ${TARGETS[edge]}`}
             tabs={members.map((panel) => [panel, PANELS[panel][0]])} value={active}
-            onChange={(panel) => onChange(moveSceneDockPanel(layout, panel, edge))}
+            onChange={(panel) => onChange(moveSceneDockPanel(layout, panel, edge), panel)}
             tabProps={(panel) => dragProps(panel)} />}
       </div>
       {!collapsed && members.map((panel) => <div key={panel} id={`${name}-panel-${panel}`} role="tabpanel"
         aria-labelledby={`${name}-tab-${panel}`} hidden={panel !== active} className="rds-dock-content">
-        <PanelHost host={hosts[panel]} />
+        <PanelHost host={hostFor(panel)} />
       </div>)}
     </section>;
   }
@@ -161,7 +168,7 @@ export default function SceneWorkspaceDock({ layout, onChange, onReset, canvas, 
     } }));
   }
 
-  return <div className="rds-dock-workspace" data-testid="scene-workspace-dock"
+  return <div id="scene-custom-docks" className="rds-dock-workspace" data-testid="scene-workspace-dock"
     onClickCapture={(event) => {
       if (event.target instanceof Node && suppressClick.current?.contains(event.target)) {
         event.preventDefault();
@@ -177,7 +184,7 @@ export default function SceneWorkspaceDock({ layout, onChange, onReset, canvas, 
             <select aria-label={`Destino de ${PANELS[panel][0]}`} value={layout.destinations[panel]} onChange={(event) => {
               const target = event.target.value as SceneDockTarget;
               if (target === "floating") setFront(panel);
-              onChange(moveSceneDockPanel(layout, panel, target));
+              onChange(moveSceneDockPanel(layout, panel, target), panel);
             }}>
               {Object.entries(TARGETS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
@@ -189,7 +196,7 @@ export default function SceneWorkspaceDock({ layout, onChange, onReset, canvas, 
     <div ref={grid} className="rds-dock-grid">
       {SCENE_DOCK_EDGES.map(renderEdge)}
       <div className="rds-dock-canvas" data-rds-dock-drop="floating">{canvas}</div>
-      {SCENE_DOCK_PANELS.filter((key) => layout.destinations[key] === "floating").map((panel, index) => {
+      {visiblePanels.filter((key) => layout.destinations[key] === "floating").map((panel, index) => {
         const position = positions[panel] ?? layout.floatingPositions?.[panel];
         return <section key={panel} role="dialog" aria-label={PANELS[panel][0]} className="rds-dock-floating"
           data-front={front === panel} onPointerDownCapture={() => setFront(panel)}
@@ -206,7 +213,7 @@ export default function SceneWorkspaceDock({ layout, onChange, onReset, canvas, 
             <button type="button" aria-label={`Ocultar ${PANELS[panel][0]}`} title="Ocultar painel"
               onClick={() => onChange(moveSceneDockPanel(layout, panel, "hidden"))}><Icon name="close" size={16} /></button>
           </div>
-          <PanelHost host={hosts[panel]} />
+          <PanelHost host={hostFor(panel)} />
         </section>;
       })}
       {dragging && <div className="rds-dock-targets" aria-hidden="true">
@@ -214,6 +221,6 @@ export default function SceneWorkspaceDock({ layout, onChange, onReset, canvas, 
           data-active={hover === target} data-rds-dock-drop={target}>{TARGETS[target]}</div>)}
       </div>}
     </div>
-    {SCENE_DOCK_PANELS.map((panel) => createPortal(panels[panel], hosts[panel], panel))}
+    {visiblePanels.map((panel) => panels[panel] && createPortal(panels[panel], hosts[panel], panel))}
   </div>;
 }

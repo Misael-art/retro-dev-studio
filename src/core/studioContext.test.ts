@@ -27,6 +27,21 @@ function scene(ids: string[]): Scene {
 }
 
 describe("studioContext (pure)", () => {
+  it("switches Scene, Pixels and Animar without losing the current occurrence or filling the return stack", () => {
+    const source = refineStudioFocus(initialStudioContext(), { entityId: "fox", animation: "walk", occurrenceId: "o2" });
+    const camera = { zoom: 2, panX: 40, panY: -8, scenePath: "scenes/main.json" };
+    const pixels = navigateStudio(source, { workspace: "scene", camera }, { mode: "switch", focus: { task: "pixels" } });
+    const animar = navigateStudio(pixels, { workspace: "artstudio", camera: null }, { mode: "switch", focus: { task: "character" } });
+    const edited = refineStudioFocus(animar, { occurrenceId: "o3" });
+    const back = navigateStudio(edited, { workspace: "artstudio", camera: null }, { mode: "switch", focus: { task: "scene" } });
+
+    expect(animar.returnStack).toHaveLength(1);
+    expect(back.returnStack).toHaveLength(0);
+    expect(back.focus).toMatchObject({ task: "scene", entityId: "fox", animation: "walk", occurrenceId: "o3" });
+    expect(back.cameras.scene).toEqual(camera);
+    expect(back.restoreSeq).toBe(source.restoreSeq + 1);
+  });
+
   it("routes the existing Files workspace through the return stack", () => {
     expect(workspaceToStudioTask("explorer")).toBe("files");
     const next = navigateStudio(initialStudioContext(), { workspace: "artstudio", camera: null }, { focus: { task: "files", entityId: null } });

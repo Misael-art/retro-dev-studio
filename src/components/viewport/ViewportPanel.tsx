@@ -91,6 +91,8 @@ import { HudExtremes } from "../inspector/HudTextInspector";
 import TestAdjustPanel from "./TestAdjustPanel";
 import PoseDurationField from "../artstudio/PoseDurationField";
 import ScenePointInspector, { type ScenePointProbe, type SceneProbePoint } from "./ScenePointInspector";
+import { sceneVisibility, type SceneVisibilityId } from "./sceneVisibility";
+import ViewportDiagnostics from "./ViewportDiagnostics";
 import SceneGuideControls, { type SceneGuide, type SceneGuideOrientation } from "./SceneGuideControls";
 import MaterialBrushPanel from "./MaterialBrushPanel";
 const GameCodeLogic = lazy(() => import("../nodegraph/GameCodeLogic").then((m) => ({ default: m.GameCodeLogic })));
@@ -421,6 +423,11 @@ export default function ViewportPanel({
   const sceneStageRef = useRef<HTMLDivElement>(null);
   const sceneCanvasRef = useRef<HTMLCanvasElement>(null);
   const artworkPasses = useRef<SceneArtworkPass[]>([]);
+  const [sceneDiagnosticsOpen, setSceneDiagnosticsOpen] = useState(false);
+  const [gameDiagnosticsOpen, setGameDiagnosticsOpen] = useState(false);
+  const [runtimeDiagnostics, setRuntimeDiagnostics] = useState<HTMLDivElement | null>(null);
+  const [runtimeToolbar, setRuntimeToolbar] = useState<HTMLDivElement | null>(null);
+  const [sceneToolOptions, setSceneToolOptions] = useState<HTMLDivElement | null>(null);
   const [sceneProbe, setSceneProbe] = useState<ScenePointProbe | null>(null);
   const [sceneProbeArmed, setSceneProbeArmed] = useState(false);
   const sceneOverlayCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -569,7 +576,11 @@ export default function ViewportPanel({
   }, [activeProjectDir, activeScenePath, activeViewportTab]);
   const [showGrid, setShowGrid] = useState(false);
   const [showSubGrid, setShowSubGrid] = useState(false);
-  const [showBackground, setShowBackground] = useState(true);
+  const [hiddenSceneGroups, setHiddenSceneGroups] = useState<Partial<Record<SceneVisibilityId, boolean>>>({});
+  const visibility = useMemo(() => sceneVisibility(frameTarget, activeScene), [frameTarget, activeScene]);
+  const backdropVisible = !hiddenSceneGroups.backdrop;
+  const tilemapVisible = useCallback((id: string) => !hiddenSceneGroups[visibility.tilemapGroups.get(id) ?? "artwork"],
+    [hiddenSceneGroups, visibility]);
   const [showTilemaps, setShowTilemaps] = useState(true);
   const [showSprites, setShowSprites] = useState(true);
   const nativeCProject = hwStatus?.analysis_mode === "native_c";
@@ -657,12 +668,12 @@ export default function ViewportPanel({
     }
     lastAppliedRestoreSeq.current = studio.restoreSeq;
     const camera = studio.cameras.scene;
-    if (camera) {
+    if (camera && (!camera.scenePath || camera.scenePath === activeScenePath)) {
       initialSceneFocusRef.current = sceneViewKey;
       autoFitRef.current = null;
       setViewportPan({ x: camera.panX, y: camera.panY });
     }
-  }, [sceneViewKey, studio.cameras.scene, studio.restoreSeq]);
+  }, [activeScenePath, sceneViewKey, studio.cameras.scene, studio.restoreSeq]);
   const [clampViewportToWorld, setClampViewportToWorld] = useState(true);
   const [spacePressed, setSpacePressed] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
@@ -703,6 +714,30 @@ export default function ViewportPanel({
   const nativeAnimations = nativeAnimationNames(selectedEntity?.components.sprite, activeTarget, projectSourceKind);
   const showNativePoses = studio.focus.entityId === selectedEntityId
     && nativeAnimations.includes(studio.focus.animation ?? "");
+  const selectedSprite = selectedEntity?.components.sprite;
+  const importedAnimations = Object.entries(selectedSprite?.animations ?? {})
+    .filter(([, animation]) => animation.frames.length > 0 && Array.isArray(animation.mugen_frames))
+    .map(([name]) => name);
+  const animationNames = nativeAnimations.length > 0 ? nativeAnimations : importedAnimations;
+  const pixelBlock = !activeProjectDir ? "Abra um projeto para editar pixels."
+    : !selectedSprite?.asset ? "Selecione um sprite com imagem na Cena."
+    : adapterPalettes ? "A arte deste round é editada no painel de recursos do Master System." : null;
+  const animationBlock = !selectedSprite ? "Selecione um sprite na Cena."
+    : animationNames.length === 0 && !adapterAnimation ? "Crie uma animação para este sprite na área Arte."
+    : null;
+  function switchCanvasWorkspace(task: "scene" | "pixels" | "character") {
+    if (activeViewportTab === "scene") {
+      rememberWorkspaceCamera("scene", { ...latestSceneCamera.current, scenePath: activeScenePath ?? undefined });
+    }
+    const entityId = selectedEntity?.entity_id ?? null;
+    const focus = studio.focus;
+    const animation = task === "character" && !animationNames.includes(focus.animation ?? "")
+      ? animationNames[0] ?? null : focus.animation;
+    openStudioEditor({ mode: "switch", focus: {
+      task, entityId, animation,
+      ...(animation === focus.animation ? {} : { occurrenceId: null, boxKey: null, eventId: null }),
+    } });
+  }
   const compositionLayer = activeScene?.layers?.find((layer) => layer.id === activeLayerId) ?? null;
   const compositionMembers = compositionLayer && activeScene
     ? layerCompositionEntities(compositionLayer, activeScene.entities)
@@ -2667,8 +2702,10 @@ export default function ViewportPanel({
     context.imageSmoothingEnabled = false;
     context.scale(1, sceneFieldScale);
     context.clearRect(0, 0, sceneWidth, sceneHeight);
-    context.fillStyle = "#060816";
-    context.fillRect(0, 0, sceneWidth, sceneHeight);
+    if (backdropVisible) {
+      context.fillStyle = "#060816";
+      context.fillRect(0, 0, sceneWidth, sceneHeight);
+    }
 
     if (!activeScene) {
       return;
@@ -2713,7 +2750,7 @@ export default function ViewportPanel({
 
     const passes = artworkPasses.current;
     const planes = new Map(resolvedTilemapPlanes(activeScene.entities).map(({ entityId, plane }) => [entityId, plane]));
-    if (showBackground) {
+    if (!hiddenSceneGroups[frameTarget === "sms" ? "sms" : "artwork"]) {
       [...activeScene.background_layers]
         .sort((left, right) => left.depth - right.depth)
         .forEach((layer) => {
@@ -2738,7 +2775,7 @@ export default function ViewportPanel({
 
     for (const { entity } of compositionEntities) {
       const { entity_id: id, components } = entity;
-      const rawMap = showTilemaps ? components.tilemap : null;
+      const rawMap = showTilemaps && tilemapVisible(id) ? components.tilemap : null;
       const previewMap = rawMap && id === workbenchId ? tilePixelPreview : null;
       const tilemap = previewMap && rawMap ? { ...rawMap, cells: undefined } : rawMap;
       const sprite = showSprites ? components.sprite : null;
@@ -3094,7 +3131,9 @@ export default function ViewportPanel({
     sceneWidth,
     sceneWorldMinX,
     sceneWorldMinY,
-    showBackground,
+    backdropVisible,
+    hiddenSceneGroups,
+    tilemapVisible,
     showSprites,
     showTilemaps,
     showNativePoses,
@@ -3303,7 +3342,7 @@ export default function ViewportPanel({
       }
 
       if (entity.components?.tilemap) {
-        if (!showTilemaps) return;
+        if (!showTilemaps || !tilemapVisible(entity.entity_id)) return;
         context.strokeStyle = isSelected
           ? "#94e2d5"
           : isSoloFocus
@@ -3775,6 +3814,7 @@ export default function ViewportPanel({
     showSprites,
     showSubGrid,
     showTilemaps,
+    tilemapVisible,
     snapPositionToGuides,
     scaleSceneDimension,
     viewportZoom,
@@ -3924,6 +3964,7 @@ export default function ViewportPanel({
   }
 
   function inspectScenePoint(point: SceneProbePoint) {
+    setSceneDiagnosticsOpen(true);
     const normalized = { x: Math.floor(point.x), y: Math.floor(point.y) };
     setSceneProbeArmed(false);
     if (!Number.isFinite(normalized.x) || !Number.isFinite(normalized.y)
@@ -3993,15 +4034,11 @@ export default function ViewportPanel({
       if (hiddenByLayer.has(entity.entity_id)) {
         continue;
       }
+      if (entity.components.tilemap && (!showTilemaps || !tilemapVisible(entity.entity_id))) continue;
+      if (entity.components.sprite && !showSprites) continue;
       if (entityEditLock(entity.entity_id, activeScene.layers, lockedIds).locked) {
         const b = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
         if (!lockedHit && mx >= b.x && mx <= b.x + b.width && my >= b.y && my <= b.y + b.height) lockedHit = entity;
-        continue;
-      }
-      if (entity.components?.tilemap && !showTilemaps) {
-        continue;
-      }
-      if (entity.components?.sprite && !showSprites) {
         continue;
       }
       const bounds = getEntityBounds(entity, frameTarget, activeScene.entities, megadriveVideoWidth, megadriveVideoHeight);
@@ -5164,14 +5201,29 @@ export default function ViewportPanel({
   const showWorldAuthoringOverlay =
     showViewportWarnings && showWorldAuthoringStrip && !overlayInteractionBusy;
 
+  const timelineWorkspace = studio.focus.task !== "pixels" && !!selectedSprite && (showNativePoses || importedAnimations.length > 0);
+  const canvasWorkspace = activeViewportTab === "scene" ? "scene" : studio.focus.task === "pixels" ? "pixels"
+    : timelineWorkspace || (studio.focus.task === "character" && adapterAnimation) ? "character" : null;
+  const canvasWorkspaceSwitcher = (
+    <nav className="rds-canvas-workspaces" aria-label="Bancadas de edição">
+      {([
+        ["scene", "Cena", "viewport-workspace-scene", null],
+        ["pixels", "Pixels", "viewport-open-pixels", pixelBlock],
+        ["character", "Animar", "viewport-open-animation", animationBlock],
+      ] as const).map(([task, label, id, blocked]) => (
+        <button key={task} type="button" data-testid={id} aria-current={canvasWorkspace === task ? "page" : undefined}
+          aria-disabled={canvasWorkspace !== task && Boolean(blocked) || undefined}
+          title={canvasWorkspace === task ? label : blocked ?? label}
+          onClick={() => { if (canvasWorkspace !== task && !blocked) switchCanvasWorkspace(task); }}>
+          {label}
+          {canvasWorkspace !== task && blocked ? <span className="sr-only"> — {blocked}</span> : null}
+        </button>
+      ))}
+    </nav>
+  );
+
   return (
     <div className="flex h-full flex-col bg-[#1e1e2e]">
-      <ScenePointInspector probe={sceneProbe} onClose={() => setSceneProbe(null)} onRead={inspectScenePoint} onOpen={openScenePointOrigin}
-        onPick={() => {
-          setSceneProbe(null);
-          setSceneProbeArmed(true);
-          window.requestAnimationFrame(() => sceneOverlayCanvasRef.current?.focus());
-        }} />
       {templateCompositionPreview && activeViewportTab === "scene" ? (
         <Dialog
           open
@@ -5346,9 +5398,9 @@ export default function ViewportPanel({
                   ? "border-[#89b4fa] bg-[#89b4fa]/15 text-[#89b4fa]"
                   : "border-[#313244] bg-[#11111b] text-[#6c7086] hover:text-[#a6adc8]"
               }`}
-              title="Alternar overlay de performance no Game View"
+              title="Alternar métricas de desempenho do Teste"
             >
-              Overlay {showPerformanceOverlay ? "ON" : "OFF"}
+              Métricas {showPerformanceOverlay ? "ON" : "OFF"}
             </button>
           )}
         </div>
@@ -5363,17 +5415,10 @@ export default function ViewportPanel({
           }`}
         >
           {activeViewportTab === "scene" && (
-            <div className="flex flex-1 flex-col min-h-0">
-            {/* Toolbar horizontal dedicada (V, B, E, C, G, Zoom) */}
-            <div
-              data-testid="viewport-scene-toolbar"
-              className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b border-[#313244] bg-[#181825] px-2 py-1.5 [&>button]:shrink-0 [&>div]:shrink-0 [&>span]:shrink-0"
-            >
-              <button type="button" onClick={() => setShowSaveJourney(true)} disabled={!hasEmulatorSession}
-                data-testid="viewport-save-journey-open" title="Abrir os salvamentos persistentes da ROM carregada"
-                className="rounded border border-[#a6e3a1]/40 bg-[#a6e3a1]/10 px-2 py-1 text-[10px] font-semibold text-[#a6e3a1] hover:bg-[#a6e3a1]/20 disabled:cursor-not-allowed disabled:opacity-40">
-                Salvamentos
-              </button>
+            <div className="flex flex-1 min-h-0 min-w-0">
+            <aside className="rds-canvas-tool-rail" aria-label="Ferramentas da Cena">
+              {canvasWorkspaceSwitcher}
+              <div data-testid="viewport-scene-toolbar" role="group" aria-label="Editar no Canvas" className="rds-canvas-tool-buttons">
               {([
                 { id: "select" as const, icon: "cursor" as IconName, label: "Selecionar (V)", activeColor: "bg-[#89b4fa]" },
                 { id: "paint" as const, icon: "brush" as IconName, label: "Pintar (B)", activeColor: "bg-[#89b4fa]" },
@@ -5396,21 +5441,9 @@ export default function ViewportPanel({
                   data-tool-hint={tool.label}
                   title={smsArt && tool.id !== "select" ? "A receita deste round permite editar as posições dos lutadores." : tool.label}
                 >
-                  <Icon name={tool.icon} size={19} />
+                  <Icon name={tool.icon} size={18} /><span>{tool.label}</span>
                 </button>
               ))}
-              {editorMode === "collision" && (
-                <div role="group" aria-label="Valor da colisão" className="flex items-center gap-1">
-                  <button type="button" data-testid="viewport-collision-solid" aria-pressed={collisionPaintValue === 1 && materialBrush === undefined} onClick={() => { setMaterialBrush(undefined); setCollisionPaintValue(1); }} className={`rounded border px-2 py-1 text-[10px] font-semibold ${collisionPaintValue === 1 ? "border-[#f38ba8] text-[#f38ba8]" : "border-[#313244] text-[#a6adc8]"}`}>Sólido</button>
-                  <button type="button" data-testid="viewport-collision-free" aria-pressed={collisionPaintValue === 0 && materialBrush === undefined} onClick={() => { setMaterialBrush(undefined); setCollisionPaintValue(0); }} className={`rounded border px-2 py-1 text-[10px] font-semibold ${collisionPaintValue === 0 ? "border-[#a6e3a1] text-[#a6e3a1]" : "border-[#313244] text-[#a6adc8]"}`}>Livre</button>
-                </div>
-              )}
-              {editorMode === "collision" && activeTarget === "megadrive" && activeScene?.collision_map && (
-                <button type="button" data-testid="viewport-material-brush" aria-expanded={showMaterialBrush}
-                  className="rounded border border-[#313244] px-2 py-1 text-[10px] font-semibold"
-                  onClick={() => { setShowMaterialBrush(!showMaterialBrush); setMaterialBrush(undefined); }}>Materiais</button>
-              )}
-              <div className="mx-1 w-px bg-[#313244] self-stretch" />
               <button
                 type="button"
                 data-testid="viewport-move-object"
@@ -5421,15 +5454,6 @@ export default function ViewportPanel({
               >
                 Mover objeto
               </button>
-              {selectedEntity && (nativeAnimations.length > 0 || (adapterAnimation && selectedEntity.components.sprite)) ? (
-                <button type="button" data-testid="viewport-open-animation"
-                  className="rounded border border-[#89b4fa]/50 px-2 py-1 text-[10px] font-semibold text-[#89b4fa]"
-                  onClick={() => openStudioEditor({ focus: { task: "character", entityId: selectedEntity.entity_id,
-                    ...(smsArt ? {} : { animation: showNativePoses ? studio.focus.animation : nativeAnimations[0] }) } })}>
-                  Animar
-                </button>
-              ) : null}
-              {editorMode === "select" && showNativePoses ? <PoseDurationField testId="canvas-pose-duration" canvas /> : null}
               <button
                 type="button"
                 data-testid="viewport-move-layer"
@@ -5468,13 +5492,11 @@ export default function ViewportPanel({
                   Restaurar template…
                 </button>
               ) : null}
-              <div className="mx-1 w-px bg-[#313244] self-stretch" />
-            </div>
-
-            {movingRoundBand && roundMotion?.controls}
-            <div className="flex min-w-0 shrink-0 flex-wrap">
-              <div className="min-w-0 flex-1">
-            <CanvasAuthoringBar onRoundPalette={smsArt ? () => { setActiveWorkspace("artstudio"); setActiveViewportTab("artstudio"); } : undefined} pathTool={pathTool} onPathToolChange={(tool) => { cancelPriorityDrawing(); pathDragRef.current = null; setPathPreview(null); setPathTool(tool); }}
+              </div>
+            <CanvasAuthoringBar vertical contextTarget={sceneToolOptions} transformTools={{
+              openPixels: pixelBlock ? undefined : () => switchCanvasWorkspace("pixels"),
+              openAnimation: showNativePoses ? () => switchCanvasWorkspace("character") : undefined,
+            }} onRoundPalette={smsArt ? () => { setActiveWorkspace("artstudio"); setActiveViewportTab("artstudio"); } : undefined} pathTool={pathTool} onPathToolChange={(tool) => { cancelPriorityDrawing(); pathDragRef.current = null; setPathPreview(null); setPathTool(tool); }}
               onDrawPriorityRegion={(high) => {
                 setSceneProbeArmed(false);
                 setSceneProbe(null);
@@ -5486,7 +5508,26 @@ export default function ViewportPanel({
                 if (sceneProbeArmed) setSceneProbeArmed(false);
                 else inspectScenePoint(sceneMousePos ?? { x: sceneWorld.centerX, y: sceneWorld.centerY });
               } : undefined} />
-              </div>
+            </aside>
+            <div className="min-h-0 min-w-0 flex flex-1 flex-col">
+              <div className="rds-canvas-command-row">
+              <button type="button" onClick={() => setShowSaveJourney(true)} disabled={!hasEmulatorSession}
+                data-testid="viewport-save-journey-open" title="Abrir os salvamentos persistentes da ROM carregada"
+                className="rounded border border-[#a6e3a1]/40 bg-[#a6e3a1]/10 px-2 py-1 text-[10px] font-semibold text-[#a6e3a1] hover:bg-[#a6e3a1]/20 disabled:cursor-not-allowed disabled:opacity-40">
+                Salvamentos
+              </button>
+              {editorMode === "collision" && (
+                <div role="group" aria-label="Valor da colisão" className="flex items-center gap-1">
+                  <button type="button" data-testid="viewport-collision-solid" aria-pressed={collisionPaintValue === 1 && materialBrush === undefined} onClick={() => { setMaterialBrush(undefined); setCollisionPaintValue(1); }} className={`rounded border px-2 py-1 text-[10px] font-semibold ${collisionPaintValue === 1 ? "border-[#f38ba8] text-[#f38ba8]" : "border-[#313244] text-[#a6adc8]"}`}>Sólido</button>
+                  <button type="button" data-testid="viewport-collision-free" aria-pressed={collisionPaintValue === 0 && materialBrush === undefined} onClick={() => { setMaterialBrush(undefined); setCollisionPaintValue(0); }} className={`rounded border px-2 py-1 text-[10px] font-semibold ${collisionPaintValue === 0 ? "border-[#a6e3a1] text-[#a6e3a1]" : "border-[#313244] text-[#a6adc8]"}`}>Livre</button>
+                </div>
+              )}
+              {editorMode === "collision" && activeTarget === "megadrive" && activeScene?.collision_map && (
+                <button type="button" data-testid="viewport-material-brush" aria-expanded={showMaterialBrush}
+                  className="rounded border border-[#313244] px-2 py-1 text-[10px] font-semibold"
+                  onClick={() => { setShowMaterialBrush(!showMaterialBrush); setMaterialBrush(undefined); }}>Materiais</button>
+              )}
+                {editorMode === "select" && showNativePoses ? <PoseDurationField testId="canvas-pose-duration" canvas /> : null}
             {activeProjectDir && activeScene && !gameViewLight && !smsArt && <NewTilemapControl
               key={`${projectSessionId}:${activeScenePath}`}
               blocked={activeTarget !== "megadrive" ? "Criação de mapas indexados disponível para Mega Drive."
@@ -5506,19 +5547,48 @@ export default function ViewportPanel({
                   setNewTilemapId(id);
                 }
               }} />}
-            </div>
+              </div>
+              <div role="group" aria-label="Visibilidade na prévia da Cena" className="rds-canvas-visibility">
+                {visibility.options.map(({ id, label, hint }) => {
+                  const visible = id === "sprites" ? showSprites : !hiddenSceneGroups[id];
+                  return <button key={id} type="button" data-testid={`viewport-show-${id}`} title={hint ?? `Mostrar ${label}`}
+                    aria-pressed={visible}
+                    onClick={() => {
+                      if (id === "sprites") setShowSprites((current) => !current);
+                      else setHiddenSceneGroups((current) => ({ ...current, [id]: !current[id] }));
+                    }}>
+                    <Icon name={visible ? "eye" : "eye-off"} size={15} />{label}
+                  </button>;
+                })}
+                <button type="button" className="rds-diagnostics-toggle" data-testid="viewport-view-options"
+                  aria-controls="scene-diagnostics" aria-expanded={sceneDiagnosticsOpen}
+                  onClick={() => setSceneDiagnosticsOpen((open) => !open)}>
+                  <Icon name="studio-debug" size={16} />Diagnóstico
+                </button>
+              </div>
+              {movingRoundBand && roundMotion?.controls}
+              <div ref={setSceneToolOptions} />
             {drawingPriority ? <div role="status" className="flex shrink-0 items-center gap-2 px-3 text-[11px] text-[#a6adc8]">
               Arraste no tilemap para marcar prioridade {priorityBrush.high ? "alta" : "baixa"}.
               <button type="button" className="rounded border border-[#45475a] px-1 focus-visible:outline focus-visible:outline-[#89b4fa]" onClick={cancelPriorityDrawing}>Cancelar</button>
             </div> : null}
             {editorMode === "path" ? <p role="status" aria-live="polite" className="shrink-0 px-3 text-[11px] text-[#a6adc8]">{activePathHandle ? `${activePathHandle.kind === "control" ? "Controle da curva" : "Ponto"} ${activePathHandle.index}` : "Alça inicial: ponto 1"} · colchetes escolhem ponto · setas movem · Shift: 8 px</p> : null}
-            <div className={compactTools ? "relative z-30 h-0 shrink-0" : "contents"}>
-            <details data-testid="viewport-view-options" className={`border-[#313244] bg-[#181825] text-[11px] ${compactTools
-              ? "absolute right-1 top-1 max-h-[min(40vh,240px)] max-w-[min(22rem,60%)] overflow-y-auto rounded border open:w-[min(22rem,60%)]"
-              : "shrink-0 border-b"}`}>
-              <summary className="cursor-pointer px-3 py-1.5 font-semibold text-[var(--rds-text-primary)]">
-                {compactTools ? "Visualização e diagnósticos" : "Visualização · grade, camadas e guias"}
-              </summary>
+            {workbenchVisible && workbenchEntity && workbenchMap && <TilemapWorkbench
+              name={getEntityDisplayName(workbenchEntity)} map={workbenchMap} editing={tileEditing}
+              tileIndex={activeBrush?.kind === "tile" && activeBrush.assetPath === workbenchMap.tileset ? activeBrush.tileIndex : undefined}
+              referenceCount={workbenchReferenceCount} grid={showTilemapGrid} zoom={viewportZoom} libraryOpen={tileLibraryVisible && !tileEditing.draft}
+              blocked={tilePixelBlock} positioning={tilemapPlacement}
+              onLibrary={() => setTilePaletteOpen(!tileLibraryVisible)} onGrid={() => setShowTilemapGrid(!showTilemapGrid)}
+              onPosition={startTilePlacement} onEdit={startTilePixelMode} onFocus={focusActiveTilemapEntity} onZoom={setViewportZoom}
+              onClose={() => { tileEditing.close(); setEditorMode("select"); setActiveTilemapId(null); setDismissedTilemap(workbenchId ?? null); }} />}
+            <ViewportDiagnostics name="scene" open={sceneDiagnosticsOpen} panel={<>
+              <h2 className="rds-diagnostics-title">Diagnóstico da Cena</h2>
+      <ScenePointInspector probe={sceneProbe} onClose={() => setSceneProbe(null)} onRead={inspectScenePoint} onOpen={openScenePointOrigin}
+        onPick={() => {
+          setSceneProbe(null);
+          setSceneProbeArmed(true);
+          window.requestAnimationFrame(() => sceneOverlayCanvasRef.current?.focus());
+        }} />
               <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
               <button
                 type="button"
@@ -5578,19 +5648,6 @@ export default function ViewportPanel({
               ) : null}
               <button
                 type="button"
-                onClick={() => setShowBackground((current) => !current)}
-                aria-pressed={showBackground}
-                className={`rounded border px-2 py-1 text-[10px] font-semibold transition-colors ${
-                  showBackground
-                    ? "border-[#a6e3a1] bg-[#a6e3a1]/15 text-[#a6e3a1]"
-                    : "border-[#313244] bg-[#11111b] text-[#6c7086] hover:text-[#a6adc8]"
-                }`}
-                title="Mostrar background"
-              >
-                Fundo
-              </button>
-              <button
-                type="button"
                 onClick={() => setShowTilemaps((current) => !current)}
                 aria-pressed={showTilemaps}
                 className={`rounded border px-2 py-1 text-[10px] font-semibold transition-colors ${
@@ -5601,19 +5658,6 @@ export default function ViewportPanel({
                 title="Mostrar tilemaps"
               >
                 Tilemaps
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowSprites((current) => !current)}
-                aria-pressed={showSprites}
-                className={`rounded border px-2 py-1 text-[10px] font-semibold transition-colors ${
-                  showSprites
-                    ? "border-[#cba6f7] bg-[#cba6f7]/15 text-[#cba6f7]"
-                    : "border-[#313244] bg-[#11111b] text-[#6c7086] hover:text-[#a6adc8]"
-                }`}
-                title="Mostrar sprites"
-              >
-                Sprites
               </button>
               <button
                 type="button"
@@ -5672,23 +5716,10 @@ export default function ViewportPanel({
                 Prévia sem guias
               </button>
               </div>
-              {compactTools && activeScene && !smsArt && !gameViewLight ? (
+              {activeScene && !smsArt && !gameViewLight ? (
                 <SceneAttentionPanel assets={{ missing: sceneAssetHealth.missing, failed: sceneAssetHealth.failed }} />
               ) : null}
-            </details>
-            </div>
-
-            {!compactTools && activeScene && !gameViewLight ? (
-              <SceneAttentionPanel assets={{ missing: sceneAssetHealth.missing, failed: sceneAssetHealth.failed }} />
-            ) : null}
-            {workbenchVisible && workbenchEntity && workbenchMap && <TilemapWorkbench
-              name={getEntityDisplayName(workbenchEntity)} map={workbenchMap} editing={tileEditing}
-              tileIndex={activeBrush?.kind === "tile" && activeBrush.assetPath === workbenchMap.tileset ? activeBrush.tileIndex : undefined}
-              referenceCount={workbenchReferenceCount} grid={showTilemapGrid} zoom={viewportZoom} libraryOpen={tileLibraryVisible && !tileEditing.draft}
-              blocked={tilePixelBlock} positioning={tilemapPlacement}
-              onLibrary={() => setTilePaletteOpen(!tileLibraryVisible)} onGrid={() => setShowTilemapGrid(!showTilemapGrid)}
-              onPosition={startTilePlacement} onEdit={startTilePixelMode} onFocus={focusActiveTilemapEntity} onZoom={setViewportZoom}
-              onClose={() => { tileEditing.close(); setEditorMode("select"); setActiveTilemapId(null); setDismissedTilemap(workbenchId ?? null); }} />}
+            </>}>
             <div className="flex min-h-0 flex-1">
             {editorMode === "collision" && activeTarget === "megadrive" && showMaterialBrush && activeScene?.collision_map && (
               <MaterialBrushPanel dock={materialDock} map={activeScene.collision_map} entities={activeScene.entities}
@@ -5794,11 +5825,11 @@ export default function ViewportPanel({
                 data-testid="viewport-scene-canvas"
                 width={sceneWidth}
                 height={sceneHeight * sceneFieldScale}
-                className="absolute border border-[#45475a]"
+                className={`absolute border border-[#45475a] ${backdropVisible ? "" : "rds-canvas-transparent"}`}
                 style={{
                   // Transparent source tiles must keep a neutral stage surface
                   // even when the surrounding application uses a light theme.
-                  backgroundColor: "#060816",
+                  backgroundColor: backdropVisible ? "#060816" : undefined,
                   imageRendering: "pixelated",
                   left: sceneChromeOffset,
                   top: sceneChromeOffset,
@@ -6284,6 +6315,7 @@ export default function ViewportPanel({
               </aside>
             ) : null}
             </div>
+            </ViewportDiagnostics>
             <div className={compactTools ? "sr-only" : "min-w-0 shrink-0 truncate border-t border-[#313244] bg-[#181825] px-2 py-1"}>
             <span className="select-none text-[10px] text-[#6c7086]">
               {activeScene
@@ -6427,6 +6459,7 @@ export default function ViewportPanel({
                 +
               </button>
             </div>
+            </div>
           </div>
         )}
 
@@ -6441,6 +6474,37 @@ export default function ViewportPanel({
                 Assets alterados no disco. {assetHotReloadNotice}
               </div>
             )}
+            <div className="rds-canvas-command-row">
+              <div ref={setRuntimeToolbar} />
+              <button type="button" data-testid="viewport-game-diagnostics-toggle" className="rds-diagnostics-toggle"
+                aria-controls="game-diagnostics" aria-expanded={gameDiagnosticsOpen} onClick={() => setGameDiagnosticsOpen((open) => !open)}>
+                <Icon name="studio-debug" size={16} />Diagnóstico
+              </button>
+              <span className="text-[10px] text-[var(--rds-text-secondary)]">{gameFrameSize.width}×{gameFrameSize.height} · {gameViewportScale}×</span>
+            </div>
+                {showPerformanceOverlay && (
+                  <div
+                    data-testid="viewport-performance-overlay"
+                    data-native-c={nativeCOverlay}
+                    className="flex flex-wrap gap-x-3 px-2 text-[10px] text-[var(--rds-text-secondary)]"
+                  >
+                    <span>FPS apresentação {overlayFps ?? "indisponível"} (janela ≥1 s)</span>
+                    <span>Sprites {nativeCOverlay ? "indisponíveis (C)" : overlaySpriteCount}</span>
+                    <span>DMA est. {nativeCOverlay ? "indisponível (C)" : `${Math.round(dmaUsageBytes / 1024)}KB / ${Math.round(dmaBudgetBytes / 1024)}KB (${dmaUsagePercent}%)`}</span>
+                  </div>
+                )}
+            <ViewportDiagnostics name="game" open={gameDiagnosticsOpen} panel={<>
+              <h2 className="rds-diagnostics-title">Diagnóstico do Teste</h2>
+              <div ref={setRuntimeDiagnostics} />
+                <TestAdjustPanel paused={emulPaused} renderedFrames={renderedFrameCount} />
+                {activeTarget === "megadrive" && <MdRomHardwarePanel key={coreEpoch ?? "idle"} />}
+                {activeScene?.entities.filter(entity => entity.components.hud).map(entity =>
+                  <section key={entity.entity_id} className="mt-1 rounded border border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)] p-2 text-xs text-[var(--rds-text-primary)]">
+                    <strong>{getEntityDisplayName(entity)}</strong>
+                    <HudExtremes entity={entity} testId={"test-extremes-" + entity.entity_id} idPrefix={"test-hud-" + entity.entity_id} />
+                  </section>)}
+              <MotionTracePanel screen={canvasRef.current} renderedFrames={renderedFrameCount} paused={emulPaused} />
+            </>}>
             <div
               ref={gameViewportStageRef}
               className="flex min-h-0 flex-1 items-center justify-center overflow-auto rounded-2xl border border-[#313244] bg-[radial-gradient(circle_at_top,#111827,#05070f_72%)] p-3"
@@ -6470,32 +6534,14 @@ export default function ViewportPanel({
                   canvas={canvasRef.current}
                   renderedFrames={renderedFrameCount}
                   paused={emulPaused}
+                  toolbarTarget={runtimeToolbar}
+                  diagnosticsTarget={runtimeDiagnostics}
+                  diagnosticsOpen={gameDiagnosticsOpen}
+                  onInspect={() => setGameDiagnosticsOpen(true)}
                 />
-                {showPerformanceOverlay && (
-                  <div
-                    data-testid="viewport-performance-overlay"
-                    data-native-c={nativeCOverlay}
-                    className="pointer-events-none absolute left-2 top-2 flex flex-col gap-1 rounded border border-[#313244] bg-[#11111b]/80 px-2 py-1 font-mono text-[10px] text-[#cdd6f4]"
-                  >
-                    <span>FPS apresentação {overlayFps ?? "indisponível"} (janela ≥1 s)</span>
-                    <span>Sprites {nativeCOverlay ? "indisponíveis (C)" : overlaySpriteCount}</span>
-                    <span>DMA est. {nativeCOverlay ? "indisponível (C)" : `${Math.round(dmaUsageBytes / 1024)}KB / ${Math.round(dmaBudgetBytes / 1024)}KB (${dmaUsagePercent}%)`}</span>
-                  </div>
-                )}
-                <div className="pointer-events-none absolute bottom-2 right-2 rounded border border-[#313244] bg-[#11111b]/80 px-2 py-1 text-[10px] font-mono text-[#7f849c]">
-                  {gameFrameSize.width}x{gameFrameSize.height} @ {gameViewportScale}x
-                </div>
-              </div>
-              <div className="min-w-0 max-w-md overflow-auto">
-                <TestAdjustPanel paused={emulPaused} renderedFrames={renderedFrameCount} />
-                {activeTarget === "megadrive" && <MdRomHardwarePanel key={coreEpoch ?? "idle"} />}
-                {activeScene?.entities.filter(entity => entity.components.hud).map(entity =>
-                  <section key={entity.entity_id} className="mt-1 rounded border border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)] p-2 text-xs text-[var(--rds-text-primary)]">
-                    <strong>{getEntityDisplayName(entity)}</strong>
-                    <HudExtremes entity={entity} testId={"test-extremes-" + entity.entity_id} idPrefix={"test-hud-" + entity.entity_id} />
-                  </section>)}
               </div>
             </div>
+            </ViewportDiagnostics>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               <div role="group" aria-label="Controlar a ROM carregada" className="rds-command-group">
               <button
@@ -6653,7 +6699,6 @@ export default function ViewportPanel({
                 ? `${emulatorRomIdentity.sourceLabel} · ROM ${emulatorRomIdentity.sha256} · ${emulatorRomIdentity.size} bytes · ${emulatorRomIdentity.coreLabel} · frames renderizados ${renderedFrameCount} · input ACK ${lastJoypadAck?.seq ?? 0}`
                 : "Identidade da ROM ainda não observada"}
             </div>
-            <MotionTracePanel screen={canvasRef.current} renderedFrames={renderedFrameCount} paused={emulPaused} />
           </div>
         )}
 
@@ -6711,9 +6756,10 @@ export default function ViewportPanel({
         )}
 
         {activeViewportTab === "artstudio" && (
-          <div className="h-full w-full">
-            {studio.focus.task !== "pixels" && selectedEntity?.components.sprite && (showNativePoses ||
-              Object.values(selectedEntity.components.sprite.animations ?? {}).some((animation) => Array.isArray(animation.mugen_frames))) ? (
+          <div className="flex h-full min-w-0 w-full">
+            <aside className="rds-canvas-tool-rail rds-canvas-tool-rail-compact">{canvasWorkspaceSwitcher}</aside>
+            <div className="h-full min-w-0 flex-1">
+            {timelineWorkspace && selectedEntity ? (
               <Suspense fallback={<WorkspaceViewportFallback label="Carregando Personagem..." />}>
                 <CharacterTimelinePanel key={selectedEntity.entity_id} entity={selectedEntity} authored={showNativePoses} onAnimateInScene={onAnimateInScene} />
               </Suspense>
@@ -6722,6 +6768,7 @@ export default function ViewportPanel({
                 <ArtStudioPanel adapterPalettes={adapterPalettes} adapterAnimation={adapterAnimation} adapterLibrary={adapterLibrary} />
               </Suspense>
             )}
+            </div>
           </div>
         )}
       </div>

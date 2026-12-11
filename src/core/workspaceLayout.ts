@@ -52,6 +52,7 @@ export type SceneDeskPreferences = {
   desk: SceneDesk;
   propertiesLeft: boolean;
   projectTab: ProjectPanelTab;
+  projectPinned?: boolean;
   docks?: SceneDockPreferences;
 };
 
@@ -84,6 +85,7 @@ export function readWorkspaceLayout(raw: string | null): WorkspaceLayoutSnapshot
       desk: saved.scene?.desk === "animate" ? "animate" : "compose",
       propertiesLeft: saved.scene?.propertiesLeft === true,
       projectTab: saved.scene?.projectTab === "layers" ? "layers" : "scene",
+      ...(saved.scene?.projectPinned === true ? { projectPinned: true } : {}),
     };
     if (saved.scene?.docks?.destinations && typeof saved.scene.docks.destinations === "object") {
       const defaults = defaultSceneDocks(scene.desk, scene.propertiesLeft, scene.projectTab);

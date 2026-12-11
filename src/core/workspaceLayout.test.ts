@@ -29,7 +29,7 @@ describe("workspaceLayout", () => {
     expect(readWorkspaceLayout(JSON.stringify(widths))).toEqual({
       layout: widths, scene: { desk: "compose", propertiesLeft: false, projectTab: "scene" }, name: "", timelinePercent: 42,
     });
-    const scene = { desk: "animate", propertiesLeft: true, projectTab: "layers" };
+    const scene = { desk: "animate", propertiesLeft: true, projectTab: "layers", projectPinned: true };
     expect(readWorkspaceLayout(JSON.stringify({ layout: widths, scene, name: "  Porto  ", timelinePercent: 38 }))).toEqual({
       layout: widths, scene, name: "Porto", timelinePercent: 38,
     });
