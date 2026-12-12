@@ -1153,6 +1153,10 @@ Pedido: avaliar clareza visual, notificações, SGDK, nós, ROM e ZIP/7z. Base l
 
 Diagnóstico, owners e critérios UX01–UX09 no adendo **2026-10-31** de `docs/handoffs/REAVALIACAO_PRODUTO_2026-10-24.md`. Manifesto privado **ac23712e…e4e807**,26capturas/3959784bytes; imagens transitórias/instrumento excluídas dos achados. Não usar capturas de carregamento ou chamada inválida do instrumento como defeito. Sem build/certify/ROM/emulação novos, promoção de maturidade ou conclusão das16jornadas. Próximo: lote delimitado de inserção/foco/enquadramento/estados, reaproveitando owners/WIP; depois resultado SGDK e entrada ROM/compactados, com prova nativa e observação humana. Apenas documentação alterada nesta tarefa; árvore/diff/sintaxe da receita PASS, referências e coerência revisadas; suites de produto não repetidas. Checks remotos preexistentes falhos preservados.
 
+### Estudo de recomps e roadmap REX Mega Drive — 12/12/2026
+
+Pesquisa de 41 projetos do operador e 18 referências complementares, com snapshots e artefatos textuais pinados em [estudo e roadmap REX](rex_profiles/ESTUDO_RECOMPS_MEGA_DRIVE_2026-12-12.md). O próximo lote proposto reproduz a conservação de Irmãos Aratu, confirma os asserts BYOR de no-op e escolhe uma edição de mídia cujo consumo possa ser observado. Depois, estende trace, CFG, Nós/Código e áudio na mesma vertical. Old Towers permanece entre os cinco alvos, com o papel de controle já inspecionado. O estudo é documental, sobre a base `c6fc39fa` com trabalho local prévio. Host Full READY e check de estrutura aprovados. O último estado registrado da missão segue 0/5.
+
 ### Checkpoint 2026-10-31 (b) — REX cinco jogos: SGDK antigo em Tanzer/Old Towers (Experimental, 0/5)
 
 Commits `4e1ac74a`, `ea117749` e `3b54f5ff` (locais; o push está bloqueado pela política de branch do host). Três descobertas, cada uma tratada como layout em dado e validada pela cadeia inteira:

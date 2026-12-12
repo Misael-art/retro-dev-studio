@@ -6,6 +6,8 @@
 
 > **Direção vigente (2026-10-09):** a evolução do Programa REX segue `docs/14_REX_ARQUITETURA_UNIVERSAL.md` (motor genérico + perfis em dado + escada de evidência; sem casos customizados como destino).
 
+> **Estudo Mega Drive de 12/12/2026.** A [matriz de recomps, disassemblies e ferramentas](rex_profiles/ESTUDO_RECOMPS_MEGA_DRIVE_2026-12-12.md) cobre os 41 projetos do anexo e 18 referências complementares. O roadmap vincula codecs, áudio, trace e autoria em Nós/Código aos pacotes REX existentes, começando pela reprodução da base de Irmãos Aratu. É planejamento técnico com status Experimental.
+
 ### REX 1. Resultado desejado e limites de garantia
 
 Entregar quatro fluxos distintos na mesma aplicação:
