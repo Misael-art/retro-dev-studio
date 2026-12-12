@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ExternalImportProfileSummary, ProjectDestinationPreview, ProjectTemplateSummary } from "../../core/ipc/projectService";
+import type { StudioVideoTarget } from "../../core/studioVideoMode";
 import Dialog from "./Dialog";
 import Icon, { type IconName } from "./Icon";
 
 type Intent = "new" | "template" | "open" | "import";
 type Step = "home" | "platform" | "templates" | "profiles" | "details" | "open";
+type ConsoleTarget = StudioVideoTarget;
 export interface ProjectStartWizardProps {
   activeProject: boolean;
   startInImport?: boolean;
   busy: boolean;
   loading: boolean;
   name: string;
-  target: "megadrive" | "snes";
+  target: ConsoleTarget;
   templates: ProjectTemplateSummary[];
   selectedTemplate: ProjectTemplateSummary | null;
   canCreateSelected: boolean;
@@ -25,13 +27,15 @@ export interface ProjectStartWizardProps {
   advancedTemplates: ReactNode;
   importDetails: ReactNode;
   onName: (value: string) => void;
-  onTarget: (value: "megadrive" | "snes") => void;
+  onTarget: (value: ConsoleTarget) => void;
   onTemplate: (id: string) => void;
   onProfile: (id: string) => void;
   onBegin: (intent: Intent) => void;
   onCreate: () => void;
   onImport: () => void;
   onOpen: () => void;
+  onNewSmsFighter?: () => void;
+  onOpenSmsForge: () => void;
   onImportRom?: () => void;
   onOpenDetected: () => void;
   onSuggestedName: () => void;
@@ -42,10 +46,10 @@ export interface ProjectStartWizardProps {
 const INTENTS: { id: Intent; icon: IconName; title: string; detail: string }[] = [
   { id: "new", icon: "spawn", title: "Criar do zero", detail: "Uma cena vazia para construir seu próprio jogo." },
   { id: "template", icon: "studio-scene", title: "Começar com um modelo", detail: "Escolha uma base pronta e transforme em seu jogo." },
-  { id: "open", icon: "studio-files", title: "Abrir projeto", detail: "Continue um projeto RetroDev que você já salvou." },
-  { id: "import", icon: "export", title: "Importar projeto", detail: "Traga um projeto Mega Drive, MUGEN ou outro formato disponível." },
+  { id: "open", icon: "studio-files", title: "Abrir projeto", detail: "Continue um projeto RetroDev ou SMSForge." },
+  { id: "import", icon: "import", title: "Importar projeto", detail: "Traga um projeto Mega Drive, MUGEN ou outro formato disponível." },
 ];
-const platformName = (target: "megadrive" | "snes") => target === "megadrive" ? "Mega Drive" : "Super Nintendo";
+const platformName = (target: ConsoleTarget) => target === "megadrive" ? "Mega Drive" : target === "sms" ? "Master System" : "Super Nintendo";
 
 export default function ProjectStartWizard(p: ProjectStartWizardProps) {
   const [intent, setIntent] = useState<Intent>(p.startInImport ? "import" : "template");
@@ -61,7 +65,7 @@ export default function ProjectStartWizard(p: ProjectStartWizardProps) {
     p.onBegin(value); setIntent(value);
     setStep(value === "open" ? "open" : value === "import" ? "profiles" : "platform");
   }
-  function platform(value: "megadrive" | "snes") {
+  function platform(value: ConsoleTarget) {
     p.onTarget(value);
     if (intent === "new") { p.onTemplate("empty"); setStep("details"); }
     else setStep("templates");
@@ -72,13 +76,21 @@ export default function ProjectStartWizard(p: ProjectStartWizardProps) {
     else setStep("home");
   }
   const titles: Record<Step, string> = { home: "O que você quer criar hoje?", platform: "Para qual console?", templates: "Escolha seu ponto de partida", profiles: "Qual é a origem do projeto?", details: intent === "import" ? "Prepare a importação" : "Dê um nome ao seu jogo", open: "Continue seu projeto" };
-  const candidates = p.templates.filter(t => t.source_kind === "builtin" && t.id !== "empty" && (p.target === "megadrive" || !t.mega_drive_only));
-  const selectedReady = p.selectedTemplate?.available && (p.target === "megadrive" || !p.selectedTemplate.mega_drive_only);
+  const candidates = p.templates.filter((t) => {
+    if (t.source_kind !== "builtin" || t.id === "empty") return false;
+    if (p.target === "sms") return t.recommended_target === "sms";
+    return t.recommended_target !== "sms" && (p.target === "megadrive" || !t.mega_drive_only);
+  });
+  const selectedReady = Boolean(p.selectedTemplate?.available && (
+    p.target === "sms"
+      ? p.selectedTemplate.id === "empty" || p.selectedTemplate.recommended_target === "sms"
+      : p.selectedTemplate.recommended_target !== "sms" && (p.target === "megadrive" || !p.selectedTemplate.mega_drive_only)
+  ));
   const chooseProfile = (id: string) => { p.onProfile(id); setStep("details"); };
   const profileCard = (profile: ExternalImportProfileSummary) => <button type="button" key={profile.id}
     data-testid={`external-import-profile-${profile.id}`} disabled={!profile.importable || p.busy}
     className="rds-start-card" onClick={() => chooseProfile(profile.id)}>
-    <Icon name={profile.id === "sgdk" ? "chip" : "studio-game"} size={34} />
+    <Icon name={profile.id === "sgdk" ? "console-megadrive" : "studio-game"} size={36} />
     <strong>{profile.id === "sgdk" ? "Mega Drive / SGDK" : profile.name}</strong>
     <span>{profile.id === "sgdk" ? "Código e recursos de um projeto Mega Drive existente." : profile.description}</span>
     <small>{profile.importable ? profile.experimental ? "Experimental" : "Disponível" : "Ainda indisponível"}</small>
@@ -104,10 +116,18 @@ export default function ProjectStartWizard(p: ProjectStartWizardProps) {
         {step === "platform" && <div className="rds-start-grid" data-testid="wizard-platforms">
           {(["megadrive", "snes"] as const).map(target => <button type="button" key={target} className="rds-start-card rds-console-card"
             data-testid={`wizard-target-${target}`} onClick={() => platform(target)}>
-            <span className={`rds-console-drawing rds-console-drawing--${target}`} aria-hidden="true"><i /><b /><em /><u /></span>
+            <span className="rds-console-badge" aria-hidden="true">
+              <Icon name={target === "megadrive" ? "console-megadrive" : "console-snes"} size={60} />
+            </span>
             <strong>{platformName(target)}</strong><span>{target === "megadrive" ? "Crie para o console de 16 bits da Sega." : "Crie para o console de 16 bits da Nintendo."}</span>
           </button>)}
-          <p className="rds-start-note">Outras plataformas serão apresentadas aqui quando estiverem disponíveis.</p>
+          {p.onNewSmsFighter && <button type="button" className="rds-start-card rds-console-card" data-testid="wizard-target-sms" onClick={() => platform("sms")}>
+            <span className="rds-console-badge" aria-hidden="true">
+              <Icon name="console-sms" size={60} />
+            </span>
+            <strong>Sega Master System</strong><span>Crie do zero ou comece pelo Saci do Vento. Experimental.</span>
+          </button>}
+          {p.onNewSmsFighter ? null : <p className="rds-start-note">Outras plataformas serão apresentadas aqui quando estiverem disponíveis.</p>}
         </div>}
         {step === "templates" && <>
           <p className="rds-start-note">Escolher um modelo cria uma cópia nova para você editar.</p>
@@ -138,11 +158,12 @@ export default function ProjectStartWizard(p: ProjectStartWizardProps) {
           </details>
         </>}
         {step === "open" && <div className="rds-start-open">
-          <Icon name="studio-files" size={56} /><p>Selecione o arquivo <strong>project.rds</strong> do projeto que deseja continuar.</p>
+          <Icon name="studio-files" size={56} /><p>Abra <strong>project.rds</strong> ou, para Master System, <strong>.mddev/project.json</strong>.</p>
           <button type="button" data-testid="wizard-open-project" className="rds-start-primary" disabled={p.busy} onClick={p.onOpen}>Selecionar projeto salvo</button>
+          <button type="button" data-testid="wizard-open-smsforge" disabled={p.busy} onClick={p.onOpenSmsForge}>Abrir Master System (SMSForge)</button>
         </div>}
         {step === "details" && <form id="project-start-form" onSubmit={event => { event.preventDefault(); if (!p.busy) { if (intent === "import") p.onImport(); else p.onCreate(); } }}>
-          <div className="rds-start-summary"><Icon name={intent === "import" ? "studio-files" : "studio-game"} size={30} />
+          <div className="rds-start-summary"><Icon name={intent === "import" ? "import" : p.target === "sms" ? "console-sms" : p.target === "megadrive" ? "console-megadrive" : "console-snes"} size={34} />
             <div><strong>{intent === "import" ? p.selectedProfile?.name : intent === "new" ? "Projeto do zero" : p.selectedTemplate?.name}</strong>
               <p>{intent === "import" ? "Uma cópia será preparada no formato do RetroDev." : platformName(p.target)}</p></div>
           </div>

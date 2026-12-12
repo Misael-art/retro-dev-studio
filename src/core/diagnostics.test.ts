@@ -121,6 +121,7 @@ describe("actionable diagnostics model", () => {
   it("buildAreaForTarget maps correctly", () => {
     expect(buildAreaForTarget("megadrive")).toBe("build_sgdk");
     expect(buildAreaForTarget("snes")).toBe("build_snes");
+    expect(buildAreaForTarget("sms")).toBe("codegen");
   });
 
   it("names the real MUGEN import cause instead of a generic message", () => {

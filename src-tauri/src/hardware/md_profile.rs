@@ -7,7 +7,6 @@ use crate::ugdm::entities::{Entity, Scene};
 #[allow(dead_code)]
 pub const MD_VRAM_BYTES: u32 = 65_536; // 64 KB
 pub const MD_SPRITES_PER_SCREEN: u32 = 80;
-pub const MD_SPRITE_WARNING_THRESHOLD: u32 = MD_SPRITES_PER_SCREEN * 80 / 100;
 #[allow(dead_code)]
 pub const MD_SPRITES_PER_SCANLINE: u32 = 20;
 pub const MD_PALETTE_SLOTS: u8 = 4;
@@ -25,6 +24,66 @@ pub const MD_MANAGED_SPRITE_CELL_BUDGET: u32 = 32;
 pub const MD_RESOLUTION_W: u32 = 320;
 #[allow(dead_code)]
 pub const MD_RESOLUTION_H: u32 = 224;
+
+#[derive(Clone, Copy)]
+pub struct MdVideoProfile {
+    pub width: u32,
+    pub height: u32,
+    pub interlace: u8,
+    pub sprite_limit: u32,
+    pub scanline_limit: u32,
+    pub dma_limit: u32,
+}
+
+impl Default for MdVideoProfile {
+    fn default() -> Self {
+        Self::new(MD_RESOLUTION_W, 60)
+    }
+}
+
+impl MdVideoProfile {
+    pub fn for_project(project: &crate::ugdm::entities::Project) -> Self {
+        Self {
+            height: project.resolution.height,
+            interlace: project.settings.video_interlace.unwrap_or(0),
+            ..Self::new(project.resolution.width, project.fps)
+        }
+    }
+
+    pub fn new(width: u32, fps: u32) -> Self {
+        if width == 256 {
+            // SGDK's conservative frame budgets scaled by H32 vs H40 memory→VRAM bandwidth.
+            return Self {
+                width,
+                height: MD_RESOLUTION_H,
+                interlace: 0,
+                sprite_limit: 64,
+                scanline_limit: 16,
+                dma_limit: if fps == 50 { 6_500 } else { 6_000 },
+            };
+        }
+        Self {
+            width: MD_RESOLUTION_W,
+            height: MD_RESOLUTION_H,
+            interlace: 0,
+            sprite_limit: MD_SPRITES_PER_SCREEN,
+            scanline_limit: MD_SPRITES_PER_SCANLINE,
+            dma_limit: if fps == 50 {
+                8_000
+            } else {
+                MD_DMA_VBLANK_BYTES
+            },
+        }
+    }
+
+    fn mode(self) -> &'static str {
+        if self.width == 256 {
+            "H32"
+        } else {
+            "H40"
+        }
+    }
+}
 
 /// Limite de tiles por eixo para `CollisionMap` em nivel de mundo (scroll/plataforma).
 /// Nao confundir com viewport 320x224: mapas de colisao podem ser maiores que a area visivel.
@@ -206,7 +265,7 @@ fn md_entity_hud_overlay_hint(entity: &Entity) -> bool {
     false
 }
 
-fn tilemap_entity_resident_bytes(entity: &Entity) -> u32 {
+fn tilemap_entity_resident_bytes(entity: &Entity, mode2: bool) -> u32 {
     let Some(tilemap) = entity.components.tilemap.as_ref() else {
         return 0;
     };
@@ -221,6 +280,23 @@ fn tilemap_entity_resident_bytes(entity: &Entity) -> u32 {
     // ate um tile por celula. Celulas pintadas por cima = tiles da imagem base (limite superior:
     // um por celula do mapa) MAIS os tiles distintos da sobreposicao, carregados depois deles.
     let total_cells = tilemap.map_width.saturating_mul(tilemap.map_height);
+    let pattern_bytes = if mode2 { 64 } else { MD_TILE_BYTES };
+    if mode2 {
+        let base = if tilemap.cells.len() != total_cells as usize {
+            total_cells
+        } else {
+            tilemap.cells.iter().filter(|&&slot| slot == 0).count() as u32
+        };
+        let used = tilemap
+            .cells
+            .iter()
+            .copied()
+            .filter(|&slot| slot != 0 && slot != u32::MAX)
+            .collect::<std::collections::HashSet<_>>()
+            .len() as u32;
+        return map_bytes_capped
+            .saturating_add(base.saturating_add(used).saturating_mul(pattern_bytes));
+    }
     let tileset_bytes = if tilemap.cells.is_empty() {
         0
     } else if crate::compiler::ast_generator::is_mounted_image_cells(
@@ -236,7 +312,17 @@ fn tilemap_entity_resident_bytes(entity: &Entity) -> u32 {
                 unique_overlay.insert(cell);
             }
         }
-        total_cells
+        let base_tiles = if crate::compiler::ast_generator::uses_explicit_atlas_layout(
+            &tilemap.tileset,
+            tilemap.map_width,
+            tilemap.map_height,
+            &tilemap.cells,
+        ) {
+            0
+        } else {
+            total_cells
+        };
+        base_tiles
             .saturating_add(unique_overlay.len() as u32)
             .saturating_mul(MD_TILE_BYTES)
     };
@@ -245,11 +331,11 @@ fn tilemap_entity_resident_bytes(entity: &Entity) -> u32 {
 }
 
 /// Retorna `(total_tilemap_resident, hud_tilemap_resident)` com HUD derivado de `md_entity_hud_overlay_hint`.
-fn estimate_tilemap_resident_bytes_split(scene: &Scene) -> (u32, u32) {
+fn estimate_tilemap_resident_bytes_split(scene: &Scene, mode2: bool) -> (u32, u32) {
     let mut total: u32 = 0;
     let mut hud: u32 = 0;
     for entity in &scene.entities {
-        let bytes = tilemap_entity_resident_bytes(entity);
+        let bytes = tilemap_entity_resident_bytes(entity, mode2);
         if bytes == 0 {
             continue;
         }
@@ -261,7 +347,11 @@ fn estimate_tilemap_resident_bytes_split(scene: &Scene) -> (u32, u32) {
     (total, hud)
 }
 
-fn analyze_md_vram(scene: &Scene, source_kind: Option<&str>) -> MdVramAnalysis {
+fn analyze_md_vram(
+    scene: &Scene,
+    source_kind: Option<&str>,
+    video: MdVideoProfile,
+) -> MdVramAnalysis {
     #[derive(Debug, Clone, Copy)]
     struct SpriteBankCandidate {
         project_bytes: u32,
@@ -272,9 +362,10 @@ fn analyze_md_vram(scene: &Scene, source_kind: Option<&str>) -> MdVramAnalysis {
         hud_hint: bool,
     }
 
+    let mode2 = video.interlace == 2;
     let mode = if is_sgdk_managed_source(source_kind) {
         MdVramAnalysisMode::SgdkManaged
-    } else if source_kind == Some("builtin") {
+    } else if source_kind == Some("builtin") || mode2 {
         // The canonical authored SGDK emitter uses SPR_addSprite. The pinned
         // engine allocates maxNumTile and uploads the current frame, not the
         // whole animation atlas. Unknown/standalone contexts stay conservative.
@@ -300,9 +391,10 @@ fn analyze_md_vram(scene: &Scene, source_kind: Option<&str>) -> MdVramAnalysis {
 
         let tiles_w = (sprite.frame_width / 8).max(1);
         let tiles_h = (sprite.frame_height / 8).max(1);
-        let frame_bytes = tiles_w
-            .saturating_mul(tiles_h)
-            .saturating_mul(MD_TILE_BYTES);
+        let frame_bytes =
+            tiles_w
+                .saturating_mul(tiles_h)
+                .saturating_mul(if mode2 { 64 } else { MD_TILE_BYTES });
         let total_frames = sprite_total_frames(sprite);
 
         let sprite_project = frame_bytes.saturating_mul(total_frames);
@@ -323,7 +415,8 @@ fn analyze_md_vram(scene: &Scene, source_kind: Option<&str>) -> MdVramAnalysis {
                 // imported-project heuristic that omits nonresident banks.
                 // Two frame buffers conservatively bound SGDK's one-frame
                 // allocation plus a queued update. No frame is discarded.
-                let reserved = frame_bytes.saturating_mul(if total_frames > 1 { 2 } else { 1 });
+                let reserved =
+                    frame_bytes.saturating_mul(if total_frames > 1 && !mode2 { 2 } else { 1 });
                 resident_sprite_bytes = resident_sprite_bytes.saturating_add(reserved);
                 streamable_sprite_bytes =
                     streamable_sprite_bytes.saturating_add(sprite_project.saturating_sub(reserved));
@@ -335,7 +428,7 @@ fn analyze_md_vram(scene: &Scene, source_kind: Option<&str>) -> MdVramAnalysis {
                 }
             }
             MdVramAnalysisMode::SgdkManaged => {
-                let resident_frames = if total_frames <= 1 {
+                let resident_frames = if total_frames <= 1 || mode2 {
                     1
                 } else {
                     2.min(total_frames)
@@ -404,7 +497,7 @@ fn analyze_md_vram(scene: &Scene, source_kind: Option<&str>) -> MdVramAnalysis {
     }
 
     let (tilemap_resident_bytes, hud_tilemap_resident_bytes) =
-        estimate_tilemap_resident_bytes_split(scene);
+        estimate_tilemap_resident_bytes_split(scene, video.interlace == 2);
     let hud_resident_bytes = hud_sprite_resident_bytes.saturating_add(hud_tilemap_resident_bytes);
     let project_asset_bytes = project_sprite_bytes.saturating_add(tilemap_resident_bytes);
     let resident_vram_bytes = resident_sprite_bytes.saturating_add(tilemap_resident_bytes);
@@ -421,7 +514,14 @@ fn analyze_md_vram(scene: &Scene, source_kind: Option<&str>) -> MdVramAnalysis {
                 .saturating_add(stream_step)
                 .saturating_add(tilemap_step)
         }
-    };
+    }
+    .saturating_add(
+        if scene.retrofx.as_ref().is_some_and(|fx| fx.wave.is_some()) {
+            video.height * 4
+        } else {
+            0
+        },
+    );
 
     MdVramAnalysis {
         mode,
@@ -454,6 +554,14 @@ pub fn validate_scene_with_source_kind(
     scene: &Scene,
     source_kind: Option<&str>,
 ) -> Vec<ValidationError> {
+    validate_scene_with_video(scene, source_kind, MdVideoProfile::default())
+}
+
+pub fn validate_scene_with_video(
+    scene: &Scene,
+    source_kind: Option<&str>,
+    video: MdVideoProfile,
+) -> Vec<ValidationError> {
     let mut errors: Vec<ValidationError> = Vec::new();
     let is_sgdk = is_sgdk_managed_source(source_kind);
 
@@ -463,17 +571,34 @@ pub fn validate_scene_with_source_kind(
         .filter(|entity| entity.components.sprite.is_some())
         .count() as u32;
 
-    if sprite_count > MD_SPRITES_PER_SCREEN {
+    if video.interlace != 2
+        && scene.entities.iter().any(|entity| {
+            entity
+                .components
+                .tilemap
+                .as_ref()
+                .is_some_and(|map| map.pattern_height == Some(16))
+        })
+    {
+        errors.push(ValidationError::fatal(
+            "Há um mapa com padrões de 8 × 16. Selecione entrelaçamento 2 nas Configurações para compilar esta cena.",
+        ));
+    }
+
+    if sprite_count > video.sprite_limit {
         errors.push(ValidationError::fatal(format!(
-            "Sprite overflow: a cena tem {} sprites. Limite do Mega Drive (H40): {}.",
-            sprite_count, MD_SPRITES_PER_SCREEN
-        )));
-    } else if sprite_count > MD_SPRITE_WARNING_THRESHOLD {
-        errors.push(ValidationError::warning(format!(
-            "Sprite Warning: a cena tem {} sprites ({}% do limite do Mega Drive (H40): {}). Pouca folga para efeitos e HUD.",
+            "Sprite overflow: a cena tem {} sprites. Limite do Mega Drive ({}): {}.",
             sprite_count,
-            sprite_count * 100 / MD_SPRITES_PER_SCREEN,
-            MD_SPRITES_PER_SCREEN
+            video.mode(),
+            video.sprite_limit
+        )));
+    } else if sprite_count > video.sprite_limit * 80 / 100 {
+        errors.push(ValidationError::warning(format!(
+            "Sprite Warning: a cena tem {} sprites ({}% do limite do Mega Drive ({}): {}). Pouca folga para efeitos e HUD.",
+            sprite_count,
+            sprite_count * 100 / video.sprite_limit,
+            video.mode(),
+            video.sprite_limit
         )));
     }
 
@@ -509,10 +634,10 @@ pub fn validate_scene_with_source_kind(
     }
 
     let max_scanline_sprites = estimate_max_scanline_sprites(scene);
-    if max_scanline_sprites > MD_SPRITES_PER_SCANLINE {
+    if max_scanline_sprites > video.scanline_limit {
         errors.push(ValidationError::warning(format!(
             "Sprite Scanline Warning: ha ate {} sprites alinhados horizontalmente. O Mega Drive exibe no maximo {} sprites por linha. Sprites extras piscarao (flicker).",
-            max_scanline_sprites, MD_SPRITES_PER_SCANLINE
+            max_scanline_sprites, video.scanline_limit
         )));
     }
 
@@ -523,7 +648,7 @@ pub fn validate_scene_with_source_kind(
         )));
     }
 
-    let analysis = analyze_md_vram(scene, source_kind);
+    let analysis = analyze_md_vram(scene, source_kind, video);
     if is_sgdk {
         errors.push(ValidationError::warning(format!(
             "[SGDK Gerenciado] VRAM Analysis: mode={} asset_total={}KB resident={}KB streamable={}KB dma_est/frame={}KB | spr_res={}KB tile={}KB hud={}KB strm_spr={}KB anim_sw={}KB | banks={}/{} cells={}/{} (limites: vram={}KB dma={}KB).",
@@ -542,7 +667,7 @@ pub fn validate_scene_with_source_kind(
             analysis.managed_sprite_cells_used,
             MD_MANAGED_SPRITE_CELL_BUDGET,
             MD_VRAM_BYTES / 1024,
-            MD_DMA_VBLANK_BYTES / 1024
+            video.dma_limit / 1024
         )));
     }
 
@@ -574,7 +699,7 @@ pub fn validate_scene_with_source_kind(
     }
 
     let dma_used = analysis.dma_frame_bytes;
-    if dma_used > (MD_DMA_VBLANK_BYTES * 80 / 100) {
+    if dma_used > (video.dma_limit * 80 / 100) {
         let prefix = if is_sgdk { "[SGDK Gerenciado] " } else { "" };
         let dma_ctx = if is_sgdk {
             format!(
@@ -595,8 +720,8 @@ pub fn validate_scene_with_source_kind(
             "{}DMA Warning: upload estimado em {}KB por frame ({}% do budget de {}KB no VBlank). Total={}KB / Residente={}KB / Streamable={}KB.{}",
             prefix,
             dma_used / 1024,
-            dma_used * 100 / MD_DMA_VBLANK_BYTES,
-            MD_DMA_VBLANK_BYTES / 1024,
+            dma_used * 100 / video.dma_limit,
+            video.dma_limit / 1024,
             analysis.project_asset_bytes / 1024,
             analysis.resident_vram_bytes / 1024,
             analysis.streamable_vram_bytes / 1024,
@@ -686,10 +811,10 @@ pub fn validate_scene_with_source_kind(
                     )));
                 }
 
-                if pixel_width > MD_RESOLUTION_W || pixel_height > MD_RESOLUTION_H {
+                if pixel_width > video.width || pixel_height > MD_RESOLUTION_H {
                     errors.push(ValidationError::warning(format!(
                         "CollisionMap: mapa de mundo {}x{} px excede viewport MD {}x{} px; exige scroll/camera no runtime (nao bloqueia build).",
-                        pixel_width, pixel_height, MD_RESOLUTION_W, MD_RESOLUTION_H
+                        pixel_width, pixel_height, video.width, MD_RESOLUTION_H
                     )));
                 }
             }
@@ -712,15 +837,23 @@ pub fn hw_status(scene: &Scene) -> HwStatus {
 
 /// Calcula o `HwStatus` com contexto de `source_kind` para projetos importados.
 pub fn hw_status_with_source_kind(scene: &Scene, source_kind: Option<&str>) -> HwStatus {
+    hw_status_with_video(scene, source_kind, MdVideoProfile::default())
+}
+
+pub fn hw_status_with_video(
+    scene: &Scene,
+    source_kind: Option<&str>,
+    video: MdVideoProfile,
+) -> HwStatus {
     let sprite_count = scene
         .entities
         .iter()
         .filter(|entity| entity.components.sprite.is_some())
         .count() as u32;
 
-    let analysis = analyze_md_vram(scene, source_kind);
+    let analysis = analyze_md_vram(scene, source_kind, video);
 
-    let validation = validate_scene_with_source_kind(scene, source_kind);
+    let validation = validate_scene_with_video(scene, source_kind, video);
     let errors: Vec<String> = validation
         .iter()
         .filter(|error| error.is_fatal)
@@ -750,11 +883,11 @@ pub fn hw_status_with_source_kind(scene: &Scene, source_kind: Option<&str>) -> H
         managed_sprite_banks_limit: MD_MANAGED_MAX_CONCURRENT_BANKS,
         managed_sprite_cells_budget: MD_MANAGED_SPRITE_CELL_BUDGET,
         sprite_count,
-        sprite_limit: MD_SPRITES_PER_SCREEN,
+        sprite_limit: video.sprite_limit,
         scanline_sprite_peak: estimate_max_scanline_sprites(scene),
-        scanline_sprite_limit: MD_SPRITES_PER_SCANLINE,
+        scanline_sprite_limit: video.scanline_limit,
         dma_used: analysis.dma_frame_bytes,
-        dma_limit: MD_DMA_VBLANK_BYTES,
+        dma_limit: video.dma_limit,
         palette_banks_used: count_palette_banks_used(scene),
         palette_banks_limit: MD_PALETTE_SLOTS as u32,
         bg_layers: scene.background_layers.len() as u32,
@@ -829,6 +962,9 @@ mod tests {
                 "stress".to_string(),
                 AnimationDef {
                     occurrence_ids: None,
+                    pose_alignment: Default::default(),
+                    pose_sockets: Default::default(),
+                    pose_code_drafts: Default::default(),
                     frame_events: Vec::new(),
                     frames: frame_list,
                     fps: 12,
@@ -838,6 +974,8 @@ mod tests {
                     mugen_frames: None,
                     onion_skin: None,
                     hitboxes: Vec::new(),
+                    occurrence_phases: None,
+                    aerial: false,
                 },
             );
         }
@@ -857,6 +995,9 @@ mod tests {
                 "run".to_string(),
                 AnimationDef {
                     occurrence_ids: None,
+                    pose_alignment: Default::default(),
+                    pose_sockets: Default::default(),
+                    pose_code_drafts: Default::default(),
                     frame_events: Vec::new(),
                     frames: frame_list,
                     fps: 12,
@@ -866,6 +1007,8 @@ mod tests {
                     mugen_frames: None,
                     onion_skin: None,
                     hitboxes: Vec::new(),
+                    occurrence_phases: None,
+                    aerial: false,
                 },
             );
         }
@@ -909,6 +1052,7 @@ mod tests {
     fn collision_map_wider_than_viewport_is_non_fatal_with_warning() {
         let mut scene = empty_scene();
         scene.collision_map = Some(CollisionMap {
+            materials: Vec::new(),
             tile_width: 8,
             tile_height: 8,
             width: 128,
@@ -939,6 +1083,7 @@ mod tests {
     fn collision_map_with_invalid_data_len_keeps_fatal_guardrails() {
         let mut scene = empty_scene();
         scene.collision_map = Some(CollisionMap {
+            materials: Vec::new(),
             tile_width: 8,
             tile_height: 8,
             width: 32,
@@ -979,7 +1124,7 @@ mod tests {
     #[test]
     fn warns_when_sprite_pressure_is_high() {
         let mut scene = empty_scene();
-        scene.entities = (0..=MD_SPRITE_WARNING_THRESHOLD)
+        scene.entities = (0..=(MD_SPRITES_PER_SCREEN * 80 / 100))
             .map(|index| sprite_entity(&format!("entity_{index}"), 8, 8, 0))
             .collect();
 
@@ -1112,6 +1257,9 @@ mod tests {
             "walk".into(),
             crate::ugdm::components::AnimationDef {
                 occurrence_ids: None,
+                pose_alignment: Default::default(),
+                pose_sockets: Default::default(),
+                pose_code_drafts: Default::default(),
                 frame_events: Vec::new(),
                 frames: (0..27).collect(),
                 fps: 12,
@@ -1121,6 +1269,8 @@ mod tests {
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
         scene.entities.push(ken);
@@ -1323,6 +1473,7 @@ mod tests {
             transform: Transform { x: 0, y: 0 },
             components: Components {
                 tilemap: Some(crate::ugdm::components::TilemapComponent {
+                    pattern_height: None,
                     tileset: "assets/tilesets/ceu.png".to_string(),
                     map_width: 40,
                     map_height: 28,
@@ -1331,6 +1482,7 @@ mod tests {
                     cells,
                     plane: None,
                     priority: false,
+                    priority_regions: Vec::new(),
                 }),
                 ..Default::default()
             },
@@ -1338,7 +1490,7 @@ mod tests {
         let map = 40 * 28 * 2;
         let mounted: Vec<u32> = (1..=1120).collect();
         assert_eq!(
-            tilemap_entity_resident_bytes(&layer(mounted.clone())),
+            tilemap_entity_resident_bytes(&layer(mounted.clone()), false),
             map + 1120 * MD_TILE_BYTES
         );
         let mut painted = vec![0u32; 1120];
@@ -1346,7 +1498,7 @@ mod tests {
         painted[1] = 3;
         painted[2] = u32::MAX; // celula vazia explicita nao carrega tile
         assert_eq!(
-            tilemap_entity_resident_bytes(&layer(painted)),
+            tilemap_entity_resident_bytes(&layer(painted), false),
             map + (1120 + 1) * MD_TILE_BYTES
         );
         // duas camadas montadas de tela inteira passam do orcamento e sao sinalizadas
@@ -1368,6 +1520,7 @@ mod tests {
             transform: Transform { x: 0, y: 0 },
             components: Components {
                 tilemap: Some(crate::ugdm::components::TilemapComponent {
+                    pattern_height: None,
                     tileset: "assets/tilesets/hud.png".to_string(),
                     map_width: 8,
                     map_height: 8,
@@ -1376,6 +1529,7 @@ mod tests {
                     cells: vec![1; 64],
                     plane: None,
                     priority: false,
+                    priority_regions: Vec::new(),
                 }),
                 ..Default::default()
             },

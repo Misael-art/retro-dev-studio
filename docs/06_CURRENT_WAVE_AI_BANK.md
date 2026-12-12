@@ -1,3 +1,15 @@
+### Abertura do atalho KDE — 2026-12-09
+
+O atalho de desenvolvimento ganhou uma tela nativa com a etapa da abertura. Os casos de atualização, reaproveitamento, recusa e ocultação estão no [registro do Deck](06_AI_MEMORY_BANK.md#abertura-kde-deck).
+
+### Publicação 2026-12-06 — `d91f197f`
+
+PR #113 recebeu `4133694c` (bancada FRAME, Experimental), `3919916d` (plano SMS com SDCC/devkitSMS no lock; aceite de reconstruir as ROMs aberto) e `d91f197f` (histórico de salvamento do emulador). Binário local não compilado: RAM livre cerca de 4,4 GiB. Em seguida, TPL-13: o campo numérico do grafo preserva o `-` e grava `-2` com um Undo. PROD23: o painel de hardware prevê as linhas com flicker a partir da cena. PROD13: sprite fora da janela da câmera, mais 32 px, não entra nessa previsão. PROD06: o quadro vira células de hardware e a previsão conta essas células; um 40×16 fica em 2 contra 10 no corte de 8×8. Vitest focado: 15 testes. O core não confirmou. Sem Tauri nem ROM. Detalhe no [Memory Bank](06_AI_MEMORY_BANK.md).
+
+### Bancada de frame data — registro 2026-12-05
+
+Diagnóstico do operador, inspirado no Anim Debug 2.0, registrado no [Memory Bank](06_AI_MEMORY_BANK.md) e em [FRAME01–FRAME06](03_ROADMAP_MVP.md#bancada-frame-data). Em 2026-12-05 a bancada foi implementada nos owners existentes e permanece Experimental. A fase e a caixa de ataque ainda não foram provadas no C emitido nem no quadro do emulador. Os registros abaixo continuam históricos.
+
 ### Continuidade UX — revisão de 2026-11-07
 
 Estado atualizado no [Memory Bank](06_AI_MEMORY_BANK.md) e na [revisão RC01–RC12](studio_grafico/JORNADA_MEGA_DRIVE_2026-11-05.md#revisao-retomada-2026-11-07). Implementação parcial R3/T6/R5 em `5dbf2826`; barra integrada e demais R6/R7 pendentes. Revisão sem alteração de produto/build novo: detectou defeitos de trajetos/planos/escopo e FAIL Rust histórico mascarado pelo resumo do wrapper. Launcher global continua bloqueado por trava vazia preservada; não houve nova captura Tauri. Retomada por [este prompt](handoffs/PROMPT_IMPLEMENTACAO_UX_CONTEXTUAL_R3_2026-11-05.md#retomada-segura-2026-11-07), com um núcleo, memória limitada, preservação de WIP/owner e provas por candidato. Registros abaixo são históricos, não autorização para encerrar processos nem claims do HEAD atual.

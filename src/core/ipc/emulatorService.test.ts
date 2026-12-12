@@ -148,6 +148,11 @@ describe("keyToJoypad", () => {
     expect(keyToJoypad({ ...idle, y: true }, "KeyZ", false)).toEqual(idle);
   });
 
+  it("maps Master System button 1 to the X key measured on Genesis Plus GX", () => {
+    expect(keyToJoypad(idle, "KeyX", true, "sms")).toEqual({ ...idle, b: true });
+    expect(keyToJoypad(idle, "KeyC", true, "sms")).toBeNull();
+  });
+
   it("keeps the native RetroPad layout for SNES", () => {
     expect(keyToJoypad(idle, "KeyZ", true, "snes")).toEqual({ ...idle, a: true });
     expect(keyToJoypad(idle, "KeyC", true, "snes")).toEqual({ ...idle, y: true });

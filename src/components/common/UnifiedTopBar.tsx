@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import Icon from "./Icon";
 
 export interface UnifiedTopBarAction {
   label: string;
@@ -20,6 +21,7 @@ export interface UnifiedTopBarProps {
   appTagline?: string;
   breadcrumbs: string[];
   menuSections: UnifiedTopBarSection[];
+  primaryContent?: ReactNode;
   centerContent?: ReactNode;
   rightContent?: ReactNode;
 }
@@ -42,6 +44,7 @@ export default function UnifiedTopBar({
   appTagline,
   breadcrumbs,
   menuSections,
+  primaryContent,
   centerContent,
   rightContent,
 }: UnifiedTopBarProps) {
@@ -78,7 +81,7 @@ export default function UnifiedTopBar({
   return (
     <header
       data-testid="unified-topbar"
-      className="relative z-20 grid shrink-0 grid-cols-[minmax(200px,1fr)_minmax(0,max-content)] items-center gap-x-3 gap-y-2 border-b border-[#27272a] bg-[#10131d] px-3 py-2"
+      className="rds-project-bar relative z-20 grid shrink-0 grid-cols-[minmax(200px,1fr)_minmax(0,max-content)] items-center gap-x-3 gap-y-2 border-b border-[#27272a] bg-[#10131d] px-3 py-2"
     >
       <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-2">
         <div ref={menuRef} className="relative shrink-0">
@@ -89,9 +92,10 @@ export default function UnifiedTopBar({
             aria-controls="studio-main-menu"
             data-testid="unified-topbar-menu-trigger"
             onClick={() => setMenuOpen((current) => !current)}
-            className="flex h-8 items-center justify-center rounded border border-[#3f3f46] bg-[#111827] px-2 text-[10px] font-semibold uppercase text-[#e2e8f0] transition-colors hover:border-[#6366f1]/30 hover:bg-[#1f2937]"
+            className="inline-flex h-8 items-center justify-center gap-1.5 rounded border border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)] px-2.5 text-[10px] font-semibold uppercase text-[var(--rds-text-primary)] transition-colors hover:border-[var(--rds-studio-accent)] hover:bg-[var(--rds-surface-hover)]"
           >
-            Menu
+            <Icon name="menu" size={14} />
+            <span>Menu</span>
           </button>
 
           {menuOpen && (
@@ -114,8 +118,9 @@ export default function UnifiedTopBar({
                         disabled={action.disabled}
                         title={action.title}
                         data-testid={action.testId}
-                        onClick={() => {
+                        onClick={(event) => {
                           setMenuOpen(false);
+                          if (document.activeElement === event.currentTarget) triggerRef.current?.focus();
                           action.onClick();
                         }}
                         className={`flex items-center justify-between rounded border px-3 py-2 text-left text-[12px] font-medium transition-colors ${menuActionTone(action.accent)} disabled:cursor-not-allowed disabled:opacity-40`}
@@ -167,14 +172,17 @@ export default function UnifiedTopBar({
 
       <div
         data-testid="unified-topbar-center"
-        className="col-span-2 row-start-2 flex min-w-0 items-center overflow-x-auto pb-1"
+        className="rds-project-commands col-span-2 row-start-2 flex min-w-0 items-center gap-2 pb-1"
       >
-        <div className="relative z-[5] flex flex-nowrap items-center gap-2 px-0.5">
-          {centerContent}
+        {primaryContent ? <div className="flex shrink-0 items-center gap-2 px-0.5" data-testid="unified-topbar-primary">{primaryContent}</div> : null}
+        <div className="flex min-w-0 flex-1 items-center overflow-x-auto">
+          <div className="flex flex-nowrap items-center gap-2 px-0.5">
+            {centerContent}
+          </div>
         </div>
       </div>
 
-      <div className="col-start-2 row-start-1 flex min-w-0 items-center justify-end">
+      <div className="rds-project-options col-start-2 row-start-1 flex min-w-0 items-center justify-end">
         <div data-testid="unified-topbar-right" className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1">{rightContent}</div>
       </div>
     </header>

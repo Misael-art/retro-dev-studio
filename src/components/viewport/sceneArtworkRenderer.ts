@@ -1,8 +1,8 @@
 import { isPpmPath, loadProjectPpmImageData } from "../../core/ppmImage";
 import { applyKeyColorTransparency } from "../../core/keyColorTransparency";
 import { readProjectAssetBytes } from "../../core/ipc/toolsService";
-import { isExplicitEmptyCell, tilesetAtlasIndex } from "../../core/tilemapCells";
-import type { TilemapComponent } from "../../core/ipc/sceneService";
+import { isExplicitEmptyCell, tilemapPatternHeight, tilesetAtlasIndex } from "../../core/tilemapCells";
+import type { TilemapComponent, TilePriorityRegion } from "../../core/ipc/sceneService";
 
 export type ViewportAssetCacheEntry = {
   status: "loading" | "loaded" | "missing" | "error";
@@ -12,6 +12,49 @@ export type ViewportAssetCacheEntry = {
   errorMessage?: string;
 };
 
+export type SceneArtworkOrigin = {
+  id: string;
+  name: string;
+  kind: "sprite" | "tilemap" | "background";
+  path: string;
+  plane?: string;
+  entityId?: string;
+  layerId?: string;
+};
+
+export type SceneArtworkPass = SceneArtworkOrigin & {
+  bounds: { x: number; y: number; width: number; height: number };
+  draw: (context: CanvasRenderingContext2D) => void;
+  priorityRank?: number;
+};
+
+export type SceneArtworkSample = SceneArtworkOrigin & { rgba: [number, number, number, number] };
+
+/** Uses exactly the drawing passes that produced the editor viewport. */
+export function sampleSceneArtwork(
+  context: CanvasRenderingContext2D,
+  passes: readonly SceneArtworkPass[],
+  point: { x: number; y: number },
+): SceneArtworkSample[] {
+  const result: SceneArtworkSample[] = [];
+  for (const { bounds, draw, id, name, kind, path, plane, entityId, layerId } of [...passes].reverse()) {
+    if (point.x < bounds.x || point.x >= bounds.x + bounds.width
+      || point.y < bounds.y || point.y >= bounds.y + bounds.height) continue;
+    context.clearRect(0, 0, 1, 1);
+    context.save();
+    context.imageSmoothingEnabled = false;
+    context.translate(-point.x, -point.y);
+    try {
+      draw(context);
+      const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+      if (a) result.push({ id, name, kind, path, plane, entityId, layerId, rgba: [r, g, b, a] });
+    } finally {
+      context.restore();
+    }
+  }
+  return result;
+}
+
 export const SCENE_ARTWORK_MAX_PIXELS = 16777216;
 const tilemapArtwork = new WeakMap<TilemapComponent, { source: CanvasImageSource; canvas: HTMLCanvasElement }>();
 
@@ -20,7 +63,8 @@ export function getTilemapArtwork(asset: ViewportAssetCacheEntry, map: TilemapCo
   if (!asset.source) return null;
   const cached = tilemapArtwork.get(map);
   if (cached?.source === asset.source) return cached.canvas;
-  const width = map.map_width * 8, height = map.map_height * 8;
+  const patternHeight = tilemapPatternHeight(map);
+  const width = map.map_width * 8, height = map.map_height * patternHeight;
   if (width < 1 || height < 1 || width * height > SCENE_ARTWORK_MAX_PIXELS) return null;
   const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
   const ctx = canvas.getContext("2d");
@@ -28,8 +72,9 @@ export function getTilemapArtwork(asset: ViewportAssetCacheEntry, map: TilemapCo
   ctx.imageSmoothingEnabled = false;
   if (map.cells?.length === map.map_width * map.map_height) {
     ctx.drawImage(asset.source, 0, 0);
-    drawTilemapCells(ctx, asset, 0, 0, map.map_width, map.map_height, map.cells, 8, map.scroll_x ?? 0, map.scroll_y ?? 0);
-  } else drawRepeatedAsset(ctx, asset, 0, 0, width, height, map.scroll_x ?? 0, map.scroll_y ?? 0);
+    drawTilemapCells(ctx, asset, 0, 0, map.map_width, map.map_height, map.cells, 8,
+      map.scroll_x ?? 0, (map.scroll_y ?? 0) * patternHeight / 8, patternHeight);
+  } else drawRepeatedAsset(ctx, asset, 0, 0, width, height, map.scroll_x ?? 0, (map.scroll_y ?? 0) * patternHeight / 8);
   tilemapArtwork.set(map, { source: asset.source, canvas });
   return canvas;
 }
@@ -38,14 +83,36 @@ export function getTilemapArtwork(asset: ViewportAssetCacheEntry, map: TilemapCo
 export function drawTilemapArtwork(context: CanvasRenderingContext2D, asset: ViewportAssetCacheEntry,
   map: TilemapComponent, x: number, y: number): void {
   const artwork = getTilemapArtwork(asset, map);
-  if (artwork) { context.drawImage(artwork, x, y); return; }
+  const patternHeight = tilemapPatternHeight(map);
+  if (artwork) {
+    if (patternHeight === 8) context.drawImage(artwork, x, y);
+    else context.drawImage(artwork, x, y, map.map_width * 8, map.map_height * 8);
+    return;
+  }
   if (!asset.source) return;
-  const width = map.map_width * 8, height = map.map_height * 8;
-  context.save(); context.beginPath(); context.rect(x, y, width, height); context.clip();
+  const width = map.map_width * 8, height = map.map_height * patternHeight;
+  context.save();
+  if (patternHeight === 16) { context.scale(1, 0.5); y *= 2; }
+  context.beginPath(); context.rect(x, y, width, height); context.clip();
   if (map.cells?.length === map.map_width * map.map_height) {
     context.drawImage(asset.source, x, y);
-    drawTilemapCells(context, asset, x, y, map.map_width, map.map_height, map.cells, 8, map.scroll_x ?? 0, map.scroll_y ?? 0);
-  } else drawRepeatedAsset(context, asset, x, y, width, height, map.scroll_x ?? 0, map.scroll_y ?? 0);
+    drawTilemapCells(context, asset, x, y, map.map_width, map.map_height, map.cells, 8,
+      map.scroll_x ?? 0, (map.scroll_y ?? 0) * patternHeight / 8, patternHeight);
+  } else drawRepeatedAsset(context, asset, x, y, width, height, map.scroll_x ?? 0, (map.scroll_y ?? 0) * patternHeight / 8);
+  context.restore();
+}
+
+export function drawTilemapArtworkBand(context: CanvasRenderingContext2D, asset: ViewportAssetCacheEntry,
+  map: TilemapComponent, x: number, y: number, band?: TilePriorityRegion[]): void {
+  if (!band) {
+    drawTilemapArtwork(context, asset, map, x, y);
+    return;
+  }
+  context.save();
+  context.beginPath();
+  for (const area of band) context.rect(x + area.x * 8, y + area.y * 8, area.width * 8, area.height * 8);
+  context.clip();
+  drawTilemapArtwork(context, asset, map, x, y);
   context.restore();
 }
 
@@ -90,7 +157,8 @@ export function drawTilemapCells(
   cells: number[],
   tileSize: number,
   scrollX: number,
-  scrollY: number
+  scrollY: number,
+  patternHeight = tileSize,
 ): void {
   if (!asset.source || tileSize <= 0) return;
   const cols = Math.max(0, Math.floor((asset.width ?? 0) / tileSize));
@@ -102,29 +170,29 @@ export function drawTilemapCells(
     const col = i % mapWidth;
     const row = (i - col) / mapWidth;
     const dx = originX + col * tileSize - scrollX;
-    const dy = originY + row * tileSize - scrollY;
+    const dy = originY + row * patternHeight - scrollY;
     if (isExplicitEmptyCell(value)) {
       // Explicit empty cell: punch the base map out, like the ROM's blank tile.
-      context.clearRect(dx, dy, tileSize, tileSize);
+      context.clearRect(dx, dy, tileSize, patternHeight);
       continue;
     }
     const atlasIdx = tilesetAtlasIndex(value);
     if (atlasIdx === null) continue;
     const ax = (atlasIdx % cols) * tileSize;
-    const ay = Math.floor(atlasIdx / cols) * tileSize;
+    const ay = Math.floor(atlasIdx / cols) * patternHeight;
     if (asset.width && ax + tileSize > asset.width) continue;
-    if (asset.height && ay + tileSize > asset.height) continue;
-    context.clearRect(dx, dy, tileSize, tileSize);
+    if (asset.height && ay + patternHeight > asset.height) continue;
+    context.clearRect(dx, dy, tileSize, patternHeight);
     context.drawImage(
       asset.source,
       ax,
       ay,
       tileSize,
-      tileSize,
+      patternHeight,
       dx,
       dy,
       tileSize,
-      tileSize
+      patternHeight
     );
   }
   context.restore();

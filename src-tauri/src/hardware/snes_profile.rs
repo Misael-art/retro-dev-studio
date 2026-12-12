@@ -44,8 +44,40 @@ impl ValidationError {
     }
 }
 
-fn supported_simple_sprite_size(size: u32) -> bool {
-    matches!(size, 8 | 16 | 32 | 64)
+fn native_square(width: u32, height: u32) -> bool {
+    width == height && matches!(width, 8 | 16 | 32 | 64)
+}
+
+/// A cena deixa de ser "um sprite por entidade" quando algum quadro nao e um
+/// quadrado nativo. A ROM corta tudo em celulas de 8, porque o OBSEL e global
+/// e o gfx2snes com `-s 8` grava os tiles na ordem da leitura.
+fn scene_uses_linear_oam(scene: &Scene) -> bool {
+    scene.entities.iter().any(|entity| {
+        entity.components.sprite.as_ref().is_some_and(|sprite| {
+            sprite.frame_width > 0
+                && sprite.frame_height > 0
+                && !native_square(sprite.frame_width, sprite.frame_height)
+        })
+    })
+}
+
+fn hardware_sprite_total(scene: &Scene) -> u32 {
+    let linear = scene_uses_linear_oam(scene);
+    scene
+        .entities
+        .iter()
+        .filter_map(|entity| entity.components.sprite.as_ref())
+        .map(|sprite| {
+            if sprite.frame_width == 0 || sprite.frame_height == 0 {
+                return u32::from(!linear);
+            }
+            if linear {
+                (sprite.frame_width / 8).max(1) * (sprite.frame_height / 8).max(1)
+            } else {
+                1
+            }
+        })
+        .sum()
 }
 
 fn count_palette_banks_used(scene: &Scene) -> u32 {
@@ -62,13 +94,20 @@ fn count_palette_banks_used(scene: &Scene) -> u32 {
 }
 
 fn estimate_max_scanline_sprites(scene: &Scene) -> u32 {
+    let linear = scene_uses_linear_oam(scene);
     let mut y_events = Vec::new();
     for entity in &scene.entities {
         if let Some(sprite) = &entity.components.sprite {
             let start_y = entity.transform.y;
             let end_y = start_y + sprite.frame_height as i32;
-            y_events.push((start_y, 1i32));
-            y_events.push((end_y, -1i32));
+            // Numa cena linear cada coluna de 8 px e um sprite na mesma linha.
+            let weight = if linear && sprite.frame_width > 0 {
+                (sprite.frame_width / 8).max(1) as i32
+            } else {
+                1
+            };
+            y_events.push((start_y, weight));
+            y_events.push((end_y, -weight));
         }
     }
 
@@ -97,13 +136,10 @@ pub fn validate_scene_with_source_kind(
 ) -> Vec<ValidationError> {
     let mut errors: Vec<ValidationError> = Vec::new();
     let is_sgdk = matches!(source_kind, Some("external_sgdk") | Some("imported_sgdk"));
+    let linear = scene_uses_linear_oam(scene);
     let mut canonical_sprite_size: Option<(u32, u32)> = None;
 
-    let sprite_count = scene
-        .entities
-        .iter()
-        .filter(|entity| entity.components.sprite.is_some())
-        .count() as u32;
+    let sprite_count = hardware_sprite_total(scene);
 
     if sprite_count > SNES_SPRITES_PER_SCREEN {
         errors.push(ValidationError::fatal(format!(
@@ -133,43 +169,28 @@ pub fn validate_scene_with_source_kind(
                 )));
             }
 
-            // Meta-sprites bypass the native size limit
-            if !sprite.meta_sprite {
-                if sprite.frame_width > 64 || sprite.frame_height > 64 {
-                    errors.push(ValidationError::fatal(format!(
-                        "Entidade '{}': sprite {}x{} excede o tamanho maximo nativo do SNES (64x64).",
-                        entity.entity_id, sprite.frame_width, sprite.frame_height
-                    )));
-                }
-
-                if sprite.frame_width != sprite.frame_height {
-                    errors.push(ValidationError::fatal(format!(
-                        "Entidade '{}': o exporter SNES atual suporta apenas sprites simples quadrados (8x8, 16x16, 32x32 ou 64x64). Recebido: {}x{}.",
-                        entity.entity_id, sprite.frame_width, sprite.frame_height
-                    )));
-                }
-
-                if !supported_simple_sprite_size(sprite.frame_width)
-                    || !supported_simple_sprite_size(sprite.frame_height)
-                {
-                    errors.push(ValidationError::fatal(format!(
-                        "Entidade '{}': tamanho de sprite {}x{} nao suportado pelo caminho SNES atual. Use 8x8, 16x16, 32x32 ou 64x64.",
-                        entity.entity_id, sprite.frame_width, sprite.frame_height
-                    )));
-                }
+            // Acima de 64 px o hardware nao tem um OBJ unico. Com meta_sprite o
+            // quadro vira celulas de 8. Sem essa marca, o tamanho continua ilegal.
+            if !sprite.meta_sprite && (sprite.frame_width > 64 || sprite.frame_height > 64) {
+                errors.push(ValidationError::fatal(format!(
+                    "Entidade '{}': sprite {}x{} excede o tamanho maximo nativo do SNES (64x64).",
+                    entity.entity_id, sprite.frame_width, sprite.frame_height
+                )));
             }
 
-            match canonical_sprite_size {
-                Some((width, height))
-                    if width != sprite.frame_width || height != sprite.frame_height =>
-                {
-                    errors.push(ValidationError::fatal(format!(
-                        "Entidade '{}': o exporter SNES atual exige uma unica classe de tamanho por cena. Esperado {}x{}, recebido {}x{}.",
-                        entity.entity_id, width, height, sprite.frame_width, sprite.frame_height
-                    )));
+            if !linear {
+                match canonical_sprite_size {
+                    Some((width, height))
+                        if width != sprite.frame_width || height != sprite.frame_height =>
+                    {
+                        errors.push(ValidationError::fatal(format!(
+                            "Entidade '{}': o exporter SNES atual exige uma unica classe de tamanho por cena. Esperado {}x{}, recebido {}x{}.",
+                            entity.entity_id, width, height, sprite.frame_width, sprite.frame_height
+                        )));
+                    }
+                    None => canonical_sprite_size = Some((sprite.frame_width, sprite.frame_height)),
+                    _ => {}
                 }
-                None => canonical_sprite_size = Some((sprite.frame_width, sprite.frame_height)),
-                _ => {}
             }
 
             if sprite.palette_slot >= SNES_PALETTE_SLOTS {
@@ -354,11 +375,7 @@ pub fn hw_status(scene: &Scene) -> HwStatus {
 }
 
 pub fn hw_status_with_source_kind(scene: &Scene, source_kind: Option<&str>) -> HwStatus {
-    let sprite_count = scene
-        .entities
-        .iter()
-        .filter(|entity| entity.components.sprite.is_some())
-        .count() as u32;
+    let sprite_count = hardware_sprite_total(scene);
 
     let mut vram_used: u32 = 0;
     for entity in &scene.entities {
@@ -469,6 +486,7 @@ mod tests {
     fn collision_map_wider_than_viewport_is_non_fatal_with_warning() {
         let mut scene = empty_scene();
         scene.collision_map = Some(CollisionMap {
+            materials: Vec::new(),
             tile_width: 8,
             tile_height: 8,
             width: 64,
@@ -543,15 +561,16 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_square_simple_sprite_shapes() {
+    fn accepts_rectangle_sprites_as_eight_pixel_cells() {
         let mut scene = empty_scene();
         scene.entities.push(sprite_entity("runner", 16, 32, 0));
+        scene.entities.push(sprite_entity("item", 8, 16, 0));
 
         let errors = validate_scene(&scene);
 
-        assert!(errors
-            .iter()
-            .any(|error| error.is_fatal && error.message.contains("sprites simples quadrados")));
+        assert!(!errors.iter().any(|error| error.is_fatal), "{errors:?}");
+        // 16x32 = 8 celulas, 8x16 = 2. O quadrado unico continua contando 1.
+        assert_eq!(hw_status(&scene).sprite_count, 10);
     }
 
     #[test]

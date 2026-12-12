@@ -16,17 +16,48 @@ export interface PixelLayerMeta {
   id: string;
   name: string;
   visible: boolean;
+  locked?: boolean;
+  clipToBelow?: boolean;
+  groupId?: string;
   originalSource?: string;
+}
+
+export interface PixelLayerGroup {
+  id: string;
+  name: string;
+  visible: boolean;
+  locked?: boolean;
 }
 
 export interface PixelFrame {
   id: string;
   durationMs: number;
+  /** Origem de uma variante criada para ocorrências que compartilham a célula. */
+  variant?: { sourceId: string; animation: string; occurrences: string[] };
+  /** Optional named sequence generated inside the existing atlas. */
+  generatedClip?: { name: string; loop: boolean };
   /** Um cel por layer, na mesma ordem de `layers` (0 = fundo). */
   cels: Uint8Array[];
 }
 
+export interface PixelZoomOptions {
+  divisions: 4 | 6;
+  maxLevels: number;
+  anchor: "base" | "center";
+  axes: "xy" | "x" | "y";
+  minimum: number;
+}
+
+export interface PixelZoomTrack {
+  options: PixelZoomOptions;
+  sourceFrames: { id: string; pixels: Uint8Array; level: number }[];
+}
+
 export interface PixelDoc {
+  /** Pattern height for a rectangular tile library saved as a plane. */
+  tilePatternHeight?: 16;
+  /** Sprite cels contain alternating even and odd rows at native resolution. */
+  spriteFields?: true;
   name: string;
   originalSource?: string;
   conversionMethod?: PixelConversion;
@@ -36,8 +67,45 @@ export interface PixelDoc {
   palettes: MdColor[][];
   /** Editing banks explicitly enabled; legacy documents infer banks from pixels. */
   paletteLines?: number[];
+  colorRamps?: Record<number, number[]>;
+  paletteSwaps?: { name: string; line: number; slots: number[] }[];
+  depthZoom?: Record<string, PixelZoomTrack>;
   layers: PixelLayerMeta[];
+  layerGroups?: PixelLayerGroup[];
   frames: PixelFrame[];
+}
+
+export function pixelFrameHeight(doc: PixelDoc): number {
+  return doc.spriteFields ? doc.height / 2 : doc.height;
+}
+
+export function pixelTileHeight(doc: PixelDoc): number {
+  return doc.spriteFields ? 16 : doc.tilePatternHeight ?? TILE;
+}
+
+export function enableSpriteFields(doc: PixelDoc): PixelDoc {
+  if (doc.target !== "sprite" || doc.spriteFields) return doc;
+  if (doc.width > 128 || doc.height > 128) throw new Error("Use quadros de até 128 × 128 pixels lógicos para os sprites no modo 2.");
+  if (doc.width * doc.height * 2 * doc.frames.length * doc.layers.length > 64 * 1024 * 1024)
+    throw new Error("Separar os campos excederia 64 milhões de pixels somando quadros e camadas.");
+  return { ...doc, spriteFields: true, height: doc.height * 2, frames: doc.frames.map(frame => ({
+    ...frame, cels: frame.cels.map(cel => Uint8Array.from({ length: cel.length * 2 },
+      (_, i) => cel[Math.floor(i / (doc.width * 2)) * doc.width + i % doc.width])),
+  })) };
+}
+
+export type SpriteField = 0 | 1;
+
+export function readSpriteField(pixels: Uint8Array, width: number, field: SpriteField): Uint8Array {
+  return Uint8Array.from({ length: pixels.length / 2 },
+    (_, i) => pixels[(Math.floor(i / width) * 2 + field) * width + i % width]);
+}
+
+export function writeSpriteField(pixels: Uint8Array, width: number, field: SpriteField, edited: Uint8Array): Uint8Array {
+  const next = pixels.slice();
+  for (let start = 0; start < edited.length; start += width)
+    next.set(edited.subarray(start, start + width), 2 * start + field * width);
+  return next;
 }
 
 let idCounter = 0;
@@ -167,19 +235,55 @@ export function enabledPixelPalettes(doc: PixelDoc): number[] {
   return [...lines].filter(line => Number.isInteger(line) && line >= 0 && line < 4).sort();
 }
 
+export function pixelLayerGroup(doc: PixelDoc, layer: number): PixelLayerGroup | undefined {
+  const id = doc.layers[layer]?.groupId;
+  return id ? doc.layerGroups?.find(group => group.id === id) : undefined;
+}
+
+export function isPixelLayerVisible(doc: PixelDoc, layer: number): boolean {
+  return Boolean(doc.layers[layer]?.visible && pixelLayerGroup(doc, layer)?.visible !== false);
+}
+
+export function isPixelLayerLocked(doc: PixelDoc, layer: number): boolean {
+  return Boolean(doc.layers[layer]?.locked || pixelLayerGroup(doc, layer)?.locked);
+}
+
+export function requireUnlockedPixelLayers(doc: PixelDoc): void {
+  if (doc.layers.some((_, layer) => isPixelLayerLocked(doc, layer))) {
+    throw new Error("Desbloqueie as camadas para aplicar esta operação ao documento inteiro.");
+  }
+}
+
 export function compositeFrame(doc: PixelDoc, frameIndex: number): Uint8Array {
   const frame = doc.frames[frameIndex];
   const out = new Uint8Array(doc.width * doc.height);
   if (!frame) return out;
+  let below: Uint8Array | undefined;
+  let clipped: Uint8Array | undefined;
   doc.layers.forEach((layer, li) => {
-    if (!layer.visible) return;
+    if (!isPixelLayerVisible(doc, li) || (layer.clipToBelow && !below)) {
+      below = undefined;
+      return;
+    }
     const cel = frame.cels[li];
-    for (let i = 0; i < out.length; i += 1) if (pixelIndex(cel[i]) !== 0) out[i] = cel[i];
+    if (layer.clipToBelow && below) {
+      clipped ??= new Uint8Array(out.length);
+      for (let i = 0; i < out.length; i += 1) {
+        const value = pixelIndex(below[i]) && pixelIndex(cel[i]) ? cel[i] : 0;
+        if (value) out[i] = value;
+        clipped[i] = value;
+      }
+      below = clipped;
+    } else {
+      for (let i = 0; i < out.length; i += 1) if (pixelIndex(cel[i])) out[i] = cel[i];
+      below = cel;
+    }
   });
   return out;
 }
 
 export function replaceCel(doc: PixelDoc, frameIndex: number, layerIndex: number, cel: Uint8Array): PixelDoc {
+  if (isPixelLayerLocked(doc, layerIndex)) return doc;
   return {
     ...doc,
     frames: doc.frames.map((frame, fi) =>
@@ -203,7 +307,7 @@ export function addFrame(doc: PixelDoc, afterIndex: number, duplicate: boolean):
 }
 
 export function removeFrame(doc: PixelDoc, index: number): PixelDoc {
-  if (doc.frames.length <= 1) return doc;
+  if (doc.frames.length <= 1 || doc.layers.some((_, layer) => isPixelLayerLocked(doc, layer))) return doc;
   return { ...doc, frames: doc.frames.filter((_, i) => i !== index) };
 }
 
@@ -215,39 +319,106 @@ export function moveFrame(doc: PixelDoc, from: number, to: number): PixelDoc {
   return { ...doc, frames };
 }
 
-export function addLayer(doc: PixelDoc, name: string): PixelDoc {
+export function addLayer(doc: PixelDoc, name: string, groupId?: string): PixelDoc {
   if (doc.width * doc.height * doc.frames.length * (doc.layers.length + 1) > 64 * 1024 * 1024) throw new Error("A nova camada ultrapassaria 64 milhões de pixels no documento. As camadas atuais foram preservadas.");
-  return {
-    ...doc,
-    layers: [...doc.layers, { id: newPixelId("layer"), name, visible: true }],
-    frames: doc.frames.map((frame) => ({ ...frame, cels: [...frame.cels, new Uint8Array(doc.width * doc.height)] })),
-  };
+  const group = doc.layerGroups?.find(item => item.id === groupId);
+  const at = group ? groupEnd(doc, group.id) + 1 : doc.layers.length;
+  const layer = { id: newPixelId("layer"), name, visible: true, groupId: group?.id };
+  return { ...doc, layers: insertAt(doc.layers, at, layer), frames: doc.frames.map(frame => ({
+    ...frame, cels: insertAt(frame.cels, at, new Uint8Array(doc.width * doc.height)),
+  })) };
 }
 
 export function removeLayer(doc: PixelDoc, index: number): PixelDoc {
-  if (doc.layers.length <= 1) return doc;
+  if (doc.layers.length <= 1 || !doc.layers[index] || isPixelLayerLocked(doc, index)) return doc;
+  const layers = doc.layers.filter((_, i) => i !== index);
   return {
     ...doc,
-    layers: doc.layers.filter((_, i) => i !== index),
+    layers,
+    layerGroups: usedLayerGroups(doc, layers),
     frames: doc.frames.map((frame) => ({ ...frame, cels: frame.cels.filter((_, i) => i !== index) })),
   };
 }
 
-export function moveLayer(doc: PixelDoc, from: number, to: number): PixelDoc {
-  if (to < 0 || to >= doc.layers.length || from === to) return doc;
-  const reorder = <T,>(list: T[]) => {
-    const next = [...list];
-    const [item] = next.splice(from, 1);
-    next.splice(to, 0, item);
-    return next;
-  };
-  return { ...doc, layers: reorder(doc.layers), frames: doc.frames.map((f) => ({ ...f, cels: reorder(f.cels) })) };
+function insertAt<T>(list: T[], index: number, ...items: T[]): T[] {
+  return [...list.slice(0, index), ...items, ...list.slice(index)];
 }
 
-/** Redimensiona o canvas ancorado no canto superior esquerdo (sempre multiplo de 8). */
+function groupEnd(doc: PixelDoc, groupId: string): number {
+  let index = doc.layers.length - 1;
+  while (index >= 0 && doc.layers[index].groupId !== groupId) index--;
+  return index;
+}
+
+function usedLayerGroups(doc: PixelDoc, layers: PixelLayerMeta[]): PixelLayerGroup[] | undefined {
+  const ids = new Set(layers.map(layer => layer.groupId));
+  const groups = doc.layerGroups?.filter(group => ids.has(group.id));
+  return groups?.length ? groups : undefined;
+}
+
+function moveLayerBlock(doc: PixelDoc, from: number, count: number, to: number): PixelDoc {
+  if (from === to) return doc;
+  const reorder = <T,>(list: T[]) => insertAt([...list.slice(0, from), ...list.slice(from + count)], to, ...list.slice(from, from + count));
+  return { ...doc, layers: reorder(doc.layers), frames: doc.frames.map(frame => ({ ...frame, cels: reorder(frame.cels) })) };
+}
+
+export function moveLayer(doc: PixelDoc, from: number, to: number): PixelDoc {
+  if (!doc.layers[from] || !doc.layers[to]) return doc;
+  const group = doc.layers[from].groupId;
+  const destGroup = doc.layers[to].groupId;
+  if (group && group !== destGroup) return doc;
+  const destination = destGroup && destGroup !== group
+    ? (to > from ? groupEnd(doc, destGroup) : doc.layers.findIndex(layer => layer.groupId === destGroup))
+    : to;
+  return moveLayerBlock(doc, from, 1, destination);
+}
+
+export function movePixelLayerGroup(doc: PixelDoc, id: string, direction: -1 | 1): PixelDoc {
+  const from = doc.layers.findIndex(layer => layer.groupId === id);
+  const end = groupEnd(doc, id);
+  const neighbor = direction === -1 ? from - 1 : end + 1;
+  if (from < 0 || !doc.layers[neighbor]) return doc;
+  const adjacent = doc.layers[neighbor].groupId;
+  const boundary = adjacent ? (direction === -1
+    ? doc.layers.findIndex(layer => layer.groupId === adjacent)
+    : groupEnd(doc, adjacent)) : neighbor;
+  return moveLayerBlock(doc, from, end - from + 1, direction === -1 ? boundary : from + boundary - end);
+}
+
+export function setPixelLayerGroup(doc: PixelDoc, index: number, groupId?: string): PixelDoc {
+  const layer = doc.layers[index];
+  if (!layer || layer.groupId === groupId || (groupId && !doc.layerGroups?.some(group => group.id === groupId))) return doc;
+  const destinationGroup = groupId ?? layer.groupId;
+  if (!destinationGroup) return doc;
+  const end = groupEnd(doc, destinationGroup);
+  const destination = groupId && index > end ? end + 1 : end;
+  const moved = moveLayerBlock(doc, index, 1, destination);
+  const layers = moved.layers.map(item => item.id === layer.id ? { ...item, groupId } : item);
+  return { ...moved, layers, layerGroups: usedLayerGroups(doc, layers) };
+}
+
+export function createPixelLayerGroup(doc: PixelDoc, index: number): PixelDoc {
+  const layer = doc.layers[index];
+  if (!layer || layer.groupId) return doc;
+  const group: PixelLayerGroup = { id: newPixelId("group"), name: `Grupo ${layer.name}`, visible: true };
+  return { ...doc, layerGroups: [...(doc.layerGroups ?? []), group], layers: doc.layers.map(item => item === layer ? { ...item, groupId: group.id } : item) };
+}
+
+export function ungroupPixelLayers(doc: PixelDoc, id: string): PixelDoc {
+  const group = doc.layerGroups?.find(item => item.id === id);
+  if (!group) return doc;
+  const layers = doc.layers.map(layer => layer.groupId === id ? {
+    ...layer, groupId: undefined, visible: layer.visible && group.visible, locked: layer.locked || group.locked,
+  } : layer);
+  return { ...doc, layers, layerGroups: usedLayerGroups(doc, layers) };
+}
+
+/** Redimensiona o canvas, preservando o alinhamento da grade do documento. */
 export function resizeDoc(doc: PixelDoc, width: number, height: number): PixelDoc {
+  requireUnlockedPixelLayers(doc);
   const w = alignToTile(width);
-  const h = alignToTile(height);
+  const tileHeight = pixelTileHeight(doc);
+  const h = Math.ceil(alignToTile(height) / tileHeight) * tileHeight;
   const resize = (cel: Uint8Array) => {
     const out = new Uint8Array(w * h);
     for (let y = 0; y < Math.min(h, doc.height); y += 1)
@@ -263,6 +434,8 @@ export interface BrushOptions {
   size: number;
   mirrorX?: boolean;
   mirrorY?: boolean;
+  pixelPerfect?: boolean;
+  wrap?: boolean;
 }
 
 function plot(cel: Uint8Array, width: number, height: number, x: number, y: number, value: number, brush: BrushOptions) {
@@ -271,8 +444,8 @@ function plot(cel: Uint8Array, width: number, height: number, x: number, y: numb
   const put = (px: number, py: number) => {
     for (let dy = 0; dy < size; dy += 1)
       for (let dx = 0; dx < size; dx += 1) {
-        const tx = px + start + dx;
-        const ty = py + start + dy;
+        const tx = brush.wrap ? ((px + start + dx) % width + width) % width : px + start + dx;
+        const ty = brush.wrap ? ((py + start + dy) % height + height) % height : py + start + dy;
         if (tx >= 0 && ty >= 0 && tx < width && ty < height) cel[ty * width + tx] = value;
       }
   };
@@ -319,6 +492,21 @@ export function constrainLine(x0: number, y0: number, x1: number, y1: number): [
 
 export function drawStroke(cel: Uint8Array, width: number, height: number, points: [number, number][], value: number, brush: BrushOptions): Uint8Array {
   const out = new Uint8Array(cel);
+  if (brush.pixelPerfect && brush.size === 1) {
+    const path = points.slice(0, 1);
+    for (let i = 1; i < points.length; i++) path.push(...linePoints(...points[i - 1], ...points[i]).slice(1));
+    const clean: typeof path = [];
+    for (const point of path) {
+      const a = clean[clean.length - 2], b = clean[clean.length - 1];
+      // The middle pixel of an orthogonal corner makes an otherwise diagonal stroke double-wide.
+      if (a && b && Math.abs(a[0] - point[0]) === 1 && Math.abs(a[1] - point[1]) === 1
+        && Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1
+        && Math.abs(b[0] - point[0]) + Math.abs(b[1] - point[1]) === 1) clean.pop();
+      clean.push(point);
+    }
+    for (const [x, y] of clean) plot(out, width, height, x, y, value, brush);
+    return out;
+  }
   for (let i = 0; i < points.length; i += 1) {
     const [x0, y0] = points[Math.max(0, i - 1)];
     const [x1, y1] = points[i];
@@ -369,6 +557,9 @@ export function drawEllipse(cel: Uint8Array, width: number, height: number, a: [
 /** Remove a dominant, uniform border color from every frame, preserving holes
  * enclosed by the drawing and retaining at least one visible pixel per frame. */
 export function removePixelBackground(doc: PixelDoc, tolerance = 0, scope?: PixelEditScope): PixelDoc {
+  const editableLayers = doc.layers.map((_, layer) => !isPixelLayerLocked(doc, layer)
+    && (scope ? layer === scope.layer : isPixelLayerVisible(doc, layer)));
+  if (!editableLayers.some(Boolean)) return doc;
   let changed = false;
   const frames = doc.frames.map((frame, frameIndex) => {
     if (scope && !scope.allFrames && scope.frame !== frameIndex) return frame;
@@ -376,7 +567,9 @@ export function removePixelBackground(doc: PixelDoc, tolerance = 0, scope?: Pixe
     if (!pixels) return frame;
     const r = scope?.rect ?? { x: 0, y: 0, w: doc.width, h: doc.height };
     const x0 = Math.max(0, r.x), y0 = Math.max(0, r.y), x1 = Math.min(doc.width, r.x + r.w), y1 = Math.min(doc.height, r.y + r.h);
-    const eligible = (i: number) => i % doc.width >= x0 && i % doc.width < x1 && Math.floor(i / doc.width) >= y0 && Math.floor(i / doc.width) < y1 && (scope?.color == null || pixels[i] === scope.color);
+    const eligible = (i: number) => i % doc.width >= x0 && i % doc.width < x1
+      && Math.floor(i / doc.width) >= y0 && Math.floor(i / doc.width) < y1
+      && (!scope?.mask || Boolean(scope.mask[i])) && (scope?.color == null || pixels[i] === scope.color);
     const border = new Set<number>();
     for (let x = x0; x < x1; x++) { border.add(y0 * doc.width + x); border.add((y1 - 1) * doc.width + x); }
     for (let y = y0; y < y1; y++) { border.add(y * doc.width + x0); border.add(y * doc.width + x1 - 1); }
@@ -402,18 +595,29 @@ export function removePixelBackground(doc: PixelDoc, tolerance = 0, scope?: Pixe
     }
     const visible = pixels.reduce((n, p, i) => n + (eligible(i) && pixelIndex(p) ? 1 : 0), 0);
     if (!cleared || cleared >= visible) return frame;
-    changed = true;
-    return { ...frame, cels: frame.cels.map((cel, layer) => (scope ? layer === scope.layer : doc.layers[layer].visible)
-      ? Uint8Array.from(cel, (p, i) => seen[i] === 2 && matches(p) ? 0 : p)
-      : cel) };
+    let frameChanged = false;
+    const cels = frame.cels.map((cel, layer) => {
+      if (!editableLayers[layer]) return cel;
+      let output: Uint8Array | undefined;
+      for (let i = 0; i < cel.length; i++) {
+        if (seen[i] !== 2 || !matches(cel[i])) continue;
+        output ??= cel.slice();
+        output[i] = 0;
+      }
+      if (output) frameChanged = true;
+      return output ?? cel;
+    });
+    changed ||= frameChanged;
+    return frameChanged ? { ...frame, cels } : frame;
   });
   return changed ? { ...doc, frames } : doc;
 }
 
-export function floodFill(cel: Uint8Array, width: number, height: number, x: number, y: number, value: number, rect?: PixelRect | null): Uint8Array {
+export function floodFill(cel: Uint8Array, width: number, height: number, x: number, y: number, value: number, rect?: PixelRect | null, mask?: Uint8Array): Uint8Array {
   const out = new Uint8Array(cel);
   if (x < 0 || y < 0 || x >= width || y >= height) return out;
-  const inside = (i: number) => !rect || i % width >= rect.x && i % width < rect.x + rect.w && Math.floor(i / width) >= rect.y && Math.floor(i / width) < rect.y + rect.h;
+  const inside = (i: number) => (!mask || Boolean(mask[i]))
+    && (!rect || i % width >= rect.x && i % width < rect.x + rect.w && Math.floor(i / width) >= rect.y && Math.floor(i / width) < rect.y + rect.h);
   const target = out[y * width + x];
   if (target === value) return out;
   const stack = [y * width + x];
@@ -434,10 +638,64 @@ export function replaceAllColor(cel: Uint8Array, from: number, to: number): Uint
   return cel.map((v) => (v === from ? to : v));
 }
 
+export function selectPixelColor(cel: Uint8Array, width: number, x: number, y: number, contiguous: boolean): Uint8Array {
+  const start = y * width + x, value = cel[start];
+  const matches = (pixel: number) => pixelIndex(value) ? pixel === value : !pixelIndex(pixel);
+  if (!contiguous) return Uint8Array.from(cel, pixel => Number(matches(pixel)));
+  const mask = new Uint8Array(cel.length), stack = [start];
+  while (stack.length) {
+    const i = stack.pop()!;
+    if (mask[i] || !matches(cel[i])) continue;
+    mask[i] = 1;
+    if (i % width) stack.push(i - 1);
+    if (i % width < width - 1) stack.push(i + 1);
+    if (i >= width) stack.push(i - width);
+    if (i + width < cel.length) stack.push(i + width);
+  }
+  return mask;
+}
+
+export function selectPixelPolygon(width: number, height: number, points: [number, number][]): Uint8Array {
+  const mask = new Uint8Array(width * height);
+  if (points.length < 3) return mask;
+  const ys = points.map(p => p[1]);
+  for (let y = Math.min(...ys); y <= Math.max(...ys); y++) {
+    const crossings: number[] = [];
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const [ax, ay] = points[j], [bx, by] = points[i];
+      if ((ay > y) !== (by > y)) crossings.push(ax + (bx - ax) * (y - ay) / (by - ay));
+      if (y === ay) mask[y * width + ax] = 1;
+    }
+    crossings.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < crossings.length; i += 2) {
+      mask.fill(1, y * width + Math.ceil(crossings[i]), y * width + Math.floor(crossings[i + 1]) + 1);
+    }
+  }
+  for (let i = 0; i < points.length; i++) {
+    for (const [x, y] of linePoints(...points[i], ...points[(i + 1) % points.length])) mask[y * width + x] = 1;
+  }
+  return mask;
+}
+
+export function pixelMaskBounds(mask: Uint8Array, width: number): PixelRect | null {
+  let left = width, right = -1, top = mask.length / width, bottom = -1;
+  for (let i = 0; i < mask.length; i++) if (mask[i]) {
+    const x = i % width, y = Math.floor(i / width);
+    left = Math.min(left, x); right = Math.max(right, x);
+    top = Math.min(top, y); bottom = Math.max(bottom, y);
+  }
+  return right < 0 ? null : { x: left, y: top, w: right - left + 1, h: bottom - top + 1 };
+}
+
 /** Clarear/escurecer: troca pelo vizinho de luminancia dentro da mesma linha de paleta. */
 export function shadeValue(doc: PixelDoc, value: number, lighten: boolean): number {
   if (pixelIndex(value) === 0) return value;
   const line = pixelLine(value);
+  const ramp = doc.colorRamps?.[line];
+  if (ramp?.length) {
+    const at = ramp.indexOf(pixelIndex(value));
+    return at < 0 ? value : packPixel(line, ramp[Math.max(0, Math.min(ramp.length - 1, at + (lighten ? 1 : -1)))]);
+  }
   const order = doc.palettes[line]
     .map((color, index) => ({ index, lum: mdLuminance(color) }))
     .filter((entry) => entry.index !== 0)
@@ -469,6 +727,7 @@ export interface PixelEditScope {
   allFrames?: boolean;
   rect?: PixelRect | null;
   color?: number | null;
+  mask?: Uint8Array;
 }
 
 export function normalizeRect(a: [number, number], b: [number, number], width: number, height: number): PixelRect {
@@ -526,11 +785,13 @@ export function shiftCel(cel: Uint8Array, width: number, height: number, dx: num
 
 /** Aplica uma transformacao de cel a todos os frames e layers (ou so ao atual). */
 export function transformDoc(doc: PixelDoc, scope: { frame: number; layer: number } | "all", fn: (cel: Uint8Array) => Uint8Array): PixelDoc {
+  const locked = doc.layers.map((_, index) => isPixelLayerLocked(doc, index));
+  if (scope === "all" ? locked.every(Boolean) : locked[scope.layer]) return doc;
   return {
     ...doc,
     frames: doc.frames.map((frame, fi) => ({
       ...frame,
-      cels: frame.cels.map((cel, li) => (scope === "all" || (scope.frame === fi && scope.layer === li) ? fn(cel) : cel)),
+      cels: frame.cels.map((cel, li) => (!locked[li] && (scope === "all" || (scope.frame === fi && scope.layer === li)) ? fn(cel) : cel)),
     })),
   };
 }
@@ -568,28 +829,29 @@ function tileKey(tile: Uint8Array): string {
   return Array.from(tile).join(",");
 }
 
-function tilePixels(pixels: Uint8Array, width: number, tx: number, ty: number): Uint8Array {
-  const out = new Uint8Array(TILE * TILE);
-  for (let y = 0; y < TILE; y += 1) for (let x = 0; x < TILE; x += 1) out[y * TILE + x] = pixels[(ty * TILE + y) * width + tx * TILE + x];
+export function tilePixels(pixels: Uint8Array, width: number, tx: number, ty: number, height: number): Uint8Array {
+  const out = new Uint8Array(TILE * height);
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < TILE; x += 1) out[y * TILE + x] = pixels[(ty * height + y) * width + tx * TILE + x];
   return out;
 }
 
-function tileVariants(tile: Uint8Array): string[] {
-  const h = flipCel(tile, TILE, TILE, true);
-  const v = flipCel(tile, TILE, TILE, false);
-  const hv = flipCel(h, TILE, TILE, false);
+export function tileVariants(tile: Uint8Array, height: number): string[] {
+  const h = flipCel(tile, TILE, height, true);
+  const v = flipCel(tile, TILE, height, false);
+  const hv = flipCel(h, TILE, height, false);
   return [tile, h, v, hv].map(tileKey);
 }
 
 export function analyzeTiles(doc: PixelDoc, pixels: Uint8Array): PixelTileInfo[] {
   const tilesX = doc.width / TILE;
-  const tilesY = doc.height / TILE;
+  const height = pixelTileHeight(doc);
+  const tilesY = doc.height / height;
   const tiles: PixelTileInfo[] = [];
   for (let ty = 0; ty < tilesY; ty += 1)
     for (let tx = 0; tx < tilesX; tx += 1) {
       const lines = new Set<number>();
       const colors = new Set<number>();
-      for (const value of tilePixels(pixels, doc.width, tx, ty))
+      for (const value of tilePixels(pixels, doc.width, tx, ty, height))
         if (pixelIndex(value) !== 0) {
           lines.add(pixelLine(value));
           colors.add(value);
@@ -601,7 +863,8 @@ export function analyzeTiles(doc: PixelDoc, pixels: Uint8Array): PixelTileInfo[]
 
 export function analyzeHardware(doc: PixelDoc, frameIndex: number): PixelHardwareReport {
   const tilesX = doc.width / TILE;
-  const tilesY = doc.height / TILE;
+  const height = pixelTileHeight(doc);
+  const tilesY = doc.height / height;
   const current = compositeFrame(doc, frameIndex);
   const tiles = analyzeTiles(doc, current);
   const lineColors = Array.from({ length: PALETTE_LINES }, () => new Set<number>());
@@ -620,10 +883,10 @@ export function analyzeHardware(doc: PixelDoc, frameIndex: number): PixelHardwar
     if (frameLines.size > 1) framesWithMixedLines += 1;
     for (let ty = 0; ty < tilesY; ty += 1)
       for (let tx = 0; tx < tilesX; tx += 1) {
-        const tile = tilePixels(pixels, doc.width, tx, ty);
+        const tile = tilePixels(pixels, doc.width, tx, ty, height);
         if (tile.every((v) => pixelIndex(v) === 0)) continue;
         totalTiles += 1;
-        const variants = tileVariants(Uint8Array.from(tile, pixelIndex));
+        const variants = tileVariants(Uint8Array.from(tile, pixelIndex), height);
         if (variants.some((key) => seen.has(key))) continue;
         seen.add(variants[0]);
         uniqueTiles += 1;
@@ -657,7 +920,7 @@ export function analyzeHardware(doc: PixelDoc, frameIndex: number): PixelHardwar
     warnings.push(`${hwSpritesPerFrame} pecas de hardware por frame (limite ${MAX_SPRITES}).`);
   if (doc.target === "sprite" && spritesPerScanline > MAX_SPRITES_PER_LINE)
     warnings.push(`${spritesPerScanline} pecas na mesma linha (limite ${MAX_SPRITES_PER_LINE} por scanline).`);
-  const vramBytes = uniqueTiles * 32;
+  const vramBytes = uniqueTiles * height * 4;
   if (vramBytes > 64 * 1024) warnings.push("Os tiles unicos passam de 64 KB de VRAM.");
   return {
     tilesX,
@@ -767,15 +1030,16 @@ export interface PixelTileReuse extends PixelTileInfo {
 
 /** VDP patterns contain four-bit indices; palette-bank bits live in the map. */
 export function analyzeTileReuse(doc: PixelDoc, pixels: Uint8Array): PixelTileReuse[] {
+  const height = pixelTileHeight(doc);
   const seen = new Map<string, number>();
   const uses = new Map<number, Set<number>>();
   const tiles = analyzeTiles(doc, pixels);
   const result = tiles.map((tile, id): PixelTileReuse => {
-    const values = tilePixels(pixels, doc.width, tile.tx, tile.ty);
+    const values = tilePixels(pixels, doc.width, tile.tx, tile.ty, height);
     for (const value of new Set(values)) if (pixelIndex(value)) {
       const set = uses.get(value) ?? new Set<number>(); set.add(id); uses.set(value, set);
     }
-    const variants = tileVariants(Uint8Array.from(values, pixelIndex));
+    const variants = tileVariants(Uint8Array.from(values, pixelIndex), height);
     const match = variants.findIndex(key => seen.has(key));
     const pattern = match < 0 ? id : seen.get(variants[match])!;
     if (match < 0) seen.set(variants[0], id);
@@ -819,7 +1083,7 @@ export function resLine(doc: PixelDoc, relativePng: string): string {
   const symbol = sanitizeSymbol(doc.name);
   const ms = doc.frames[0]?.durationMs ?? 100;
   const ticks = Math.max(1, Math.round((ms * 60) / 1000));
-  return `SPRITE spr_${symbol} "${relativePng}" ${doc.width / TILE} ${doc.height / TILE} FAST ${ticks}`;
+  return `SPRITE spr_${symbol} "${relativePng}" ${doc.width / TILE} ${pixelFrameHeight(doc) / TILE} FAST ${ticks}`;
 }
 
 export function sanitizeSymbol(value: string): string {
@@ -905,6 +1169,10 @@ export async function zlibCompress(raw: Uint8Array): Promise<Uint8Array> {
 }
 
 export async function exportSheetPng(doc: PixelDoc): Promise<{ png: Uint8Array; line: number; width: number; height: number }> {
+  return encodePixelSheet(doc, validatedSheetIndices(doc));
+}
+
+function validatedSheetIndices(doc: PixelDoc) {
   const sheet = buildSheetIndices(doc);
   // An indexed sheet has one palette. Do not silently discard bank bits when
   // the same index represents different RGB colors in visible artwork.
@@ -915,15 +1183,40 @@ export async function exportSheetPng(doc: PixelDoc): Promise<{ png: Uint8Array; 
         throw new Error("A imagem mistura paletas com cores diferentes. Em Cores e filtros, visualize Unificar paletas antes de salvar; o documento e o original foram preservados.");
     }
   }
+  return sheet;
+}
+
+async function encodePixelSheet(doc: PixelDoc, sheet: ReturnType<typeof buildSheetIndices>) {
   const zlib = await zlibCompress(packIndexedScanlines(sheet.indices, sheet.width, sheet.height));
   return { png: encodeIndexedPng(sheet.width, sheet.height, doc.palettes[sheet.line], zlib), line: sheet.line, width: sheet.width, height: sheet.height };
 }
 
+/** Keep the scene PNG at logical size. The authoring file carries both native fields. */
+export async function exportPixelAsset(doc: PixelDoc) {
+  const sheet = validatedSheetIndices(doc);
+  const serialized = serializePixelDoc(doc);
+  if (!doc.spriteFields) return { ...await encodePixelSheet(doc, sheet), document: serialized };
+  const even = readSpriteField(sheet.indices, sheet.width, 0);
+  const odd = readSpriteField(sheet.indices, sheet.width, 1);
+  const projection = even.map((value, i) => value || odd[i]);
+  // Derived from the same composite as the PNG. Two indices fit in every byte.
+  const packed = Uint8Array.from({ length: sheet.indices.length / 2 },
+    (_, i) => sheet.indices[2 * i] << 4 | sheet.indices[2 * i + 1]);
+  const document = JSON.stringify({ ...JSON.parse(serialized), spriteFieldData: toBase64(packed), spriteFieldPalette: sheet.line });
+  if (new Blob([document]).size > 20 * 1024 * 1024)
+    throw new Error("O documento excede 20 MB. Reduza os quadros ou camadas antes de salvar os dois campos.");
+  return {
+    ...await encodePixelSheet(doc, { ...sheet, height: pixelFrameHeight(doc), indices: projection }),
+    document,
+  };
+}
+
 // ── Formato nativo (.rdspixel.json) ────────────────────────────────────────
 
-interface SerializedDoc extends Omit<PixelDoc, "frames"> {
-  schema: "retrodev.pixel/v1";
-  frames: { id: string; durationMs: number; cels: string[] }[];
+interface SerializedDoc extends Omit<PixelDoc, "frames" | "depthZoom"> {
+  schema: "retrodev.pixel/v1" | "retrodev.pixel/v2";
+  frames: (Omit<PixelFrame, "cels"> & { cels: string[] })[];
+  depthZoom?: Record<string, Omit<PixelZoomTrack, "sourceFrames"> & { sourceFrames: { id: string; pixels: string; level: number }[] }>;
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -941,21 +1234,52 @@ function fromBase64(text: string, size: number): Uint8Array {
 }
 
 export function serializePixelDoc(doc: PixelDoc): string {
+  const extendedLayers = doc.layerGroups?.length || doc.layers.some(layer => layer.locked || layer.clipToBelow);
   const data: SerializedDoc = {
     ...doc,
-    schema: "retrodev.pixel/v1",
-    frames: doc.frames.map((f) => ({ id: f.id, durationMs: f.durationMs, cels: f.cels.map(toBase64) })),
+    schema: extendedLayers ? "retrodev.pixel/v2" : "retrodev.pixel/v1",
+    frames: doc.frames.map((f) => ({ id: f.id, durationMs: f.durationMs, ...(f.variant ? { variant: f.variant } : {}),
+      ...(f.generatedClip ? { generatedClip: f.generatedClip } : {}), cels: f.cels.map(toBase64) })),
+    depthZoom: doc.depthZoom && Object.fromEntries(Object.entries(doc.depthZoom).map(([id, track]) => [id, {
+      ...track, sourceFrames: track.sourceFrames.map(frame => ({ ...frame, pixels: toBase64(frame.pixels) })),
+    }])),
   };
   return JSON.stringify(data);
 }
 
 export function deserializePixelDoc(json: string): PixelDoc {
   const data = JSON.parse(json) as SerializedDoc;
-  if (data.schema !== "retrodev.pixel/v1") throw new Error("Arquivo de pixel art em formato desconhecido.");
+  if (data.schema !== "retrodev.pixel/v1" && data.schema !== "retrodev.pixel/v2") throw new Error("Arquivo de pixel art em formato desconhecido.");
   const size = data.width * data.height;
   if (!Number.isSafeInteger(data.width) || !Number.isSafeInteger(data.height) || data.width < 8 || data.height < 8 || data.width % 8 || data.height % 8 || !Array.isArray(data.frames) || !data.frames.length || !Array.isArray(data.layers) || !data.layers.length || size * data.frames.length * data.layers.length > 64 * 1024 * 1024) throw new Error("O documento de pixels possui medidas inválidas ou excede 64 MP somados.");
   if (typeof data.name !== "string" || !["sprite","plane"].includes(data.target) || !Array.isArray(data.palettes) || data.palettes.length !== 4 || data.palettes.some(p => !Array.isArray(p) || p.length !== 16 || p.some(c => !Array.isArray(c) || c.length !== 3 || c.some(v => !Number.isInteger(v) || v < 0 || v > 7)))) throw new Error("O documento possui uma paleta ou um tipo de imagem inválido.");
   if (data.frames.some(f => !Number.isFinite(f.durationMs) || f.durationMs < 1 || f.durationMs > 600000 || !Array.isArray(f.cels) || f.cels.length !== data.layers.length || f.cels.some(c => typeof c !== "string"))) throw new Error("O documento possui quadros incompletos ou durações inválidas.");
+  if (data.frames.some(({ variant }) => variant !== undefined && (!variant || typeof variant.sourceId !== "string"
+      || typeof variant.animation !== "string" || !Array.isArray(variant.occurrences)
+      || !variant.occurrences.length || variant.occurrences.some(id => typeof id !== "string")))) {
+    throw new Error("O vínculo de ocorrência da variante de pixels é inválido.");
+  }
+  if (data.frames.some(({ generatedClip }) => generatedClip !== undefined && (!generatedClip
+    || typeof generatedClip.name !== "string" || !/^fx_[a-z0-9_]{1,52}$/.test(generatedClip.name)
+    || typeof generatedClip.loop !== "boolean"))) throw new Error("A sequência gerada do atlas tem metadados inválidos.");
+  if (data.schema === "retrodev.pixel/v2") validatePixelLayerGroups(data);
+  if (data.tilePatternHeight !== undefined && (data.tilePatternHeight !== 16 || data.target !== "plane" || data.height % 16 !== 0)) {
+    throw new Error("A biblioteca de tiles 8 × 16 precisa de um plano com altura múltipla de 16 pixels.");
+  }
+  if (data.spriteFields !== undefined && (data.spriteFields !== true || data.target !== "sprite"
+      || data.width > 128 || data.height > 256 || data.height % 16 !== 0)) {
+    throw new Error("Os campos do modo 2 precisam de um sprite de até 128 × 128 pixels lógicos, alinhado a 8 × 16 pixels nativos.");
+  }
+  const validSlots = (values: unknown, count: number) => Array.isArray(values) && values.length <= count
+    && values.every(v => Number.isInteger(v) && v >= 1 && v <= 15);
+  const tracks = Object.entries(data.depthZoom ?? {});
+  if (tracks.length && (data.spriteFields || data.target !== "sprite" || size * tracks.length * data.frames.length > 16 * 1024 * 1024
+    || tracks.some(([id, track]) => !data.layers.some(layer => layer.id === id) || !track || !validPixelZoomOptions(track.options)
+      || !Array.isArray(track.sourceFrames) || track.sourceFrames.length !== data.frames.length
+      || track.sourceFrames.some((f, i) => f.id !== data.frames[i].id || typeof f.pixels !== "string" || !Number.isInteger(f.level) || f.level < 0 || f.level > 3)))) {
+    throw new Error("Os originais do pseudo-zoom não correspondem aos quadros do recurso.");
+  }
+  const colorRamps = Object.fromEntries(Object.entries(data.colorRamps ?? {}).filter(([line, slots]) => /^[0-3]$/.test(line) && validSlots(slots, 15) && new Set(slots).size === slots.length && slots.length > 1));
   return {
     name: data.name,
     originalSource: data.originalSource,
@@ -963,9 +1287,48 @@ export function deserializePixelDoc(json: string): PixelDoc {
     width: data.width,
     height: data.height,
     target: data.target,
+    ...(data.tilePatternHeight === 16 ? { tilePatternHeight: 16 } : {}),
+    ...(data.spriteFields === true ? { spriteFields: true } : {}),
     palettes: data.palettes,
     paletteLines: Array.isArray(data.paletteLines) ? [...new Set(data.paletteLines.filter(line => Number.isInteger(line) && line >= 0 && line < 4))] : undefined,
+    colorRamps: Object.keys(colorRamps).length ? colorRamps : undefined,
+    paletteSwaps: Array.isArray(data.paletteSwaps) ? data.paletteSwaps.filter(p => p && typeof p.name === "string"
+      && Number.isInteger(p.line) && p.line >= 0 && p.line < 4 && validSlots(p.slots, 15) && p.slots.length === 15) : undefined,
+    depthZoom: tracks.length ? Object.fromEntries(tracks.map(([id, track]) => [id, { ...track, sourceFrames: track.sourceFrames.map(f => ({ ...f, pixels: fromBase64(f.pixels, size) })) }])) : undefined,
     layers: data.layers,
-    frames: data.frames.map((f) => ({ id: f.id, durationMs: f.durationMs, cels: f.cels.map((c) => fromBase64(c, size)) })),
+    layerGroups: data.layerGroups,
+    frames: data.frames.map((f) => ({ id: f.id, durationMs: f.durationMs, ...(f.variant ? { variant: f.variant } : {}),
+      ...(f.generatedClip ? { generatedClip: f.generatedClip } : {}), cels: f.cels.map((c) => fromBase64(c, size)) })),
   };
+}
+
+export function validPixelZoomOptions(options: PixelZoomOptions): boolean {
+  return Boolean(options && [4, 6].includes(options.divisions) && [1, 2, 3].includes(options.maxLevels)
+    && ["base", "center"].includes(options.anchor) && ["x", "y", "xy"].includes(options.axes)
+    && Number.isInteger(options.minimum) && options.minimum >= 2 && options.minimum <= 512);
+}
+
+function validatePixelLayerGroups(doc: SerializedDoc): void {
+  const groups = doc.layerGroups ?? [];
+  const validMetadata = (item: PixelLayerMeta | PixelLayerGroup) => item && typeof item.id === "string" && item.id.length > 0
+    && typeof item.name === "string" && typeof item.visible === "boolean"
+    && (item.locked === undefined || typeof item.locked === "boolean");
+  if (!Array.isArray(groups) || !groups.every(validMetadata) || !doc.layers.every(layer => validMetadata(layer)
+    && (layer.groupId === undefined || typeof layer.groupId === "string")
+    && (layer.clipToBelow === undefined || typeof layer.clipToBelow === "boolean"))) {
+    throw new Error("O documento contém propriedades de camadas inválidas.");
+  }
+  const positions = new Map(groups.map(group => [group.id, -1]));
+  if (positions.size !== groups.length || new Set(doc.layers.map(layer => layer.id)).size !== doc.layers.length) {
+    throw new Error("O documento contém identificadores de camadas ou grupos repetidos.");
+  }
+  doc.layers.forEach(({ groupId }, index) => {
+    if (groupId === undefined) return;
+    const previous = positions.get(groupId);
+    if (previous === undefined || (previous >= 0 && previous !== index - 1)) {
+      throw new Error("O documento contém camadas fora dos limites de seu grupo.");
+    }
+    positions.set(groupId, index);
+  });
+  if ([...positions.values()].includes(-1)) throw new Error("O documento contém um grupo sem camadas.");
 }

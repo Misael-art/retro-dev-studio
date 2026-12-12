@@ -23,7 +23,7 @@ use compiler::build_orch::{
     run_build, run_build_multi_target, BuildLogLine, BuildResult, MultiTargetBuildResult,
 };
 use compiler::build_provenance::{build_source_map, BuildSourceMap};
-use compiler::sgdk_emitter::emit_sgdk_with_collision;
+use compiler::sgdk_emitter::emit_sgdk_with_video;
 use compiler::snes_emitter::emit_snes_with_collision;
 use core::asset_quality::{
     inspect_asset_quality as inspect_asset_quality_impl, AssetQualityReport,
@@ -62,7 +62,8 @@ use core::project_mgr::{
     ProjectTemplateSummary, SceneInfo, DEFAULT_ENTRY_SCENE,
 };
 use core::rom_mastering::{
-    inspect_rom_mastering as inspect_rom_mastering_impl, sha256_hex, RomMasteringReport,
+    inspect_rom_mastering as inspect_rom_mastering_impl, sha256_hex, sha256_reader,
+    RomMasteringReport,
 };
 use core::runtime_contracts::{
     inspect_runtime_contracts as inspect_runtime_contracts_impl, RuntimeContractsReport,
@@ -89,6 +90,7 @@ use emulator::frame_buffer::framebuffer_to_rgba;
 use emulator::libretro_ffi::{
     EmulatorCore, JoypadState, ReplayCapture, RuntimeExecutionTraceCapture,
 };
+use emulator::save_journey::{self, EmulatorSaveIdentity, EmulatorSaveRecord};
 use hardware::constraint_engine;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -329,20 +331,28 @@ pub struct ProjectAssetsChangedEvent {
 
 /// PLAT01: identidade efetiva do binário aberto (fonte embutida + hash do executável).
 #[tauri::command]
-fn app_build_identity() -> serde_json::Value {
-    let exe = std::env::current_exe().ok();
-    let exe_sha256 = exe
-        .as_ref()
-        .and_then(|p| std::fs::read(p).ok())
-        .map(|bytes| sha256_hex(&bytes));
-    serde_json::json!({
-        "version": env!("CARGO_PKG_VERSION"),
-        "source_sha": env!("RDS_SOURCE_SHA"),
-        "source_dirty": env!("RDS_SOURCE_DIRTY") == "true",
-        "debug": cfg!(debug_assertions),
-        "executable": exe.map(|p| p.display().to_string()),
-        "executable_sha256": exe_sha256,
+async fn app_build_identity() -> Result<serde_json::Value, String> {
+    static IDENTITY: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    run_heavy_result_command("app_build_identity", || {
+        Ok(IDENTITY
+            .get_or_init(|| {
+                let exe = std::env::current_exe().ok();
+                let exe_sha256 = exe
+                    .as_ref()
+                    .and_then(|path| fs::File::open(path).ok())
+                    .and_then(|file| sha256_reader(file).ok());
+                serde_json::json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "source_sha": env!("RDS_SOURCE_SHA"),
+                    "source_dirty": env!("RDS_SOURCE_DIRTY") == "true",
+                    "debug": cfg!(debug_assertions),
+                    "executable": exe.map(|p| p.display().to_string()),
+                    "executable_sha256": exe_sha256,
+                })
+            })
+            .clone())
     })
+    .await
 }
 
 #[tauri::command]
@@ -409,7 +419,7 @@ fn generate_c_code(project_dir: String) -> GenerateResult {
             }
         }
     };
-    let hw_status = match constraint_engine::hw_status_for_target(&project.target, &resolved_scene)
+    let hw_status = match constraint_engine::hw_status_for_project(&project, &resolved_scene, None)
     {
         Ok(status) => status,
         Err(error) => {
@@ -446,11 +456,11 @@ fn generate_c_code(project_dir: String) -> GenerateResult {
             (o.main_c, o.resources_res)
         }
         _ => {
-            let o = emit_sgdk_with_collision(&ast, &project.name, collision_slice);
+            let o = emit_sgdk_with_video(&ast, &project.name, collision_slice, &project, None);
             (o.main_c, o.resources_res)
         }
     };
-    let source_map = build_source_map(&resolved_scene, &project.target, &main_c);
+    let source_map = build_source_map(&project.name, &resolved_scene, &project.target, &main_c);
     GenerateResult {
         ok: true,
         main_c,
@@ -1131,6 +1141,278 @@ fn emulator_load_state(emu: State<EmulatorCoreState>) -> EmulatorCommandResult {
         Err(error) => EmulatorCommandResult {
             ok: false,
             message: error,
+        },
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct EmulatorSaveJourneyListResult {
+    ok: bool,
+    message: String,
+    identity: Option<EmulatorSaveIdentity>,
+    records: Vec<EmulatorSaveRecord>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct EmulatorSaveJourneyRecordResult {
+    ok: bool,
+    message: String,
+    record: Option<EmulatorSaveRecord>,
+}
+
+fn emulator_save_journey_root(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|directory| directory.join("emulator").join("save-journey"))
+        .map_err(|error| format!("Não foi possível localizar os dados locais do Studio: {error}"))
+}
+
+#[tauri::command]
+fn emulator_list_save_journey(
+    app: AppHandle,
+    emu: State<EmulatorCoreState>,
+) -> EmulatorSaveJourneyListResult {
+    let core = match emu.0.lock() {
+        Ok(core) => core,
+        Err(error) => {
+            return EmulatorSaveJourneyListResult {
+                ok: false,
+                message: error.to_string(),
+                identity: None,
+                records: Vec::new(),
+            }
+        }
+    };
+    let identity = match core.loaded_save_identity() {
+        Ok(identity) => identity,
+        Err(message) => {
+            return EmulatorSaveJourneyListResult {
+                ok: false,
+                message,
+                identity: None,
+                records: Vec::new(),
+            }
+        }
+    };
+    let root = match emulator_save_journey_root(&app) {
+        Ok(root) => root,
+        Err(message) => {
+            return EmulatorSaveJourneyListResult {
+                ok: false,
+                message,
+                identity: Some(identity),
+                records: Vec::new(),
+            }
+        }
+    };
+    match save_journey::list(&root, &identity) {
+        Ok(list) => EmulatorSaveJourneyListResult {
+            ok: true,
+            message: String::new(),
+            identity: Some(list.identity),
+            records: list.records,
+        },
+        Err(message) => EmulatorSaveJourneyListResult {
+            ok: false,
+            message,
+            identity: Some(identity),
+            records: Vec::new(),
+        },
+    }
+}
+
+#[tauri::command]
+fn emulator_save_journey_snapshot(
+    app: AppHandle,
+    emu: State<EmulatorCoreState>,
+    title: String,
+    note: String,
+    tags: Vec<String>,
+    favorite: bool,
+) -> EmulatorSaveJourneyRecordResult {
+    let core = match emu.0.lock() {
+        Ok(core) => core,
+        Err(error) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message: error.to_string(),
+                record: None,
+            }
+        }
+    };
+    let identity = match core.loaded_save_identity() {
+        Ok(identity) => identity,
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
+    };
+    let state = match core.capture_runtime_state_bytes() {
+        Ok(state) => state,
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
+    };
+    let root = match emulator_save_journey_root(&app) {
+        Ok(root) => root,
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
+    };
+    match save_journey::save(
+        &root,
+        &identity,
+        core.frame_index(),
+        &state,
+        save_journey::SaveMetadata {
+            title: &title,
+            note: &note,
+            tags: &tags,
+            favorite,
+        },
+    ) {
+        Ok(record) => EmulatorSaveJourneyRecordResult {
+            ok: true,
+            message: "Salvamento persistente confirmado e verificado.".into(),
+            record: Some(record),
+        },
+        Err(message) => EmulatorSaveJourneyRecordResult {
+            ok: false,
+            message,
+            record: None,
+        },
+    }
+}
+
+#[tauri::command]
+fn emulator_load_save_journey_snapshot(
+    app: AppHandle,
+    emu: State<EmulatorCoreState>,
+    snapshot_id: String,
+) -> EmulatorSaveJourneyRecordResult {
+    let mut core = match emu.0.lock() {
+        Ok(core) => core,
+        Err(error) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message: error.to_string(),
+                record: None,
+            }
+        }
+    };
+    let identity = match core.loaded_save_identity() {
+        Ok(identity) => identity,
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
+    };
+    let root = match emulator_save_journey_root(&app) {
+        Ok(root) => root,
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
+    };
+    let (record, state) = match save_journey::load(&root, &identity, &snapshot_id) {
+        Ok(result) => result,
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
+    };
+    match core.restore_runtime_state_bytes(&state) {
+        Ok(()) => EmulatorSaveJourneyRecordResult {
+            ok: true,
+            message: format!("Salvamento '{}' restaurado.", record.title),
+            record: Some(record),
+        },
+        Err(message) => EmulatorSaveJourneyRecordResult {
+            ok: false,
+            message,
+            record: None,
+        },
+    }
+}
+
+#[tauri::command]
+fn emulator_update_save_journey_metadata(
+    app: AppHandle,
+    emu: State<EmulatorCoreState>,
+    snapshot_id: String,
+    title: String,
+    note: String,
+    tags: Vec<String>,
+    favorite: bool,
+) -> EmulatorSaveJourneyRecordResult {
+    let core = match emu.0.lock() {
+        Ok(core) => core,
+        Err(error) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message: error.to_string(),
+                record: None,
+            }
+        }
+    };
+    let identity = match core.loaded_save_identity() {
+        Ok(identity) => identity,
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
+    };
+    let root = match emulator_save_journey_root(&app) {
+        Ok(root) => root,
+        Err(message) => {
+            return EmulatorSaveJourneyRecordResult {
+                ok: false,
+                message,
+                record: None,
+            }
+        }
+    };
+    match save_journey::update_metadata(
+        &root,
+        &identity,
+        &snapshot_id,
+        &title,
+        &note,
+        &tags,
+        favorite,
+    ) {
+        Ok(record) => EmulatorSaveJourneyRecordResult {
+            ok: true,
+            message: "Personalização adicionada ao histórico.".into(),
+            record: Some(record),
+        },
+        Err(message) => EmulatorSaveJourneyRecordResult {
+            ok: false,
+            message,
+            record: None,
         },
     }
 }
@@ -2140,6 +2422,46 @@ fn emulator_vram_usage(emu: State<EmulatorCoreState>) -> Result<EmulatorVramUsag
     }
 }
 
+#[derive(serde::Serialize)]
+struct EmulatorMdHardwareInspection {
+    rom_sha256: String,
+    frame: u64,
+    refresh_hz: f64,
+    framebuffer_height: u32,
+    #[serde(flatten)]
+    vdp: emulator::vdp_snapshot::MdVdpInspection,
+}
+
+#[tauri::command]
+fn emulator_md_hardware_inspection(
+    expected_sha256: String,
+    emu: State<EmulatorCoreState>,
+) -> Result<EmulatorMdHardwareInspection, String> {
+    let core = emu.0.lock().map_err(|error| error.to_string())?;
+    let (rom_sha256, _) = core
+        .loaded_rom_identity()
+        .ok_or("Carregue uma ROM Mega Drive.")?;
+    if rom_sha256 != expected_sha256 {
+        return Err("A ROM mudou. Leia o VDP novamente.".into());
+    }
+    let snapshot = core.megadrive_hardware_snapshot()?;
+    Ok(EmulatorMdHardwareInspection {
+        rom_sha256,
+        frame: core.frame_index(),
+        refresh_hz: core.video_timing_hz()?,
+        framebuffer_height: core.video_frame_size()?.height,
+        vdp: snapshot.inspect_hardware(),
+    })
+}
+
+#[tauri::command]
+fn emulator_video_timing(emu: State<EmulatorCoreState>) -> Result<f64, String> {
+    emu.0
+        .lock()
+        .map_err(|error| error.to_string())?
+        .video_timing_hz()
+}
+
 /// Grava a tela atual do jogo (planos e sprites lidos do VDP) como cena do projeto.
 #[tauri::command]
 fn capture_rom_scene(
@@ -2185,8 +2507,15 @@ fn save_pixel_art_asset(
     name: String,
     png: Vec<u8>,
     doc_json: String,
+    expected_doc_json: Option<String>,
 ) -> Result<SavedPixelArt, String> {
-    write_pixel_art_asset(Path::new(&project_dir), &name, &png, &doc_json)
+    write_pixel_art_asset(
+        Path::new(&project_dir),
+        &name,
+        &png,
+        &doc_json,
+        expected_doc_json.as_deref(),
+    )
 }
 
 fn write_pixel_art_asset(
@@ -2194,6 +2523,7 @@ fn write_pixel_art_asset(
     name: &str,
     png: &[u8],
     doc_json: &str,
+    expected_doc_json: Option<&str>,
 ) -> Result<SavedPixelArt, String> {
     // Two-file saves are serialized; failed publication restores the previous pair.
     // Each file uses the project manager's synced atomic writer. This is not a
@@ -2262,6 +2592,11 @@ fn write_pixel_art_asset(
     };
     let previous_png = read_previous(&png_path)?;
     let previous_doc = read_previous(&doc_path)?;
+    if let Some(expected) = expected_doc_json {
+        if previous_png.is_none() || previous_doc.as_deref() != Some(expected.as_bytes()) {
+            return Err("O tileset mudou no disco. Reabra a edição antes de publicar.".into());
+        }
+    }
     let publish = || -> Result<(), String> {
         crate::core::project_mgr::write_bytes_atomically_with_retry(&png_path, png)
             .map_err(|e| format!("Falha ao gravar PNG: {e}"))?;
@@ -2442,6 +2777,39 @@ fn emulator_send_input_command(
     // lock" deixa de ser expressável: o único caminho de aplicação é este
     // método, que recebe o guard por dentro.
     emu.send_input_if_current(session_epoch, joypad)
+}
+
+/// Amostra do Master System em execucao no emulador interno: quadro, RAM do Z80 (8 KiB),
+/// VRAM (16 KiB) e CRAM (32 cores) em base64, com a identidade da ROM carregada.
+#[derive(serde::Serialize)]
+pub struct SmsRuntimeSample {
+    pub frame: u64,
+    pub running: bool,
+    pub ram: String,
+    pub vram: String,
+    pub palette: String,
+    /// Registradores 0..15 do VDP no modo 4.
+    pub vdp_registers: Vec<u8>,
+    pub rom_sha256: String,
+}
+
+#[tauri::command]
+fn emulator_sms_sample(emu: State<EmulatorCoreState>) -> Result<SmsRuntimeSample, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let core = emu.0.lock().map_err(|e| e.to_string())?;
+    let (snapshot, ram) = core.master_system_snapshot()?;
+    Ok(SmsRuntimeSample {
+        frame: core.frame_index(),
+        running: core.is_running(),
+        ram: STANDARD.encode(ram),
+        vram: STANDARD.encode(&snapshot.vram),
+        palette: STANDARD.encode(snapshot.cram),
+        vdp_registers: snapshot.regs.to_vec(),
+        rom_sha256: core
+            .loaded_rom_identity()
+            .map(|(sha256, _)| sha256)
+            .unwrap_or_default(),
+    })
 }
 
 /// Época corrente do core (incrementa a cada carga de ROM).
@@ -4271,7 +4639,12 @@ pub struct SceneDataResult {
     pub scene_json: String, // JSON da cena serializado
     pub project_name: String,
     pub target: String,
+    pub project_fps: Option<u32>,
+    pub project_video_width: Option<u32>,
+    pub project_video_height: Option<u32>,
+    pub project_video_interlace: Option<u8>,
     pub scene_path: String,
+    pub studio_context_json: Option<String>,
     pub source_kind: String,
     pub legacy_sgdk_index: Option<LegacySgdkIndex>,
 }
@@ -4358,7 +4731,12 @@ fn switch_scene_impl(project_dir: String, scene_path: String) -> SceneDataResult
             scene_json: String::new(),
             project_name: String::new(),
             target: String::new(),
+            project_fps: None,
+            project_video_width: None,
+            project_video_height: None,
+            project_video_interlace: None,
             scene_path,
+            studio_context_json: None,
             source_kind: String::new(),
             legacy_sgdk_index: None,
         };
@@ -4375,7 +4753,12 @@ fn load_scene_result(project_dir: &Path, scene_path: Option<&str>) -> SceneDataR
             scene_json: String::new(),
             project_name: String::new(),
             target: String::new(),
+            project_fps: None,
+            project_video_width: None,
+            project_video_height: None,
+            project_video_interlace: None,
             scene_path: String::new(),
+            studio_context_json: None,
             source_kind: String::new(),
             legacy_sgdk_index: None,
         };
@@ -4391,7 +4774,12 @@ fn load_scene_result(project_dir: &Path, scene_path: Option<&str>) -> SceneDataR
                 scene_json: String::new(),
                 project_name: String::new(),
                 target: String::new(),
+                project_fps: None,
+                project_video_width: None,
+                project_video_height: None,
+                project_video_interlace: None,
                 scene_path: String::new(),
+                studio_context_json: None,
                 source_kind: String::new(),
                 legacy_sgdk_index: None,
             }
@@ -4427,20 +4815,37 @@ fn load_scene_result(project_dir: &Path, scene_path: Option<&str>) -> SceneDataR
                 scene_json: String::new(),
                 project_name: project.name,
                 target: project.target,
+                project_fps: Some(project.fps),
+                project_video_width: project.settings.video_width,
+                project_video_height: project.settings.video_height,
+                project_video_interlace: project.settings.video_interlace,
                 scene_path: resolved_scene_path,
+                studio_context_json: None,
                 source_kind,
                 legacy_sgdk_index,
             }
         }
     };
     let scene_json = serde_json::to_string_pretty(&scene).unwrap_or_default();
+    let studio_context_json = match core::scene_save::read_context(&dir, &resolved_scene_path) {
+        Ok(context) => context,
+        Err(error) => {
+            eprintln!("[get_scene_data] contexto do editor indisponível: {error}");
+            None
+        }
+    };
     SceneDataResult {
         ok: true,
         error: String::new(),
         scene_json,
         project_name: project.name,
         target: project.target,
+        project_fps: Some(project.fps),
+        project_video_width: project.settings.video_width,
+        project_video_height: project.settings.video_height,
+        project_video_interlace: project.settings.video_interlace,
         scene_path: resolved_scene_path,
+        studio_context_json,
         source_kind,
         legacy_sgdk_index,
     }
@@ -4615,6 +5020,7 @@ async fn save_scene_data(
     resolved_scene_json: Option<String>,
     expected_scene_json: Option<String>,
     expected_graphs: Option<BTreeMap<String, String>>,
+    studio_context_json: Option<String>,
 ) -> Result<SceneSaveResult, String> {
     run_heavy_result_command("save_scene_data", move || {
         Ok(save_scene_data_impl(
@@ -4624,6 +5030,7 @@ async fn save_scene_data(
             resolved_scene_json,
             expected_scene_json,
             expected_graphs,
+            studio_context_json.as_deref(),
         ))
     })
     .await
@@ -4636,6 +5043,7 @@ fn save_scene_data_impl(
     resolved_scene_json: Option<String>,
     expected_scene_json: Option<String>,
     expected_graphs: Option<BTreeMap<String, String>>,
+    studio_context_json: Option<&str>,
 ) -> SceneSaveResult {
     let mut conflict_json = None;
     let mut graphs = BTreeMap::new();
@@ -4686,8 +5094,15 @@ fn save_scene_data_impl(
             writes = collect_external_graph_refs(&dir, &mut scene, &resolved)
                 .map_err(|e| e.to_string())?;
         }
-        core::scene_save::commit(&dir, target, &scene, &writes, &guard)
-            .map_err(|e| e.to_string())?;
+        core::scene_save::commit_with_context(
+            &dir,
+            target,
+            &scene,
+            &writes,
+            studio_context_json,
+            &guard,
+        )
+        .map_err(|e| e.to_string())?;
         let persisted = load_scene(&dir, target).map_err(|e| e.to_string())?;
         graphs = core::project_mgr::external_graph_baseline(&dir, &persisted)
             .map_err(|e| e.to_string())?;
@@ -4780,6 +5195,8 @@ fn update_project_settings(
 
 #[derive(serde::Serialize)]
 pub struct OpenProjectResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
     pub selected: bool,
     pub path: String,
     pub name: String,
@@ -5180,6 +5597,7 @@ where
 
 fn empty_open_project_result() -> OpenProjectResult {
     OpenProjectResult {
+        platform: None,
         selected: false,
         path: String::new(),
         name: String::new(),
@@ -5474,6 +5892,7 @@ fn create_onboarding_project_at_base_dir(
     seed_onboarding_template(&project_dir, target).map_err(|error| error.to_string())?;
 
     Ok(OpenProjectResult {
+        platform: None,
         selected: true,
         path: project_dir.to_string_lossy().to_string(),
         name: project.name,
@@ -5504,6 +5923,7 @@ fn create_project_from_template_at_base_dir(
         .map_err(|error| error.to_string())?;
 
     Ok(OpenProjectResult {
+        platform: None,
         selected: true,
         path: project_dir.to_string_lossy().to_string(),
         name: project.name,
@@ -5629,6 +6049,7 @@ fn import_sgdk_project_at_base_dir(
     );
 
     Ok(OpenProjectResult {
+        platform: None,
         selected: true,
         path: project_dir.to_string_lossy().to_string(),
         name: project.name,
@@ -5692,6 +6113,7 @@ fn import_mugen_project_at_base_dir(
     };
 
     Ok(OpenProjectResult {
+        platform: None,
         selected: true,
         path: project_dir.to_string_lossy().to_string(),
         name: project.name,
@@ -5851,6 +6273,7 @@ fn import_external_project_at_base_dir_with_review(
     };
 
     Ok(OpenProjectResult {
+        platform: None,
         selected: true,
         path: project_dir.to_string_lossy().to_string(),
         name: project.name,
@@ -5877,6 +6300,16 @@ fn resolve_or_wrap_project_dir(
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "Projeto".to_string());
 
+    if let Some(name) = compiler::smsforge::project_name(selected_dir)? {
+        return Ok(OpenProjectResult {
+            selected: true,
+            platform: Some("sega_master_system".into()),
+            path: selected_dir.to_string_lossy().into_owned(),
+            name,
+            ..empty_open_project_result()
+        });
+    }
+
     let host_needs_reimport = crate::core::project_mgr::legacy_overlay_needs_reimport(selected_dir);
     if let Ok(project_dir) = discover_project_rds(selected_dir).and_then(|dir| {
         if host_needs_reimport {
@@ -5887,15 +6320,28 @@ fn resolve_or_wrap_project_dir(
             Ok(dir)
         }
     }) {
-        let (project_name, preferred_scene_path) = load_project(&project_dir)
-            .map(|p| (p.name, p.entry_scene))
-            .unwrap_or((fallback_name, DEFAULT_ENTRY_SCENE.to_string()));
+        let (project_name, preferred_scene_path, notice) = load_project(&project_dir)
+            .map(|p| {
+                let notice = match core::project_mgr::upgrade_saci_on_open(&project_dir, &p) {
+                    Ok(true) => Some(
+                        "Saci do Vento atualizado com cenário, chão e coleta compartilhados."
+                            .into(),
+                    ),
+                    Ok(false) => None,
+                    Err(error) => Some(format!(
+                        "Saci do Vento: a atualização de portabilidade não foi aplicada. {error}"
+                    )),
+                };
+                (p.name, p.entry_scene, notice)
+            })
+            .unwrap_or((fallback_name, DEFAULT_ENTRY_SCENE.to_string(), None));
         return Ok(OpenProjectResult {
+            platform: None,
             selected: true,
             path: project_dir.to_string_lossy().to_string(),
             name: project_name,
             base_dir: None,
-            notice: None,
+            notice,
             preferred_scene_path: Some(preferred_scene_path.clone()),
             imported_scene_paths: vec![preferred_scene_path],
             import_summary: None,
@@ -5906,6 +6352,7 @@ fn resolve_or_wrap_project_dir(
         .map_err(|error| error.to_string())?;
     let project = load_project(&overlay_dir).map_err(|error| error.to_string())?;
     Ok(OpenProjectResult {
+        platform: None,
         selected: true,
         path: overlay_dir.to_string_lossy().to_string(),
         name: project.name,
@@ -6669,6 +7116,78 @@ fn parse_input_command_file(path: String) -> Result<Vec<InputCommandDefinition>,
 
 // ── App Builder ───────────────────────────────────────────────────────────────
 
+#[tauri::command]
+fn close_studio_panel(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    panel: &str,
+) -> Result<bool, String> {
+    if window.label() != "main" {
+        return Err("Somente a janela principal pode reencaixar painéis.".into());
+    }
+    let label = match panel {
+        "timeline" => "studio-floating-timeline",
+        "properties" => "studio-floating-properties",
+        _ => return Err("Painel de autoria desconhecido.".into()),
+    };
+    let Some(panel) = app.get_webview_window(label) else {
+        return Ok(false);
+    };
+    panel.destroy().map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
+struct StartupPaint(Option<PathBuf>);
+
+fn prepare_startup_paint_file() -> Option<PathBuf> {
+    use std::io::Write as _;
+
+    let path = std::env::var_os("RDS_STARTUP_PAINT_FILE")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(b"loading\n"))
+        .ok()?;
+    Some(path)
+}
+
+#[tauri::command]
+fn studio_startup_paint(
+    window: tauri::WebviewWindow,
+    startup: tauri::State<'_, StartupPaint>,
+    painted: bool,
+) -> Result<bool, String> {
+    use std::io::Write as _;
+
+    let Some(file) = &startup.inner().0 else {
+        return Ok(false);
+    };
+    if window.label() != "main" {
+        return Ok(false);
+    }
+    if painted {
+        match fs::OpenOptions::new().write(true).truncate(true).open(file) {
+            Ok(mut marker) => marker
+                .write_all(b"ready\n")
+                .map_err(|error| error.to_string())?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.to_string()),
+        }
+        let _ = window.set_focus();
+    } else {
+        // The user may already have dismissed the external splash.
+        window.show().map_err(|error| error.to_string())?;
+        if !file.is_file() {
+            let _ = window.set_focus();
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // WebKitGTK nao repinta bitmaps de <img> em janela destruida/recriada sob
@@ -6678,6 +7197,113 @@ pub fn run() {
 
     tauri::Builder::default()
         .setup(|app| {
+            let paint_file = prepare_startup_paint_file();
+            #[cfg(desktop)]
+            let coordinated = paint_file.is_some();
+            app.manage(StartupPaint(paint_file));
+            #[cfg(desktop)]
+            if app.get_webview_window("main").is_none() {
+                use tauri::{webview::NewWindowResponse, WebviewUrl, WebviewWindowBuilder};
+                let handle = app.handle().clone();
+                let config = app
+                    .config()
+                    .app
+                    .windows
+                    .iter()
+                    .find(|window| window.label == "main")
+                    .ok_or("Configuração da janela principal ausente")?;
+                let main = WebviewWindowBuilder::from_config(app, config)?
+                    .visible(config.visible && !coordinated)
+                    .on_new_window(move |url, features| {
+                        if cfg!(target_os = "windows") && url.as_str() == "about:blank" {
+                            // The related blank document inherits the opener's origin. A
+                            // separately navigated WebView2 popup cannot resolve Tauri's
+                            // virtual asset host through the opener's resource handler.
+                            return NewWindowResponse::Allow;
+                        }
+                        if url.path() != "/src/studio-panel.html" {
+                            return if matches!(url.scheme(), "http" | "https") {
+                                NewWindowResponse::Allow
+                            } else {
+                                NewWindowResponse::Deny
+                            };
+                        }
+                        let Some(origin) = handle
+                            .get_webview_window("main")
+                            .and_then(|main| main.url().ok())
+                        else {
+                            return NewWindowResponse::Deny;
+                        };
+                        if url.scheme() != origin.scheme()
+                            || url.host_str() != origin.host_str()
+                            || url.port_or_known_default() != origin.port_or_known_default()
+                            || url.fragment().is_some()
+                        {
+                            return NewWindowResponse::Deny;
+                        }
+                        let (label, title) = match url.query() {
+                            Some("panel=timeline") => {
+                                ("studio-floating-timeline", "Timeline · RetroDev Studio")
+                            }
+                            Some("panel=properties") => (
+                                "studio-floating-properties",
+                                "Propriedades · RetroDev Studio",
+                            ),
+                            _ => return NewWindowResponse::Deny,
+                        };
+                        if handle.get_webview_window(label).is_some() {
+                            return NewWindowResponse::Deny;
+                        }
+                        match WebviewWindowBuilder::new(
+                            &handle,
+                            label,
+                            // The runtime skips initial navigation for exactly about:blank.
+                            // WebView2 can then attach the unopened view to the opener's request.
+                            WebviewUrl::External(
+                                "about:blank".parse().expect("URL de painel estática"),
+                            ),
+                        )
+                        .window_features(features)
+                        .title(title)
+                        .inner_size(750.0, 524.0)
+                        .min_inner_size(390.0, 300.0)
+                        .on_navigation(move |next| next.as_str() == "about:blank" || next == &url)
+                        .build()
+                        {
+                            Ok(window) => NewWindowResponse::Create { window },
+                            Err(error) => {
+                                eprintln!("[Janela] Falha ao destacar painel: {error}");
+                                NewWindowResponse::Deny
+                            }
+                        }
+                    })
+                    .build()?;
+                if coordinated {
+                    let window = main.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(32));
+                        // Keep a failed frontend boot from stranding the process
+                        // with no window to inspect or close.
+                        if window.is_visible().is_ok_and(|visible| !visible) {
+                            eprintln!("[Abertura] Tempo limite aguardando a interface do editor.");
+                            let _ = window.show();
+                        }
+                    });
+                }
+                main.on_window_event({
+                    let handle = app.handle().clone();
+                    move |event| {
+                        if matches!(event, tauri::WindowEvent::Destroyed) {
+                            for label in ["studio-floating-properties", "studio-floating-timeline"]
+                            {
+                                if let Some(panel) = handle.get_webview_window(label) {
+                                    let _ = panel.close();
+                                }
+                            }
+                        }
+                    }
+                });
+            }
             if let Some(window) = app.get_webview_window("main") {
                 if let Some(monitor) = window
                     .current_monitor()
@@ -6713,10 +7339,23 @@ pub fn run() {
         .manage(ProjectAssetWatchState::default())
         .manage(ProjectAssetScopeState::default())
         .invoke_handler(tauri::generate_handler![
+            compiler::smsforge::fighting::smsforge_create_fighter,
+            compiler::smsforge::fighting::smsforge_save_arena,
+            compiler::smsforge::smsforge_open,
+            compiler::smsforge::smsforge_build,
+            compiler::smsforge::smsforge_play,
+            compiler::smsforge::smsforge_sample,
+            compiler::smsforge::preview::smsforge_save_color,
+            compiler::smsforge::preview::smsforge_sprite_library,
+            compiler::smsforge::preview::smsforge_preview_pose,
+            close_studio_panel,
+            studio_startup_paint,
             app_build_identity,
             // Build pipeline
             validate_project,
             generate_c_code,
+            compiler::code_binding::code_document_project,
+            compiler::code_binding::code_edit_analyze,
             build_project,
             build_multi_target,
             validate_scene_draft,
@@ -6731,6 +7370,10 @@ pub fn run() {
             emulator_observe,
             emulator_save_state,
             emulator_load_state,
+            emulator_list_save_journey,
+            emulator_save_journey_snapshot,
+            emulator_load_save_journey_snapshot,
+            emulator_update_save_journey_metadata,
             emulator_rewind_step,
             emulator_start_recording,
             emulator_stop_recording,
@@ -6741,6 +7384,7 @@ pub fn run() {
             parity_run_cycle_report,
             emulator_read_memory,
             emulator_get_core_epoch,
+            emulator_video_timing,
             emulator_get_execution_trace,
             emulator_send_input,
             emulator_input_observation,
@@ -6868,6 +7512,8 @@ pub fn run() {
             read_legacy_project_file,
             sgdk_c_graph_index,
             emulator_vram_usage,
+            emulator_md_hardware_inspection,
+            emulator_sms_sample,
             capture_rom_scene,
             rom_capture_links,
             sgdk_sprite_catalog,
@@ -8927,6 +9573,572 @@ pub extern "C" fn retro_run() {
     }
 
     #[test]
+    #[ignore = "Requires the official SGDK, JDK and Genesis Plus GX"]
+    fn megadrive_video_and_hardware_events_run_in_real_roms() {
+        let _serial = test_serial_guard();
+        for (width, height, interlace) in [
+            (320, 224, 0),
+            (256, 224, 0),
+            (320, 240, 0),
+            (256, 240, 1),
+            (320, 240, 2),
+        ] {
+            let name = format!("md-{width}x{height}-mode{interlace}");
+            let dir = temp_dir(&name);
+            let mut project = create_project_skeleton(&dir, "VDP event test", "megadrive").unwrap();
+            let pal = height == 240;
+            project.settings.region = if pal { "europe" } else { "usa" }.into();
+            project.settings.video_standard = if pal { "pal" } else { "ntsc" }.into();
+            project.fps = if pal { 50 } else { 60 };
+            project.settings.video_width = Some(width);
+            project.settings.video_height = Some(height);
+            project.settings.video_interlace = Some(if interlace == 2 { 0 } else { interlace });
+            project.resolution.width = width;
+            project.resolution.height = height;
+            crate::core::project_mgr::save_project(&dir, &project).unwrap();
+
+            // A queue-free frame is the control. The button requests exactly one
+            // transfer. Skip the per-frame SAT upload in this fixture so an empty
+            // queue remains observable after the SGDK boot frames.
+            let mut graph = serde_json::json!({
+                "version": 1,
+                "nodes": [
+                    {"id":"h","type":"event_hblank","label":"H","x":0,"y":0,"params":{}},
+                    {"id":"hc","type":"code_block","label":"H witness","x":0,"y":0,
+                     "params":{"code":"PAL_setColor(2, 0x00E0);"}},
+                    {"id":"d","type":"event_dma_done","label":"DMA","x":0,"y":0,"params":{}},
+                    {"id":"dc","type":"code_block","label":"DMA witness","x":0,"y":0,
+                     "params":{"code":"if (PAL_getColor(1) == 0x000E) PAL_setColor(3, PAL_getColor(3) + 2);"}},
+                    {"id":"u","type":"event_update","label":"Update","x":0,"y":0,"params":{}},
+                    {"id":"uc","type":"code_block","label":"Queue once","x":0,"y":0,
+                     "params":{"code":"static const u16 color = 0x000E; if ((JOY_readJoypad(JOY_1) & BUTTON_A) && !PAL_getColor(1)) PAL_setColors(1, &color, 1, DMA_QUEUE); rds_finish_frame(); continue;"}}
+                ],
+                "edges": [
+                    {"id":"h1","fromNode":"h","fromPort":"exec","toNode":"hc","toPort":"exec"},
+                    {"id":"d1","fromNode":"d","fromPort":"exec","toNode":"dc","toPort":"exec"},
+                    {"id":"u1","fromNode":"u","fromPort":"exec","toNode":"uc","toPort":"exec"}
+                ]
+            });
+            if interlace == 2 {
+                // Native VDP code packs both fields of an 8×16 pattern together.
+                // The linked 8×8 authoring resources are deliberately absent.
+                let native_pattern = r#"
+                    static const u32 pattern[16] = {
+                        0x44444444, 0x55555555, 0x44444444, 0x55555555,
+                        0x44444444, 0x55555555, 0x44444444, 0x55555555,
+                        0x44444444, 0x55555555, 0x44444444, 0x55555555,
+                        0x44444444, 0x55555555, 0x44444444, 0x55555555
+                    };
+                    VDP_setReg(12, (VDP_getReg(12) & ~0x06) | 0x06);
+                    PAL_setColor(4, 0x000E);
+                    PAL_setColor(5, 0x0E00);
+                    VDP_loadTileData(pattern, 400, 2, CPU);
+                    VDP_setTileMapXY(BG_A, TILE_ATTR_FULL(PAL0, TRUE, FALSE, FALSE, 200), 1, 1);
+                "#;
+                let nodes = graph["nodes"].as_array_mut().unwrap();
+                // Run the initialization before the update fixture skips the SAT upload.
+                nodes.insert(
+                    0,
+                    serde_json::json!({"id":"start","type":"event_start","label":"Start","x":0,"y":0,"params":{}}),
+                );
+                nodes.push(
+                    serde_json::json!({"id":"im2","type":"code_block","label":"8 × 16","x":0,"y":0,
+                        "params":{"code":native_pattern}}),
+                );
+                graph["edges"].as_array_mut().unwrap().push(serde_json::json!({
+                    "id":"start-im2","fromNode":"start","fromPort":"exec","toNode":"im2","toPort":"exec"
+                }));
+            }
+            let mut scene = load_scene(&dir, &project.entry_scene).unwrap();
+            scene.entities = vec![serde_json::from_value(serde_json::json!({
+                "entity_id":"events", "transform":{"x":0,"y":0},
+                "components":{"logic":{"graph":graph.to_string()}}
+            }))
+            .unwrap()];
+            save_scene(&dir, &project.entry_scene, &scene).unwrap();
+            let build = run_build(&dir, |_| {});
+            assert!(build.ok, "SGDK {width}: {:?}", build.log);
+            let rom = dir.join(build.rom_path);
+            let mut core = EmulatorCore::new(None);
+            core.load_rom(&rom).unwrap();
+            // Pass the Genesis Plus GX delay before applying the CPU clock option.
+            for _ in 0..120 {
+                core.run_frame().unwrap();
+            }
+            let before = core.megadrive_hardware_snapshot().unwrap();
+            let inspection = before.inspect_hardware();
+            assert_eq!((inspection.width, inspection.height), (width, height));
+            assert_eq!(inspection.interlace_mode, interlace);
+            let hz = core.video_timing_hz().unwrap();
+            assert!((hz - f64::from(project.fps)).abs() < 1.0, "{name}: {hz} Hz");
+            assert_eq!(inspection.sprite_limit, if width == 256 { 64 } else { 80 });
+            assert_eq!(before.cram[2], 0x038, "HBlank witness");
+            assert_eq!(before.cram[3], 0, "no DMA notification on an empty queue");
+            core.set_joypad(JoypadState {
+                y: true, // Libretro Y maps to the Mega Drive A button.
+                ..JoypadState::default()
+            })
+            .unwrap();
+            for _ in 0..16 {
+                core.run_frame().unwrap();
+            }
+            let after = core.megadrive_hardware_snapshot().unwrap();
+            assert_eq!(after.cram[1], 7, "queued color reached CRAM");
+            assert_eq!(
+                after.cram[3], 1,
+                "exactly one notification after that batch"
+            );
+            let (raw, size, format) = core.get_framebuffer().unwrap();
+            assert_eq!(
+                (size.width, size.height),
+                (width, if interlace == 0 { height } else { height * 2 }),
+                "{name}"
+            );
+            let frame = framebuffer_to_rgba(&raw, size, format);
+            if interlace == 2 {
+                let row = |y: usize| &frame.rgba[(y * width as usize + 8) * 4..][..3];
+                assert!(
+                    row(18)[0] > 200 && row(18)[2] < 24,
+                    "{name}: even red = {:?}",
+                    row(18)
+                );
+                assert!(
+                    row(19)[2] > 200 && row(19)[0] < 24,
+                    "{name}: odd blue = {:?}",
+                    row(19)
+                );
+            }
+            if let Some(output) = std::env::var_os("RDS_MD_VIDEO_PROOF_DIR") {
+                let output = PathBuf::from(output);
+                fs::create_dir_all(&output).unwrap();
+                fs::copy(&rom, output.join(format!("{name}.bin"))).unwrap();
+                image::save_buffer(
+                    output.join(format!("{name}.png")),
+                    &frame.rgba,
+                    size.width,
+                    size.height,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+            eprintln!(
+                "{name}: core={}, sha256={}, {hz:.2} Hz, framebuffer={}x{}, HBlank=0x{:X}, DMA witness {} -> {}",
+                core.loaded_core_label().unwrap_or(""),
+                core.loaded_rom_identity().unwrap().0,
+                size.width,
+                size.height,
+                before.cram[2],
+                before.cram[3],
+                after.cram[3]
+            );
+            core.stop().unwrap();
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "Requires the official SGDK and Genesis Plus GX"]
+    fn megadrive_mode2_authoring_renders_native_tile_fields() {
+        let _serial = test_serial_guard();
+        let dir = temp_dir("md-mode2-authored-tiles");
+        let mut project = create_project_skeleton(&dir, "Tiles 8x16", "megadrive").unwrap();
+        project.settings.region = "europe".into();
+        project.settings.video_standard = "pal".into();
+        project.settings.video_height = Some(240);
+        project.settings.video_interlace = Some(2);
+        project.resolution.height = 240;
+        project.fps = 50;
+        crate::core::project_mgr::save_project(&dir, &project).unwrap();
+
+        let atlas = "assets/tilesets/pixel/fields_maptile_00000000000000000000000000000001.png";
+        let asset_path = dir.join(atlas);
+        fs::create_dir_all(asset_path.parent().unwrap()).unwrap();
+        image::RgbaImage::from_fn(16, 16, |x, y| {
+            image::Rgba(match (x < 8, y % 2 == 0) {
+                (true, true) | (false, false) => [255, 0, 0, 255],
+                (true, false) => [0, 0, 255, 255],
+                (false, true) => [0, 255, 0, 255],
+            })
+        })
+        .save(&asset_path)
+        .unwrap();
+        let mut scene = load_scene(&dir, &project.entry_scene).unwrap();
+        scene.entities = vec![serde_json::from_value(serde_json::json!({
+            "entity_id":"fields", "transform":{"x":32,"y":24},
+            "components":{"tilemap":{
+                "tileset":atlas, "map_width":3, "map_height":1,
+                "pattern_height":16, "cells":[u32::MAX,2,1]
+            }}
+        }))
+        .unwrap()];
+        save_scene(&dir, &project.entry_scene, &scene).unwrap();
+
+        let build = run_build(&dir, |_| {});
+        assert!(build.ok, "{:?}", build.log);
+        let rom = dir.join(build.rom_path);
+        let mut core = EmulatorCore::new(None);
+        core.load_rom(&rom).unwrap();
+        for _ in 0..120 {
+            core.run_frame().unwrap();
+        }
+        let vdp = core.megadrive_hardware_snapshot().unwrap();
+        assert_eq!(vdp.interlace_mode(), 2);
+        assert_eq!(vdp.screen_height(), 240);
+        let (raw, size, format) = core.get_framebuffer().unwrap();
+        assert_eq!((size.width, size.height), (320, 480));
+        let frame = framebuffer_to_rgba(&raw, size, format);
+        let rgb = |x: usize, y: usize| &frame.rgba[(y * 320 + x) * 4..][..3];
+        for (x, y, channel) in [(40, 48, 1), (40, 49, 0), (48, 48, 0), (48, 49, 2)] {
+            let pixel = rgb(x, y);
+            assert!(
+                pixel[channel] > 200 && pixel.iter().filter(|&&v| v > 24).count() == 1,
+                "({x}, {y}) = {pixel:?}"
+            );
+        }
+        assert!(rgb(32, 48).iter().all(|&value| value < 24));
+        assert!(
+            rgb(296, 48).iter().all(|&value| value < 24),
+            "H40 wrapped the small map inside the visible frame"
+        );
+
+        if let Some(output) = std::env::var_os("RDS_MD_VIDEO_PROOF_DIR") {
+            let output = PathBuf::from(output);
+            fs::create_dir_all(&output).unwrap();
+            fs::copy(&rom, output.join("md-mode2-authored-tiles.bin")).unwrap();
+            image::save_buffer(
+                output.join("md-mode2-authored-tiles.png"),
+                &frame.rgba,
+                size.width,
+                size.height,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+        eprintln!(
+            "MD modo 2 autoral: core={}, sha256={}, framebuffer={}x{}",
+            core.loaded_core_label().unwrap(),
+            core.loaded_rom_identity().unwrap().0,
+            size.width,
+            size.height
+        );
+        core.stop().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[ignore = "Requires the official SGDK and Genesis Plus GX"]
+    fn megadrive_mode2_sprites_move_animate_and_layer_in_real_rom() {
+        prove_megadrive_mode2_sprites(false);
+    }
+
+    #[test]
+    #[ignore = "Requires the official SGDK and Genesis Plus GX"]
+    fn megadrive_mode2_sprites_preserve_independent_fields_in_real_rom() {
+        prove_megadrive_mode2_sprites(true);
+    }
+
+    fn prove_megadrive_mode2_sprites(native: bool) {
+        use base64::prelude::{Engine as _, BASE64_STANDARD};
+
+        let _serial = test_serial_guard();
+        let dir = temp_dir("md-mode2-sprites");
+        let mut project = create_project_skeleton(&dir, "Sprites interlaced", "megadrive").unwrap();
+        project.settings.region = "europe".into();
+        project.settings.video_standard = "pal".into();
+        project.settings.video_height = Some(240);
+        project.settings.video_interlace = Some(2);
+        project.resolution.height = 240;
+        project.fps = 50;
+        crate::core::project_mgr::save_project(&dir, &project).unwrap();
+
+        let palette = [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [255, 255, 0, 255],
+            [0, 255, 255, 255],
+            [255, 0, 255, 255],
+        ];
+        let name = if native {
+            "md-mode2-sprite-fields"
+        } else {
+            "md-mode2-sprites"
+        };
+        let sheet = if native {
+            "assets/sprites/pixel/fields_actor.png"
+        } else {
+            "assets/sprites/fields-actor.png"
+        };
+        let atlas = "assets/tilesets/pixel/sprites_maptile_00000000000000000000000000000001.png";
+        for path in [sheet, atlas] {
+            fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        }
+        image::RgbaImage::from_fn(48, 16, |x, y| {
+            let color = match x / 16 {
+                0 if (2..4).contains(&x) && (2..4).contains(&y) => [0; 4],
+                0 => palette[(y / 8 * 2 + x / 8) as usize],
+                frame => palette[3 + frame as usize],
+            };
+            image::Rgba(color)
+        })
+        .save(dir.join(sheet))
+        .unwrap();
+        let mut saved_art = Vec::new();
+        let mut control_sheet = sheet.to_string();
+        if native {
+            let mut colors = [[0u8; 3]; 16];
+            colors[0] = [255, 0, 128];
+            for (slot, color) in colors[1..].iter_mut().zip(palette) {
+                *slot = [color[0], color[1], color[2]];
+            }
+            let levels = colors
+                .map(|color| color.map(|channel| (u16::from(channel) * 7).div_ceil(255) as u8));
+            let pixel = |frame: usize, x: usize, y: usize| -> u8 {
+                let row = y / 2;
+                match (frame, x, row, y % 2) {
+                    (0, 1, 0, 1) => 3, // A blue line under the red line.
+                    (0, 0, 2, 1) => 0, // Only the odd field exposes the background.
+                    (0, 2..=3, 2..=3, _) => 0,
+                    (0, _, _, _) => (row / 8 * 2 + x / 8 + 1) as u8,
+                    (_, _, _, 0) => 5, // Equal even fields, distinct odd fields.
+                    _ => (4 + frame) as u8,
+                }
+            };
+            let packed = (0..32)
+                .flat_map(|y| {
+                    (0..24).map(move |x| {
+                        let col = x * 2;
+                        pixel(col / 16, col % 16, y) << 4 | pixel(col / 16, col % 16 + 1, y)
+                    })
+                })
+                .collect::<Vec<_>>();
+            let logical = (0..16)
+                .flat_map(|y| {
+                    (0..48).map(move |x| {
+                        let even = pixel(x / 16, x % 16, y * 2);
+                        if even == 0 {
+                            pixel(x / 16, x % 16, y * 2 + 1)
+                        } else {
+                            even
+                        }
+                    })
+                })
+                .collect::<Vec<_>>();
+            let frames = (0..3).map(|index| {
+                let cel = (0..32).flat_map(|y| (0..16).map(move |x| pixel(index, x, y))).collect::<Vec<_>>();
+                serde_json::json!({"id":format!("pose{index}"),"durationMs":125,"cels":[BASE64_STANDARD.encode(cel)]})
+            }).collect::<Vec<_>>();
+            let document = serde_json::json!({"schema":"retrodev.pixel/v1","target":"sprite","name":"fields_actor",
+                "width":16,"height":32,"spriteFields":true,"spriteFieldData":BASE64_STANDARD.encode(packed),"spriteFieldPalette":0,
+                "palettes":[levels,levels,levels,levels],"layers":[{"id":"art","name":"Arte","visible":true}],"frames":frames});
+            let png = crate::tools::asset_extractor::encode_indexed_png(&logical, 48, 16, &colors);
+            let saved =
+                write_pixel_art_asset(&dir, "fields_actor", &png, &document.to_string(), None)
+                    .unwrap();
+            saved_art.push(saved.doc_relative);
+            let control = vec![1u8; 16 * 16];
+            let png = crate::tools::asset_extractor::encode_indexed_png(&control, 16, 16, &colors);
+            let document = serde_json::json!({"schema":"retrodev.pixel/v1","target":"sprite","name":"fields_control",
+                "width":16,"height":16,"palettes":[levels,levels,levels,levels],
+                "layers":[{"id":"art","name":"Arte","visible":true}],
+                "frames":[{"id":"idle","durationMs":125,"cels":[BASE64_STANDARD.encode(control)]}]});
+            let saved =
+                write_pixel_art_asset(&dir, "fields_control", &png, &document.to_string(), None)
+                    .unwrap();
+            control_sheet = saved.png_relative;
+            saved_art.extend([saved.doc_relative, control_sheet.clone()]);
+        }
+        image::RgbaImage::from_fn(8, 16, |_, y| image::Rgba(palette[3 + y as usize % 2]))
+            .save(dir.join(atlas))
+            .unwrap();
+
+        let graph = serde_json::json!({
+            "version":1,
+            "nodes":[
+                {"id":"tick", "type":"event_update", "label":"Update", "x":0, "y":0, "params":{}},
+                {"id":"press", "type":"input_pressed", "label":"A", "x":160, "y":0, "params":{"pad":"JOY_1", "button":"BUTTON_A"}},
+                {"id":"move", "type":"set_position", "label":"Move", "x":320, "y":0, "params":{"target":"actor", "x":96, "y":64}},
+                {"id":"run", "type":"set_animation_state", "label":"Animate", "x":480, "y":0, "params":{"target":"actor", "state":"run"}}
+            ],
+            "edges":[
+                {"id":"e1", "fromNode":"tick", "fromPort":"exec", "toNode":"press", "toPort":"exec"},
+                {"id":"e2", "fromNode":"press", "fromPort":"true", "toNode":"move", "toPort":"exec"},
+                {"id":"e3", "fromNode":"move", "fromPort":"exec", "toNode":"run", "toPort":"exec"}
+            ]
+        });
+        let mut scene = load_scene(&dir, &project.entry_scene).unwrap();
+        let mut actor: crate::ugdm::entities::Entity = serde_json::from_value(serde_json::json!({
+            "entity_id":"actor", "display_name":"Actor", "transform":{"x":48,"y":30},
+            "components":{"sprite":{
+                "asset":sheet, "frame_width":16, "frame_height":16, "priority":"foreground",
+                "animations":{"idle":{"frames":[0],"fps":8,"loop":true},"run":{"frames":[1,2],"fps":8,"loop":true}}
+            },"logic":{"graph":graph.to_string()}}
+        })).unwrap();
+        let mut control = actor.clone();
+        control.entity_id = "control".into();
+        control.transform.x = 176;
+        control.components.logic = None;
+        if native {
+            control.entity_id = "comparison_sprite".into();
+            control.display_name = Some("Controle dos campos".into());
+            actor
+                .components
+                .logic
+                .as_mut()
+                .unwrap()
+                .logic_hints
+                .push("pixel_art:document=assets/sprites/pixel/fields_actor.rdspixel.json".into());
+            let sprite = control.components.sprite.as_mut().unwrap();
+            sprite.asset = control_sheet;
+            sprite.animations.retain(|label, _| label == "idle");
+            control.components.logic = Some(serde_json::from_value(serde_json::json!({
+                "logic_hints":["pixel_art:document=assets/sprites/pixel/fields_control.rdspixel.json"]
+            })).unwrap());
+        }
+        scene.entities = vec![
+            serde_json::from_value(serde_json::json!({
+                "entity_id":"fields", "transform":{"x":48,"y":24},
+                "components":{"tilemap":{
+                    "tileset":atlas, "map_width":2, "map_height":2, "plane":"BG_A",
+                    "pattern_height":16, "cells":[1,1,1,1]
+                }}
+            }))
+            .unwrap(),
+            actor,
+            control,
+        ];
+        save_scene(&dir, &project.entry_scene, &scene).unwrap();
+
+        let build = run_build(&dir, |_| {});
+        assert!(build.ok, "{:?}", build.log);
+        let rom = dir.join(build.rom_path);
+        let mut core = EmulatorCore::new(None);
+        core.load_rom(&rom).unwrap();
+        for _ in 0..120 {
+            core.run_frame().unwrap();
+        }
+        let snapshot = core.megadrive_hardware_snapshot().unwrap();
+        assert_eq!(snapshot.interlace_mode(), 2);
+        let sprites = snapshot.sprites();
+        assert!(sprites
+            .iter()
+            .any(|sprite| sprite.x == 48 && sprite.y == 60 && sprite.high));
+        assert!(sprites
+            .iter()
+            .any(|sprite| sprite.x == 176 && sprite.y == 60));
+        let framebuffer = |core: &EmulatorCore| {
+            let (raw, size, format) = core.get_framebuffer().unwrap();
+            assert_eq!((size.width, size.height), (320, 480));
+            framebuffer_to_rgba(&raw, size, format)
+        };
+        let pixel = |frame: &FramePayload, x: usize, y: usize| -> [u8; 4] {
+            let at = (y * frame.width as usize + x) * 4;
+            frame.rgba[at..at + 4].try_into().unwrap()
+        };
+        let matches_color = |frame: &FramePayload, x, y, expected: [u8; 4]| {
+            pixel(frame, x, y)
+                .into_iter()
+                .zip(expected)
+                .all(|(actual, target)| actual.abs_diff(target) <= 24)
+        };
+        let idle = framebuffer(&core);
+        for (x, y, color) in [
+            (49, 60, 0),
+            (49, 61, if native { 2 } else { 0 }),
+            (57, 60, 1),
+            (49, 76, 2),
+            (57, 76, 3),
+            (50, 64, 3),
+            (50, 65, 4),
+            (177, 60, 0),
+            (177, 61, 0),
+        ] {
+            assert!(
+                matches_color(&idle, x, y, palette[color]),
+                "pixel ({x}, {y}) = {:?}",
+                pixel(&idle, x, y)
+            );
+        }
+        if native {
+            assert!(matches_color(&idle, 48, 64, palette[0]));
+            assert!(matches_color(&idle, 48, 65, palette[4]));
+        }
+
+        let mut animation_frames = [None, None];
+        for frame in 0..36 {
+            core.set_joypad(JoypadState {
+                y: frame < 2,
+                ..JoypadState::default()
+            })
+            .unwrap();
+            core.run_frame().unwrap();
+            let image = framebuffer(&core);
+            for (i, seen) in animation_frames.iter_mut().enumerate() {
+                let color = palette[4 + i];
+                let even = if native { palette[4] } else { color };
+                if matches_color(&image, 97, 128, even) && matches_color(&image, 97, 129, color) {
+                    assert!(matches_color(&image, 177, 60, palette[0]));
+                    *seen = Some(image.clone());
+                }
+            }
+        }
+        assert!(
+            animation_frames.iter().all(Option::is_some),
+            "both animation frames must reach both fields"
+        );
+        assert!(core
+            .megadrive_hardware_snapshot()
+            .unwrap()
+            .sprites()
+            .iter()
+            .any(|sprite| sprite.x == 96 && sprite.y == 128));
+
+        if let Some(output) = std::env::var_os("RDS_MD_VIDEO_PROOF_DIR") {
+            let output = PathBuf::from(output);
+            fs::create_dir_all(&output).unwrap();
+            fs::copy(&rom, output.join(format!("{name}.bin"))).unwrap();
+            for (name, image) in [
+                ("idle", idle),
+                ("frame-1", animation_frames[0].take().unwrap()),
+                ("frame-2", animation_frames[1].take().unwrap()),
+            ] {
+                image::save_buffer(
+                    output.join(format!(
+                        "{prefix}-{name}.png",
+                        prefix = if native {
+                            "md-mode2-sprite-fields"
+                        } else {
+                            "md-mode2-sprites"
+                        }
+                    )),
+                    &image.rgba,
+                    image.width,
+                    image.height,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+            for relative in ["project.rds", project.entry_scene.as_str(), sheet, atlas]
+                .into_iter()
+                .chain(saved_art.iter().map(String::as_str))
+            {
+                let destination = output
+                    .join(format!("{}-project", name.trim_start_matches("md-")))
+                    .join(relative);
+                fs::create_dir_all(destination.parent().unwrap()).unwrap();
+                fs::copy(dir.join(relative), destination).unwrap();
+            }
+        }
+        eprintln!(
+            "{name}: core={}, sha256={}, framebuffer=320x480, posição e animação conferidas",
+            core.loaded_core_label().unwrap(),
+            core.loaded_rom_identity().unwrap().0
+        );
+        core.stop().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     #[ignore = "Requires provisioned official SGDK, JDK and a real Libretro Mega Drive core; writes persistent validation artifacts"]
     fn official_sgdk_nocode_game_builds_and_runs_with_real_toolchain() {
         let _serial = test_serial_guard();
@@ -9658,10 +10870,10 @@ pub extern "C" fn retro_run() {
         let dir = temp_dir("pixel-art-save");
         fs::write(dir.join("project.rds"), "{}").unwrap();
         let png = [137u8, 80, 78, 71, 13, 10, 26, 10, 0];
-        let saved = write_pixel_art_asset(&dir, "../Ken Soco!", &png, "{}").expect("save");
+        let saved = write_pixel_art_asset(&dir, "../Ken Soco!", &png, "{}", None).expect("save");
         assert_eq!(saved.png_relative, "assets/sprites/pixel/ken_soco.png");
         assert!(dir.join(&saved.doc_relative).is_file());
-        assert!(write_pixel_art_asset(&dir, "x", b"GIF89a", "{}").is_err());
+        assert!(write_pixel_art_asset(&dir, "x", b"GIF89a", "{}", None).is_err());
         assert!(load_pixel_art_doc(
             dir.to_string_lossy().to_string(),
             "assets/sprites/pixel/../../x.rdspixel.json".into()
@@ -9680,11 +10892,30 @@ pub extern "C" fn retro_run() {
         fs::write(dir.join("project.rds"), "{}").unwrap();
         let png = [137u8, 80, 78, 71, 13, 10, 26, 10, 0];
         let saved =
-            write_pixel_art_asset(&dir, "landscape", &png, r#"{"target":"plane"}"#).unwrap();
+            write_pixel_art_asset(&dir, "landscape", &png, r#"{"target":"plane"}"#, None).unwrap();
         assert_eq!(saved.png_relative, "assets/tilesets/pixel/landscape.png");
+        let revised = r#"{"target":"plane","name":"Revisado"}"#;
+        assert!(
+            write_pixel_art_asset(&dir, "landscape", &png, revised, Some("{}"))
+                .err()
+                .unwrap()
+                .contains("mudou no disco")
+        );
+        assert_eq!(
+            load_pixel_art_doc(dir.to_string_lossy().into(), saved.doc_relative.clone()).unwrap(),
+            r#"{"target":"plane"}"#
+        );
+        write_pixel_art_asset(
+            &dir,
+            "landscape",
+            &png,
+            revised,
+            Some(r#"{"target":"plane"}"#),
+        )
+        .unwrap();
         assert_eq!(
             load_pixel_art_doc(dir.to_string_lossy().into(), saved.doc_relative).unwrap(),
-            r#"{"target":"plane"}"#
+            revised
         );
         fs::remove_dir_all(dir).unwrap();
     }
@@ -9707,7 +10938,7 @@ pub extern "C" fn retro_run() {
         )
         .is_err());
         let png = [137u8, 80, 78, 71, 13, 10, 26, 10, 0];
-        assert!(write_pixel_art_asset(&dir, "bg", &png, r#"{"target":"plane"}"#).is_err());
+        assert!(write_pixel_art_asset(&dir, "bg", &png, r#"{"target":"plane"}"#, None).is_err());
         assert_eq!(
             fs::read_to_string(outside.join("document.json")).unwrap(),
             "preserve"
@@ -9721,13 +10952,13 @@ pub extern "C" fn retro_run() {
         let dir = temp_dir("pixel-save-preserve");
         fs::write(dir.join("project.rds"), "{}").unwrap();
         let png = [137u8, 80, 78, 71, 13, 10, 26, 10, 1];
-        let saved = write_pixel_art_asset(&dir, "sprite", &png, "{}").unwrap();
+        let saved = write_pixel_art_asset(&dir, "sprite", &png, "{}", None).unwrap();
         let new_png = [137u8, 80, 78, 71, 13, 10, 26, 10, 2];
-        assert!(write_pixel_art_asset(&dir, "sprite", &new_png, "invalid json").is_err());
+        assert!(write_pixel_art_asset(&dir, "sprite", &new_png, "invalid json", None).is_err());
         assert_eq!(fs::read(dir.join(&saved.png_relative)).unwrap(), png);
         fs::remove_file(dir.join(&saved.doc_relative)).unwrap();
         fs::create_dir(dir.join(&saved.doc_relative)).unwrap();
-        let error = write_pixel_art_asset(&dir, "sprite", &new_png, "{}")
+        let error = write_pixel_art_asset(&dir, "sprite", &new_png, "{}", None)
             .err()
             .unwrap();
         assert!(error.contains("preservar"));
@@ -10140,7 +11371,7 @@ pub extern "C" fn retro_run() {
     fn list_project_templates_returns_registry_entries() {
         let templates = list_project_templates().expect("list project templates");
 
-        assert_eq!(templates.len(), 9);
+        assert_eq!(templates.len(), 10);
         assert_eq!(templates[0].id, "empty");
         assert_eq!(templates[1].id, "starter_guided");
         assert_eq!(templates[2].id, "reference_platformer");
@@ -10150,6 +11381,9 @@ pub extern "C" fn retro_run() {
         assert_eq!(templates[6].id, "racing_seed");
         assert_eq!(templates[7].id, "action_seed");
         assert_eq!(templates[8].id, "platformer_gm");
+        assert_eq!(templates[9].id, "saci_do_vento");
+        assert_eq!(templates[9].recommended_target, "sms");
+        assert!(templates[9].experimental);
     }
 
     #[test]
@@ -10494,6 +11728,7 @@ pub extern "C" fn retro_run() {
             Some(hydration.scene_json),
             Some(source_json),
             Some(hydration.graphs),
+            None,
         );
         assert!(!result.ok && result.conflict, "{}", result.message);
         assert_eq!(fs::read_to_string(graph_path).unwrap(), changed);
@@ -10523,6 +11758,7 @@ pub extern "C" fn retro_run() {
             source.to_string(),
             Some("scenes/main.json".into()),
             Some(source.to_string()),
+            None,
             None,
             None,
         );
@@ -10611,6 +11847,7 @@ pub extern "C" fn retro_run() {
             Some(resolved_scene.to_string()),
             None,
             None,
+            None,
         );
         assert!(!invalid.ok);
         assert_eq!(fs::read(&scene_file).unwrap(), scene_before);
@@ -10624,6 +11861,7 @@ pub extern "C" fn retro_run() {
             serde_json::to_string_pretty(&source_scene).expect("serialize source scene"),
             Some("scenes/main.json".to_string()),
             Some(serde_json::to_string_pretty(&resolved_scene).expect("serialize resolved scene")),
+            None,
             None,
             None,
         );
@@ -10649,6 +11887,7 @@ pub extern "C" fn retro_run() {
             Some(resolved_scene.to_string()),
             result.scene_json.clone(),
             Some(stale_graphs),
+            None,
         );
         assert!(!conflict.ok && conflict.conflict);
         assert_eq!(fs::read_to_string(&graph_file).unwrap(), concurrent);
@@ -10674,6 +11913,7 @@ pub extern "C" fn retro_run() {
             Some("scenes/main.json".into()),
             Some(serde_json::to_string(&changed_graph).unwrap()),
             Some(baseline),
+            None,
             None,
         );
         assert!(!refused.ok && refused.conflict);

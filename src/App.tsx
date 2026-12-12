@@ -1,10 +1,20 @@
+import WorkspaceActivityBar, { WORKSPACE_ITEMS } from "./components/common/WorkspaceActivityBar";
+import PlatformPortDialog from "./components/common/PlatformPortDialog";
+import { useSmsProject, type SmsMode } from "./components/common/SmsForgeProject";
+import type { StudioVideoTarget } from "./core/studioVideoMode";
+import { SmsPoseBrowser, SmsRoundFields } from "./components/common/SmsAuthoring";
+import type { SmsRoundProfile } from "./core/smsFightScene";
+import CommandHint from "./components/common/CommandHint";
 import ProjectStartWizard from "./components/common/ProjectStartWizard";
 import ImageIngress from "./components/artstudio/ImageIngress";
 import RomDropDecompile from "./components/tools/RomDropDecompile";
 import Icon, { type IconName } from "./components/common/Icon";
 import StudioAppearancePicker from "./components/common/StudioAppearancePicker";
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useFloatingStudioPanels } from "./components/common/useFloatingStudioPanels";
 import { APP_COMMAND_EVENT, requestAppCommand, useSceneAttentionStore } from "./core/sceneAttentionStore";
 import { dispatchGraphHistory } from "./core/nodegraph/graphHistory";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -25,8 +35,13 @@ import {
   useDefaultLayout,
 } from "react-resizable-panels";
 import Console from "./components/common/Console";
-import LayoutSplitter from "./components/common/LayoutSplitter";
+import LayoutSplitter, { type LayoutResizeIntent } from "./components/common/LayoutSplitter";
+import WorkspaceTabs from "./components/common/WorkspaceTabs";
+import SceneWorkspaceDock from "./components/common/SceneWorkspaceDock";
+import { useTransientProjectPane } from "./components/common/useTransientProjectPane";
+import { PaletteSummary } from "./components/inspector/PalettePanel";
 import { StudioContextBar } from "./components/common/StudioContextBar";
+import SceneHistoryDialog from "./components/common/SceneHistoryDialog";
 import DeliveryPanel from "./components/tools/DeliveryPanel";
 import UnifiedTopBar, {
   type UnifiedTopBarSection,
@@ -106,6 +121,7 @@ import {
   detectRomDependency,
   getThirdPartyStatus,
   installThirdPartyDependency,
+  listProjectAssets,
   type ThirdPartyDependencyId,
 } from "./core/ipc/toolsService";
 import {
@@ -129,6 +145,8 @@ import {
   createTilemapEntityFromAsset,
 } from "./core/editorEntityFactory";
 import { getEntityDisplayName } from "./core/entityDisplay";
+import { nativeAnimationNames } from "./core/characterTimeline";
+import { parseStudioContext } from "./core/studioContext";
 import {
   getPreferredSceneEntity,
   resolveSceneWorkspaceContext,
@@ -136,6 +154,7 @@ import {
 import { resolveSceneWorldMetrics } from "./core/sceneWorldModel";
 import {
   DEFAULT_SHORTCUTS,
+  assetPathFromCommand,
   getPaletteCommands,
   findShortcutConflicts,
   formatShortcutKeys,
@@ -143,6 +162,7 @@ import {
   getShortcutTitle,
   groupShortcutsByGroup,
   loadShortcutCustomizations,
+  projectAssetCommands,
   resetShortcutCustomizations,
   resolveShortcutCommand,
   saveShortcutCustomizations,
@@ -153,18 +173,27 @@ import {
   type ShortcutConflict,
 } from "./core/shortcuts";
 import {
+  DEFAULT_SCENE_DESK,
+  defaultSceneDocks,
+  moveSceneDockPanel,
   getLayoutStorageKeyForDensity,
-  getPresetLayout,
   getShellDensity,
+  normalizeTimelinePercent,
+  placeScenePanels,
+  readWorkspaceLayout,
+  readWorkspaceLayoutProfiles,
+  saveWorkspaceLayoutProfile,
+  type WorkspaceLayoutSnapshot,
   resolveWorkspaceShellConfig,
+  fitWorkspaceLayout,
   type LayoutMap,
-  type LayoutPresetId,
+  type ProjectPanelTab,
+  type SceneDesk,
+  type SceneDeskPreferences,
 } from "./core/workspaceLayout";
 import {
   SHELL_PERSONAS,
-  SURFACE_REGISTRY,
   getShellPersonaLabel,
-  getSurfaceBadge,
   getWorkspaceSurface,
   isSurfaceVisibleForPersona,
   loadShellPersona,
@@ -188,6 +217,8 @@ const ExplorerWorkspace = lazy(() => import("./components/explorer/ExplorerWorks
 const InspectorPanel = lazy(() => import("./components/inspector/InspectorPanel"));
 const ToolsPanel = lazy(() => import("./components/tools/ToolsPanel"));
 const ViewportPanel = lazy(() => import("./components/viewport/ViewportPanel"));
+const CharacterTimelinePanel = lazy(() => import("./components/artstudio/CharacterTimelinePanel"));
+const SmsRoundTimeline = lazy(() => import("./components/artstudio/SmsRoundTimeline"));
 
 function looksLikeRuntimeDependencyFailure(message: string): boolean {
   const lower = message.toLowerCase();
@@ -233,6 +264,7 @@ function ToolbarButton({
   testId,
   title,
   describedBy,
+  iconOnly = false,
   icon,
 }: {
   label: string;
@@ -241,6 +273,7 @@ function ToolbarButton({
   accent?: "default" | "primary" | "success" | "danger";
   testId?: string;
   title?: string;
+  iconOnly?: boolean;
   describedBy?: string;
   icon?: IconName;
 }) {
@@ -258,19 +291,30 @@ function ToolbarButton({
       onClick={onClick}
       disabled={disabled}
       data-testid={testId}
-      title={title}
+      title={title ?? label}
+      data-tool-hint={iconOnly ? title ?? label : undefined}
       aria-describedby={describedBy}
       className={`inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap rounded px-2 py-1 text-xs font-semibold leading-none transition-colors ${palette} disabled:cursor-not-allowed disabled:opacity-40`}
     >
       {icon ? <Icon name={icon} size={18} /> : null}
-      {label}
+      <span className={iconOnly ? "sr-only" : undefined}>{label}</span>
     </button>
   );
 }
 
-type WorkspaceGroupId = "core" | "authoring" | "advanced";
+
+
+const DESKTOP_WINDOW_ACTIONS = [
+  { id: "minimize", method: "minimize", label: "Minimizar janela", icon: "minus" },
+  { id: "maximize", method: "toggleMaximize", label: "Maximizar ou restaurar janela", icon: "window-maximize" },
+  { id: "close", method: "close", label: "Fechar RetroDev Studio", icon: "close" },
+] as const satisfies readonly { id: string; method: "minimize" | "toggleMaximize" | "close"; label: string; icon: IconName }[];
 
 const LAYOUT_STORAGE_KEY = "retrodev-shell-saved-layout";
+
+function workspaceLayoutKey(workspace: EditorWorkspace, density: ReturnType<typeof getShellDensity>) {
+  return getLayoutStorageKeyForDensity(`${LAYOUT_STORAGE_KEY}::${workspace}`, density);
+}
 const WORKSPACE_GUIDE_STORAGE_KEY = "retrodev-workspace-guide-expanded";
 const SRAM_SIZE_OPTIONS = [2048, 8192, 16384, 32768, 65536];
 
@@ -281,6 +325,9 @@ function projectSettingsToPayload(
     target: settings.target,
     region: settings.region,
     video_standard: settings.video_standard,
+    video_width: settings.video_width,
+    video_height: settings.video_height,
+    video_interlace: settings.video_interlace,
     internal_rom_name: settings.internal_rom_name,
     sram: { ...settings.sram },
     save_slots: settings.save_slots,
@@ -349,45 +396,14 @@ const EXECUTABLE_COMMAND_IDS = new Set([
   "emulator.stop",
 ]);
 
-/**
- * Itens do rail derivados do Surface Registry (fonte unica das superficies
- * de workspace): rotulo, dominio, badge de maturidade e persona minima vem
- * de `src/core/surfaceRegistry.ts`.
- */
-const WORKSPACE_ITEMS: {
-  id: EditorWorkspace;
-  label: string;
-  icon: IconName;
-  description: string;
-  group: WorkspaceGroupId;
-  badge?: string;
-  minPersona: ShellPersona;
-}[] = SURFACE_REGISTRY.map((surface) => ({
-  id: surface.id,
-  label: surface.label,
-  icon: surface.icon,
-  description: surface.description,
-  group: surface.domain,
-  badge: getSurfaceBadge(surface),
-  minPersona: surface.minPersona,
-}));
-
-const WORKSPACE_GROUPS: {
-  id: WorkspaceGroupId;
-  label: string;
-}[] = [
-  { id: "core", label: "Projeto" },
-  { id: "authoring", label: "Autoria" },
-  { id: "advanced", label: "Avançado" },
-];
-
 type FirstSuccessStep = {
   label: string;
   detail: string;
   tone: "info" | "warn" | "success";
 };
 
-function getTargetLabel(target: "megadrive" | "snes") {
+function getTargetLabel(target: StudioVideoTarget) {
+  if (target === "sms") return "Master System";
   return target === "megadrive" ? "Mega Drive" : "SNES";
 }
 
@@ -440,7 +456,7 @@ function getTemplateFirstSuccessSteps({
   donorPath,
 }: {
   template: ProjectTemplateSummary;
-  target: "megadrive" | "snes";
+  target: StudioVideoTarget;
   availability: {
     available: boolean;
     readyToCreate: boolean;
@@ -502,52 +518,6 @@ function getTemplateFirstSuccessSteps({
   });
 
   return steps;
-}
-
-function WorkspaceRailButton({
-  icon,
-  label,
-  active,
-  title,
-  onClick,
-  badge,
-  testId,
-  workspace,
-}: {
-  icon: IconName;
-  label: string;
-  active: boolean;
-  title: string;
-  onClick: () => void;
-  workspace: EditorWorkspace;
-  badge?: string;
-  testId?: string;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={`${label}: ${title}`}
-      aria-current={active ? "page" : undefined}
-      title={title}
-      data-testid={testId}
-      onClick={onClick}
-      data-workspace={workspace}
-      className="rds-workspace-button"
-    >
-      <span aria-hidden="true" className="rds-workspace-icon">
-        <Icon name={icon} size={32} />
-      </span>
-      <span className="text-[11px] font-medium leading-tight">{label}</span>
-      {badge ? (
-        <span
-          aria-hidden="true"
-          className="text-[8px] font-semibold uppercase tracking-[0.18em] text-[#fab387]"
-        >
-          {badge}
-        </span>
-      ) : null}
-    </button>
-  );
 }
 
 type WorkspaceGuideAction = {
@@ -1231,6 +1201,7 @@ export function CommandPaletteDialog({
   onExecute,
   onClose,
   isCommandDisabled,
+  fileStatus,
 }: {
   results: CommandSearchResult[];
   query: string;
@@ -1239,8 +1210,10 @@ export function CommandPaletteDialog({
   onExecute: (commandId: string) => void;
   onClose: () => void;
   isCommandDisabled: (commandId: string) => boolean;
+  fileStatus?: string;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const activeResults = results.filter((result) => !isCommandDisabled(result.command.id));
   const activeResultCount = activeResults.length;
@@ -1263,6 +1236,10 @@ export function CommandPaletteDialog({
     });
   }, [activeResultCount]);
 
+  useEffect(() => {
+    listRef.current?.querySelector('[data-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [selectedIndex]);
+
   function executeSelected() {
     if (activeResultCount === 0) {
       return;
@@ -1280,12 +1257,18 @@ export function CommandPaletteDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="command-palette-title"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          event.preventDefault();
+          onClose();
+        }}
         className="flex w-[min(720px,calc(100vw-24px))] max-h-[72vh] flex-col overflow-hidden rounded border border-[#313244] bg-[#111827] shadow-2xl"
       >
         <div className="border-b border-[#313244] p-3">
           <div className="mb-2 flex items-center justify-between gap-3">
             <h2 id="command-palette-title" className="text-xs font-bold uppercase tracking-[0.16em] text-[#cba6f7]">
-              Command Palette
+              Comandos e arquivos
             </h2>
             <kbd className="rounded border border-[#334155] bg-[#020617] px-1.5 py-0.5 font-mono text-[10px] text-[#94a3b8]">
               Esc
@@ -1297,10 +1280,7 @@ export function CommandPaletteDialog({
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                onClose();
-              } else if (event.key === "Enter") {
+              if (event.key === "Enter") {
                 event.preventDefault();
                 executeSelected();
               } else if (event.key === "ArrowDown") {
@@ -1311,14 +1291,16 @@ export function CommandPaletteDialog({
                 setSelectedIndex((current) => Math.max(current - 1, 0));
               }
             }}
-            placeholder="Buscar comando..."
+            aria-label="Buscar comando ou arquivo do projeto"
+            placeholder="Buscar comando ou arquivo..."
             className="h-9 w-full rounded border border-[#334155] bg-[#020617] px-3 text-sm text-[#e2e8f0] outline-none focus:border-[#89b4fa]"
           />
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        {fileStatus && <p role="status" className="px-3 pt-2 text-xs text-[#94a3b8]">{fileStatus}</p>}
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto p-2">
           {results.length === 0 ? (
             <div className="rounded border border-[#313244] bg-[#0b1020] px-3 py-4 text-xs text-[#94a3b8]">
-              Nenhum comando real encontrado.
+              Nenhum comando ou arquivo encontrado.
             </div>
           ) : (
             <div className="grid gap-1">
@@ -1498,7 +1480,7 @@ function ShortcutEditorDialog({
 type AutomationState = {
   activeProjectDir: string;
   activeProjectName: string;
-  activeTarget: "megadrive" | "snes";
+  activeTarget: "megadrive" | "snes" | "sms";
   activeViewportTab: string;
   sceneRevision: number;
   hwValidationState: string;
@@ -1659,6 +1641,7 @@ declare global {
 }
 
 export default function App() {
+  const [smsMode, openSms] = useState<SmsMode | null>(null);
   const {
     logMessage,
     setHwStatus,
@@ -1748,16 +1731,53 @@ export default function App() {
   const [toolPanelActive, setToolPanelActive] = useState<ToolTab>("setup");
   const [toolPanelWorkspace, setToolPanelWorkspace] = useState<ToolWorkspace>("editing");
   const [toolPanelShowAdvanced, setToolPanelShowAdvanced] = useState(false);
-  const [leftPanelTab, setLeftPanelTab] = useState<"scene" | "layers">("scene");
+  const [sceneDesk, setSceneDesk] = useState<SceneDeskPreferences>(() =>
+    readWorkspaceLayout(localStorage.getItem(`${LAYOUT_STORAGE_KEY}::last-scene-desk`))?.scene ?? DEFAULT_SCENE_DESK
+  );
+  const [canvasToolsHost] = useState(() => {
+    const host = document.createElement("div");
+    host.className = "contents";
+    return host;
+  });
+  const [layoutNameDraft, setLayoutNameDraft] = useState<string | null>(null);
+  const [propertiesDock, setPropertiesDock] = useState<"choose" | "drag" | null>(null);
+  const propertiesDrag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
+  const propertiesDropClick = useRef(false);
   const [focusedShell, setFocusedShell] = useState(false);
-  const [compactPanel, setCompactPanel] = useState<"hierarchy" | "canvas" | "inspector">("canvas");
-  const [layoutPreset, setLayoutPreset] = useState<LayoutPresetId>("authoring");
+  const [compactPanel, setCompactPanel] = useState<"canvas" | "inspector">("canvas");
+  const [projectPeek, setProjectPeek] = useState(false);
+  const projectPaneTrigger = useRef<HTMLButtonElement>(null);
+  const [projectPaneHost] = useState(() => {
+    const host = document.createElement("div");
+    host.className = "h-full min-h-0";
+    return host;
+  });
+  const [projectDockHosts] = useState(() => {
+    const project = document.createElement("div");
+    const layers = document.createElement("div");
+    project.className = layers.className = "h-full min-h-0";
+    return { project, layers };
+  });
+  const mountProjectPane = useCallback((node: HTMLDivElement | null) => {
+    if (node) node.append(projectPaneHost);
+    else projectPaneHost.remove();
+  }, [projectPaneHost]);
+  const mountProjectTree = useCallback((node: HTMLDivElement | null) => {
+    if (node) node.append(projectDockHosts.project);
+  }, [projectDockHosts]);
+  const mountProjectLayers = useCallback((node: HTMLDivElement | null) => {
+    if (node) node.append(projectDockHosts.layers);
+  }, [projectDockHosts]);
+  const closeProjectPeek = useCallback(() => setProjectPeek(false), []);
+  const [materialDock, setMaterialDock] = useState<HTMLDivElement | null>(null);
+  const [hiddenSidePanels, setHiddenSidePanels] = useState({ left: false, right: false });
   const [shellWidth, setShellWidth] = useState(
     typeof window !== "undefined"
       ? window.innerWidth / (Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1)
       : 1440
   );
   const [shellPersona, setShellPersona] = useState<ShellPersona>(() => loadShellPersona());
+  const [showAllAreas, setShowAllAreas] = useState(false);
   const [personaSuggestion, setPersonaSuggestion] = useState<ShellPersona | null>(null);
   const [pendingSceneDraft, setPendingSceneDraft] = useState<SceneDraftRecord | null>(null);
   const dismissedDraftRef = useRef<{ session: number; raw?: string } | null>(null);
@@ -1888,7 +1908,7 @@ export default function App() {
   const [projectNameSuggestionMode, setProjectNameSuggestionMode] = useState<"auto" | "manual">(
     "auto"
   );
-  const [newProjTarget, setNewProjTarget] = useState<"megadrive" | "snes">("megadrive");
+  const [newProjTarget, setNewProjTarget] = useState<StudioVideoTarget>("megadrive");
   const [newProjBaseDir, setNewProjBaseDir] = useState("");
   const [automaticBaseDirHint, setAutomaticBaseDirHint] = useState("");
   const [projectDestinationPreview, setProjectDestinationPreview] =
@@ -1913,12 +1933,30 @@ export default function App() {
   // Automacao E2E: substitui SO o dialogo nativo de pasta (que o WebDriver nao dirige).
   const pendingExternalImportPathRef = useRef<string | null>(null);
   const pendingProjectOpenFileRef = useRef<{ path: string | null } | null>(null);
+  const [showPort, setShowPort] = useState(false);
   const [showProjectWizard, setShowProjectWizard] = useState(false);
+  const sms = useSmsProject({
+    mode: smsMode,
+    setArea: (area) => { setActiveWorkspace(area); setActiveViewportTab(area === "explorer" ? "scene" : area); },
+    onOpened: () => {
+      // The previous document was persisted before showing the chooser.
+      setActiveProject("", ""); setActiveScenePath(""); setActiveScene(null); setSelectedEntityId(null);
+      setProjectSourceKind(""); setProjectLegacyIndex(null); setPendingSceneDraft(null); setRightPanelMode("inspector");
+      setLastSgdkImportSummary(null); setShowProjectWizard(false); openSms(null);
+    },
+    onCancel: () => { openSms(null); if (!activeProjectDir && !useEditorStore.getState().projectSourceKind.startsWith("sms_")) setShowProjectWizard(true); },
+    runInStudio: (rom, sourceLabel) => loadRomIntoEmulator(rom, { sourceLabel }),
+  });
+  const smsRef = useRef(sms);
+  smsRef.current = sms;
+  const projectDirectory = sms.project?.directory || activeProjectDir;
+  const projectName = sms.project?.name || activeProjectName;
   const [creatingProject, setCreatingProject] = useState(false);
   const [projectWizardError, setProjectWizardError] = useState("");
   const [showAbout, setShowAbout] = useState(false);
   const [showProjectSettings, setShowProjectSettings] = useState(false);
   const [showDelivery, setShowDelivery] = useState(false);
+  const [showSceneHistory, setShowSceneHistory] = useState(false);
   const [projectSettings, setProjectSettings] = useState<ProjectSettingsSnapshot | null>(null);
   const [projectSettingsDraft, setProjectSettingsDraft] =
     useState<ProjectSettingsPayload | null>(null);
@@ -1928,6 +1966,8 @@ export default function App() {
   const [projectSettingsError, setProjectSettingsError] = useState("");
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [commandPaletteQuery, setCommandPaletteQuery] = useState("");
+  const [commandAssets, setCommandAssets] = useState<{ project: string; entries: ShortcutCommand[]; failed?: boolean } | null>(null);
+  const commandPaletteOrigin = useRef<HTMLElement | null>(null);
   const [showShortcutEditor, setShowShortcutEditor] = useState(false);
   const [shortcuts, setShortcuts] = useState(() =>
     loadShortcutCustomizations(DEFAULT_SHORTCUTS, localStorage)
@@ -1936,10 +1976,16 @@ export default function App() {
   const [explorerBreadcrumb, setExplorerBreadcrumb] = useState<string | null>(null);
   const buildInFlightRef = useRef(false);
   const panelGroupRef = useRef<GroupImperativeHandle | null>(null);
+  const panelGroupElement = useRef<HTMLDivElement | null>(null);
   const leftPanelRef = useRef<PanelImperativeHandle | null>(null);
   const rightPanelRef = useRef<PanelImperativeHandle | null>(null);
-  const lastNonFocusLayoutRef = useRef<LayoutMap | null>(null);
-  const applyingLayoutRef = useRef(false);
+  const workspaceLayoutsRef = useRef(new Map<string, LayoutMap>());
+  const settledLayoutRef = useRef<string | null>(null);
+  const draggedLayoutRef = useRef<string | null>(null);
+  const timelinePanelRef = useRef<PanelImperativeHandle | null>(null);
+  const timelineShareRef = useRef(normalizeTimelinePercent(Number(localStorage.getItem(`${LAYOUT_STORAGE_KEY}::timeline`))));
+  const sidebarRestoreRef = useRef(new Map<string, number>());
+  const compactBeforeFocus = useRef<typeof compactPanel>("canvas");
   const tauriInternals =
     (window as Window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   const automationEnabled =
@@ -1949,7 +1995,7 @@ export default function App() {
     String(import.meta.env.TAURI_ENV_DEBUG ?? "") === "1" ||
     new URLSearchParams(window.location.search).has("e2e");
 
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+  const { defaultLayout: legacyDefaultLayout } = useDefaultLayout({
     id: "retrodev-layout",
     storage: typeof window !== "undefined" ? localStorage : undefined,
     panelIds: ["left", "center", "right"],
@@ -2007,26 +2053,76 @@ export default function App() {
   const workspaceMeta =
     WORKSPACE_ITEMS.find((workspace) => workspace.id === activeWorkspace) ?? WORKSPACE_ITEMS[0];
   const shellConfig = resolveWorkspaceShellConfig(activeWorkspace, shellWidth);
+  const layoutKey = workspaceLayoutKey(activeWorkspace, shellDensity);
+  const profilesKey = `${LAYOUT_STORAGE_KEY}::profiles::${activeWorkspace}`;
+  const serializedLayoutProfiles = localStorage.getItem(profilesKey);
+  const savedProfiles = useMemo(() => readWorkspaceLayoutProfiles(serializedLayoutProfiles), [serializedLayoutProfiles]);
   const compactShell = shellWidth < 960;
+  const propertiesLeft = activeWorkspace === "scene" && sceneDesk.propertiesLeft;
+  const projectPaneAvailable = activeWorkspace === "scene" && !focusedShell && !showProjectWizard;
+  const projectPinned = projectPaneAvailable && sceneDesk.projectPinned === true;
+  const projectTemporary = projectPaneAvailable && !projectPinned && projectPeek;
+  const projectSide = propertiesLeft ? "right" : "left";
+  const layoutRevision = `${layoutKey}:${propertiesLeft}:${focusedShell}:${projectPinned}`;
+  const splitTimeline = activeWorkspace === "scene" && activeViewportTab === "scene" && sceneDesk.desk === "animate" && !focusedShell;
+  const sceneDocks = activeWorkspace === "scene" && !focusedShell ? sceneDesk.docks : undefined;
+  const projectDockVisible = !sceneDocks || (["project", "layers"] as const).some((panel) => {
+    const target = sceneDocks.destinations[panel];
+    return target === "floating" || (target !== "hidden" && target !== "inline" && !sceneDocks.collapsed.includes(target)
+      && sceneDocks.active[target] === panel);
+  });
+  const floating = useFloatingStudioPanels(useCallback((reason: string) => {
+    useEditorStore.getState().logMessage("error", "O painel não abriu em outra janela. A disposição atual foi recuperada. " + reason);
+  }, []));
+  const leftMinimum = propertiesLeft ? 320 : 200;
+  const rightMinimum = propertiesLeft ? 200 : 320;
+  const leftAvailable = propertiesLeft ? shellConfig.showRight : projectPinned;
+  const rightAvailable = propertiesLeft ? projectPinned : shellConfig.showRight;
+  const workspaceDefaultLayout = placeScenePanels(shellConfig.panels, propertiesLeft);
   const compactVisiblePanel = focusedShell ||
-    (compactPanel === "hierarchy" && !shellConfig.showLeft) ||
     (compactPanel === "inspector" && !shellConfig.showRight)
     ? "canvas"
     : compactPanel;
-  const compactTabs: ["canvas" | "hierarchy" | "inspector", string][] = [
+  const compactTabs: ["canvas" | "inspector", string][] = [
+    ...(propertiesLeft && !focusedShell ? [["inspector", "Propriedades"]] as ["inspector", string][] : []),
     ["canvas", workspaceMeta.label],
-    ...(shellConfig.showLeft && !focusedShell ? [["hierarchy", "Hierarquia"]] as ["hierarchy", string][] : []),
-    ...(shellConfig.showRight && !focusedShell ? [["inspector", "Inspector"]] as ["inspector", string][] : []),
+    ...(shellConfig.showRight && !propertiesLeft && !focusedShell ? [["inspector", "Propriedades"]] as ["inspector", string][] : []),
   ];
   useEffect(() => {
     setCompactPanel(activeWorkspace === "debug" && shellConfig.showRight ? "inspector" : "canvas");
   }, [activeWorkspace, compactShell, shellConfig.showRight]);
+  useEffect(() => {
+    if (!projectPaneAvailable) closeProjectPeek();
+  }, [projectPaneAvailable, closeProjectPeek]);
+  useTransientProjectPane(projectTemporary, closeProjectPeek, projectPaneTrigger);
   const defaultRightMode = shellConfig.defaultRightMode;
   const shortcutConflicts = findShortcutConflicts(shortcuts);
-  const paletteCommands = getPaletteCommands(shortcuts).filter((command) =>
+  const paletteCommands = useMemo(() => getPaletteCommands(shortcuts).filter((command) =>
     EXECUTABLE_COMMAND_IDS.has(command.id)
-  );
-  const commandPaletteResults = searchCommands(commandPaletteQuery, paletteCommands);
+  ), [shortcuts]);
+  const searchProjectAssets = showCommandPalette && commandPaletteQuery.trim().length > 1;
+  useEffect(() => {
+    if (!searchProjectAssets || !activeProjectDir || commandAssets?.project === activeProjectDir) return;
+    let cancelled = false;
+    const pending = window.setTimeout(() => {
+      void listProjectAssets(activeProjectDir).then((assets) => {
+        if (!cancelled) setCommandAssets({ project: activeProjectDir, entries: projectAssetCommands(assets.map(({ relative_path }) => relative_path)) });
+      }).catch(() => {
+        if (!cancelled) setCommandAssets({ project: activeProjectDir, entries: [], failed: true });
+      });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(pending);
+    };
+  }, [activeProjectDir, commandAssets?.project, searchProjectAssets]);
+  const files = searchProjectAssets && commandAssets?.project === activeProjectDir ? commandAssets : null;
+  const commandPaletteResults = useMemo(() => {
+    const commands = searchCommands(commandPaletteQuery, paletteCommands);
+    if (!files?.entries.length) return commands;
+    const matchingFiles = searchCommands(commandPaletteQuery, files.entries).slice(0, 12);
+    return [...commands, ...matchingFiles].sort((a, b) => b.score - a.score);
+  }, [commandPaletteQuery, files, paletteCommands]);
 
   useLiveValidationController();
 
@@ -2050,6 +2146,11 @@ export default function App() {
     workspace: ToolWorkspace,
     showAdvanced = false
   ) {
+    if (sceneDocks) setSceneDesk((current) => {
+      if (!current.docks) return current;
+      const target = current.docks.destinations.tools;
+      return { ...current, docks: moveSceneDockPanel(current.docks, "tools", target === "hidden" ? "right" : target) };
+    });
     setRightPanelMode("tools");
     setToolPanelActive(activeTool);
     setToolPanelWorkspace(workspace);
@@ -2066,6 +2167,15 @@ export default function App() {
     openToolsWorkspace("reverse", "debug", true);
   }, [rexBridgeRequest]);
 
+  function openPropertiesWorkspace() {
+    setRightPanelMode("inspector");
+    if (sceneDocks) setSceneDesk((current) => {
+      if (!current.docks) return current;
+      const target = current.docks.destinations.properties;
+      return { ...current, docks: moveSceneDockPanel(current.docks, "properties", target === "hidden" ? "right" : target) };
+    });
+  }
+
   function openRuntimeSetupForIssue() {
     setActiveWorkspace("debug");
     setActiveViewportTab("scene");
@@ -2074,15 +2184,44 @@ export default function App() {
 
   function openToolsCommand(activeTool: ToolTab, workspace: ToolWorkspace, showAdvanced = false) {
     const currentShell = resolveWorkspaceShellConfig(activeWorkspace, shellWidth);
+    setFocusedShell(false);
     if (!currentShell.showRight) {
       handleWorkspaceSelect(workspace === "debug" || activeTool === "setup" ? "debug" : "scene");
+    } else if (!compactShell) {
+      const side = propertiesLeft ? "left" : "right";
+      if (hiddenSidePanels[side] && !focusedShell) sidebarAction(side);
+    }
+    if (compactShell) {
+      window.requestAnimationFrame(() => setCompactPanel("inspector"));
     }
     openToolsWorkspace(activeTool, workspace, showAdvanced);
   }
 
   function openCommandPalette() {
+    if (showCommandPalette) return;
+    commandPaletteOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setCommandPaletteQuery("");
+    setCommandAssets(null);
     setShowCommandPalette(true);
+  }
+
+  function closeCommandPalette() {
+    setShowCommandPalette(false);
+    const origin = commandPaletteOrigin.current;
+    requestAnimationFrame(() => { if (origin?.isConnected) origin.focus({ preventScroll: true }); });
+  }
+
+  function executeCommandPaletteEntry(commandId: string) {
+    setShowCommandPalette(false);
+    const path = assetPathFromCommand(commandId);
+    if (path === null) {
+      executeAppCommand(commandId);
+      return;
+    }
+    const state = useEditorStore.getState();
+    if (!path || files?.project !== state.activeProjectDir || !files?.entries.some(({ id }) => id === commandId)) return;
+    state.setExplorerAssetPath(path);
+    state.openStudioEditor({ focus: { ...state.studio.focus, task: "files" } });
   }
 
   function updateShortcut(commandId: string, value: string) {
@@ -2110,6 +2249,14 @@ export default function App() {
   }
 
   function isCommandDisabled(commandId: string) {
+    if (sms.project) {
+      if (commandId === "build.run") return !sms.canBuild;
+      if (commandId === "scene.save") return sms.busy || !sms.dirty;
+      if (commandId === "edit.undo") return sms.busy || !sms.canUndo;
+      if (commandId === "edit.redo") return sms.busy || !sms.canRedo;
+      if (commandId.startsWith("workspace.")) return !!sms.unavailable(commandId.slice(10) as EditorWorkspace);
+      if (!["project.open", "project.new", "layout.focus", "layout.save", "layout.restore", "commandPalette.open", "shortcuts.edit", "console.open"].includes(commandId)) return true;
+    }
     if (commandId === "workspace.logic" || commandId === "workspace.artstudio") {
       const workspaceId = commandId === "workspace.logic" ? "logic" : "artstudio";
       if (!isSurfaceVisibleForPersona(getWorkspaceSurface(workspaceId), shellPersona)) {
@@ -2121,6 +2268,7 @@ export default function App() {
       commandId === "scene.save" ||
       commandId === "build.validate" ||
       commandId === "code.generate" ||
+      commandId === "tools.palette" ||
       commandId === "tools.assetBrowser"
     ) {
       return !activeProjectDir;
@@ -2163,10 +2311,10 @@ export default function App() {
         void handleGenerateC();
         break;
       case "edit.undo":
-        if (!dispatchGraphHistory("undo")) undo();
+        if (sms.project) sms.stepHistory(-1); else if (!dispatchGraphHistory("undo")) undo();
         break;
       case "edit.redo":
-        if (!dispatchGraphHistory("redo")) redo();
+        if (sms.project) sms.stepHistory(1); else if (!dispatchGraphHistory("redo")) redo();
         break;
       case "layout.focus":
         toggleFocusMode();
@@ -2198,6 +2346,9 @@ export default function App() {
       case "tools.assetBrowser":
         openToolsCommand("assets", "editing", true);
         break;
+      case "tools.palette":
+        openToolsCommand("palette", "editing");
+        break;
       case "console.open":
         if (!consoleVisible) {
           toggleConsole();
@@ -2215,38 +2366,153 @@ export default function App() {
   }
 
   function applyShellLayout(nextLayout: LayoutMap) {
-    applyingLayoutRef.current = true;
-    if (nextLayout.left > 0 && leftPanelRef.current?.isCollapsed()) {
-      leftPanelRef.current.expand();
+    const group = panelGroupRef.current;
+    const element = panelGroupElement.current;
+    if (!group || !element || !("center" in group.getLayout())) return;
+    const width = Array.from(element.children).reduce((sum, pane) =>
+      pane instanceof HTMLElement && pane.hasAttribute("data-panel") ? sum + pane.offsetWidth : sum, 0);
+    let visibleLayout = nextLayout;
+    if (activeWorkspace === "scene") {
+      const projectWidth = nextLayout[projectSide];
+      const reservedProjectWidth = projectPinned
+        ? projectWidth || Math.min(nextLayout.center - 20, workspaceDefaultLayout[projectSide])
+        : 0;
+      visibleLayout = {
+        ...nextLayout, [projectSide]: reservedProjectWidth, center: nextLayout.center + projectWidth - reservedProjectWidth,
+      };
     }
-    if (nextLayout.right > 0 && rightPanelRef.current?.isCollapsed()) {
-      rightPanelRef.current.expand();
+    const fitted = fitWorkspaceLayout(visibleLayout, width, leftAvailable ? leftMinimum : 0, rightAvailable ? rightMinimum : 0);
+    updateHiddenSidePanels(group.setLayout(fitted));
+  }
+
+  function updateHiddenSidePanels(layout: Record<string, number>) {
+    const left = (layout.left ?? 0) < 0.01;
+    const right = (layout.right ?? 0) < 0.01;
+    setHiddenSidePanels((current) => current.left === left && current.right === right ? current : { left, right });
+  }
+
+  function getCurrentLayout(): LayoutMap | undefined {
+    const layout = panelGroupRef.current?.getLayout();
+    if (!layout || !("center" in layout)) return undefined;
+    return { left: layout.left ?? 0, center: layout.center, right: layout.right ?? 0 };
+  }
+
+  function getRememberedLayout() {
+    const remembered = workspaceLayoutsRef.current.get(layoutKey)
+      ?? readWorkspaceLayout(localStorage.getItem(`${layoutKey}::current`))?.layout;
+    if (remembered) return placeScenePanels(remembered, propertiesLeft);
+    if (activeWorkspace !== "scene") return workspaceDefaultLayout;
+    const legacy = readWorkspaceLayout(localStorage.getItem(getLayoutStorageKeyForDensity(LAYOUT_STORAGE_KEY, shellDensity)))
+      ?? readWorkspaceLayout(localStorage.getItem(LAYOUT_STORAGE_KEY))
+      ?? readWorkspaceLayout(JSON.stringify(legacyDefaultLayout ?? null));
+    return legacy && legacy.layout.left > 0 && legacy.layout.right > 0
+      ? placeScenePanels(legacy.layout, propertiesLeft)
+      : workspaceDefaultLayout;
+  }
+
+  function rememberLayout(layout: LayoutMap, propertiesOnLeft = propertiesLeft) {
+    const semanticWidths = placeScenePanels(layout, propertiesOnLeft);
+    workspaceLayoutsRef.current.set(layoutKey, semanticWidths);
+    localStorage.setItem(`${layoutKey}::current`, JSON.stringify({ layout: semanticWidths }));
+  }
+
+  function layoutWithProjectWidth(layout: LayoutMap): LayoutMap {
+    if (activeWorkspace !== "scene" || projectPinned || layout[projectSide] > 0) return layout;
+    const width = Math.min(layout.center - 20, getRememberedLayout()[projectSide]);
+    if (width <= 0) return layout;
+    return { ...layout, [projectSide]: width, center: layout.center - width };
+  }
+
+  function changeProjectPin(pinned: boolean) {
+    setProjectPeek(false);
+    setSceneDesk((current) => {
+      const panel = current.projectTab === "layers" ? "layers" : "project";
+      const target = current.docks?.destinations[panel];
+      return {
+        ...current,
+        projectPinned: pinned,
+        docks: pinned && current.docks && target
+          ? moveSceneDockPanel(current.docks, panel, target === "hidden" ? projectSide : target)
+          : current.docks,
+      };
+    });
+    if (!pinned) projectPaneTrigger.current?.focus();
+  }
+
+  function changeSceneDesk(desk: SceneDesk) {
+    setSceneDesk((current) => ({
+      ...current, desk,
+      ...(desk === "animate" && current.docks?.destinations.timeline === "hidden"
+        ? { docks: moveSceneDockPanel(current.docks, "timeline", "bottom") } : {}),
+    }));
+    setPropertiesDock(null);
+    setFocusedShell(false);
+    setCompactPanel("canvas");
+    if (activeWorkspace !== "scene") handleWorkspaceSelect("scene");
+  }
+
+  function moveProperties() {
+    if (sceneDocks) {
+      const side = sceneDocks.destinations.properties === "left" ? "right" : "left";
+      setSceneDesk((current) => current.docks
+        ? { ...current, docks: moveSceneDockPanel(current.docks, "properties", side) }
+        : current);
+      return;
     }
-    panelGroupRef.current?.setLayout(nextLayout);
-    if (nextLayout.left > 0 && (leftPanelRef.current?.getSize().inPixels ?? 0) < 190) {
-      leftPanelRef.current?.resize("200px");
+    const previous = getCurrentLayout() ?? getRememberedLayout();
+    rememberLayout(layoutWithProjectWidth(previous));
+    setSceneDesk((current) => ({ ...current, propertiesLeft: !current.propertiesLeft }));
+    if (compactShell) setCompactPanel("inspector");
+  }
+
+  function closePropertiesDock(side?: "left" | "right") {
+    setPropertiesDock(null);
+    if (side && propertiesLeft !== (side === "left")) moveProperties();
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-testid="workspace-dock-properties"]')?.focus());
+  }
+
+  function sidebarAction(side: "left" | "right", intent?: LayoutResizeIntent) {
+    if (activeWorkspace === "scene" && side === projectSide && !intent) {
+      changeProjectPin(false);
+      return;
     }
-    if (nextLayout.right > 0 && (rightPanelRef.current?.getSize().inPixels ?? 0) < 300) {
-      rightPanelRef.current?.resize("320px");
+    const panel = side === "left" ? leftPanelRef.current : rightPanelRef.current;
+    if (!panel) return;
+    const size = panel.getSize();
+    const minimum = side === "left" ? leftMinimum : rightMinimum;
+    const restoreKey = `${layoutKey}:${propertiesLeft}:${side}`;
+    if (!intent) {
+      const layout = getCurrentLayout();
+      if (!layout) return;
+      const collapsed = layout[side] < 0.01;
+      if (!collapsed) sidebarRestoreRef.current.set(restoreKey, layout[side]);
+      const next = collapsed ? Math.min(layout.center - 20, sidebarRestoreRef.current.get(restoreKey) ?? workspaceDefaultLayout[side]) : 0;
+      if (collapsed && next <= 0) panel.resize(minimum);
+      else applyShellLayout({ ...layout, [side]: next, center: layout.center + layout[side] - next });
+    } else if (intent.type === "step") {
+      const delta = side === "left" ? intent.delta : -intent.delta;
+      panel.resize(Math.max(minimum, size.inPixels + delta));
+    } else if (intent.type === "minimum") {
+      panel.resize(minimum);
+    } else if (intent.type === "maximum") {
+      panel.resize("55%");
+    } else {
+      panel.resize(`${workspaceDefaultLayout[side]}%`);
     }
-    onLayoutChanged(nextLayout);
-    window.setTimeout(() => {
-      applyingLayoutRef.current = false;
-    }, 0);
+    const layout = getCurrentLayout();
+    if (layout) {
+      updateHiddenSidePanels(layout);
+      rememberLayout(layoutWithProjectWidth(layout));
+    }
   }
 
   function toggleFocusMode() {
+    setPropertiesDock(null);
     if (!focusedShell) {
-      const currentLayout = panelGroupRef.current?.getLayout();
-      if (currentLayout) {
-        lastNonFocusLayoutRef.current = {
-          left: currentLayout.left ?? 0,
-          center: currentLayout.center ?? 100,
-          right: currentLayout.right ?? 0,
-        };
-      }
+      const currentLayout = getCurrentLayout();
+      if (currentLayout) rememberLayout(layoutWithProjectWidth(currentLayout));
+      compactBeforeFocus.current = compactPanel;
       setFocusedShell(true);
-      applyShellLayout({ left: 0, center: 100, right: 0 });
       if (consoleVisible) {
         toggleConsole();
       }
@@ -2254,88 +2520,89 @@ export default function App() {
     }
 
     setFocusedShell(false);
-    applyShellLayout(
-      lastNonFocusLayoutRef.current ?? getPresetLayout(layoutPreset, shellWidth)
-    );
+    setCompactPanel(compactBeforeFocus.current);
   }
 
-  function saveCurrentLayout() {
-    const layout = panelGroupRef.current?.getLayout();
-    if (!layout) {
-      return;
-    }
-
-    localStorage.setItem(
-      getLayoutStorageKeyForDensity(LAYOUT_STORAGE_KEY, shellDensity),
-      JSON.stringify({
-        left: layout.left ?? 0,
-        center: layout.center ?? 100,
-        right: layout.right ?? 0,
-      } satisfies LayoutMap)
-    );
-    logMessage(
-      "success",
-      `[Layout] Layout atual salvo para o perfil de densidade "${shellDensity}".`
-    );
+  function saveCurrentLayout(name?: string) {
+    const current = !focusedShell && getCurrentLayout();
+    const layout = current ? layoutWithProjectWidth(current) : getRememberedLayout();
+    const savedName = name?.trim().slice(0, 60) || readWorkspaceLayout(localStorage.getItem(layoutKey))?.name || "Minha disposição";
+    const snapshot = { layout, scene: sceneDesk, name: savedName, timelinePercent: timelineShareRef.current };
+    localStorage.setItem(layoutKey, JSON.stringify(snapshot));
+    localStorage.setItem(profilesKey, JSON.stringify(saveWorkspaceLayoutProfile(savedProfiles, snapshot)));
+    logMessage("success", `[Layout] ${savedName} salva para a densidade ${shellDensity}.`);
   }
 
   function restoreSavedLayout() {
-    // Perfil de densidade primeiro; chave legada como fallback para layouts antigos.
-    const raw =
-      localStorage.getItem(getLayoutStorageKeyForDensity(LAYOUT_STORAGE_KEY, shellDensity)) ??
-      localStorage.getItem(LAYOUT_STORAGE_KEY);
-    if (!raw) {
+    const saved = readWorkspaceLayout(localStorage.getItem(layoutKey))
+      ?? readWorkspaceLayout(localStorage.getItem(getLayoutStorageKeyForDensity(LAYOUT_STORAGE_KEY, shellDensity)))
+      ?? readWorkspaceLayout(localStorage.getItem(LAYOUT_STORAGE_KEY));
+    if (!saved) {
       logMessage("warn", "[Layout] Nenhum layout salvo neste host.");
       return;
     }
+    restoreLayoutProfile(saved);
+  }
 
-    try {
-      const parsed = JSON.parse(raw) as Partial<LayoutMap>;
-      const nextLayout: LayoutMap = {
-        left: Number(parsed.left ?? 18),
-        center: Number(parsed.center ?? 60),
-        right: Number(parsed.right ?? 22),
-      };
-      setFocusedShell(false);
-      lastNonFocusLayoutRef.current = nextLayout;
-      applyShellLayout(nextLayout);
-      logMessage("success", "[Layout] Layout salvo restaurado.");
-    } catch {
-      logMessage("error", "[Layout] Falha ao ler layout salvo neste host.");
+  function restoreLayoutProfile(saved: WorkspaceLayoutSnapshot) {
+    localStorage.setItem(layoutKey, JSON.stringify(saved));
+    rememberLayout(saved.layout, activeWorkspace === "scene" && saved.scene.propertiesLeft);
+    if (activeWorkspace === "scene") {
+      setProjectPeek(false);
+      setRightPanelMode("inspector");
+      if (saved.scene.docks) {
+        floating.dockPanel("timeline");
+        floating.dockPanel("properties");
+      }
+      timelineShareRef.current = saved.timelinePercent;
+      timelinePanelRef.current?.resize(`${saved.timelinePercent}%`);
+      localStorage.setItem(`${LAYOUT_STORAGE_KEY}::timeline`, String(saved.timelinePercent));
+      setSceneDesk(saved.scene);
     }
+    setFocusedShell(false);
+    applyShellLayout(saved.layout);
+    logMessage("success", `[Layout] ${saved.name || "Disposição salva"} restaurada.`);
+  }
+
+  function restoreDefaultLayout() {
+    const layout = shellConfig.panels;
+    rememberLayout(layout, false);
+    if (activeWorkspace === "scene") setSceneDesk(DEFAULT_SCENE_DESK);
+    setCompactPanel("canvas");
+    setFocusedShell(false);
+    applyShellLayout(layout);
+  }
+
+  function customizeSceneDocks() {
+    floating.dockPanel("timeline");
+    floating.dockPanel("properties");
+    setSceneDesk((current) => ({ ...current, docks: defaultSceneDocks(current.desk, current.propertiesLeft, current.projectTab) }));
   }
 
   useEffect(() => {
-    if (focusedShell) {
-      return;
-    }
+    localStorage.setItem(`${LAYOUT_STORAGE_KEY}::last-scene-desk`, JSON.stringify({
+      layout: { left: 0, center: 100, right: 0 }, scene: sceneDesk,
+    }));
+  }, [sceneDesk]);
 
-    // A biblioteca pode recalcular os limites depois do primeiro frame ao
-    // expandir painéis que estavam recolhidos no workspace Jogo/Lógica.
-    // Confirme a largura real e repita apenas durante esta transição.
-    const config = resolveWorkspaceShellConfig(activeWorkspace, shellWidth);
-    setLayoutPreset(config.preset);
-    let followupFrame = 0;
-    const panelNeedsRestore = () => {
-      const left = document.querySelector<HTMLElement>('[data-panel][id="left"]');
-      const right = document.querySelector<HTMLElement>('[data-panel][id="right"]');
-      return (config.showLeft && config.panels.left > 0 && (left?.getBoundingClientRect().width ?? 0) < 190) ||
-        (config.showRight && config.panels.right > 0 && (right?.getBoundingClientRect().width ?? 0) < 300);
-    };
-    const restoreIfCollapsed = () => {
-      if (panelNeedsRestore()) applyShellLayout(config.panels);
-    };
+  useEffect(() => {
+    if (compactShell) return;
+    const layout = focusedShell ? shellConfig.focusLayout : getRememberedLayout();
+    draggedLayoutRef.current = null;
+    let secondFrame = 0;
     const frame = window.requestAnimationFrame(() => {
-      applyShellLayout(config.panels);
-      followupFrame = window.requestAnimationFrame(restoreIfCollapsed);
+      applyShellLayout(layout);
+      secondFrame = window.requestAnimationFrame(() => {
+        applyShellLayout(layout);
+        settledLayoutRef.current = layoutRevision;
+      });
     });
-    const timeout = window.setTimeout(restoreIfCollapsed, 180);
     return () => {
+      settledLayoutRef.current = null;
       window.cancelAnimationFrame(frame);
-      window.cancelAnimationFrame(followupFrame);
-      window.clearTimeout(timeout);
+      window.cancelAnimationFrame(secondFrame);
     };
-  }, [activeWorkspace, shellWidth, focusedShell, showProjectWizard, activeProjectDir]);
+  }, [layoutRevision, compactShell, sceneDocks !== undefined, showProjectWizard]);
 
   useEffect(() => {
     if (focusedShell) {
@@ -2494,13 +2761,13 @@ export default function App() {
   }, [showProjectWizard, estimatedProjectRoot, newProjName, projectNameSuggestionMode]);
 
   useEffect(() => {
-    if (activeProjectDir) {
+    if (projectDirectory) {
       setShowProjectWizard(false);
       return;
     }
 
     setShowProjectWizard(true);
-  }, [activeProjectDir]);
+  }, [projectDirectory]);
 
   useEffect(() => {
     if (!activeProjectDir) {
@@ -2655,13 +2922,32 @@ export default function App() {
     [...consoleEntries].reverse().find((entry) => entry.level === "error" || entry.level === "warn")
       ?.message ?? consoleEntries[consoleEntries.length - 1]?.message ?? "";
   const breadcrumbItems = [
-    activeProjectName || "Sem projeto",
+    projectName || "Sem projeto",
     activeWorkspace === "explorer"
       ? "Explorer"
       : activeScenePath || workspaceMeta.label,
     ...(activeWorkspace === "explorer" && explorerBreadcrumb ? [explorerBreadcrumb] : []),
   ];
+  async function runWindowAction(action: (typeof DESKTOP_WINDOW_ACTIONS)[number]) {
+    try {
+      await getCurrentWindow()[action.method]();
+    } catch (error) {
+      logMessage("error", `[Janela] Falha ao executar “${action.label}”. ${String(error)}`);
+    }
+  }
+
+  const isDesktopWindow = isTauri();
+  const desktopWindowMenu: UnifiedTopBarSection = {
+    title: "Janela",
+    actions: DESKTOP_WINDOW_ACTIONS.map((action) => ({
+      label: action.label,
+      onClick: () => void runWindowAction(action),
+      accent: action.id === "close" ? "danger" : undefined,
+      testId: `menu-action-window-${action.id}`,
+    })),
+  };
   const topBarMenuSections: UnifiedTopBarSection[] = [
+    ...(isDesktopWindow ? [desktopWindowMenu] : []),
     {
       title: "Projeto",
       actions: [
@@ -2679,6 +2965,12 @@ export default function App() {
           shortcut: getShortcutLabel("project.open", shortcuts),
           title: getShortcutTitle("project.open", "Abrir workspace existente", shortcuts),
           testId: "menu-action-project-open",
+        },
+        {
+          label: "Abrir Master System (SMSForge)",
+          onClick: () => setSmsMode("open"),
+          title: "Selecionar projeto, compilar a variante e testar no emulador do Studio",
+          testId: "menu-action-smsforge",
         },
         {
           label: creatingProject ? "Importando..." : "Importar Projeto Externo",
@@ -2699,32 +2991,9 @@ export default function App() {
         {
           label: "Salvar",
           onClick: () => void handleSaveScene(),
-          disabled: !activeProjectDir,
+          disabled: sms.project ? !sms.dirty || sms.busy : !activeProjectDir,
           shortcut: getShortcutLabel("scene.save", shortcuts),
           title: getShortcutTitle("scene.save", "Salvar cena ativa", shortcuts),
-        },
-        {
-          label: "Revisar projeto",
-          onClick: () => setShowDelivery(true),
-          disabled: !activeProjectDir,
-          title: "Revisar problemas, conferir a ROM no destino e exportar (Experimental)",
-          testId: "menu-action-review",
-        },
-        {
-          label: "Desfazer",
-          onClick: () => executeAppCommand("edit.undo"),
-          disabled: !activeProjectDir,
-          shortcut: getShortcutLabel("edit.undo", shortcuts),
-          title: getShortcutTitle("edit.undo", "Desfazer a ultima alteracao (inclui a selecao daquele momento)", shortcuts),
-          testId: "menu-action-undo",
-        },
-        {
-          label: "Refazer",
-          onClick: () => executeAppCommand("edit.redo"),
-          disabled: !activeProjectDir,
-          shortcut: getShortcutLabel("edit.redo", shortcuts),
-          title: getShortcutTitle("edit.redo", "Refazer a alteracao desfeita", shortcuts),
-          testId: "menu-action-redo",
         },
         {
           label: "Relatorio MUGEN",
@@ -2738,6 +3007,13 @@ export default function App() {
           testId: "menu-action-mugen-report",
         },
         {
+          label: "Portar…",
+          onClick: () => setShowPort(true),
+          disabled: !projectDirectory,
+          testId: "menu-action-port",
+          title: "Planejar o port deste jogo para outro console",
+        },
+        {
           label: "Configuracoes",
           onClick: () => void handleOpenProjectSettings(),
           disabled: !activeProjectDir,
@@ -2747,14 +3023,63 @@ export default function App() {
         {
           label: "Fechar",
           onClick: () => void handleCloseProject(),
-          disabled: !activeProjectDir,
+          disabled: !projectDirectory || sms.busy,
           accent: "danger",
         },
       ],
     },
     {
-      title: "Ferramentas",
+      title: "Editar",
       actions: [
+        {
+          label: "Desfazer",
+          onClick: () => executeAppCommand("edit.undo"),
+          disabled: sms.project ? !sms.canUndo || sms.busy : !activeProjectDir,
+          shortcut: getShortcutLabel("edit.undo", shortcuts),
+          title: getShortcutTitle("edit.undo", "Desfazer a ultima alteracao (inclui a selecao daquele momento)", shortcuts),
+          testId: "menu-action-undo",
+        },
+        {
+          label: "Refazer",
+          onClick: () => executeAppCommand("edit.redo"),
+          disabled: sms.project ? !sms.canRedo || sms.busy : !activeProjectDir,
+          shortcut: getShortcutLabel("edit.redo", shortcuts),
+          title: getShortcutTitle("edit.redo", "Refazer a alteracao desfeita", shortcuts),
+          testId: "menu-action-redo",
+        },
+        {
+          label: "Histórico da cena",
+          onClick: () => setShowSceneHistory(true),
+          disabled: !activeProjectDir,
+          testId: "menu-action-scene-history",
+        },
+        {
+          label: "Copiar",
+          onClick: handleCopyEntity,
+          disabled: !selectedEntityId || selectedEntityId.startsWith("layer::"),
+          shortcut: getShortcutLabel("entity.copy", shortcuts),
+          title: getShortcutTitle("entity.copy", "Copiar entidade selecionada", shortcuts),
+        },
+        {
+          label: "Colar",
+          onClick: () => void handlePasteEntity(),
+          disabled: !copiedEntity || !activeProjectDir,
+          shortcut: getShortcutLabel("entity.paste", shortcuts),
+          title: getShortcutTitle("entity.paste", "Colar entidade copiada", shortcuts),
+        },
+      ],
+    },
+    {
+      title: "Compilar, testar e entregar",
+      actions: [
+        {
+          label: "Revisar projeto",
+          onClick: () => setShowDelivery(true),
+          disabled: !activeProjectDir,
+          title: "Revisar problemas, conferir a ROM no destino e exportar (Experimental)",
+          testId: "menu-action-review",
+        },
+
         {
           label: "Abrir ROM externa…",
           onClick: () => void handleEmulatorLoadRom(),
@@ -2776,42 +3101,56 @@ export default function App() {
           shortcut: getShortcutLabel("code.generate", shortcuts),
           title: getShortcutTitle("code.generate", "Gerar codigo C para a cena ativa", shortcuts),
         },
-        {
-          label: "Copiar",
-          onClick: handleCopyEntity,
-          disabled: !selectedEntityId || selectedEntityId.startsWith("layer::"),
-          shortcut: getShortcutLabel("entity.copy", shortcuts),
-          title: getShortcutTitle("entity.copy", "Copiar entidade selecionada", shortcuts),
-        },
-        {
-          label: "Colar",
-          onClick: () => void handlePasteEntity(),
-          disabled: !copiedEntity || !activeProjectDir,
-          shortcut: getShortcutLabel("entity.paste", shortcuts),
-          title: getShortcutTitle("entity.paste", "Colar entidade copiada", shortcuts),
-        },
       ],
     },
     {
-      title: "Layout",
+      title: "Disposição",
       actions: [
+        { label: "Compor fase", onClick: () => changeSceneDesk("compose"), testId: "workspace-preset-compose" },
+        { label: "Animar", onClick: () => changeSceneDesk("animate"), testId: "workspace-preset-animate" },
+        ...(activeWorkspace === "scene" && !sceneDocks && !focusedShell ? [{
+          label: "Personalizar painéis da Cena", onClick: customizeSceneDocks,
+        }] : []),
+        { label: "Depurar", onClick: () => {
+          setFocusedShell(false);
+          handleWorkspaceSelect("debug");
+          if (emulatorLoaded) setActiveViewportTab("game");
+        }, testId: "workspace-preset-debug" },
+        ...(activeWorkspace === "scene" ? [{
+          label: (sceneDocks ? sceneDocks.destinations.properties === "left" : propertiesLeft)
+            ? "Mover Propriedades para a direita" : "Mover Propriedades para a esquerda",
+          onClick: moveProperties,
+          testId: "workspace-move-properties",
+        }] : []),
         {
-          label: "Salvar layout",
-          onClick: saveCurrentLayout,
+          label: "Salvar disposição com nome…",
+          onClick: () => setLayoutNameDraft(readWorkspaceLayout(localStorage.getItem(layoutKey))?.name || "Minha disposição"),
           shortcut: getShortcutLabel("layout.save", shortcuts),
-          title: getShortcutTitle("layout.save", "Salvar layout local do workspace", shortcuts),
+          title: getShortcutTitle("layout.save", "Salvar a disposição local", shortcuts),
+          testId: "workspace-save-layout",
         },
         {
-          label: "Restaurar layout",
+          label: "Restaurar disposição salva",
           onClick: restoreSavedLayout,
           shortcut: getShortcutLabel("layout.restore", shortcuts),
-          title: getShortcutTitle("layout.restore", "Restaurar layout salvo neste host", shortcuts),
+          title: getShortcutTitle("layout.restore", "Restaurar disposição salva neste host", shortcuts),
+          testId: "workspace-restore-layout",
         },
+        ...savedProfiles.map((profile) => ({
+          label: `Abrir perfil: ${profile.name}`,
+          onClick: () => restoreLayoutProfile(profile),
+        })),
+        { label: "Restaurar disposição padrão", onClick: restoreDefaultLayout, testId: "workspace-reset-layout" },
+      ],
+    },
+    {
+      title: "Comandos",
+      actions: [
         {
-          label: "Command Palette",
+          label: "Comandos e arquivos",
           onClick: openCommandPalette,
           shortcut: getShortcutLabel("commandPalette.open", shortcuts),
-          title: getShortcutTitle("commandPalette.open", "Buscar e executar comandos reais", shortcuts),
+          title: getShortcutTitle("commandPalette.open", "Buscar comandos e arquivos do projeto", shortcuts),
         },
         {
           label: "Atalhos",
@@ -2856,6 +3195,10 @@ export default function App() {
     scope: string,
     preferredScenePath?: string | null
   ) {
+    if (smsRef.current.project) {
+      if (smsRef.current.busy) return false;
+      try { await smsRef.current.save(); } catch (error) { logMessage("error", String(error)); return false; }
+    }
     flushPendingEdits();
     const previous = useEditorStore.getState();
     if (previous.activeProjectDir && previous.activeSceneSource && previous.sceneRevision !== previous.sceneSaveState.revision) {
@@ -2875,6 +3218,7 @@ export default function App() {
       sceneData = await getSceneData(projectDir);
     }
     if (!sceneData.ok) {
+      if (smsRef.current.project) { logMessage("warn", `[${scope}] ${sceneData.error}`); return false; }
       setActiveProject(projectDir, projectName);
       setSelectedEntityId(null);
       setHwStatus(hw);
@@ -2888,6 +3232,7 @@ export default function App() {
 
     const hydrated = await hydrateSceneResult(projectDir, sceneData);
     if (!hydrated) {
+      if (smsRef.current.project) { logMessage("error", `[${scope}] Falha ao reconstruir a cena do projeto.`); return false; }
       setActiveProject(projectDir, projectName);
       setSelectedEntityId(null);
       setHwStatus(hw);
@@ -2899,22 +3244,47 @@ export default function App() {
       return false;
     }
 
+    smsRef.current.reset();
     setActiveProject(projectDir, projectName);
+    const localContext = useEditorStore.getState().studio;
+    const remembered = localContext.savedScenePath === sceneData.scene_path
+      ? localContext : parseStudioContext(sceneData.studio_context_json) ?? localContext;
     setSelectedEntityId(null);
     setHwStatus(hw);
     setActiveScenePath(sceneData.scene_path);
     setActiveScene(hydrated.resolvedScene, hydrated.sourceScene, hydrated.graphs);
     setProjectSourceKind(sceneData.source_kind ?? "");
     setProjectLegacyIndex(sceneData.legacy_sgdk_index ?? null);
-    if (sceneData.target === "megadrive" || sceneData.target === "snes") {
+    if (sceneData.target === "megadrive" || sceneData.target === "snes" || sceneData.target === "sms") {
       setActiveTarget(sceneData.target);
     }
+    useEditorStore.setState({
+      projectFps: sceneData.project_fps || 60,
+      megadriveVideoWidth: sceneData.project_video_width ?? 320,
+      megadriveVideoHeight: sceneData.project_video_height ?? 224,
+      megadriveVideoInterlace: sceneData.project_video_interlace ?? 0,
+    });
     setActiveWorkspace("scene");
     setActiveViewportTab("scene");
     setRightPanelMode("inspector");
 
-    const focusedEntity = getPreferredSceneEntity(hydrated.resolvedScene);
+    const rememberedEntity = remembered.savedScenePath === sceneData.scene_path
+      ? hydrated.resolvedScene.entities.find((entity) => entity.entity_id === remembered.focus.entityId)
+      : null;
+    const focusedEntity = rememberedEntity ?? getPreferredSceneEntity(hydrated.resolvedScene);
     setSelectedEntityId(focusedEntity?.entity_id ?? null);
+    if (rememberedEntity) {
+      const focus = { ...remembered.focus, task: "scene" as const };
+      const animation = focus.animation ? rememberedEntity.components.sprite?.animations?.[focus.animation] : null;
+      const ids = animation?.occurrence_ids ?? animation?.frames.map((_, index) => `o${index + 1}`);
+      if (!animation) focus.animation = null;
+      if (!focus.occurrenceId || !ids?.includes(focus.occurrenceId)) focus.occurrenceId = null;
+      useEditorStore.setState((state) => ({
+        studio: { ...state.studio, focus, cameras: remembered.cameras, savedScenePath: sceneData.scene_path,
+          restoreSeq: state.studio.restoreSeq + 1 },
+        viewportZoom: remembered.cameras.scene?.zoom ?? state.viewportZoom,
+      }));
+    }
 
     const openReason =
       normalizedPreferredScene && sceneData.scene_path === normalizedPreferredScene
@@ -2994,10 +3364,21 @@ export default function App() {
     }
   }
 
+  async function setSmsMode(mode: SmsMode) {
+    if (sms.busy) return;
+    if (sms.project) {
+      try { await sms.save(); } catch (error) { logMessage("error", String(error)); return; }
+    }
+    if (activeProjectDir && !(await persistActiveScene(activeProjectDir, "Master System", undefined, { onlyIfChanged: true }))) return;
+    await resetEmulatorSession();
+    openSms(mode);
+  }
+
   async function handleOpenProject() {
     try {
       const result = await openProjectDialog();
       if (!result.selected) return;
+      if (result.platform === "sega_master_system") { await setSmsMode({ directory: result.path }); return; }
       const hydrated = await hydrateProjectState(
         result.path,
         result.name,
@@ -3023,6 +3404,7 @@ export default function App() {
     if (!result.selected) {
       throw new Error(`Projeto invalido ou incompleto: ${projectDir}`);
     }
+    if (result.platform === "sega_master_system") { await setSmsMode({ directory: result.path }); return true; }
     const hydrated = await hydrateProjectState(
       result.path,
       result.name,
@@ -3045,10 +3427,11 @@ export default function App() {
     try {
       const fixture = pendingProjectOpenFileRef.current;
       pendingProjectOpenFileRef.current = null;
-      const chosen = fixture ? fixture.path : await open({ title: "Abrir projeto RetroDev", directory: false, multiple: false, filters: [{ name: "Projeto RetroDev (project.rds)", extensions: ["rds"] }] });
+      const chosen = fixture ? fixture.path : await open({ title: "Abrir projeto RetroDev", directory: false, multiple: false, filters: [{ name: "Projeto RetroDev ou SMSForge", extensions: ["rds", "json"] }] });
       if (typeof chosen !== "string") return;
-      if (!/(?:^|[\\/])project\.rds$/i.test(chosen)) throw new Error("Selecione o arquivo project.rds do projeto.");
-      let directory = chosen.slice(0, Math.max(chosen.lastIndexOf("/"), chosen.lastIndexOf("\\")));
+      const sms = /[\\/]\.mddev[\\/]project\.json$/i.exec(chosen);
+      if (!sms && !/(?:^|[\\/])project\.rds$/i.test(chosen)) throw new Error("Selecione project.rds ou .mddev/project.json.");
+      let directory = sms ? chosen.slice(0, sms.index) : chosen.slice(0, Math.max(chosen.lastIndexOf("/"), chosen.lastIndexOf("\\")));
       if (/^[A-Za-z]:$/.test(directory)) directory += "\\";
       if (!directory) directory = "/";
       setCreatingProject(true);
@@ -3059,8 +3442,8 @@ export default function App() {
     } finally { setCreatingProject(false); }
   }
 
-  async function handleSwitchTarget(target: "megadrive" | "snes") {
-    if (!activeProjectDir || target === activeTarget) return;
+  async function handleSwitchTarget(target: StudioVideoTarget) {
+    if (!activeProjectDir || sms.project || target === activeTarget) return;
     try {
       const result = await setProjectTarget(activeProjectDir, target);
       if (!result.ok) {
@@ -3070,7 +3453,7 @@ export default function App() {
       await resetEmulatorSession(true);
       setActiveTarget(target);
       setHwStatus(await getHwStatus(activeProjectDir));
-      logMessage("info", `Target alterado para ${target === "megadrive" ? "Mega Drive" : "SNES"}.`);
+      logMessage("info", `Target alterado para ${getTargetLabel(target)}.`);
     } catch (error) {
       logMessage("error", `[Target] Falha ao alterar target: ${describeError(error)}`);
     }
@@ -3451,13 +3834,14 @@ export default function App() {
       },
     };
     const localWarnings = projectSettingsWarnings(payload);
-    const previousTarget = activeTarget;
+    const previous = useEditorStore.getState();
 
     setProjectSettingsSaving(true);
     setProjectSettingsMessage("");
     setProjectSettingsError("");
     try {
       const result = await updateProjectSettings(activeProjectDir, payload);
+      if (useEditorStore.getState().activeProjectDir !== activeProjectDir) return;
       if (!result.ok) {
         setProjectSettingsError(result.message);
         logMessage("error", `[Projeto] ${result.message}`);
@@ -3468,12 +3852,35 @@ export default function App() {
         const settings = mergeProjectSettingsWarnings(result.settings, localWarnings);
         setProjectSettings(settings);
         setProjectSettingsDraft(projectSettingsToPayload(settings));
-        if (settings.target === "megadrive" || settings.target === "snes") {
-          if (settings.target !== previousTarget) {
+        if (settings.target === "megadrive" || settings.target === "snes" || settings.target === "sms") {
+          const width = settings.video_width ?? 320;
+          const height = settings.video_height ?? 224;
+          const interlace = settings.video_interlace ?? 0;
+          const fps = settings.fps ?? (settings.video_standard === "pal" ? 50 : 60);
+          const mdVideoChanged = settings.target === "megadrive" && (
+            width !== previous.megadriveVideoWidth ||
+            height !== previous.megadriveVideoHeight ||
+            interlace !== previous.megadriveVideoInterlace
+          );
+          if (settings.target !== previous.activeTarget || mdVideoChanged || fps !== previous.projectFps) {
             await resetEmulatorSession(true);
-            setHwStatus(await getHwStatus(activeProjectDir));
+            useEditorStore.setState(state => ({
+              projectSessionId: state.projectSessionId + 1,
+              lastBuildArtifact: null,
+              lastBuildSourceMap: null,
+              lastBuildTest: null,
+              lastBuildSceneRevision: null,
+              lastRuntimeLink: null,
+              hwStatus: null,
+            }));
           }
           setActiveTarget(settings.target);
+          useEditorStore.setState({
+            megadriveVideoWidth: width,
+            megadriveVideoHeight: height,
+            megadriveVideoInterlace: interlace,
+            projectFps: fps,
+          });
         }
       } else {
         setProjectSettingsDraft(payload);
@@ -3496,7 +3903,7 @@ export default function App() {
     try {
       const selected = await open({
         title: "Carregar ROM",
-        filters: [{ name: "ROM", extensions: ["md", "bin", "gen", "smc", "sfc", "rom"] }],
+        filters: [{ name: "ROM", extensions: ["md", "bin", "gen", "sms", "smc", "sfc", "rom"] }],
       });
       if (!selected) return;
 
@@ -3518,13 +3925,13 @@ export default function App() {
   async function loadRomIntoEmulator(
     romPath: string,
     options?: { startPaused?: boolean; sourceLabel?: string }
-  ) {
+  ): Promise<boolean> {
     // Invalidação ANTES de qualquer await: durante a carga em voo a época
     // antiga já não existe — inputs da sessão velha são bloqueados (e
     // contados), nunca aceitos na janela de transição.
     useEditorStore.getState().beginJoypadSessionHold();
     try {
-      await loadRomIntoEmulatorInner(romPath, options);
+      return await loadRomIntoEmulatorInner(romPath, options);
     } finally {
       useEditorStore.getState().releaseJoypadSessionHold();
     }
@@ -3533,14 +3940,14 @@ export default function App() {
   async function loadRomIntoEmulatorInner(
     romPath: string,
     options?: { startPaused?: boolean; sourceLabel?: string }
-  ) {
+  ): Promise<boolean> {
     const romDependency = await detectRomDependency(romPath);
     if (romDependency.dependency_id) {
       const ready = await ensureDependencies(
         [romDependency.dependency_id],
         "Carregar esta ROM requer o core Libretro correspondente."
       );
-      if (!ready) return;
+      if (!ready) return false;
     }
 
     const result = await emulatorLoadRom(romPath);
@@ -3559,7 +3966,7 @@ export default function App() {
             technicalDetail: failureMessage,
           })
       );
-      return;
+      return false;
     }
 
     // Publish the paused state before exposing the loaded core to the render
@@ -3590,6 +3997,7 @@ export default function App() {
     if (!options?.startPaused) {
       setEmulPaused(false);
     }
+    return true;
   }
 
   useEffect(() => {
@@ -3695,6 +4103,7 @@ export default function App() {
   }
 
   async function handleSaveScene() {
+    if (sms.project) { await sms.action(sms.save); return; }
     if (!activeProjectDir) {
       logMessage("warn", "Nenhum projeto aberto.");
       return;
@@ -3759,6 +4168,7 @@ export default function App() {
   }
 
   async function handleBuildAndRun(options: { testScene?: string } = {}) {
+    if (sms.project) { if (sms.canBuild) await sms.buildAndRun(); return; }
     if (!activeProjectDir) {
       logMessage("warn", "Nenhum projeto aberto. Use Abrir Projeto.");
       return;
@@ -3814,13 +4224,15 @@ export default function App() {
       }
 
       const requiredDependencies =
-        activeTarget === "megadrive"
-          ? (["jdk", "sgdk", "libretro_megadrive"] as const)
-          : (["pvsneslib", "sgdk", "libretro_snes"] as const);
+        activeTarget === "sms"
+          ? (["sdcc", "devkitsms", "libretro_megadrive"] as const)
+          : activeTarget === "megadrive"
+            ? (["jdk", "sgdk", "libretro_megadrive"] as const)
+            : (["pvsneslib", "sgdk", "libretro_snes"] as const);
 
       const dependenciesReady = await ensureDependencies(
         [...requiredDependencies],
-        `Build & Run para ${activeTarget === "megadrive" ? "Mega Drive" : "SNES"} requer componentes de terceiros.`
+        `Build & Run para ${getTargetLabel(activeTarget)} requer componentes de terceiros.`
       );
       if (!dependenciesReady || !isBuildContextCurrent()) return;
 
@@ -3992,8 +4404,17 @@ export default function App() {
       trackProductMetric({ kind: "rom_loaded" });
       logMessage("success", "ROM carregada no emulador.");
       setEmulPaused(false);
-      setActiveViewportTab("game");
-      setActiveWorkspace("game");
+      const current = useEditorStore.getState();
+      const focus = current.studio.focus;
+      const focusedActor = current.activeScene?.entities.find((entity) => entity.entity_id === focus.entityId);
+      if (current.activeWorkspace !== "game" && focus.entityId === current.selectedEntityId
+        && focus.animation && focus.occurrenceId
+        && nativeAnimationNames(focusedActor?.components.sprite, current.activeTarget, current.projectSourceKind).includes(focus.animation)) {
+        current.openStudioEditor({ focus: { ...focus, task: "test" } });
+      } else {
+        setActiveViewportTab("game");
+        setActiveWorkspace("game");
+      }
     } catch (error) {
       if (!isBuildContextCurrent()) return;
       recordBuildFailure([describeError(error)]);
@@ -4001,7 +4422,7 @@ export default function App() {
         createFallbackDiagnostic({
           area: buildAreaForTarget(activeTarget),
           technicalDetail: describeError(error),
-          evidencePath: activeProjectDir ? `${activeProjectDir}/build/${activeTarget === "snes" ? "snes" : "megadrive"}` : null,
+          evidencePath: activeProjectDir ? `${activeProjectDir}/build/${activeTarget === "sms" ? "sms" : activeTarget === "snes" ? "snes" : "megadrive"}` : null,
         })
       );
     } finally {
@@ -4019,6 +4440,7 @@ export default function App() {
   }
 
   async function handleCloseProject() {
+    if (sms.project) { if (sms.busy) return; try { await sms.save(); } catch (error) { logMessage("error", String(error)); return; } sms.reset(); setShowProjectWizard(true); return; }
     const saved = await persistActiveScene(activeProjectDir, "Fechar", "Projeto salvo antes de fechar.", { onlyIfChanged: true });
     if (!saved) {
       const discard = window.confirm(
@@ -4050,17 +4472,21 @@ export default function App() {
   }
 
   function handleWorkspaceSelect(workspace: EditorWorkspace) {
+    if (sms.project && sms.unavailable(workspace)) return;
+    setPropertiesDock(null);
     trackProductMetric({ kind: "workspace_visit", workspace });
     setActiveWorkspace(workspace);
     const config = resolveWorkspaceShellConfig(workspace, shellWidth);
 
     if (workspace === "debug") {
       openToolsWorkspace("projectDiagnostics", "debug", true);
-      setActiveViewportTab("scene");
+      setActiveViewportTab(emulatorLoaded && useEditorStore.getState().motionTraceSession ? "game" : "scene");
       return;
     }
 
-    if (config.defaultRightMode === "tools") {
+    if (sms.project) {
+      setRightPanelMode("inspector");
+    } else if (config.defaultRightMode === "tools") {
       openToolsWorkspace(
         workspace === "logic" ? "palette" : toolPanelActive,
         "editing",
@@ -4079,9 +4505,6 @@ export default function App() {
 
     setActiveViewportTab(workspace);
 
-    if (workspace === "scene") {
-      setLeftPanelTab("scene");
-    }
   }
 
   const workspaceGuide = activeProjectDir
@@ -4124,11 +4547,7 @@ export default function App() {
               },
               {
                 label: "Abrir Asset Browser",
-                onClick: () => openToolsWorkspace("assets", "editing"),
-              },
-              {
-                label: "Abrir Inspector",
-                onClick: () => setRightPanelMode("inspector"),
+                onClick: () => openToolsCommand("assets", "editing"),
               },
             ],
           } satisfies WorkspaceGuide;
@@ -4178,7 +4597,7 @@ export default function App() {
             signal: sharedSignal,
             actions: [
               {
-                label: "Rodar no Emulador",
+                label: "Testar projeto",
                 onClick: () => void handleBuildAndRun(),
                 accent: "success",
                 disabled: building || liveBuildBlocked,
@@ -4216,7 +4635,7 @@ export default function App() {
                 onClick: () => void handleValidate(),
               },
               {
-                label: "Rodar no Emulador",
+                label: "Testar projeto",
                 onClick: () => void handleBuildAndRun(),
                 accent: "success",
                 disabled: building || liveBuildBlocked,
@@ -4246,7 +4665,7 @@ export default function App() {
                 onClick: () => handleWorkspaceSelect("scene"),
               },
               {
-                label: "Rodar no Emulador",
+                label: "Testar projeto",
                 onClick: () => void handleBuildAndRun(),
                 accent: "success",
                 disabled: building || liveBuildBlocked,
@@ -4310,10 +4729,10 @@ export default function App() {
             },
             {
               label: "Abrir Inspector",
-              onClick: () => setRightPanelMode("inspector"),
+              onClick: openPropertiesWorkspace,
             },
             {
-              label: "Rodar no Emulador",
+              label: "Testar projeto",
               onClick: () => void handleBuildAndRun(),
               accent: "success",
               disabled: building || liveBuildBlocked,
@@ -4728,7 +5147,11 @@ export default function App() {
       },
       getState: () => {
         const state = useEditorStore.getState();
-        const sceneWorldMetrics = resolveSceneWorldMetrics(state.activeScene, state.activeTarget);
+        const nativeSms = smsRef.current.project;
+        const target = nativeSms ? "sms" : state.activeTarget;
+        const sceneWorldMetrics = resolveSceneWorldMetrics(
+          state.activeScene, target, state.megadriveVideoWidth, state.megadriveVideoHeight,
+        );
         const currentLiveBuildBlocked =
           state.hwValidationState === "fresh" &&
           Boolean(state.hwStatus && state.hwStatus.errors.length > 0);
@@ -4792,9 +5215,9 @@ export default function App() {
               })),
             })),
           },
-          activeProjectDir: state.activeProjectDir,
-          activeProjectName: state.activeProjectName,
-          activeTarget: state.activeTarget,
+          activeProjectDir: nativeSms?.directory ?? state.activeProjectDir,
+          activeProjectName: nativeSms?.name ?? state.activeProjectName,
+          activeTarget: target,
           activeWorkspace: state.activeWorkspace,
           activeViewportTab: state.activeViewportTab,
           activeScenePath: state.activeScenePath,
@@ -4924,50 +5347,202 @@ export default function App() {
     };
   }, [automationEnabled, rightPanelMode]);
 
-  const hierarchyPanelContent = shellConfig.showLeft ? (
-    <>
-      <div className="flex shrink-0 border-b border-[#313244] bg-[#11111b]">
-        <button
-          onClick={() => setLeftPanelTab("scene")}
-          className={`flex-1 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] transition-colors ${
-            leftPanelTab === "scene" ? "bg-[#313244] text-[#cdd6f4]" : "text-[#45475a] hover:text-[#a6adc8]"
-          }`}
-        >
-          {activeWorkspace === "logic" ? "Contexto" : "Cena"}
-        </button>
-        <button
-          onClick={() => setLeftPanelTab("layers")}
-          className={`flex-1 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] transition-colors ${
-            leftPanelTab === "layers" ? "bg-[#313244] text-[#cdd6f4]" : "text-[#45475a] hover:text-[#a6adc8]"
-          }`}
-        >
-          Camadas
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-hidden">
-        {leftPanelTab === "layers" ? <LayerPanel /> : <HierarchyPanel onOpenProject={() => void handleOpenProject()} />}
-      </div>
-    </>
-  ) : null;
-  const workspacePanelContent = activeWorkspace === "explorer" ? (
-    <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Explorer..." />}>
-      <ExplorerWorkspace
-        onSelectionChange={setExplorerBreadcrumb}
-        onOpenSceneEditor={() => handleWorkspaceSelect("scene")}
+  const hierarchyPanelContent = activeWorkspace === "scene" && !(sceneDocks && projectPinned) ? (
+    <div id="workspace-project-pane" className="flex h-full min-h-0 flex-col" data-testid="workspace-project-panel" data-project-pane>
+      <WorkspaceTabs<ProjectPanelTab>
+        name="workspace-project"
+        label="Painéis do projeto"
+        tabs={[["scene", "Projeto"], ["layers", "Camadas"]]}
+        value={sceneDesk.projectTab}
+        onChange={(projectTab) => setSceneDesk((current) => ({ ...current, projectTab }))}
       />
+      <div id="workspace-project-panel-scene" role="tabpanel" aria-labelledby="workspace-project-tab-scene"
+        className="min-h-0 flex-1 overflow-hidden" hidden={sceneDesk.projectTab !== "scene"} ref={mountProjectTree} />
+      <div id="workspace-project-panel-layers" role="tabpanel" aria-labelledby="workspace-project-tab-layers"
+        className="min-h-0 flex-1 overflow-hidden" hidden={sceneDesk.projectTab !== "layers"} ref={mountProjectLayers} />
+    </div>
+  ) : null;
+  const transportAtGame = activeWorkspace === "game" && activeViewportTab === "game"
+    && (!compactShell || compactVisiblePanel === "canvas");
+  const stopSessionButton = (
+    <ToolbarButton label="Parar" icon="square" iconOnly accent="danger"
+      title={getShortcutTitle("emulator.stop", "Parar emulação", shortcuts)} testId="toolbar-emulator-stop"
+      onClick={() => void handleEmulatorStop()} disabled={!emulatorLoaded} />
+  );
+  const customPropertiesTarget = sceneDocks?.destinations.properties;
+  const propertiesDockVisible = customPropertiesTarget === undefined
+    ? !hiddenSidePanels[propertiesLeft ? "left" : "right"]
+    : customPropertiesTarget === "floating" || (customPropertiesTarget !== "hidden" && customPropertiesTarget !== "inline"
+      && !sceneDocks?.collapsed.includes(customPropertiesTarget)
+      && (!sceneDocks?.active[customPropertiesTarget] || sceneDocks.active[customPropertiesTarget] === "properties"));
+  const useMaterialDock = activeWorkspace === "scene" && !compactShell && !focusedShell
+    && propertiesDockVisible && !floating.open.properties && rightPanelMode === "inspector";
+  const roundProfile = sms.profile;
+  const editRoundProfile = (patch: Partial<SmsRoundProfile>) => {
+    if (!sms.busy) useEditorStore.getState().editSmsRoundProfile(patch);
+  };
+  const roundActor = sms.project && roundProfile
+    ? activeScene?.entities.find(entity => entity.entity_id === selectedEntityId && entity.components.sprite)
+    : undefined;
+  const roundAnimation = sms.project && roundProfile ? (
+    <div className="h-full min-h-0" data-testid="sms-round-animation">
+      {roundActor ? <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando timeline…" />}>
+        <SmsRoundTimeline key={`${sms.project.directory}-${roundActor.entity_id}`} directory={sms.project.directory}
+          entity={roundActor} onAnimateInScene={activeWorkspace === "scene" ? undefined : () => changeSceneDesk("animate")}
+          properties={<div className="grid gap-2 rounded-lg border border-[var(--rds-border-subtle)] p-2">
+            <h3 className="font-semibold">Evento de contato pesado</h3>
+            <p>A pausa se aplica aos golpes pesados do round quando acertam.</p>
+            <SmsRoundFields profile={roundProfile} fields={["impact_ticks"]} busy={sms.busy} edit={editRoundProfile} />
+            {sms.feedback}
+          </div>} />
+      </Suspense> : <p className="p-3 text-sm">Selecione Alis ou Eco para inspecionar a estocada.</p>}
+    </div>
+  ) : undefined;
+  const workspaceEditor = activeWorkspace === "explorer" ? (
+    <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Explorer..." />}>
+      <ExplorerWorkspace onSelectionChange={setExplorerBreadcrumb} adapterDocument={sms.project ? sms.code : undefined}
+        onOpenElements={() => openToolsCommand("palette", "editing")} onOpenSceneEditor={() => handleWorkspaceSelect("scene")} />
     </Suspense>
   ) : (
     <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Workspace..." />}>
-      <ViewportPanel showWorkspaceTabs={false} />
+      <ViewportPanel smsArt={sms.project?.art} adapterCode={sms.project ? sms.code : undefined}
+        adapterTest={sms.project ? sms.test : undefined}
+        adapterPalettes={sms.project && sms.palettes ? <>{sms.palettes}{sms.feedback}</> : undefined}
+        adapterAnimation={roundAnimation}
+        adapterLibrary={sms.project?.arena ? <SmsPoseBrowser key={sms.project.directory} directory={sms.project.directory} /> : undefined}
+        adapterFx={roundProfile ? {
+          impact: <section className="grid gap-3 p-3">
+            <h3 className="font-semibold">Tremor no contato pesado</h3>
+            <p className="text-sm">A receita alterna o deslocamento do defensor durante a pausa. As poses compostas no fundo conservam a posição.</p>
+            <SmsRoundFields profile={roundProfile} fields={["shake_pixels"]} busy={sms.busy} edit={editRoundProfile} />
+            {sms.feedback}
+          </section>,
+          openMotion: () => { handleWorkspaceSelect("scene"); setSelectedEntityId("arena"); },
+        } : undefined}
+        roundMotion={roundProfile ? {
+          controls: <section className="border-b border-[var(--rds-border-subtle)] px-3 py-2 text-xs" data-testid="sms-round-motion">
+            <h3 className="font-semibold">Paralaxe · faixa distante do porto</h3>
+            <p>Arraste horizontalmente no Canvas ou use as setas. A prévia representa a faixa distante. A pista conserva sua rolagem nativa.</p>
+            <SmsRoundFields profile={roundProfile} fields={["apron_offset", "apron_shift"]} busy={sms.busy} edit={editRoundProfile} />
+          </section>,
+          move: (delta) => {
+            const current = useEditorStore.getState().activeScene?.sms_round_profile;
+            if (current) editRoundProfile({ apron_offset: Math.max(0, Math.min(31, current.apron_offset + delta)) });
+          },
+        } : undefined}
+        showWorkspaceTabs={false} compactTools={splitTimeline} onAnimateInScene={() => changeSceneDesk("animate")}
+        canvasToolsHost={canvasToolsHost} canvasToolsDocked={Boolean(sceneDocks && sceneDocks.destinations["canvas-tools"] !== "inline")}
+        materialDock={useMaterialDock ? materialDock : null} stopSessionButton={transportAtGame ? stopSessionButton : undefined} />
     </Suspense>
   );
+  const animationActor = splitTimeline || floating.open.timeline || (sceneDocks && sceneDocks.destinations.timeline !== "hidden")
+    ? activeScene?.entities.find((entity) => entity.entity_id === selectedEntityId) : undefined;
+  const canAnimate = nativeAnimationNames(animationActor?.components.sprite, activeTarget, projectSourceKind).length > 0;
+  const timelineContent = roundAnimation ?? (animationActor && canAnimate ? (
+    <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando timeline…" />}>
+      <CharacterTimelinePanel key={animationActor.entity_id} entity={animationActor} authored />
+    </Suspense>
+  ) : (
+    <div className="p-3 text-sm text-[var(--rds-text-secondary)]">Selecione no Canvas um ator com animações do projeto.</div>
+  ));
+  const liveInspector = shellConfig.showRight && (Boolean(sceneDocks) || rightPanelMode === "inspector");
+  const toolsPanelContent = <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Ferramentas..." />}>
+    <ToolsPanel onRequestInspector={openPropertiesWorkspace}
+      initialActive={toolPanelActive} workspace={toolPanelWorkspace} showAdvancedByDefault={toolPanelShowAdvanced} />
+  </Suspense>;
+  const workspacePanelContent = (
+    <Group orientation="vertical" id="workspace-editor" className="h-full min-h-0" data-testid="workspace-editor-stack"
+      onLayoutChanged={(layout) => {
+        const share = layout["workspace-timeline"];
+        if (!splitTimeline || !(share > 0 && share <= 71)) return;
+        timelineShareRef.current = share;
+        localStorage.setItem(`${LAYOUT_STORAGE_KEY}::timeline`, String(share));
+      }}>
+      <Panel id="workspace-primary" minSize={splitTimeline ? (compactShell ? "56%" : "29%") : 0} className="overflow-hidden">
+        {workspaceEditor}
+      </Panel>
+      {splitTimeline ? (
+        <LayoutSplitter id="workspace-timeline-divider" orientation="vertical" ariaLabel="Redimensionar Canvas e timeline"
+          onResizeIntent={(intent) => {
+            const panel = timelinePanelRef.current;
+            if (!panel) return;
+            if (intent.type === "step") panel.resize(Math.max(110, panel.getSize().inPixels - intent.delta));
+            else if (intent.type === "minimum") panel.resize(110);
+            else if (intent.type === "maximum") panel.resize(compactShell ? "44%" : "71%");
+            else panel.resize(compactShell ? "34%" : "42%");
+          }} />
+      ) : null}
+      {splitTimeline ? (
+        <Panel id="workspace-timeline" panelRef={timelinePanelRef} defaultSize={`${timelineShareRef.current}%`}
+          minSize="110px" maxSize={compactShell ? "44%" : "71%"} className="overflow-hidden">
+          <div className="flex h-full min-h-0 flex-col">
+            {isTauri() && <div className="flex shrink-0 justify-end border-b border-[#313244] px-2">
+              <button type="button" data-testid="float-timeline" className="rounded px-2 py-0.5 text-[11px]"
+                onClick={() => floating.floatPanel("timeline")}>{floating.open.timeline ? "Mostrar janela da timeline" : "Destacar timeline"}</button>
+            </div>}
+            {floating.open.timeline && <p className="rounded border border-dashed border-[var(--rds-border-strong)] p-2 text-center text-xs">
+              Encaixe da Timeline · pressione Esc na janela destacada para voltar aqui.
+            </p>}
+            <div className="min-h-0 flex-1 overflow-hidden" ref={floating.timelineDock} />
+          </div>
+        </Panel>
+      ) : null}
+    </Group>
+  );
   const inspectorPanelContent = shellConfig.showRight ? (
-    <div className="flex h-full min-h-0 flex-col bg-[#09090b]">
+    <div data-testid="workspace-properties-panel" className="flex h-full min-h-0 flex-col bg-[#09090b]">
       <div className={`flex flex-col gap-2 border-b border-[#27272a] bg-[#111827] ${compactShell ? "px-2 py-1" : "px-3 py-2"}`}>
-        <div className="min-w-0">
+        <div className="flex min-w-0 items-center justify-between gap-1">
           <div className={`${compactShell ? "sr-only" : "text-[10px] font-semibold uppercase tracking-[0.18em] text-[#94a3b8]"}`}>
             {rightPanelMode === "tools" ? "Ferramentas" : "Propriedades da seleção"}
           </div>
+          {rightPanelMode === "inspector" && isTauri() && <button type="button" data-testid="float-properties"
+            className="ml-auto rounded px-1 py-0.5 text-[11px]" onClick={() => floating.floatPanel("properties")}>
+            {floating.open.properties ? "Mostrar janela" : "Destacar"}
+          </button>}
+          {activeWorkspace === "scene" && !focusedShell && !sceneDocks && rightPanelMode === "inspector" ? (
+            <button type="button" title="Encaixar Propriedades" aria-label="Encaixar Propriedades"
+              aria-expanded={propertiesDock !== null} aria-controls="workspace-properties-dock-targets"
+              data-testid="workspace-dock-properties"
+              onClick={() => {
+                if (propertiesDropClick.current) return;
+                if (propertiesDock) closePropertiesDock();
+                else {
+                  setPropertiesDock("choose");
+                  requestAnimationFrame(() => document.getElementById(`workspace-properties-dock-${propertiesLeft ? "right" : "left"}`)?.focus());
+                }
+              }}
+              onPointerDown={(event) => {
+                if (compactShell || event.button !== 0) return;
+                propertiesDrag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={(event) => {
+                const drag = propertiesDrag.current;
+                if (!drag || drag.id !== event.pointerId || drag.moved || Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 8) return;
+                drag.moved = true;
+                setPropertiesDock("drag");
+              }}
+              onPointerUp={(event) => {
+                const drag = propertiesDrag.current;
+                if (!drag || drag.id !== event.pointerId) return;
+                propertiesDrag.current = null;
+                if (!drag.moved) return;
+                propertiesDropClick.current = true;
+                window.setTimeout(() => { propertiesDropClick.current = false; }, 0);
+                const target = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-properties-dock-side]");
+                const side = target?.getAttribute("data-properties-dock-side");
+                closePropertiesDock(side === "left" || side === "right" ? side : undefined);
+              }}
+              onLostPointerCapture={(event) => {
+                if (propertiesDrag.current?.id !== event.pointerId) return;
+                if (propertiesDrag.current.moved) closePropertiesDock();
+                propertiesDrag.current = null;
+              }}
+              className="ml-auto touch-none rounded p-1 hover:bg-[var(--rds-surface-raised)] focus-visible:ring-2 focus-visible:ring-[var(--rds-focus-ring)]">
+              <Icon name="arrows" className="h-4 w-4" />
+            </button>
+          ) : null}
         </div>
         {shellConfig.defaultRightMode !== "hidden" ? (
           <div className="flex shrink-0 flex-wrap items-center justify-center gap-1 rounded border border-[#313244] bg-[#09090b] p-0.5">
@@ -4985,6 +5560,7 @@ export default function App() {
             <button
               type="button"
               data-testid="right-panel-tools"
+              disabled={Boolean(sms.project)}
               onClick={() => openToolsWorkspace(
                 toolPanelActive === "setup" ? "palette" : toolPanelActive,
                 activeWorkspace === "debug" ? "debug" : "editing",
@@ -5000,32 +5576,86 @@ export default function App() {
           </div>
         ) : null}
       </div>
+      <div ref={setMaterialDock} className="rds-material-dock" />
       <div className="min-h-0 flex-1 overflow-hidden">
-        {rightPanelMode === "tools" ? (
-          <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Tools..." />}>
-            <ToolsPanel
-              onRequestInspector={() => setRightPanelMode("inspector")}
-              initialActive={toolPanelActive}
-              workspace={toolPanelWorkspace}
-              showAdvancedByDefault={toolPanelShowAdvanced}
-            />
-          </Suspense>
-        ) : (
-          <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Inspector..." />}>
-            <InspectorPanel />
-          </Suspense>
-        )}
+        {rightPanelMode === "tools" ? toolsPanelContent : <div className="h-full" ref={floating.propertiesDock} />}
       </div>
     </div>
   ) : null;
 
+  function renderSidePanel(side: "left" | "right") {
+    const left = side === "left";
+    const showProperties = propertiesLeft === left;
+    const available = left ? leftAvailable : rightAvailable;
+    return (
+      <Panel key={side} id={side}
+        panelRef={left ? leftPanelRef : rightPanelRef}
+        defaultSize={available ? `${workspaceDefaultLayout[side]}%` : 0}
+        minSize={available && !focusedShell ? (left ? leftMinimum : rightMinimum) : 0}
+        collapsible={showProperties || !projectPinned || focusedShell}
+        className={`overflow-hidden ${available ? left ? "border-r" : "border-l" : ""} border-[#313244]`}>
+        <div className="h-full min-h-0" inert={!available || focusedShell || hiddenSidePanels[side]}>
+          {showProperties ? inspectorPanelContent
+            : projectPinned ? <div className="h-full" ref={mountProjectPane} /> : null}
+        </div>
+      </Panel>
+    );
+  }
+
   return (
     <div
+      data-platform={sms.project ? "sms" : activeTarget}
       data-density={shellDensity}
       data-shell-persona={shellPersona}
+      data-testid="studio-workspace-shell"
+      data-scene-desk={sceneDesk.desk}
+      data-properties-side={propertiesLeft ? "left" : "right"}
+      data-floating-properties={floating.open.properties ? "true" : "false"}
+      data-floating-timeline={floating.open.timeline ? "true" : "false"}
       className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--rds-surface-panel-strong)] text-[var(--rds-text-primary)]"
     >
-      {showProjectWizard && <ProjectStartWizard
+      {hierarchyPanelContent && createPortal(hierarchyPanelContent, projectPaneHost, "project-pane")}
+      {activeWorkspace === "scene" && createPortal(
+        <HierarchyPanel onOpenProject={() => void handleOpenProject()} />, projectDockHosts.project, "project-tree",
+      )}
+      {activeWorkspace === "scene" && createPortal(
+        <fieldset className="h-full min-w-0" disabled={Boolean(sms.project)}
+          title={sms.project ? "A receita deste round fixa as camadas de cenário e lutadores." : undefined}><LayerPanel /></fieldset>,
+        projectDockHosts.layers, "project-layers",
+      )}
+      {((splitTimeline && !sceneDocks) || floating.open.timeline) && createPortal(timelineContent, floating.hosts.timeline, "studio-timeline")}
+      {(liveInspector || floating.open.properties) && createPortal(
+        <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Inspector..." />}>
+          <InspectorPanel round={sms.project ? {positions: sms.current, edit: sms.edit, busy: sms.busy} : undefined} />
+        </Suspense>,
+        floating.hosts.properties, "studio-properties",
+      )}
+      <Dialog open={layoutNameDraft !== null} title="Salvar disposição" onClose={() => setLayoutNameDraft(null)}
+        testId="workspace-layout-name-dialog">
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (!layoutNameDraft?.trim()) return;
+          saveCurrentLayout(layoutNameDraft);
+          setLayoutNameDraft(null);
+        }} className="flex flex-col gap-3">
+          <label className="flex flex-col gap-1 text-sm">
+            Nome da disposição
+            <input required type="text" maxLength={60} data-rds-dialog-initial-focus data-testid="workspace-layout-name"
+              value={layoutNameDraft ?? ""} onChange={(event) => setLayoutNameDraft(event.target.value)}
+              className="rounded border border-[var(--rds-border-subtle)] bg-[var(--rds-surface-panel)] px-2 py-1" />
+          </label>
+          <p className="text-xs text-[var(--rds-text-secondary)]">Use outro nome para criar um perfil. Salvar com o mesmo nome atualiza o perfil existente.</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="rounded px-2 py-1" onClick={() => setLayoutNameDraft(null)}>Cancelar</button>
+            <button type="submit" data-testid="workspace-layout-name-save" className="rounded bg-[var(--rds-action-primary)] px-2 py-1 text-[var(--rds-on-accent)]">Salvar disposição</button>
+          </div>
+        </form>
+      </Dialog>
+      {sms.chooser}
+      {showPort && projectDirectory && <PlatformPortDialog key={projectDirectory} projectDir={projectDirectory} projectName={projectName || projectDirectory} source={sms.project ? "sms" : activeTarget} onClose={() => setShowPort(false)} />}
+      {showProjectWizard && !smsMode && <ProjectStartWizard
+        onNewSmsFighter={() => { setShowProjectWizard(false); setSmsMode("create"); }}
+        onOpenSmsForge={() => { setShowProjectWizard(false); setSmsMode("open"); }}
         activeProject={Boolean(activeProjectDir)} busy={creatingProject} loading={templatesLoading}
         name={newProjName} target={newProjTarget} templates={projectTemplates}
         selectedTemplate={selectedTemplate} canCreateSelected={Boolean(selectedTemplateAvailability?.readyToCreate)} profiles={externalImportProfiles} selectedProfile={selectedExternalImportProfile}
@@ -5082,7 +5712,8 @@ export default function App() {
                       <select
                         value={projectSettingsDraft.target}
                         onChange={(event) => {
-                          const target = event.currentTarget.value as "megadrive" | "snes";
+                          const target = event.currentTarget.value;
+                          if (target !== "megadrive" && target !== "snes" && target !== "sms") return;
                           setProjectSettingsDraft((current) =>
                             current ? { ...current, target } : current
                           );
@@ -5091,6 +5722,7 @@ export default function App() {
                       >
                         <option value="megadrive">Mega Drive</option>
                         <option value="snes">SNES</option>
+                        <option value="sms">Master System</option>
                       </select>
                     </label>
 
@@ -5106,6 +5738,7 @@ export default function App() {
                             current ? { ...current, region } : current
                           );
                         }}
+                        disabled={projectSettingsDraft.target === "megadrive" && projectSettingsDraft.video_height === 240}
                         className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2 text-xs text-[#cdd6f4]"
                       >
                         <option value="world">World</option>
@@ -5146,11 +5779,17 @@ export default function App() {
                         Video
                       </span>
                       <select
+                        data-testid="project-settings-video-standard"
                         value={projectSettingsDraft.video_standard}
                         onChange={(event) => {
                           const video_standard = event.currentTarget.value;
                           setProjectSettingsDraft((current) =>
-                            current ? { ...current, video_standard } : current
+                            current ? {
+                              ...current,
+                              video_standard,
+                              video_height: video_standard === "ntsc" && current.video_height === 240
+                                ? 224 : current.video_height,
+                            } : current
                           );
                         }}
                         className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2 text-xs text-[#cdd6f4]"
@@ -5160,6 +5799,54 @@ export default function App() {
                       </select>
                     </label>
                   </div>
+
+                  {projectSettingsDraft.target === "megadrive" && (
+                    <fieldset className="space-y-2 text-xs text-[#cdd6f4]">
+                      <legend className="font-semibold">Área de vídeo · Experimental</legend>
+                      <div className="grid gap-3 md:grid-cols-3">
+                        <label className="space-y-1">
+                          <span className="block">Largura</span>
+                          <select
+                            data-testid="project-settings-video-width"
+                            value={projectSettingsDraft.video_width ?? 320}
+                            onChange={(event) => {
+                              const video_width = Number(event.currentTarget.value);
+                              setProjectSettingsDraft(current => current ? { ...current, video_width } : current);
+                            }}
+                            className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2"
+                          >
+                            <option value={320}>H40 · 320 px · 80 sprites</option>
+                            <option value={256}>H32 · 256 px · 64 sprites</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="block">Linhas ativas</span>
+                          <select data-testid="project-settings-video-height" value={projectSettingsDraft.video_height ?? 224}
+                            onChange={event => {
+                              const video_height = Number(event.currentTarget.value);
+                              setProjectSettingsDraft(current => current ? { ...current, video_height,
+                                region: video_height === 240 ? "europe" : current.region } : current);
+                            }} className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2">
+                            <option value={224}>224 linhas</option>
+                            <option value={240} disabled={projectSettingsDraft.video_standard !== "pal"}>240 linhas · PAL Europa</option>
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="block">Varredura</span>
+                          <select data-testid="project-settings-video-interlace" value={projectSettingsDraft.video_interlace ?? 0}
+                            onChange={event => {
+                              const video_interlace = Number(event.currentTarget.value);
+                              setProjectSettingsDraft(current => current ? { ...current, video_interlace } : current);
+                            }} className="h-8 w-full rounded border border-[#313244] bg-[#11111b] px-2">
+                            <option value={0}>Progressiva</option>
+                            <option value={1}>Entrelaçamento 1</option>
+                            <option value={2}>Entrelaçamento 2 · Tiles de 8 × 16</option>
+                          </select>
+                        </label>
+                      </div>
+                      <p className="text-[#a6adc8]">No entrelaçamento 2, novos mapas permitem pintar as 16 linhas de cada tile. Os sprites usam a arte e as animações da Cena, com as linhas duplicadas nos dois campos. Projetos C nativos controlam o VDP pelo código original.</p>
+                    </fieldset>
+                  )}
 
                   <div className="grid gap-3 rounded border border-[#313244] bg-[#11111b] p-3 md:grid-cols-[1fr_10rem_8rem]">
                     <label className="flex items-center gap-2 text-xs font-semibold text-[#cdd6f4]">
@@ -5326,12 +6013,12 @@ export default function App() {
           query={commandPaletteQuery}
           shortcuts={shortcuts}
           onQueryChange={setCommandPaletteQuery}
-          onExecute={(commandId) => {
-            setShowCommandPalette(false);
-            executeAppCommand(commandId);
-          }}
-          onClose={() => setShowCommandPalette(false)}
+          onExecute={executeCommandPaletteEntry}
+          onClose={closeCommandPalette}
           isCommandDisabled={isCommandDisabled}
+          fileStatus={searchProjectAssets && activeProjectDir
+            ? !files ? "Procurando arquivos do projeto…" : files.failed ? "A busca de arquivos está indisponível." : undefined
+            : undefined}
         />
       )}
 
@@ -5346,83 +6033,97 @@ export default function App() {
         />
       )}
 
+      <CommandHint />
       <UnifiedTopBar
         appName="RetroDev Studio"
         appTagline="Workspace adaptativo para autoria, playtest e debug."
         breadcrumbs={breadcrumbItems}
         menuSections={topBarMenuSections}
-        centerContent={
+        primaryContent={
           <>
-            <select
-              aria-label="Target de build"
-              title={`Target atual: ${getTargetLabel(activeTarget)}`}
-              value={activeTarget}
-              disabled={!activeProjectDir}
-              onChange={(event) => void handleSwitchTarget(event.target.value as "megadrive" | "snes")}
-              className={`h-7 shrink-0 rounded-full border px-2 text-[10px] font-bold uppercase transition-colors ${
-                activeTarget === "megadrive"
-                  ? "border-[#a6e3a1]/40 bg-[#a6e3a1] text-[#1e1e2e]"
-                  : "border-[#89b4fa]/40 bg-[#89b4fa] text-[#1e1e2e]"
-              } disabled:cursor-not-allowed disabled:opacity-40`}
-            >
-              <option value="megadrive">MD</option>
-              <option value="snes">SNES</option>
-            </select>
+            <span className="inline-flex shrink-0 items-center gap-1">
+              <Icon
+                name={sms.project || activeTarget === "sms" ? "console-sms" : activeTarget === "snes" ? "console-snes" : "console-megadrive"}
+                size={18}
+              />
+              <select
+                aria-label="Target de build"
+                title={`Target atual: ${sms.project ? "Master System · SDCC" : getTargetLabel(activeTarget)}`}
+                value={sms.project ? "sms" : activeTarget}
+                disabled={!activeProjectDir}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value !== "megadrive" && value !== "snes" && value !== "sms") return;
+                  void handleSwitchTarget(value);
+                }}
+                className={`h-7 shrink-0 rounded-full border px-2 text-[10px] font-bold uppercase transition-colors ${
+                  activeTarget === "megadrive"
+                    ? "border-[#a6e3a1]/40 bg-[#a6e3a1] text-[#1e1e2e]"
+                    : "border-[#89b4fa]/40 bg-[#89b4fa] text-[#1e1e2e]"
+                } disabled:cursor-not-allowed disabled:opacity-40`}
+              >
+                <option value="sms">SMS</option>
+                <option value="megadrive">MD</option>
+                <option value="snes">SNES</option>
+              </select>
+            </span>
             <ToolbarButton
-              icon="studio-game"
+              icon="playtest"
               label={building ? "Compilando…" : "Testar projeto"}
               onClick={() => void handleBuildAndRun()}
-              disabled={building || !activeProjectDir || liveBuildBlocked}
+              disabled={sms.project ? !sms.canBuild : building || !activeProjectDir || liveBuildBlocked}
               accent="success"
               testId="toolbar-build-run"
               title={getShortcutTitle(
                 "build.run",
                 liveBuildBlocked
                   ? buildDisabledReason ?? "Build & Run"
-                  : buildWarningSummary ?? "Build & Run",
+                  : buildWarningSummary ?? "Compilar a revisão atual e iniciar sua ROM",
                 shortcuts
               )}
               describedBy={liveBuildBlocked ? "build-disabled-reason" : undefined}
             />
+          </>
+        }
+        centerContent={
+          <>
             {activeScenePath && projectEntryScenePath && activeScenePath !== projectEntryScenePath ? (
               <ToolbarButton
-                icon="studio-game"
+                icon="playtest"
                 label="Testar esta cena"
                 onClick={() => void handleBuildAndRun({ testScene: activeScenePath })}
-                disabled={building || !activeProjectDir || liveBuildBlocked}
+                disabled={sms.project ? !sms.canBuild : building || !activeProjectDir || liveBuildBlocked}
                 testId="toolbar-build-run-scene"
                 title={`Compila e roda começando pela entrada de '${activeScenePath}', só nesta ROM de teste. O jogo continua começando em '${projectEntryScenePath}'.`}
               />
             ) : null}
-            <ToolbarButton
+            {!transportAtGame && <div role="group" aria-label="Sessão de emulação" className="rds-command-group">
+            <ToolbarButton icon="gamepad" iconOnly title={getShortcutTitle("emulator.play", "Abrir a sessão de teste atual", shortcuts)}
               label="Continuar teste"
               onClick={() => void handlePlay()}
               disabled={!emulatorLoaded || building}
             />
+            {stopSessionButton}
             <ToolbarButton
-              label="Parar" icon="square"
-              testId="toolbar-emulator-stop"
-              onClick={() => void handleEmulatorStop()}
-              disabled={!emulatorLoaded}
-              accent="danger"
-            />
-            <ToolbarButton
-              icon={emulPaused ? "play" : "pause"}
+              iconOnly icon={emulPaused ? "play" : "pause"}
               label={emulPaused ? "Retomar" : "Pausar"}
               testId="toolbar-emulator-pause"
               onClick={handleEmulatorPause}
               disabled={!emulatorLoaded}
             />
-            <ToolbarButton
+            </div>}
+            <div role="group" aria-label="Imagens do projeto" className="rds-command-group">
+            <ToolbarButton icon="camera" iconOnly
               label="Capturar cena"
               testId="toolbar-capture-rom-scene"
               onClick={() => void handleCaptureRomScene()}
               disabled={!emulatorLoaded || !activeProjectDir}
               title="Grava a tela atual do jogo (planos e sprites lidos do VDP) como cena do projeto"
             />
-            <ToolbarButton icon="studio-art" label="Imagem" testId="toolbar-add-image"
+            <ToolbarButton icon="studio-art" iconOnly label="Imagem" testId="toolbar-add-image"
               title="Adicionar imagem: cole com Ctrl+V ou solte uma imagem/GIF na cena"
               disabled={!activeProjectDir} onClick={() => window.dispatchEvent(new Event("rds:choose-image"))} />
+            </div>
             {activeProjectDir ? (
             <div data-testid="toolbar-build-status" className="relative shrink-0">
               <button type="button" popoverTarget="studio-build-details" data-testid="toolbar-build-details-open"
@@ -5574,7 +6275,7 @@ export default function App() {
             </div>
             ) : null}
             {activeProjectDir ? <SceneSaveStatusChip /> : null}
-            <ToolbarButton icon="save" label="Salvar" testId="toolbar-save" disabled={!activeProjectDir}
+            <ToolbarButton icon="save" iconOnly label="Salvar" testId="toolbar-save" disabled={sms.project ? sms.busy || !sms.dirty : !activeProjectDir}
               onClick={() => void handleSaveScene()} title={getShortcutTitle("scene.save", "Salvar cena ativa", shortcuts)} />
             {sceneDraftState.status === "confirmed" && sceneDraftState.savedAt && sceneDraftState.revision === sceneRevision ? (
               <span
@@ -5584,6 +6285,18 @@ export default function App() {
               >
                 Rascunho {new Date(sceneDraftState.savedAt).toLocaleTimeString()}
               </span>
+            ) : null}
+            {!showProjectWizard && !focusedShell && shellPersona !== "guiado" && workspaceGuide &&
+              activeWorkspace !== "artstudio" && activeWorkspace !== "retrofx" ? (
+              <>
+                <button type="button" popoverTarget="studio-workspace-help" data-testid="workspace-guide-open"
+                  aria-label="Guia desta área" data-tool-hint="Guia desta área" className="rds-command-icon">
+                  <Icon name="info-circle" size={18} />
+                </button>
+                <div key={workspaceMeta.id} id="studio-workspace-help" popover="auto" className="rds-guide-popover">
+                  <WorkspaceGuideCard guide={workspaceGuide} />
+                </div>
+              </>
             ) : null}
             <StudioAppearancePicker />
             <details className="relative shrink-0">
@@ -5636,15 +6349,24 @@ export default function App() {
             </div>
             </details>
             <ToolbarButton
-              label={focusedShell ? "Sair do foco" : "Focus"}
+              iconOnly icon="dock-layout" label={focusedShell ? "Sair do modo foco" : "Focar área de trabalho"}
               onClick={toggleFocusMode}
-              title={getShortcutTitle("layout.focus", "Maximizar ou restaurar a area central", shortcuts)}
+              title={getShortcutTitle("layout.focus", "Recolher ou restaurar os painéis do editor", shortcuts)}
+              testId="workspace-focus"
             />
             <ToolbarButton
-              label="Console"
+              iconOnly icon="terminal" label="Console"
               onClick={toggleConsole}
               title={getShortcutTitle("console.open", "Abrir Console", shortcuts)}
             />
+            {isDesktopWindow && !(/linux/i.test(navigator.userAgent) && ["artstudio", "explorer"].includes(activeWorkspace)) && (
+              <div role="group" aria-label="Controles da janela" className="flex shrink-0 items-center gap-1 border-s border-[var(--rds-border-subtle)] ps-2">
+                {DESKTOP_WINDOW_ACTIONS.map((action) => (
+                  <ToolbarButton key={action.id} iconOnly icon={action.icon} label={action.label}
+                    testId={`toolbar-window-${action.id}`} onClick={() => void runWindowAction(action)} />
+                ))}
+              </div>
+            )}
           </>
         }
       />
@@ -5728,114 +6450,134 @@ export default function App() {
           activeWorkspace={activeWorkspace}
           onOpenWorkspace={(workspace) => handleWorkspaceSelect(workspace)}
           onOpenPalette={() => openToolsWorkspace("palette", "editing")}
-          onOpenInspector={() => setRightPanelMode("inspector")}
+          onOpenInspector={openPropertiesWorkspace}
           onTest={() => void handleBuildAndRun()}
         />
       ) : null}
-      {!showProjectWizard &&
-        !focusedShell &&
-        !compactShell &&
-        shellPersona !== "guiado" &&
-        workspaceGuide &&
-        activeWorkspace !== "artstudio" &&
-        activeWorkspace !== "retrofx" && (
-        <WorkspaceGuideCard key={workspaceMeta.id} guide={workspaceGuide} />
-      )}
-
-      {!showProjectWizard ? <StudioContextBar compact={compactShell} /> : null}
+      {!showProjectWizard ? <StudioContextBar compact={compactShell} fileBreadcrumb={activeWorkspace === "explorer" ? explorerBreadcrumb : null} buildFreshness={sms.project ? sms.buildFreshness : undefined} /> : null}
       {showDelivery ? <DeliveryPanel onClose={() => setShowDelivery(false)} /> : null}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <aside
-          data-testid="workspace-activity-bar"
-          aria-label="Áreas do projeto"
-          className="flex w-[88px] shrink-0 flex-col border-r border-[#27272a] bg-[#09090b]"
-        >
-          <div className="flex flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto px-1.5 py-3">
-            {WORKSPACE_GROUPS.map((group) => {
-              const groupItems = WORKSPACE_ITEMS.filter(
-                (workspace) =>
-                  workspace.group === group.id &&
-                  isSurfaceVisibleForPersona(workspace, shellPersona)
-              );
-              if (groupItems.length === 0) {
-                return null;
-              }
-              return (
-                <div
-                  key={group.id}
-                  data-testid={`workspace-rail-group-${group.id}`}
-                  className="shrink-0 overflow-hidden rounded-2xl border border-[#18181b] bg-[#0b1120] px-1 py-1.5"
-                >
-                  <p
-                    className="truncate px-1 text-center text-[8px] font-semibold uppercase text-[#475569]"
-                    title={group.label}
-                  >
-                    {group.label}
-                  </p>
-                  <div className="mt-1 flex flex-col items-center gap-2.5">
-                    {groupItems.map((workspace) => (
-                      <WorkspaceRailButton
-                        key={workspace.id}
-                        icon={workspace.icon}
-                        label={workspace.label}
-                        active={activeWorkspace === workspace.id}
-                        title={workspace.description}
-                        workspace={workspace.id}
-                        badge={workspace.badge}
-                        testId={`workspace-rail-${workspace.id}`}
-                        onClick={() => handleWorkspaceSelect(workspace.id)}
-                      />
-                    ))}
-                  </div>
-                </div>
-              );
+      {showSceneHistory && activeProjectDir ? <SceneHistoryDialog onClose={() => setShowSceneHistory(false)} /> : null}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <WorkspaceActivityBar activeWorkspace={activeWorkspace} handleWorkspaceSelect={handleWorkspaceSelect}
+          unavailable={sms.project ? sms.unavailable : undefined}
+          visible={workspace => Boolean(sms.project) || showAllAreas || isSurfaceVisibleForPersona(workspace, shellPersona)}
+          projectControls={projectPaneAvailable ? (
+            <div data-project-pane className="rds-project-pane-controls">
+              <button type="button" ref={projectPaneTrigger} data-testid="workspace-project-toggle"
+                className="rds-dock-entry" aria-expanded={projectTemporary || (projectPinned && projectDockVisible)}
+                aria-controls={projectPinned && sceneDocks ? "scene-custom-docks"
+                  : projectTemporary || projectPinned ? "workspace-project-pane" : undefined}
+                onClick={(event) => {
+                  if (projectPinned) changeProjectPin(!projectDockVisible);
+                  else if (projectTemporary) closeProjectPeek();
+                  else {
+                    setProjectPeek(true);
+                    if (event.detail === 0) requestAnimationFrame(() => {
+                      projectPaneHost.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
+                    });
+                  }
+                }}>
+                <Icon name="studio-files" size={20} /><span>Projeto e camadas</span>
+              </button>
+              {(projectTemporary || projectPinned) && (
+                <button type="button" className="rds-project-pane-pin" aria-pressed={projectPinned}
+                  data-testid="workspace-project-pin" onClick={() => changeProjectPin(!projectPinned)}>
+                  <Icon name="pin" size={14} /><span>Fixar</span>
+                </button>
+              )}
+            </div>
+          ) : undefined}>
+          <div className="flex shrink-0 flex-wrap justify-center gap-1 border-t border-[var(--rds-border-subtle)] p-1.5">
+            {activeWorkspace === "scene" && !focusedShell && !sceneDocks && (
+              <button type="button" title="Personalizar painéis do espaço de trabalho" data-testid="workspace-customize-docks"
+                className="rds-dock-entry"
+                onClick={customizeSceneDocks}>
+                <Icon name="dock-layout" size={20} /><span>Espaço de trabalho</span>
+              </button>
+            )}
+            {WORKSPACE_ITEMS.some((workspace) => !isSurfaceVisibleForPersona(workspace, shellPersona)) ? (
+              <button type="button" aria-pressed={showAllAreas} data-testid="workspace-show-all-areas"
+                onClick={() => setShowAllAreas((visible) => !visible)}
+                className="w-full rounded px-1 py-1 text-[10px] font-semibold focus-visible:ring-2 focus-visible:ring-[var(--rds-focus-ring)]">
+                {showAllAreas ? "Áreas do modo" : "Todas as áreas"}
+              </button>
+            ) : null}
+            {!compactShell && !focusedShell && !sceneDocks ? (["left", "right"] as const).map((side) => {
+              if (!(side === "left" ? leftAvailable : rightAvailable)) return null;
+              const isProperties = propertiesLeft === (side === "left");
+              if (!isProperties) return null;
+              const name = activeWorkspace === "debug" ? "Ferramentas" : "Propriedades";
+              const expanded = !hiddenSidePanels[side];
+              const label = `${expanded ? "Recolher" : "Fixar"} ${name}`;
+              return <button key={side} type="button" title={label} aria-label={label} aria-expanded={expanded} aria-controls={side}
+                data-testid={`workspace-sidebar-${side}`} onClick={() => sidebarAction(side)}
+                className="rounded p-1 text-[var(--rds-text-secondary)] hover:text-[var(--rds-text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--rds-focus-ring)]">
+                <Icon name={expanded ? "sidebar-collapse" : "sidebar-expand"} className="h-4 w-4" />
+              </button>;
+            }) : null}
+          </div>
+        </WorkspaceActivityBar>
+
+        {activeWorkspace === "scene" && !focusedShell && propertiesDock ? (
+          <div id="workspace-properties-dock-targets" role="group" aria-label="Destino de Propriedades"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.stopPropagation();
+              closePropertiesDock();
+            }}
+            className="pointer-events-none absolute inset-x-2 top-3 z-40 ml-[88px] flex justify-between gap-2">
+            {(["left", "right"] as const).map((side) => {
+              const current = propertiesLeft === (side === "left");
+              return <button key={side} type="button" id={`workspace-properties-dock-${side}`}
+                data-properties-dock-side={side} data-current={current} aria-current={current || undefined}
+                onClick={() => closePropertiesDock(side)}
+                className="pointer-events-auto rounded-lg border-2 border-dashed border-[var(--rds-focus-ring)] bg-[var(--rds-surface-panel-strong)] px-3 py-2 text-xs font-semibold shadow-xl focus-visible:ring-2 focus-visible:ring-[var(--rds-focus-ring)]">
+                {side === "left" ? "Encaixar à esquerda" : "Encaixar à direita"}{current ? " · atual" : ""}
+              </button>;
             })}
           </div>
-        </aside>
-
-        {compactShell ? (
-          <div data-testid="compact-workspace-shell" className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            <div role="tablist" aria-label="Painéis do workspace" className="flex shrink-0 overflow-x-auto border-b border-[#313244] bg-[#111827]">
-              {compactTabs.map(([panel, label], index) => (
-                <button
-                  key={panel}
-                  id={`compact-shell-tab-${panel}`}
-                  type="button"
-                  role="tab"
-                  data-testid={`compact-shell-tab-${panel}`}
-                  aria-selected={compactVisiblePanel === panel}
-                  aria-controls="compact-shell-panel"
-                  tabIndex={compactVisiblePanel === panel ? 0 : -1}
-                  onClick={() => setCompactPanel(panel)}
-                  onKeyDown={(event) => {
-                    let nextIndex: number;
-                    if (event.key === "ArrowRight") nextIndex = (index + 1) % compactTabs.length;
-                    else if (event.key === "ArrowLeft") nextIndex = (index - 1 + compactTabs.length) % compactTabs.length;
-                    else if (event.key === "Home") nextIndex = 0;
-                    else if (event.key === "End") nextIndex = compactTabs.length - 1;
-                    else return;
-                    event.preventDefault();
-                    const nextPanel = compactTabs[nextIndex][0];
-                    setCompactPanel(nextPanel);
-                    document.getElementById(`compact-shell-tab-${nextPanel}`)?.focus();
-                  }}
-                  className={`shrink-0 px-3 py-1.5 text-[11px] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--rds-focus-ring)] ${
-                    compactVisiblePanel === panel ? "border-b-2 border-[var(--rds-action-primary)] text-[var(--rds-text-primary)]" : "text-[var(--rds-text-secondary)]"
-                  }`}
-                >
-                  {label}
-                </button>
+        ) : null}
+        {sceneDocks ? (
+          <SceneWorkspaceDock layout={sceneDocks} showProjectPanels={projectPinned} projectHosts={projectDockHosts}
+            canvasToolsHost={canvasToolsHost} profiles={savedProfiles} onLoadProfile={restoreLayoutProfile}
+            onSaveProfile={() => setLayoutNameDraft("")}
+            onChange={(docks, selected) => {
+              const projectTab = selected === "layers" ? "layers" : selected === "project" ? "scene" : undefined;
+              const pin = (selected === "project" || selected === "layers") && docks.destinations[selected] !== "hidden";
+              if (pin) closeProjectPeek();
+              setSceneDesk((current) => ({
+                ...current, docks,
+                projectTab: projectTab ?? current.projectTab,
+                projectPinned: pin || current.projectPinned,
+              }));
+            }}
+            onReset={() => setSceneDesk((current) => ({ ...current, docks: undefined }))}
+            canvas={workspaceEditor}
+            panels={{
+              project: null,
+              layers: null,
+              colors: <div className="h-full overflow-auto">{sms.project ? sms.palettes : <PaletteSummary />}</div>,
+              properties: <div className="flex h-full min-h-0 flex-col">
+                <div ref={setMaterialDock} className="rds-material-dock" />
+                <div className="min-h-0 flex-1 overflow-hidden" ref={floating.propertiesDock} />
+              </div>,
+              tools: sceneDocks.destinations.tools !== "hidden" ? <div className="h-full min-h-0 overflow-auto">{toolsPanelContent}</div> : null,
+              timeline: timelineContent,
+            }}
+          />
+        ) : compactShell ? (
+          <div className="flex min-w-0 flex-1">
+            {projectPinned && <div className={`rds-project-pane-compact ${propertiesLeft ? "order-last" : ""}`} ref={mountProjectPane} />}
+            <div data-testid="compact-workspace-shell" className="flex min-w-0 flex-1 flex-col overflow-hidden">
+              <WorkspaceTabs name="compact-shell" label="Painéis do workspace" tabs={compactTabs}
+                value={compactVisiblePanel} onChange={setCompactPanel} />
+              {(["canvas", "inspector"] as const).map((panel) => (
+                <div key={panel} id={`compact-shell-panel-${panel}`} role="tabpanel"
+                  aria-labelledby={`compact-shell-tab-${panel}`} hidden={compactVisiblePanel !== panel}
+                  className="min-h-0 min-w-0 flex-1 overflow-hidden">
+                  {panel === "canvas" ? workspacePanelContent : inspectorPanelContent}
+                </div>
               ))}
-            </div>
-            <div
-              id="compact-shell-panel"
-              role="tabpanel"
-              aria-labelledby={`compact-shell-tab-${compactVisiblePanel}`}
-              className="min-h-0 min-w-0 flex-1 overflow-hidden"
-            >
-              {compactVisiblePanel === "hierarchy" ? (
-                <div className="flex h-full min-h-0 flex-col">{hierarchyPanelContent}</div>
-              ) : compactVisiblePanel === "inspector" ? inspectorPanelContent : workspacePanelContent}
             </div>
           </div>
         ) : (
@@ -5843,54 +6585,44 @@ export default function App() {
           id="retrodev-layout"
           orientation="horizontal"
           groupRef={panelGroupRef}
+          elementRef={panelGroupElement}
+          defaultLayout={workspaceDefaultLayout}
           className="min-w-0 flex flex-1 overflow-hidden"
-          defaultLayout={defaultLayout}
-          onLayoutChanged={(layout) => {
-            if (!focusedShell) {
-              lastNonFocusLayoutRef.current = {
-                left: layout.left ?? 0,
-                center: layout.center ?? 100,
-                right: layout.right ?? 0,
-              };
+          onPointerDownCapture={(event) => {
+            if (event.target instanceof Element && event.target.closest("[data-separator]")?.closest("[data-group]") === event.currentTarget) {
+              draggedLayoutRef.current = layoutRevision;
             }
-            onLayoutChanged(layout);
+          }}
+          onLayoutChanged={(layout) => {
+            updateHiddenSidePanels(layout);
+            if (!focusedShell && settledLayoutRef.current === layoutRevision && draggedLayoutRef.current === layoutRevision) {
+              draggedLayoutRef.current = null;
+              const next = { left: layout.left ?? 0, center: layout.center ?? 100, right: layout.right ?? 0 };
+              rememberLayout(layoutWithProjectWidth(next));
+            }
           }}
         >
-          <Panel
-            id="left"
-            panelRef={leftPanelRef}
-            defaultSize={shellConfig.panels.left}
-            minSize={shellConfig.showLeft && !focusedShell && shellWidth >= 960 ? "200px" : 0}
-            collapsible
-            className="flex flex-col overflow-hidden border-r border-[#313244]"
-          >
-            {hierarchyPanelContent}
-          </Panel>
-          <LayoutSplitter />
-          <Panel id="center" minSize={shellWidth < 960 ? 0 : 20} className="overflow-hidden">
+          {renderSidePanel("left")}
+          <LayoutSplitter key="divider-left" id="workspace-divider-left" disabled={focusedShell || !leftAvailable}
+            onResizeIntent={(intent) => sidebarAction("left", intent)} />
+          <Panel id="center" key="center" minSize="20%" className="overflow-hidden">
             {workspacePanelContent}
           </Panel>
-          <LayoutSplitter />
-          <Panel
-            id="right"
-            panelRef={rightPanelRef}
-            defaultSize={shellConfig.panels.right}
-            minSize={shellConfig.showRight && !focusedShell ? (shellWidth < 960 ? "260px" : "320px") : 0}
-            collapsible
-            className="overflow-hidden border-l border-[#313244]"
-          >
-            {inspectorPanelContent}
-          </Panel>
+          <LayoutSplitter key="divider-right" id="workspace-divider-right" disabled={focusedShell || !rightAvailable}
+            onResizeIntent={(intent) => sidebarAction("right", intent)} />
+          {renderSidePanel("right")}
         </Group>
         )}
+        {projectTemporary && <div className="rds-project-pane-peek" data-side={projectSide}
+          data-project-pane ref={mountProjectPane} />}
       </div>
 
       <ProductionStatusBar
-        buildStatus={buildStatus}
-        importStatus={importStatus}
-        emulationStatus={emulationStatus}
-        hardwareSummary={hardwareSummary}
-        lastMessage={lastConsoleMessage}
+        buildStatus={sms.project ? sms.busy ? "em andamento" : sms.currentCartridge ? "ROM compilada" : "pronto para compilar" : buildStatus}
+        importStatus={sms.project ? "Master System · SDCC" : importStatus}
+        emulationStatus={sms.project && sms.session?.source.kind === "emulicious" ? "Emulicious" : emulationStatus}
+        hardwareSummary={sms.project ? "Master System · 256 × 192 · 2 paletas" : hardwareSummary}
+        lastMessage={sms.project ? sms.error || sms.status : lastConsoleMessage}
         onOpenDetails={() => {
           if (!consoleVisible) {
             toggleConsole();

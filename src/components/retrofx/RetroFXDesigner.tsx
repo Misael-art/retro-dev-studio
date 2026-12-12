@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { useEditorStore } from "../../core/store/editorStore";
+import WaveBandEditor from "./WaveBandEditor";
 import type {
   RetroFXConfig,
   RetroFXParallaxLayer,
@@ -411,7 +412,41 @@ function RetroFXBuildPlanCard({
   );
 }
 
-export default function RetroFXDesigner() {
+function EffectHeader({ children }: { children: ReactNode }) {
+  return <div className="border-b border-[#313244] bg-[var(--rds-surface-panel)] px-3 py-1">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-xs font-semibold text-[var(--rds-text-primary)]">RetroFX <small>Experimental</small></h2>
+      <div role="group" aria-label="Tipo de efeito" className="flex flex-wrap items-center gap-1">{children}</div>
+    </div>
+  </div>;
+}
+
+export default function RetroFXDesigner({ round }: { round?: { impact: ReactNode; openMotion: () => void } } = {}) {
+  if (!round) return <SceneRetroFXDesigner />;
+  const rasterReason = "A receita usa faixas de raster fixas para respeitar o orçamento do VDP.";
+  const waveReason = "O emissor de Ondular usa a tabela de rolagem por linha do Mega Drive.";
+  return <div className="flex h-full w-full flex-col overflow-auto bg-[var(--rds-surface-panel)]">
+    <EffectHeader>
+      <span className="rounded-full bg-[#cba6f7] px-3 py-1.5 text-xs font-semibold text-[#111827]">Impacto</span>
+      <button type="button" data-testid="retrofx-tab-parallax" className="rounded-full border px-3 py-1.5 text-xs"
+        onClick={round.openMotion}>Paralaxe no Canvas</button>
+      <button type="button" data-testid="retrofx-tab-raster" className="rounded-full border px-3 py-1.5 text-xs disabled:opacity-55"
+        disabled title={rasterReason}>Raster livre</button>
+      <button type="button" data-testid="retrofx-tab-wave" className="rounded-full border px-3 py-1.5 text-xs disabled:opacity-55"
+        disabled title={waveReason}>Ondular</button>
+    </EffectHeader>
+    {round.impact}
+    <details className="px-3 pb-3 text-xs">
+      <summary className="cursor-pointer">Disponibilidade dos efeitos neste projeto</summary>
+      <dl className="mt-2 grid gap-1">
+        <dt className="font-semibold">Raster livre</dt><dd>{rasterReason}</dd>
+        <dt className="font-semibold">Ondular</dt><dd>{waveReason}</dd>
+      </dl>
+    </details>
+  </div>;
+}
+
+function SceneRetroFXDesigner() {
   const activeProjectDir = useEditorStore((state) => state.activeProjectDir);
   const activeScene = useEditorStore((state) => state.activeScene);
   const activeScenePath = useEditorStore((state) => state.activeScenePath);
@@ -422,7 +457,9 @@ export default function RetroFXDesigner() {
   const [raster, setRaster] = useState<RetroFXRasterLine[]>(() =>
     cloneRetroFXConfig(useEditorStore.getState().activeScene?.retrofx).raster_lines
   );
-  const [tab, setTab] = useState<"parallax" | "raster">("parallax");
+  const target = useEditorStore((state) => state.activeTarget);
+  const [tab, setTab] = useState<"parallax" | "raster" | "wave">("parallax");
+  const activeTab = tab === "wave" && target !== "megadrive" ? "parallax" : tab;
   const [saving, setSaving] = useState(false);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(() =>
     cloneRetroFXConfig(useEditorStore.getState().activeScene?.retrofx).parallax_layers[0]?.id ?? null
@@ -463,7 +500,7 @@ export default function RetroFXDesigner() {
   }, [parallax, selectedLayerId]);
 
   useEffect(() => {
-    if (!previewPlaying) {
+    if (!previewPlaying || activeTab !== "parallax") {
       previewLastTimeRef.current = null;
       return;
     }
@@ -483,7 +520,7 @@ export default function RetroFXDesigner() {
     return () => {
       cancelAnimationFrame(rafId);
     };
-  }, [previewPlaying]);
+  }, [activeTab, previewPlaying]);
 
   function updateParallax(id: string, patch: Partial<RetroFXParallaxLayer>) {
     setParallax((items) => items.map((item) => (item.id === id ? { ...item, ...patch } : item)));
@@ -549,6 +586,7 @@ export default function RetroFXDesigner() {
         const nextRetroFX = {
           parallax_layers: structuredClone(parallax),
           raster_lines: structuredClone(raster),
+          wave: state.activeScene.retrofx?.wave,
         };
 
         return {
@@ -580,47 +618,34 @@ export default function RetroFXDesigner() {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[#090d16]">
-      <div className="border-b border-[#313244] bg-[linear-gradient(180deg,#111827,#0b1220)] px-4 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#cba6f7]">
-              RetroFX Experimental
-            </div>
-            <div className="mt-1 text-sm font-semibold text-[#e5e7eb]">
-              Editor visual de profundidade e movimento
-            </div>
-            <div className="mt-1 text-[12px] text-[#94a3b8]">
-              Camadas mais distantes se movem mais devagar. Ajuste no painel e veja o impacto imediatamente no preview.
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 rounded-full border border-[#313244] bg-[#11111b] p-1">
-            {(["parallax", "raster"] as const).map((currentTab) => (
+      <EffectHeader>
+            {(["parallax", "raster", "wave"] as const).filter((item) => item !== "wave" || target === "megadrive").map((currentTab) => (
               <button
                 key={currentTab}
+                type="button"
+                data-testid={`retrofx-tab-${currentTab}`}
+                aria-pressed={activeTab === currentTab}
                 className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  tab === currentTab
+                  activeTab === currentTab
                     ? "bg-[#cba6f7] text-[#111827]"
                     : "text-[#94a3b8] hover:bg-[#1f2937] hover:text-[#e5e7eb]"
                 }`}
                 onClick={() => setTab(currentTab)}
               >
-                {currentTab === "parallax" ? "Parallax" : "Raster"}
+                {{ parallax: "Parallax", raster: "Raster", wave: "Ondular" }[currentTab]}
               </button>
             ))}
-          </div>
-        </div>
-      </div>
+      </EffectHeader>
 
-      {tab === "parallax" ? (
+      {activeTab === "wave" ? <WaveBandEditor key={JSON.stringify([activeProjectDir, activeScenePath])} /> : activeTab === "parallax" ? (
         <div className="grid min-h-0 flex-1 gap-3 p-3 xl:grid-cols-[320px_minmax(0,1fr)_340px]">
           <section className="flex min-h-0 flex-col overflow-hidden rounded-3xl border border-[#313244] bg-[linear-gradient(180deg,#111827,#0b1220)] shadow-[0_18px_50px_rgba(0,0,0,0.22)]">
             <div className="border-b border-[#1f2937] px-4 py-3">
               <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#7dd3fc]">
-                Layers
+                Editor visual de profundidade e movimento · Layers
               </div>
               <div className="mt-1 text-[12px] leading-5 text-[#94a3b8]">
-                Arraste para reorganizar a profundidade. O topo da lista fica mais distante.
+                Camadas mais distantes se movem mais devagar. Arraste para reorganizar a profundidade. O topo da lista fica mais distante.
               </div>
             </div>
 

@@ -1,3 +1,4 @@
+import { studioFrame, type StudioVideoTarget } from "./studioVideoMode";
 import type { CameraAdvancedConfig, CameraArea, CameraComponent, CameraPattern, Entity, Scene, VisualCameraConfig } from "./ipc/sceneService";
 
 export const CAMERA_PATTERNS: { id: CameraPattern; name: string; description: string; motion: string }[] = [
@@ -25,13 +26,11 @@ export function reusableCameraConfig(config: VisualCameraConfig, scene: Scene): 
 export const cameraFollows = (v: VisualCameraConfig) => ["platformer","exploration","rooms","beat_em_up"].includes(v.pattern) || (v.pattern==="sequence" && cameraAdvanced(v).return_to_target);
 export function compareCameraIds(a:string,b:string){const aa=Array.from(a),bb=Array.from(b);for(let i=0;i<Math.min(aa.length,bb.length);i++){const d=aa[i].codePointAt(0)!-bb[i].codePointAt(0)!;if(d)return d;}return aa.length-bb.length;}
 
-export function cameraFrame(target: "megadrive" | "snes") {
-  return { width: target === "snes" ? 256 : 320, height: 224 };
-}
+export const cameraFrame = studioFrame;
 
 /** Camera/HUD/guide positions cannot enlarge navigable geometry. */
-export function cameraWorldArea(scene: Scene, target: "megadrive" | "snes"): CameraArea {
-  const frame = cameraFrame(target);
+export function cameraWorldArea(scene: Scene, target: StudioVideoTarget, megadriveWidth?: number, megadriveHeight?: number): CameraArea {
+  const frame = cameraFrame(target, megadriveWidth, megadriveHeight);
   const boxes: CameraArea[] = [];
   if (scene.collision_map) {
     const c = scene.collision_map;
@@ -50,11 +49,11 @@ export function cameraWorldArea(scene: Scene, target: "megadrive" | "snes"): Cam
     height: Math.max(...boxes.map(b => b.y + b.height)) - y };
 }
 
-export function cameraPreset(pattern: CameraPattern, bounds: CameraArea, target: "megadrive" | "snes"): VisualCameraConfig {
-  const frame = cameraFrame(target);
+export function cameraPreset(pattern: CameraPattern, bounds: CameraArea, target: StudioVideoTarget, megadriveWidth?: number, megadriveHeight?: number): VisualCameraConfig {
+  const frame = cameraFrame(target, megadriveWidth, megadriveHeight);
   const side=pattern==="platformer"||pattern==="beat_em_up";
   return { version: 1, active: true, pattern, anchor_x: 0, anchor_y: 0,
-    screen_x: Math.round(frame.width * (side ? 0.4 : 0.5)), screen_y: 112,
+    screen_x: Math.round(frame.width * (side ? 0.4 : 0.5)), screen_y: target === "megadrive" ? frame.height / 2 : 112,
     horizontal: true, vertical: pattern!=="beat_em_up", response_x: pattern === "fixed" ? 1 : 8,
     response_y: side ? 12 : 8,
     dead_zone_x: pattern === "exploration" ? 24 : 0,
@@ -104,7 +103,7 @@ export function cameraPointerPoint(client: { x: number; y: number }, rect: { lef
     y: Math.round(area.y + Math.max(0, Math.min(area.height, (client.y - top) / scale))) };
 }
 
-export function cameraValidation(camera: CameraComponent, scene: Scene, target: "megadrive" | "snes", origin?:{x:number;y:number}, ownerId?:string): string[] {
+export function cameraValidation(camera: CameraComponent, scene: Scene, target: StudioVideoTarget, origin?:{x:number;y:number}, ownerId?:string, megadriveWidth?:number, megadriveHeight?:number): string[] {
   const v = camera.visual;
   if (!v) return [];
   const errors: string[] = [];
@@ -113,7 +112,7 @@ export function cameraValidation(camera: CameraComponent, scene: Scene, target: 
       !scene.entities.some(e => e.entity_id === camera.follow_entity && e.components?.sprite)) errors.push("Escolha um personagem com imagem da cena.");
   if (cameraConflict(scene)) errors.push("A cena usa comandos antigos de câmera/rolagem ou lógica externa. Remova esses comandos antes da conversão visual.");
   if (scene.entities.some(e => (e.components?.tilemap?.scroll_x ?? 0) !== 0 || (e.components?.tilemap?.scroll_y ?? 0) !== 0)) errors.push("Zere os deslocamentos antigos do cenário antes de usar a câmera visual. Posicione o cenário pela sua posição na cena.");
-  const frame = cameraFrame(target);
+  const frame = cameraFrame(target, megadriveWidth, megadriveHeight);
   const ints = [v.anchor_x,v.anchor_y,v.screen_x,v.screen_y,v.response_x,v.response_y,v.dead_zone_x,v.dead_zone_y,v.look_ahead,v.max_speed,v.speed,
     v.bounds.x,v.bounds.y,v.bounds.width,v.bounds.height,camera.offset_x ?? 0,camera.offset_y ?? 0,origin?.x??0,origin?.y??0];
   if (ints.some(n => !Number.isInteger(n) || Math.abs(n) > 16000)) errors.push("Use valores inteiros entre −16000 e 16000.");
@@ -160,11 +159,11 @@ function approach(current: number, desired: number, dead: number, response: numb
 
 /** Integer formula also emitted by compiler/camera_runtime.rs. No entity mutations. */
 export function sampleCamera(camera: CameraComponent, origin: { x: number; y: number },
-  targetPoint: { x: number; y: number } | null, target: "megadrive" | "snes", previous = initialCameraSample(), fps = 60,
-  targets:Record<string,{x:number;y:number}>={}): CameraSample {
+  targetPoint: { x: number; y: number } | null, target: StudioVideoTarget, previous = initialCameraSample(), fps = 60,
+  targets:Record<string,{x:number;y:number}>={}, megadriveWidth?: number, megadriveHeight?: number): CameraSample {
   const v = camera.visual;
   if (!v) return previous;
-  const frame = cameraFrame(target);
+  const frame = cameraFrame(target, megadriveWidth, megadriveHeight);
   const a = cameraAdvanced(v);
   const baseX = Math.trunc(origin.x + (camera.offset_x ?? 0));
   const baseY = Math.trunc(origin.y + (camera.offset_y ?? 0));

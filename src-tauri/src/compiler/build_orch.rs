@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -12,7 +13,7 @@ use crate::compiler::build_provenance::{
     SOURCE_MAP_FILE_NAME,
 };
 use crate::compiler::sgdk_emitter::{
-    emit_sgdk_with_collision, sprite_resource_pages, SGDK_SPRITE_CANVAS_MAX_PIXELS,
+    emit_sgdk_with_video, sprite_resource_pages, SGDK_SPRITE_CANVAS_MAX_PIXELS,
 };
 use crate::compiler::snes_emitter::emit_snes_with_collision;
 use crate::core::diagnostics::{build_diagnostics_from_log, ActionableDiagnostic};
@@ -193,6 +194,7 @@ fn is_sgdk_compatibility_source(source_kind: Option<&str>) -> bool {
 fn build_sgdk_compatibility_profile(
     scene: &Scene,
     source_kind: Option<&str>,
+    video: md_profile::MdVideoProfile,
 ) -> Option<SgdkCompatibilityProfile> {
     if !is_sgdk_compatibility_source(source_kind) {
         return None;
@@ -211,7 +213,7 @@ fn build_sgdk_compatibility_profile(
             culled_sprite_count: 0,
         }]
     } else {
-        let conservative_window = md_profile::MD_SPRITES_PER_SCANLINE as usize;
+        let conservative_window = video.scanline_limit as usize;
         let initial_limit = sprite_count.min(conservative_window.max(1));
         let mut limits = vec![initial_limit, 16, 8, 4, 1];
         limits.retain(|limit| *limit > 0 && *limit <= sprite_count);
@@ -237,7 +239,7 @@ fn build_sgdk_compatibility_profile(
                 culled_sprite_count: sprite_profile.culled_sprite_count,
             };
             let fatal_count =
-                md_profile::validate_scene_with_source_kind(&candidate.scene, source_kind)
+                md_profile::validate_scene_with_video(&candidate.scene, source_kind, video)
                     .into_iter()
                     .filter(|error| error.is_fatal)
                     .count();
@@ -659,6 +661,18 @@ where
         )
     );
 
+    if target.target == "sms" {
+        let output = crate::compiler::sms_emitter::build_authored(project_dir, project);
+        for (level, message) in &output.log {
+            emit!(level, message);
+        }
+        return if output.ok {
+            successful_build_result(PathBuf::from(&output.rom_path), log, None, None, None)
+        } else {
+            failed_build_result(target.target, log, Some(project_dir))
+        };
+    }
+
     let legacy_host_root = match legacy_sgdk_host_root(project_dir, project) {
         Ok(root) => root,
         Err(error) => {
@@ -909,6 +923,14 @@ where
         target.target,
         &resolved_scene,
     ));
+    support_issues.extend(crate::compiler::platform_support::pose_attachment_issues(
+        target.target,
+        &resolved_scene,
+    ));
+    support_issues.extend(crate::compiler::platform_support::surface_material_issue(
+        target.target,
+        &resolved_scene,
+    ));
     support_issues.extend(crate::compiler::platform_support::path_trigger_issues(
         target.target,
         &resolved_scene,
@@ -925,6 +947,11 @@ where
         target.target,
         &resolved_scene,
     ));
+    if let Err(issue) =
+        crate::compiler::platform_support::compile_wave_band(target.target, &resolved_scene)
+    {
+        support_issues.push(issue);
+    }
     if !support_issues.is_empty() {
         for issue in &support_issues {
             emit!(
@@ -961,8 +988,9 @@ where
         .template_metadata
         .as_ref()
         .map(|metadata| metadata.source_kind.as_str());
+    let md_video = md_profile::MdVideoProfile::for_project(project);
     if target.target == "megadrive" {
-        let md_status = md_profile::hw_status_with_source_kind(&resolved_scene, source_kind);
+        let md_status = md_profile::hw_status_with_video(&resolved_scene, source_kind, md_video);
         let managed_tail = if md_status.analysis_mode == "sgdk_managed" {
             format!(
                 " banks={}/{} cells={}/{}",
@@ -997,10 +1025,12 @@ where
     let mut scene_for_build = resolved_scene.clone();
     let mut compatibility_profile_applied = false;
     let mut hw_errors = match target.target {
-        "megadrive" => md_profile::validate_scene_with_source_kind(&scene_for_build, source_kind)
-            .into_iter()
-            .map(|error| (error.message, error.is_fatal))
-            .collect::<Vec<_>>(),
+        "megadrive" => {
+            md_profile::validate_scene_with_video(&scene_for_build, source_kind, md_video)
+                .into_iter()
+                .map(|error| (error.message, error.is_fatal))
+                .collect::<Vec<_>>()
+        }
         "snes" => snes_profile::validate_scene_with_source_kind(&resolved_scene, source_kind)
             .into_iter()
             .map(|error| (error.message, error.is_fatal))
@@ -1016,9 +1046,11 @@ where
         && (needs_hardware_compatibility || needs_resource_compatibility)
         && is_sgdk_compatibility_source(source_kind)
     {
-        if let Some(profile) = build_sgdk_compatibility_profile(&resolved_scene, source_kind) {
+        if let Some(profile) =
+            build_sgdk_compatibility_profile(&resolved_scene, source_kind, md_video)
+        {
             let compat_errors =
-                md_profile::validate_scene_with_source_kind(&profile.scene, source_kind)
+                md_profile::validate_scene_with_video(&profile.scene, source_kind, md_video)
                     .into_iter()
                     .map(|error| (error.message, error.is_fatal))
                     .collect::<Vec<_>>();
@@ -1045,7 +1077,7 @@ where
                     )
                 );
                 let compat_status =
-                    md_profile::hw_status_with_source_kind(&profile.scene, source_kind);
+                    md_profile::hw_status_with_video(&profile.scene, source_kind, md_video);
                 emit!(
                     "info",
                     format!(
@@ -1183,6 +1215,17 @@ where
     } else {
         None
     };
+    if (target.target != "megadrive" || md_video.interlace != 2)
+        && collect_tilemap_assets(&ast)
+            .iter()
+            .any(|asset| asset.pattern_height == 16)
+    {
+        emit!(
+            "error",
+            "Os mapas com padrões de 8 × 16 exigem Mega Drive em entrelaçamento 2."
+        );
+        return failed_build_result(target.target, log, Some(project_dir));
+    }
     let artifacts = match target.target {
         "snes" => {
             let output = emit_snes_with_collision(&ast, &project.name, collision_slice);
@@ -1192,15 +1235,13 @@ where
             }
         }
         _ => {
-            let output = match palette_plan.clone() {
-                Some(palette) => crate::compiler::sgdk_emitter::emit_sgdk_with_palette_plan(
-                    &ast,
-                    &project.name,
-                    collision_slice,
-                    palette,
-                ),
-                None => emit_sgdk_with_collision(&ast, &project.name, collision_slice),
-            };
+            let output = emit_sgdk_with_video(
+                &ast,
+                &project.name,
+                collision_slice,
+                project,
+                palette_plan.clone(),
+            );
             EmitArtifacts {
                 main_c: output.main_c,
                 resources_res: output.resources_res,
@@ -1208,7 +1249,12 @@ where
         }
     };
 
-    let mut source_map = build_source_map(&scene_for_build, target.target, &artifacts.main_c);
+    let mut source_map = build_source_map(
+        &project.name,
+        &scene_for_build,
+        target.target,
+        &artifacts.main_c,
+    );
     let workspace =
         match prepare_workspace(project_dir, project, target, &ast, &artifacts, &source_map) {
             Ok(workspace) => workspace,
@@ -1760,7 +1806,30 @@ fn prepare_workspace(
 
     fs::write(&main_c_path, &artifacts.main_c)
         .map_err(|e| format!("Falha ao gravar '{}': {}", main_c_path.display(), e))?;
-    fs::write(&resources_res_path, &artifacts.resources_res)
+    let native_sprites = if target.target == "megadrive"
+        && project.settings.video_interlace == Some(2)
+    {
+        super::sgdk_sprite_fields::stage_sprite_fields(project_dir, &src_dir, &ast.sprite_assets)?
+    } else {
+        HashSet::new()
+    };
+    let resources = if native_sprites.is_empty() {
+        artifacts.resources_res.clone()
+    } else {
+        artifacts
+            .resources_res
+            .lines()
+            .filter(|line| {
+                !line
+                    .strip_prefix("SPRITE ")
+                    .and_then(|entry| entry.split_whitespace().next())
+                    .is_some_and(|symbol| native_sprites.contains(symbol))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n"
+    };
+    fs::write(&resources_res_path, resources)
         .map_err(|e| format!("Falha ao gravar '{}': {}", resources_res_path.display(), e))?;
     let source_map_json = serialize_source_map(source_map)?;
     fs::write(&source_map_path, source_map_json)
@@ -1792,7 +1861,12 @@ fn prepare_workspace(
             .map_err(|e| format!("Falha ao gravar '{}': {}", makefile_path.display(), e))?;
         }
         _ => {
-            stage_project_assets(project_dir, &res_dir, ast)?;
+            let mode2 = project.settings.video_interlace == Some(2);
+            stage_project_assets(project_dir, &res_dir, ast, !mode2, &native_sprites)?;
+            if mode2 {
+                let video = md_profile::MdVideoProfile::for_project(project);
+                stage_sgdk_interlace_maps(project_dir, &src_dir, ast, video)?;
+            }
             let project_config_path = src_dir.join("rds_project_config.h");
             fs::write(&project_config_path, render_sgdk_project_config(project)).map_err(|e| {
                 format!("Falha ao gravar '{}': {}", project_config_path.display(), e)
@@ -1813,6 +1887,8 @@ fn stage_project_assets(
     project_dir: &Path,
     workspace_root: &Path,
     ast: &AstOutput,
+    stage_tilemap_images: bool,
+    native_sprites: &HashSet<String>,
 ) -> Result<(), String> {
     let mut names: std::collections::HashSet<String> = ast
         .sprite_assets
@@ -1837,6 +1913,12 @@ fn stage_project_assets(
         }
 
         let pages = sprite_resource_pages(asset);
+        if pages
+            .iter()
+            .all(|page| native_sprites.contains(&page.resource_name))
+        {
+            continue;
+        }
         if pages.len() > 1 {
             let (source_image, seed) = open_sgdk_sprite_image(&source)?;
             // A single palette, in logical row/raster order, for every physical
@@ -1884,7 +1966,10 @@ fn stage_project_assets(
         stage_sgdk_sprite_asset(&source, &destination, asset)?;
     }
 
-    for asset in collect_tilemap_assets(ast) {
+    for asset in collect_tilemap_assets(ast)
+        .into_iter()
+        .filter(|_| stage_tilemap_images)
+    {
         let source_rel = sanitize_relative_asset_path(&asset.asset_path)?;
         let source = project_dir.join(&source_rel);
         if !source.exists() {
@@ -1919,6 +2004,163 @@ fn stage_project_assets(
     Ok(())
 }
 
+fn stage_sgdk_interlace_maps(
+    project_dir: &Path,
+    src_dir: &Path,
+    ast: &AstOutput,
+    video: md_profile::MdVideoProfile,
+) -> Result<(), String> {
+    use std::fmt::Write as _;
+
+    let assets = collect_tilemap_assets(ast);
+    let large_planes = super::sgdk_emitter::plane_size_for_tilemaps(&assets, video)
+        .is_some_and(|(width, height)| u32::from(width) * u32::from(height) > 2048);
+    // SGDK places the first VDP table at $C000 or $A800. Leave room below its
+    // original font for the 96 glyphs expanded to 64 bytes each.
+    let pattern_limit = (if large_planes { 0xA800 } else { 0xC000 } - 96 * 32) / 64 - 96;
+    let mut base = 16;
+    let mut header = String::from("// Generated by RetroDev Studio.\n");
+    for asset in assets {
+        let source = project_dir.join(sanitize_relative_asset_path(&asset.asset_path)?);
+        let image = image::open(&source)
+            .map_err(|error| format!("Falha ao ler o atlas '{}': {error}", source.display()))?;
+        let (width, height) = (image.width(), image.height());
+        let pattern_height = u32::from(asset.pattern_height);
+        if !matches!(pattern_height, 8 | 16)
+            || !width.is_multiple_of(8)
+            || !height.is_multiple_of(pattern_height)
+        {
+            return Err(format!(
+                "Atlas '{}': alinhe a imagem a padrões de 8 × {pattern_height}.",
+                asset.asset_path
+            ));
+        }
+        if asset.map_width == 0
+            || asset.map_height == 0
+            || asset.map_width > 128
+            || asset.map_height > 128
+        {
+            return Err(format!(
+                "Mapa '{}' fora das dimensões dos planos do Mega Drive.",
+                asset.resource_name
+            ));
+        }
+        let indexed = index_image(&image, width, height, 16)?;
+        let (patterns, cells) = pack_sgdk_interlace_map(&asset, &indexed.indices, width, height)?;
+        if base + patterns.len() > pattern_limit {
+            return Err(format!("Mapa '{}': os padrões de 8 × 16 excedem a VRAM disponível. Reduza os padrões em uso.", asset.resource_name));
+        }
+        let symbol = &asset.resource_name;
+        writeln!(
+            header,
+            "#define rds_{symbol}_base {base}\n#define rds_{symbol}_count {}",
+            patterns.len()
+        )
+        .unwrap();
+        writeln!(header, "static const u32 rds_{symbol}_patterns[] = {{").unwrap();
+        if patterns.is_empty() {
+            header.push_str("    0,\n");
+        }
+        for pattern in &patterns {
+            header.push_str("    ");
+            for row in pattern {
+                write!(header, "0x{row:08X},").unwrap();
+            }
+            header.push('\n');
+        }
+        writeln!(header, "}};\nstatic const u16 rds_{symbol}_map[] = {{").unwrap();
+        for row in cells.chunks(asset.map_width as usize) {
+            header.push_str("    ");
+            for slot in row {
+                let tile = if *slot == 0 {
+                    0
+                } else {
+                    base + usize::from(*slot) - 1
+                };
+                write!(header, "{tile},").unwrap();
+            }
+            header.push('\n');
+        }
+        writeln!(
+            header,
+            "}};\nstatic const u16 rds_{symbol}_palette[16] = {{"
+        )
+        .unwrap();
+        for [b, g, r, _] in indexed.palette_bgr0 {
+            write!(
+                header,
+                "0x{:03X},",
+                super::palette_plan::md_color([r, g, b])
+            )
+            .unwrap();
+        }
+        header.push_str("\n};\n");
+        base += patterns.len();
+    }
+    writeln!(
+        header,
+        "#define RDS_MODE2_SPRITE_BASE {base}\n#define RDS_MODE2_SPRITE_LIMIT {pattern_limit}"
+    )
+    .unwrap();
+    fs::write(src_dir.join("rds_interlace_maps.h"), header).map_err(|error| error.to_string())
+}
+
+fn pack_sgdk_interlace_map(
+    asset: &TilemapAsset,
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+) -> Result<(Vec<[u32; 16]>, Vec<u16>), String> {
+    use super::sgdk_emitter::{TILEMAP_CELL_BASE, TILEMAP_CELL_EMPTY};
+    use std::collections::HashMap;
+
+    let (columns, rows) = (width / 8, height / u32::from(asset.pattern_height));
+    let mut source_slots = HashMap::new();
+    let mut pattern_slots = HashMap::new();
+    let mut patterns = Vec::new();
+    let mut cells = Vec::new();
+    for y in 0..asset.map_height {
+        for x in 0..asset.map_width {
+            let index = (y * asset.map_width + x) as usize;
+            let cell = match asset.cells.get(index).copied().unwrap_or(TILEMAP_CELL_BASE) {
+                TILEMAP_CELL_BASE if x < columns && y < rows => y * columns + x + 1,
+                TILEMAP_CELL_BASE => TILEMAP_CELL_EMPTY,
+                id => id,
+            };
+            if cell == TILEMAP_CELL_EMPTY {
+                cells.push(0);
+                continue;
+            }
+            if cell > columns * rows {
+                return Err(format!(
+                    "Mapa '{}': o tile #{cell} está fora do atlas '{}'.",
+                    asset.resource_name, asset.asset_path
+                ));
+            }
+            let slot = *source_slots.entry(cell).or_insert_with(|| {
+                let left = ((cell - 1) % columns * 8) as usize;
+                let top = ((cell - 1) / columns * u32::from(asset.pattern_height)) as usize;
+                let pattern = std::array::from_fn(|row| {
+                    let source_row = row * usize::from(asset.pattern_height) / 16;
+                    let start = (top + source_row) * width as usize + left;
+                    pixels[start..start + 8]
+                        .iter()
+                        .fold(0u32, |word, pixel| (word << 4) | u32::from(*pixel))
+                });
+                if pattern == [0; 16] {
+                    return 0;
+                }
+                *pattern_slots.entry(pattern).or_insert_with(|| {
+                    patterns.push(pattern);
+                    patterns.len() as u16
+                })
+            });
+            cells.push(slot);
+        }
+    }
+    Ok((patterns, cells))
+}
+
 fn stage_snes_assets(project_dir: &Path, src_dir: &Path, ast: &AstOutput) -> Result<(), String> {
     for asset in &ast.sprite_assets {
         let source_rel = sanitize_relative_asset_path(&asset.asset_path)?;
@@ -1931,7 +2173,11 @@ fn stage_snes_assets(project_dir: &Path, src_dir: &Path, ast: &AstOutput) -> Res
         }
 
         let destination = src_dir.join(format!("{}.bmp", asset.resource_name));
-        stage_bitmap_asset(&source, &destination, "SNES")?;
+        if crate::core::project_mgr::is_saci_portable_sheet(&asset.asset_path) {
+            stage_snes_portable_sheet(&source, &destination, asset)?;
+        } else {
+            stage_bitmap_asset(&source, &destination, "SNES")?;
+        }
     }
 
     for asset in collect_tilemap_assets(ast) {
@@ -1956,6 +2202,60 @@ fn stage_snes_assets(project_dir: &Path, src_dir: &Path, ast: &AstOutput) -> Res
     }
 
     Ok(())
+}
+
+fn stage_snes_portable_sheet(
+    source: &Path,
+    destination: &Path,
+    asset: &SpriteAsset,
+) -> Result<(), String> {
+    let image = image::open(source)
+        .map_err(|error| error.to_string())?
+        .to_rgba8();
+    let (width, height) = (asset.frame_width, asset.frame_height);
+    if width == 0 || height == 0 || image.width() % width != 0 || image.height() % height != 0 {
+        return Err(format!(
+            "SNES: os quadros de '{}' não preenchem a folha.",
+            asset.asset_path
+        ));
+    }
+    // O modo linear da OAM consome todos os tiles de um quadro antes do próximo.
+    // Empilha os quadros de qualquer folha na ordem em que seus índices os leem.
+    let columns = image.width() / width;
+    let strip_height = image
+        .height()
+        .checked_mul(columns)
+        .ok_or("Folha SNES grande demais.")?;
+    let mut strip = image::RgbaImage::new(width, strip_height);
+    for index in 0..strip_height / height {
+        let frame = image::imageops::crop_imm(
+            &image,
+            (index % columns) * width,
+            (index / columns) * height,
+            width,
+            height,
+        );
+        image::imageops::replace(&mut strip, &*frame, 0, i64::from(index * height));
+    }
+    // Todos os sprites da cena compartilham a paleta OBJ. Carregar o segundo
+    // atlas deve manter a mesma ordem de cores usada pelo primeiro.
+    let mut palette = crate::hardware::sms_art::saci_sprite_palette()
+        .into_iter()
+        .map(|color| {
+            let (r, g, b) = crate::hardware::sms_color::sms_to_rgb888(color);
+            [b, g, r, 0]
+        })
+        .collect::<Vec<_>>();
+    let indexed = index_image_with_palette(
+        &image::DynamicImage::ImageRgba8(strip),
+        width,
+        strip_height,
+        16,
+        &mut palette,
+        &mut Default::default(),
+        false,
+    )?;
+    write_indexed_bmp_data(indexed, destination, width, strip_height)
 }
 
 fn stage_project_raw_asset(
@@ -2465,16 +2765,17 @@ fn index_image_with_palette(
     })
 }
 
-/// Paleta embutida (PLTE) de um PNG indexado com 2..=16 entradas, como o SGDK a usa: o indice 0
-/// e a transparencia e a ordem das cores e preservada. `None` para PNG nao indexado, com mais
-/// de 16 entradas ou com a cor do indice 0 repetida (ambiguidade: cai na indexacao por aparicao).
-pub(crate) fn indexed_png_palette(path: &Path) -> Option<Vec<[u8; 3]>> {
+/// Paleta de um PNG indexado de até 16 cores e presença de transparência explícita no índice 0.
+/// Sem tRNS, a convenção legada usa a cor da primeira entrada como chave quando ela é única.
+fn indexed_png_palette(path: &Path) -> Option<(Vec<[u8; 3]>, bool)> {
     let bytes = fs::read(path).ok()?;
     if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
         return None;
     }
     let mut offset = 8usize;
     let mut indexed = false;
+    let mut colors = Vec::new();
+    let mut explicit_zero = false;
     while offset + 8 <= bytes.len() {
         let length = u32::from_be_bytes(bytes[offset..offset + 4].try_into().ok()?) as usize;
         let kind = &bytes[offset + 4..offset + 8];
@@ -2482,31 +2783,37 @@ pub(crate) fn indexed_png_palette(path: &Path) -> Option<Vec<[u8; 3]>> {
         match kind {
             b"IHDR" => indexed = data.get(9) == Some(&3),
             b"PLTE" if indexed => {
-                let colors: Vec<[u8; 3]> =
-                    data.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-                let key = *colors.first()?;
-                let ok = (2..=16).contains(&colors.len()) && !colors[1..].contains(&key);
-                return ok.then_some(colors);
+                colors = data.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
             }
-            b"IDAT" | b"IEND" => return None,
+            b"tRNS" if indexed => {
+                explicit_zero =
+                    matches!(data.split_first(), Some((0, rest)) if rest.iter().all(|&a| a == 255));
+            }
+            b"IDAT" | b"IEND" => break,
             _ => {}
         }
         offset += 12 + length;
     }
-    None
+    let key = *colors.first()?;
+    let valid = (2..=16).contains(&colors.len()) && (explicit_zero || !colors[1..].contains(&key));
+    valid.then_some((colors, explicit_zero))
 }
 
-/// Abre um asset de sprite. Se for PNG indexado (ver `indexed_png_palette`), os pixels da cor do
-/// indice 0 viram transparentes e a paleta-semente preserva a ordem do arquivo; senao, a paleta
-/// comeca so com a transparencia (ordem de primeira aparicao).
+/// Abre um sprite usando os slots do PNG indexado. Uma chave RGB legada só é aplicada quando
+/// o arquivo não declara a transparência do índice 0 por tRNS.
 pub(crate) fn open_sgdk_sprite_image(
     path: &Path,
 ) -> Result<(image::DynamicImage, Vec<[u8; 4]>), String> {
     let image =
         image::open(path).map_err(|e| format!("Falha ao ler '{}': {}", path.display(), e))?;
-    let Some(plte) = indexed_png_palette(path) else {
+    let Some((plte, explicit_zero)) = indexed_png_palette(path) else {
         return Ok((image, vec![[0, 0, 0, 0]]));
     };
+    let mut seed = vec![[0, 0, 0, 0]];
+    seed.extend(plte[1..].iter().map(|c| [c[2], c[1], c[0], 0]));
+    if explicit_zero {
+        return Ok((image, seed));
+    }
     let key = plte[0];
     let mut rgba = image.to_rgba8();
     for pixel in rgba.pixels_mut() {
@@ -2514,8 +2821,6 @@ pub(crate) fn open_sgdk_sprite_image(
             pixel[3] = 0;
         }
     }
-    let mut seed = vec![[0, 0, 0, 0]];
-    seed.extend(plte[1..].iter().map(|c| [c[2], c[1], c[0], 0]));
     Ok((image::DynamicImage::ImageRgba8(rgba), seed))
 }
 
@@ -2707,7 +3012,19 @@ fn render_pvsneslib_makefile(project_slug: &str, ast: &AstOutput) -> String {
         let pal_target = format!("src/{}.pal", asset.resource_name);
         let data_target = format!("src/{}_data.as", asset.resource_name);
         let bmp_target = format!("src/{}.bmp", asset.resource_name);
-        let sprite_size = asset.frame_width.max(asset.frame_height);
+        // Retangulo ou cena mista: `-s 8` grava tiles de 8 na ordem da imagem.
+        // O emissor desenha uma celula por tile. Quadrado unico mantem `-s` nativo.
+        let linear = ast.sprite_assets.iter().any(|candidate| {
+            candidate.frame_width > 0
+                && candidate.frame_height > 0
+                && !(candidate.frame_width == candidate.frame_height
+                    && matches!(candidate.frame_width, 8 | 16 | 32 | 64))
+        });
+        let sprite_size = if linear {
+            8
+        } else {
+            asset.frame_width.max(asset.frame_height)
+        };
         bitmap_targets.push(pic_target.clone());
         bitmap_targets.push(pal_target.clone());
         bitmap_targets.push(data_target.clone());
@@ -3335,7 +3652,7 @@ fn palette_plan_disabled() -> bool {
     }
 }
 
-fn sanitize_relative_asset_path(asset_path: &str) -> Result<PathBuf, String> {
+pub(super) fn sanitize_relative_asset_path(asset_path: &str) -> Result<PathBuf, String> {
     let path = Path::new(asset_path.trim());
     if asset_path.trim().is_empty() {
         return Err("Asset com caminho vazio encontrado no projeto.".to_string());
@@ -3831,6 +4148,39 @@ fn repo_root() -> PathBuf {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn mode2_packing_deduplicates_patterns_and_preserves_the_two_field_rows() {
+        use super::{pack_sgdk_interlace_map, TilemapAsset};
+
+        let mut asset = TilemapAsset {
+            asset_path: "fields.png".into(),
+            resource_name: "fields".into(),
+            pattern_height: 16,
+            map_width: 3,
+            map_height: 1,
+            cells: vec![2, u32::MAX, 1],
+        };
+        let pixels: Vec<u8> = (0..256).map(|offset| 1 + (offset / 16 % 2) as u8).collect();
+        let (patterns, cells) = pack_sgdk_interlace_map(&asset, &pixels, 16, 16).unwrap();
+        assert_eq!(cells, [1, 0, 1]);
+        assert_eq!(patterns.len(), 1);
+        assert_eq!(
+            patterns[0],
+            std::array::from_fn(|row| if row % 2 == 0 {
+                0x1111_1111
+            } else {
+                0x2222_2222
+            })
+        );
+
+        asset.pattern_height = 8;
+        let (legacy, _) = pack_sgdk_interlace_map(&asset, &pixels[..128], 16, 8).unwrap();
+        assert_eq!(
+            &legacy[0][..4],
+            &[0x1111_1111, 0x1111_1111, 0x2222_2222, 0x2222_2222]
+        );
+    }
+
+    #[test]
     fn wrapper_refusal_reason_reads_json_and_bridge_lines() {
         let log = "make: ok\n{\"status\": \"blocked\", \"reason\": \"domestic ROM title is still a template placeholder: SAMPLE PROGRAM\"}\n";
         assert_eq!(
@@ -3874,7 +4224,7 @@ mod tests {
     use super::*;
 
     /// PNG indexado de 4x1 (8 bits/pixel), PLTE dado, sem compressao (deflate "stored").
-    fn indexed_png(plte: &[[u8; 3]], pixels: &[u8]) -> Vec<u8> {
+    fn indexed_png(plte: &[[u8; 3]], pixels: &[u8], explicit_zero: bool) -> Vec<u8> {
         fn crc32(data: &[u8]) -> u32 {
             let mut crc = 0xFFFF_FFFFu32;
             for byte in data {
@@ -3914,6 +4264,9 @@ mod tests {
         ihdr.extend_from_slice(&[8, 3, 0, 0, 0]);
         chunk(&mut out, b"IHDR", &ihdr);
         chunk(&mut out, b"PLTE", &plte.concat());
+        if explicit_zero {
+            chunk(&mut out, b"tRNS", &[0]);
+        }
         chunk(&mut out, b"IDAT", &zlib);
         chunk(&mut out, b"IEND", &[]);
         out
@@ -3926,8 +4279,8 @@ mod tests {
         // Magenta no indice 0 (chave), cores em ordem que difere da ordem de aparicao.
         let plte = [[255, 0, 255], [10, 20, 30], [40, 50, 60], [70, 80, 90]];
         let path = dir.join("frame.png");
-        fs::write(&path, indexed_png(&plte, &[3, 0, 1, 3])).expect("png");
-        assert_eq!(indexed_png_palette(&path), Some(plte.to_vec()));
+        fs::write(&path, indexed_png(&plte, &[3, 0, 1, 3], false)).expect("png");
+        assert_eq!(indexed_png_palette(&path), Some((plte.to_vec(), false)));
         let (colors, quantized, distinct) = sgdk_asset_palette(&dir, "frame.png", None)
             .map(|_| ())
             .and_then(|_| {
@@ -3959,6 +4312,28 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn indexed_png_with_explicit_transparency_keeps_shared_slots_after_erasing_a_color() {
+        let dir = std::env::temp_dir().join(format!("rds-plte-trns-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let plte = [[0, 0, 0], [214, 31, 88], [122, 201, 105], [0, 0, 0]];
+        let original = dir.join("original.png");
+        let changed = dir.join("changed.png");
+        fs::write(&original, indexed_png(&plte, &[2, 1, 0, 3], true)).unwrap();
+        fs::write(&changed, indexed_png(&plte, &[2, 0, 0, 3], true)).unwrap();
+
+        let (base_image, base_seed) = open_sgdk_sprite_image(&original).unwrap();
+        let (image, mut seed) = open_sgdk_sprite_image(&changed).unwrap();
+        assert_eq!(base_seed, seed);
+        assert_eq!(base_image.to_rgba8().get_pixel(3, 0).0, [0, 0, 0, 255]);
+        let indexed =
+            index_image_with_palette(&image, 4, 1, 16, &mut seed, &mut Default::default(), true)
+                .unwrap();
+        assert_eq!(indexed.indices, [2, 0, 0, 3]);
+        assert_eq!(indexed.palette_bgr0, base_seed);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     use crate::core::diagnostics::{ActionableDiagnostic, DiagnosticArea, DiagnosticSeverity};
     use crate::tools::photo2sgdk::import_art_asset_internal;
     use crate::ugdm::entities::{ProjectSettings, SaveRamConfig};
@@ -3976,6 +4351,7 @@ mod tests {
         };
         for name in ["foreground", "background"] {
             ast.nodes.push(AstNode::LoadTilemap {
+                pattern_height: 8,
                 resource_name: name.into(),
                 asset_path: format!("{name}.png"),
                 map_width: 64,
@@ -3990,6 +4366,7 @@ mod tests {
                 scroll_y: 0,
                 plane: None,
                 priority_high: false,
+                priority_regions: Vec::new(),
             });
         }
         ast.nodes.extend([
@@ -4469,7 +4846,7 @@ mod tests {
             logic_scripts: vec![],
         };
         let resources = root.join("page-resources");
-        stage_project_assets(&root, &resources, &ast).unwrap();
+        stage_project_assets(&root, &resources, &ast, true, &HashSet::new()).unwrap();
         let (planned, quantized, colors) =
             sgdk_asset_palette(&root, &asset.asset_path, Some(&asset)).unwrap();
         assert_eq!((quantized, colors), (0, 4));
@@ -4517,7 +4894,7 @@ mod tests {
                 }
             }
         }
-        let emitted = emit_sgdk_with_collision(&ast, "Paged", None);
+        let emitted = crate::compiler::sgdk_emitter::emit_sgdk_with_collision(&ast, "Paged", None);
         assert_eq!(
             emitted
                 .resources_res
@@ -5527,6 +5904,9 @@ PY\n"
         project.settings = ProjectSettings {
             region: "europe".to_string(),
             video_standard: "pal".to_string(),
+            video_width: None,
+            video_height: None,
+            video_interlace: None,
             internal_rom_name: "SAVE SLOT TEST".to_string(),
             sram: SaveRamConfig {
                 enabled: true,
@@ -6205,7 +6585,7 @@ PY\n"
         let project_dir = workspace_copy("snes_dummy");
         set_logic(
             &project_dir,
-            r#"{"version":1,"nodes":[{"id":"tick","type":"event_update","params":{}},{"id":"g","type":"condition_on_ground","params":{"target":"controller_root"}}],"edges":[{"id":"e","fromNode":"tick","fromPort":"exec","toNode":"g","toPort":"exec"}]}"#,
+            r#"{"version":1,"nodes":[{"id":"tick","type":"event_update","params":{}},{"id":"g","type":"condition_crushed","params":{"target":"controller_root"}}],"edges":[{"id":"e","fromNode":"tick","fromPort":"exec","toNode":"g","toPort":"exec"}]}"#,
         );
         let stale = project_dir.join("build").join("snes").join("out");
         fs::create_dir_all(&stale).expect("create out");
@@ -6231,7 +6611,7 @@ PY\n"
             .find(|diagnostic| {
                 diagnostic.blocking
                     && diagnostic.technical_detail.contains(
-                        "platform=snes entity=controller_root node=g type=condition_on_ground",
+                        "platform=snes entity=controller_root node=g type=condition_crushed",
                     )
             })
             .expect("structured support diagnostic");
@@ -6413,6 +6793,7 @@ PY\n"
         .save(&source)
         .unwrap();
         let mut asset = TilemapAsset {
+            pattern_height: 8,
             resource_name: "painted".into(),
             asset_path: "tiles.png".into(),
             map_width: 2,

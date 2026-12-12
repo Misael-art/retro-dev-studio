@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { isCardEditableParam } from "./NodeGraphEditor";
-import RomValueInput from "./RomValueInput";
+import RomValueInput, { IntegerParamInput } from "./RomValueInput";
 import { deserializeNodeGraph } from "../../core/nodegraph/nodeDefinitions";
 import { readFileSync } from "node:fs";
 
@@ -66,5 +66,33 @@ describe("RomValueInput", () => {
     expect(isCardEditableParam(imp, "value")).toBe(true);
     expect(isCardEditableParam(imp, "var_name")).toBe(false);
     expect(isCardEditableParam(vel, "value")).toBe(false);
+  });
+});
+
+describe("IntegerParamInput", () => {
+  it("preserves a lone minus and commits -2, including a paste", () => {
+    const commit = vi.fn();
+    act(() => root.render(<IntegerParamInput testId="v" label="dy" value={0} min={-32768} max={32767} onCommit={commit} />));
+    type("-");
+    expect(commit).not.toHaveBeenCalled();
+    expect(input().value).toBe("-");
+    type("-2");
+    expect(commit).toHaveBeenLastCalledWith(-2);
+    type("-12");
+    expect(commit).toHaveBeenLastCalledWith(-12);
+  });
+
+  it("restores the graph value when the draft is not an integer and clamps on blur", () => {
+    const commit = vi.fn();
+    act(() => root.render(<IntegerParamInput testId="v" label="dy" value={3} min={-8} max={8} onCommit={commit} />));
+    type("-");
+    act(() => { input().dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+    expect(commit).not.toHaveBeenCalled();
+    expect(input().value).toBe("3");
+    type("40");
+    expect(commit).not.toHaveBeenCalled();
+    act(() => { input().dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+    expect(commit).toHaveBeenLastCalledWith(8);
+    expect(input().value).toBe("8");
   });
 });

@@ -647,11 +647,24 @@ pub fn pixel_asset_authoring(
     let plane = document["target"] == "plane";
     result.resource_name = name.to_owned();
     let layout = || -> Option<crate::ugdm::components::SpriteComponent> {
-        if document["schema"] != "retrodev.pixel/v1" || !(plane || document["target"] == "sprite") {
+        if !matches!(
+            document["schema"].as_str(),
+            Some("retrodev.pixel/v1" | "retrodev.pixel/v2")
+        ) || !(plane || document["target"] == "sprite")
+        {
             return None;
         }
         let width = u32::try_from(document["width"].as_u64()?).ok()?;
-        let height = u32::try_from(document["height"].as_u64()?).ok()?;
+        let stored_height = u32::try_from(document["height"].as_u64()?).ok()?;
+        let fields = !plane && document["spriteFields"] == true;
+        if fields && !stored_height.is_multiple_of(16) {
+            return None;
+        }
+        let height = if fields {
+            stored_height / 2
+        } else {
+            stored_height
+        };
         let frames = document["frames"].as_array()?;
         if frames.is_empty()
             || frames.len() > 255
@@ -664,8 +677,9 @@ pub fn pixel_asset_authoring(
         {
             return None;
         }
+        let sprite_limit = if fields { 128 } else { 64 };
         if plane && (frames.len() != 1 || width > 320 || height > 224)
-            || !plane && (width > 64 || height > 64)
+            || !plane && (width > sprite_limit || height > sprite_limit)
         {
             return None;
         }
@@ -845,6 +859,20 @@ mod tests {
         assert_eq!(sprite.frame_width, 16);
         assert_eq!(sprite.animations["idle"].frames, vec![0, 1]);
         assert_eq!(sprite.animations["idle"].frame_durations, Some(vec![2, 9]));
+        let mut grouped: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        grouped["schema"] = "retrodev.pixel/v2".into();
+        grouped["layerGroups"] = serde_json::json!([{"id":"actor","name":"Ator","visible":true}]);
+        grouped["layers"][0]["groupId"] = "actor".into();
+        fs::write(&document, grouped.to_string()).unwrap();
+        let grouped_sprite = pixel_asset_authoring(&dir, relative, Some(32), Some(16))
+            .unwrap()
+            .sprite
+            .unwrap();
+        assert_eq!(grouped_sprite.animations["idle"].frames, vec![0, 1]);
+        assert_eq!(
+            grouped_sprite.animations["idle"].frame_durations,
+            Some(vec![2, 9])
+        );
         assert!(pixel_asset_authoring(&dir, relative, Some(16), Some(16))
             .unwrap()
             .sprite

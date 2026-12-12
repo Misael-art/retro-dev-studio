@@ -1,4 +1,7 @@
-export type EditorTarget = "megadrive" | "snes";
+import type { StudioVideoTarget } from "./studioVideoMode";
+
+/** Alvo do editor. O Master System monta o quadro com células de 8×8 ou 8×16. */
+export type EditorTarget = StudioVideoTarget;
 
 export const ONBOARDING_SPRITE_ASSET = "assets/sprites/onboarding_player.ppm";
 export const ONBOARDING_SPRITE_SIZE = 16;
@@ -56,6 +59,15 @@ export function constrainSpriteFrameSize(
     };
   }
 
+  // Modo 4: colunas de 8 px, altura 8 ou múltiplo de 16. Oito colunas esgotam a linha.
+  if (target === "sms") {
+    const height = snappedHeight <= TILE_SIZE ? TILE_SIZE : Math.ceil(snappedHeight / (TILE_SIZE * 2)) * TILE_SIZE * 2;
+    return {
+      frameWidth: clamp(snappedWidth, TILE_SIZE, TILE_SIZE * 8),
+      frameHeight: clamp(height, TILE_SIZE, TILE_SIZE * 8),
+    };
+  }
+
   const squareSize = nextSnesSimpleSpriteSize(Math.max(snappedWidth, snappedHeight));
   return {
     frameWidth: squareSize,
@@ -68,6 +80,6 @@ export function constrainSpritePaletteSlot(
   paletteSlot: number | undefined
 ): number {
   const normalized = Number.isFinite(paletteSlot) ? Math.trunc(paletteSlot ?? 0) : 0;
-  const maxSlot = target === "megadrive" ? MD_PALETTE_SLOT_MAX : SNES_PALETTE_SLOT_MAX;
+  const maxSlot = target === "sms" ? 1 : target === "megadrive" ? MD_PALETTE_SLOT_MAX : SNES_PALETTE_SLOT_MAX;
   return clamp(normalized, 0, maxSlot);
 }

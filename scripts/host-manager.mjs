@@ -127,6 +127,11 @@ export function validateManifest(manifest) {
       for (const artifactId of referencedArtifacts) {
         if (!artifactIds.has(artifactId)) errors.push(`install_artifact_unknown:${requirement.id}:${artifactId}`);
       }
+      for (const dependency of install.depends_on ?? []) {
+        if (!(manifest.requirements ?? []).some((item) => item.id === dependency)) {
+          errors.push(`install_dependency_unknown:${requirement.id}:${dependency}`);
+        }
+      }
     }
   }
   return errors;
@@ -203,6 +208,11 @@ function resolveVsWhere(host, env) {
   if (host.platform !== "win32") return null;
   const explicit = env.RDS_VSWHERE_PATH;
   if (explicit && existsSync(explicit)) return explicit;
+  const programFiles = env["ProgramFiles(x86)"] || env.ProgramFiles;
+  if (programFiles) {
+    const installer = path.join(programFiles, "Microsoft Visual Studio", "Installer", "vswhere.exe");
+    if (existsSync(installer)) return installer;
+  }
   return resolveCommand(["vswhere.exe"], host, env);
 }
 
@@ -380,12 +390,36 @@ function envProbeCandidates(probe, context) {
   return candidates.map((candidate) => expandTokens(candidate, context));
 }
 
+export function spawnHostCommand(program, args, options = {}) {
+  if (process.platform !== "win32" || !/\.(?:cmd|bat)$/i.test(program)) {
+    return spawnSync(program, args, options);
+  }
+  const command = /[\\/]/.test(program)
+    ? path.resolve(options.cwd ?? process.cwd(), program)
+    : resolveCommand([program], { platform: "win32" }, options.env);
+  if (!command || !existsSync(command) || !statSync(command).isFile()) {
+    return { status: null, error: new Error("windows_command_shim_not_found") };
+  }
+  const parts = [command, ...args];
+  if (parts.some((part) => /[\u0000\r\n"&|<>^%!]/.test(part))) {
+    return { status: null, error: new Error("unsafe_windows_shell_argument") };
+  }
+  // With /s, cmd removes the outer quotes and preserves the quotes around
+  // the script and each argument, including paths with spaces.
+  const commandLine = parts.map((part) => '"' + part + '"').join(" ");
+  const systemRoot = options.env?.SystemRoot ?? process.env.SystemRoot;
+  const cmd = systemRoot ? path.join(systemRoot, "System32", "cmd.exe") : "cmd.exe";
+  return spawnSync(cmd, ["/d", "/s", "/v:off", "/c", '"' + commandLine + '"'], {
+    ...options,
+    windowsVerbatimArguments: true,
+  });
+}
+
 function runVersion(program, args, env) {
-  const result = spawnSync(program, args ?? ["--version"], {
+  const result = spawnHostCommand(program, args ?? ["--version"], {
     encoding: "utf8",
     env,
     windowsHide: true,
-    shell: process.platform === "win32" && /\.(?:cmd|bat)$/i.test(program),
   });
   return {
     ok: result.status === 0,
@@ -507,7 +541,10 @@ function determineState(checks, supported) {
   return "READY";
 }
 
-function browserIdentity(host, env) {
+function browserIdentity(host, env, webview) {
+  if (host.platform === "win32") {
+    return { path: webview?.path ?? null, version: webview?.version ?? null, route: "webview2" };
+  }
   if (host.platform === "linux") {
     const webkitDriver = resolveCommand(["WebKitWebDriver"], host, env);
     if (webkitDriver) {
@@ -522,7 +559,7 @@ function browserIdentity(host, env) {
       };
     }
   }
-  const names = host.platform === "win32" ? ["msedge.exe", "chrome.exe"] : ["microsoft-edge", "microsoft-edge-stable", "google-chrome", "chromium"];
+  const names = ["microsoft-edge", "microsoft-edge-stable", "google-chrome", "chromium"];
   const program = resolveCommand(names, host, env);
   if (!program) return null;
   const result = runVersion(program, ["--version"], env);
@@ -538,6 +575,13 @@ function versionMajor(version) {
 export function browserDriverCompatible(browser, driverCheck) {
   if (!driverCheck?.applicable || driverCheck.status === "missing") return true;
   const driverName = path.basename(driverCheck.path ?? "").toLowerCase();
+  if (browser?.route === "webview2") {
+    if (driverName !== "msedgedriver.exe") return false;
+    if (!browser.version) return true;
+    const buildVersion = (version) => /\b(\d+\.\d+\.\d+)\.\d+\b/.exec(version ?? "")?.[1];
+    const build = buildVersion(browser.version);
+    return build !== undefined && build === buildVersion(driverCheck.version);
+  }
   if (driverName.includes("webkitwebdriver")) return browser?.route === "webkit";
   // Sem versao do navegador nao existe evidencia de INcompatibilidade, apenas
   // ausencia de observacao — e ausencia de observacao nao pode fabricar veredito
@@ -581,7 +625,8 @@ export function diagnose(options = {}) {
   const context = { repo: repoRoot, host, hostCache, pathEnv, env: options.env ?? process.env, manifest };
   const supported = isSupportedHost(manifest, host);
   const checks = supported ? manifest.requirements.map((requirement) => probeRequirement(requirement, context)) : [];
-  const browser = browserIdentity(host, { ...(options.env ?? process.env), PATH: pathEnv });
+  const webview = checks.find((check) => check.id === "webview2");
+  const browser = browserIdentity(host, { ...(options.env ?? process.env), PATH: pathEnv }, webview);
   const webdriver = checks.find((check) => check.id === "webdriver");
   if (supported && webdriver?.applicable && webdriver.status === "ready") {
     if (!browserDriverCompatible(browser, webdriver)) {
@@ -591,7 +636,9 @@ export function diagnose(options = {}) {
       // Compativel por ausencia de contra-evidencia, nao por verificacao. Fica
       // explicito no relatorio para nao virar falso "verificado".
       webdriver.compatible = null;
-      webdriver.compatibility = "unverified_browser_version";
+      webdriver.compatibility = browser?.route === "webview2"
+        ? "unverified_webview2_version"
+        : "unverified_browser_version";
     }
   }
   const fingerprintPayload = {
@@ -651,13 +698,12 @@ function commandResult(label, program, args, options = {}) {
     );
     logDescriptor = openSync(options.logPath, "a");
   }
-  const result = spawnSync(program, args, {
+  const result = spawnHostCommand(program, args, {
     cwd: options.cwd ?? repoRoot,
     env: options.env ?? process.env,
     encoding: "utf8",
     stdio: logDescriptor === null ? (options.inherit ? "inherit" : "pipe") : ["ignore", logDescriptor, logDescriptor],
     windowsHide: true,
-    shell: process.platform === "win32" && /\.(?:cmd|bat)$/i.test(program),
   });
   if (logDescriptor !== null) closeSync(logDescriptor);
   return {
@@ -781,6 +827,8 @@ function extractArtifact(artifact, archivePath, target, context) {
     result = commandResult(`extract:${artifact.id}`, "tar", ["-xzf", archivePath, "-C", extractRoot]);
   } else if (artifact.format === "tar.xz") {
     result = commandResult(`extract:${artifact.id}`, "tar", ["-xJf", archivePath, "-C", extractRoot]);
+  } else if (artifact.format === "tar.bz2") {
+    result = commandResult(`extract:${artifact.id}`, "tar", ["-xjf", archivePath, "-C", extractRoot]);
   } else if (artifact.format === "zip" && context.host.platform === "win32") {
     result = commandResult(
       `extract:${artifact.id}`,
@@ -789,7 +837,7 @@ function extractArtifact(artifact, archivePath, target, context) {
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath $env:RDS_ARCHIVE -DestinationPath $env:RDS_EXTRACT_ROOT -Force",
+        "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($env:RDS_ARCHIVE, $env:RDS_EXTRACT_ROOT)",
       ],
       { env: { ...process.env, RDS_ARCHIVE: archivePath, RDS_EXTRACT_ROOT: extractRoot } },
     );
@@ -952,6 +1000,165 @@ function installArtifactFiles(requirement, context, options) {
   return { id: requirement.id, ok: true, artifact: artifact.id, version: artifact.version, target };
 }
 
+export function sharedCargoTargetDir(host, env = process.env) {
+  // One Cargo target per host. Cargo invalidates by its own fingerprints, so a
+  // lock change (new digest) must not discard the compiled Rust tree.
+  return path.join(nativeCacheBase(host, env), "cargo-target");
+}
+
+const SOURCE_BUILD_MARKER = "rds-host-source-build/v2";
+
+function readJsonFile(filePath) {
+  try {
+    return JSON.parse(readFileSync(filePath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function sourceBuildArtifactIdentity(install, manifest) {
+  const artifactsById = new Map((manifest.artifacts ?? []).map((artifact) => [artifact.id, artifact]));
+  return [...(install.artifacts ?? []).slice(0, 1), ...(install.overlays ?? []).map((overlay) => overlay.artifact)].map((id) => ({
+    id,
+    sha256: artifactsById.get(id)?.sha256 ?? null,
+  }));
+}
+
+/**
+ * Identity of a source build: its own recipe and artifacts plus the identity of
+ * every source build declared before it for the same platform. Builds may link
+ * against earlier ones (SGDK uses m68k-elf), so an earlier change invalidates the
+ * later ones, while adding an unrelated requirement to the lock changes nothing.
+ */
+export function sourceBuildIdentity(requirement, context) {
+  const { platform, arch } = context.host;
+  const requirementsById = new Map((context.manifest.requirements ?? []).map((item) => [item.id, item]));
+  const artifactsById = new Map((context.manifest.artifacts ?? []).map((artifact) => [artifact.id, artifact]));
+  const dependencyIdentity = (id) => {
+    const dependency = requirementsById.get(id);
+    const install = dependency ? requirementInstall(dependency, platform) : null;
+    const artifactIds = [install?.artifact, ...(install?.artifacts ?? [])].filter(Boolean);
+    return { id, install, artifacts: artifactIds.map((artifactId) => artifactsById.get(artifactId)?.sha256 ?? null) };
+  };
+  const identityOf = (candidate, previous) => {
+    const install = requirementInstall(candidate, platform);
+    return sha256(
+      stableJson({
+        schema: "rds-host-source-build-identity/v1",
+        platform,
+        arch,
+        id: candidate.id,
+        install,
+        artifacts: sourceBuildArtifactIdentity(install, context.manifest),
+        dependencies: (install.depends_on ?? []).map(dependencyIdentity),
+        previous,
+      }),
+    );
+  };
+  let previous = null;
+  for (const candidate of context.manifest.requirements ?? []) {
+    if (requirementInstall(candidate, platform)?.kind !== "source_build") continue;
+    if (candidate.id === requirement.id) return identityOf(requirement, previous);
+    previous = identityOf(candidate, previous);
+  }
+  return identityOf(requirement, null);
+}
+
+function sourceBuildObjectTarget(identity, context) {
+  return path.join(nativeCacheBase(context.host, context.env), "objects", `source-${identity}`);
+}
+
+function sourceBuildInstallMatches(target, identity) {
+  const marker = readJsonFile(path.join(target, ".rds-source-build.json"));
+  return marker?.schema === SOURCE_BUILD_MARKER && marker.identity === identity;
+}
+
+function isRealDirectory(target) {
+  try {
+    const info = lstatSync(target);
+    return info.isDirectory() && !info.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function findReusableSourceBuild(target, identity, context) {
+  const cacheBase = nativeCacheBase(context.host, context.env);
+  const relativeTarget = path.relative(context.hostCache, target);
+  if (relativeTarget.startsWith("..") || path.isAbsolute(relativeTarget) || !existsSync(cacheBase)) return null;
+  for (const entry of readdirSync(cacheBase, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === path.basename(context.hostCache) || entry.name === "objects") continue;
+    const candidate = path.join(cacheBase, entry.name, relativeTarget);
+    if (isRealDirectory(candidate) && sourceBuildInstallMatches(candidate, identity)) return candidate;
+  }
+  return null;
+}
+
+/** Moves a completed build into the shared object store and leaves aliases at the given paths. */
+function promoteSourceBuild(source, objectTarget, aliases, context) {
+  mkdirSync(path.dirname(objectTarget), { recursive: true });
+  if (path.resolve(source) !== path.resolve(objectTarget)) {
+    rmSync(objectTarget, { recursive: true, force: true });
+    renameSync(source, objectTarget);
+  }
+  for (const alias of aliases) {
+    if (path.resolve(alias) === path.resolve(objectTarget)) continue;
+    const linked = createDirectoryAlias(alias, objectTarget, context);
+    if (!linked.ok) return linked;
+  }
+  return { ok: true };
+}
+
+/**
+ * Moves builds installed by the previous marker format into the object store.
+ * Runs only in the cache directory of the current lock digest, where the recipe
+ * that produced the install is, by construction, the current one.
+ */
+export function adoptInstalledSourceBuilds(context) {
+  const adopted = [];
+  for (const requirement of context.manifest.requirements ?? []) {
+    const install = requirementInstall(requirement, context.host.platform);
+    if (install?.kind !== "source_build") continue;
+    const target = expandTokens(install.target, context);
+    if (!isRealDirectory(target)) continue;
+    const marker = readJsonFile(path.join(target, ".rds-source-build.json"));
+    if (marker?.schema !== "rds-host-source-build/v1" || marker.id !== requirement.id) continue;
+    if (stableJson(marker.artifacts) !== stableJson(sourceBuildArtifactIdentity(install, context.manifest))) continue;
+    const identity = sourceBuildIdentity(requirement, context);
+    const objectTarget = sourceBuildObjectTarget(identity, context);
+    if (existsSync(objectTarget)) continue;
+    atomicWriteJson(path.join(target, ".rds-source-build.json"), {
+      schema: SOURCE_BUILD_MARKER,
+      id: requirement.id,
+      identity,
+      artifacts: marker.artifacts,
+      adopted_from: marker.schema,
+    });
+    const promoted = promoteSourceBuild(target, objectTarget, [target], context);
+    adopted.push({ id: requirement.id, identity, ok: promoted.ok, target: objectTarget });
+  }
+  return adopted;
+}
+
+/** Moves the legacy per-digest Cargo target to the shared host location once. */
+export function adoptSharedCargoTarget(context) {
+  const shared = sharedCargoTargetDir(context.host, context.env);
+  if (existsSync(shared)) return null;
+  const cacheBase = nativeCacheBase(context.host, context.env);
+  const candidates = [path.join(context.hostCache, "cargo-target")];
+  if (existsSync(cacheBase)) {
+    for (const entry of readdirSync(cacheBase, { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name !== "objects") candidates.push(path.join(cacheBase, entry.name, "cargo-target"));
+    }
+  }
+  const legacy = candidates.filter((candidate, index) => candidates.indexOf(candidate) === index && isRealDirectory(candidate))
+    .sort((left, right) => statSync(right).mtimeMs - statSync(left).mtimeMs)[0];
+  if (!legacy) return null;
+  renameSync(legacy, shared);
+  const linked = createDirectoryAlias(legacy, shared, context);
+  return { ok: linked.ok, from: legacy, target: shared };
+}
+
 export function sourceBuildJobs(env = process.env) {
   if (env.RDS_BUILD_JOBS !== undefined && !/^[1-8]$/.test(env.RDS_BUILD_JOBS)) {
     throw new Error("RDS_BUILD_JOBS must be an integer from 1 to 8");
@@ -968,6 +1175,25 @@ export function installSourceBuild(requirement, context, options) {
   const allArtifacts = [primary, ...(install.overlays ?? []).map((overlay) => artifactsById.get(overlay.artifact))];
   for (const artifact of allArtifacts) {
     if (!artifact || artifact.platform !== "all") return { id: requirement.id, ok: false, reason: "source_artifact_invalid" };
+  }
+  const identity = sourceBuildIdentity(requirement, context);
+  const target = expandTokens(install.target, context);
+  const objectTarget = sourceBuildObjectTarget(identity, context);
+  const reusable = sourceBuildInstallMatches(objectTarget, identity)
+    ? objectTarget
+    : findReusableSourceBuild(target, identity, context);
+  if (reusable) {
+    const promoted = promoteSourceBuild(reusable, objectTarget, [reusable, target], context);
+    if (!promoted.ok) return { id: requirement.id, ...promoted };
+    return {
+      id: requirement.id,
+      ok: true,
+      source_build: true,
+      reused: true,
+      identity,
+      target,
+      logs: path.join(target, ".rds-build-logs"),
+    };
   }
   if (install.minimum_free_bytes) {
     mkdirSync(context.hostCache, { recursive: true });
@@ -1052,35 +1278,25 @@ export function installSourceBuild(requirement, context, options) {
       };
     }
   }
-  const target = expandTokens(install.target, context);
-  mkdirSync(path.dirname(target), { recursive: true });
-  const promotedTarget = `${target}.tmp-${process.pid}`;
-  const previousTarget = `${target}.previous`;
-  rmSync(promotedTarget, { recursive: true, force: true });
-  rmSync(previousTarget, { recursive: true, force: true });
-  renameSync(install.output ? path.join(source, install.output) : source, promotedTarget);
-  if (existsSync(target)) renameSync(target, previousTarget);
-  try {
-    renameSync(promotedTarget, target);
-  } catch (error) {
-    if (existsSync(previousTarget) && !existsSync(target)) renameSync(previousTarget, target);
-    throw error;
-  }
-  rmSync(previousTarget, { recursive: true, force: true });
-  const installedLogsDirectory = path.join(target, ".rds-build-logs");
+  const built = install.output ? path.join(source, install.output) : source;
+  const installedLogsDirectory = path.join(built, ".rds-build-logs");
   rmSync(installedLogsDirectory, { recursive: true, force: true });
   if (existsSync(logsDirectory)) renameSync(logsDirectory, installedLogsDirectory);
-  rmSync(staging, { recursive: true, force: true });
-  atomicWriteJson(path.join(target, ".rds-source-build.json"), {
-    schema: "rds-host-source-build/v1",
+  atomicWriteJson(path.join(built, ".rds-source-build.json"), {
+    schema: SOURCE_BUILD_MARKER,
     id: requirement.id,
+    identity,
     artifacts: artifactIdentity,
   });
+  const promoted = promoteSourceBuild(built, objectTarget, [target], context);
+  if (!promoted.ok) return { id: requirement.id, ...promoted, staging };
+  rmSync(staging, { recursive: true, force: true });
   return {
     id: requirement.id,
     ok: true,
     source_build: true,
     resumed,
+    identity,
     target,
     logs: path.join(target, ".rds-build-logs"),
   };
@@ -1233,7 +1449,28 @@ export function acquireOperationLock(hostCache) {
 export function ensure(options = {}) {
   const initial = diagnose({ ...options, mode: "ensure" });
   if (initial.report.state === "UNSUPPORTED") return { report: initial.report, exitCode: EXIT.UNSUPPORTED };
-  if (initial.report.state === "READY") return { report: initial.report, exitCode: EXIT.OK };
+  const adopted = [];
+  let recoveredStaleLock = false;
+  if (!options.dryRun) {
+    // Keep builds reusable across lock digests before anything else touches the cache.
+    const adoption = acquireOperationLock(nativeCacheBase(initial.context.host, initial.context.env));
+    if (adoption) {
+      recoveredStaleLock = Boolean(adoption.recovered_stale);
+      try {
+        for (const item of adoptInstalledSourceBuilds(initial.context)) adopted.push({ ...item, adopted: true });
+        const cargoTarget = adoptSharedCargoTarget(initial.context);
+        if (cargoTarget) adopted.push({ id: "cargo_target", adopted: true, ...cargoTarget });
+      } finally {
+        adoption.release();
+      }
+    }
+  }
+  if (initial.report.state === "READY") {
+    if (recoveredStaleLock) adopted.unshift({ id: "operation_lock", ok: true, recovered_stale: true });
+    if (adopted.length === 0) return { report: initial.report, exitCode: EXIT.OK };
+    const refreshed = diagnose({ ...options, mode: "ensure", actions: adopted });
+    return { report: refreshed.report, exitCode: refreshed.report.state === "READY" ? EXIT.OK : EXIT.BLOCKED };
+  }
   const operation = acquireOperationLock(nativeCacheBase(initial.context.host, initial.context.env));
   if (!operation) {
     initial.report.state = "BLOCKED";
@@ -1241,7 +1478,7 @@ export function ensure(options = {}) {
     atomicWriteJson(options.reportPath ?? defaultReportPath, initial.report);
     return { report: initial.report, exitCode: EXIT.BUSY };
   }
-  const actions = [];
+  const actions = [...adopted];
   try {
     const checksById = new Map(initial.report.checks.map((check) => [check.id, check]));
     const pending = initial.manifest.requirements.filter((requirement) => {
@@ -1293,7 +1530,7 @@ export function ensure(options = {}) {
         actions,
       });
     }
-    if (operation.recovered_stale) {
+    if (operation.recovered_stale || recoveredStaleLock) {
       actions.unshift({ id: "operation_lock", ok: true, recovered_stale: true });
     }
     atomicWriteJson(path.join(initial.context.hostCache, "operation-journal.json"), {
@@ -1347,7 +1584,7 @@ export function certify(options = {}) {
   const env = {
     ...process.env,
     PATH: initial.context.pathEnv,
-    CARGO_TARGET_DIR: path.join(initial.context.hostCache, "cargo-target"),
+    CARGO_TARGET_DIR: sharedCargoTargetDir(initial.context.host, initial.context.env),
   };
   const gates = [];
   for (const [label, program, args] of certificationCommands(initial.context.host.platform)) {

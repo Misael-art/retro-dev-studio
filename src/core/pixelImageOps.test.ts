@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { addFrame, addLayer, analyzeHardware, analyzeTileReuse, compositeFrame, createPixelDoc, flipCel, floodFill, pixelCss, removePixelBackground, serializePixelDoc } from "./pixelEditor";
-import { addPixelBorder, applyPixelEffect, collagePixelDoc, cropPixelDoc, duplicatePixelLayer, erasePixelRegion, mergePixelLayerDown, PIXEL_EFFECTS, rotatePixelDoc, scalePixelDoc, unifyPixelPalettes, fitPixelDoc, enablePixelPalette, disablePixelPalette, clearUnusedPixelColors } from "./pixelImageOps";
+import { addFrame, addLayer, analyzeHardware, analyzeTileReuse, compositeFrame, createPixelDoc, deserializePixelDoc, flipCel, floodFill, pixelCss, pixelIndex, removePixelBackground, serializePixelDoc } from "./pixelEditor";
+import { addPixelBorder, addPixelSilhouette, applyPixelEffect, applyPixelZoom, buildPixelZoomTable, DEFAULT_PIXEL_ZOOM, collagePixelDoc, cropPixelDoc, ditherTransparency, duplicatePixelLayer, erasePixelRegion, makeColorTransparent, mergePixelLayerDown, pixelZoomSource, planPixelZoom, remapPixelIndices, PIXEL_EFFECTS, rotateIndexedSelection, rotatePixelDoc, scalePixelDoc, unifyPixelPalettes, fitPixelDoc, enablePixelPalette, disablePixelPalette, clearUnusedPixelColors } from "./pixelImageOps";
 
 function artwork() {
   let doc = createPixelDoc(16, 8);
@@ -12,6 +12,38 @@ function artwork() {
 }
 
 describe("indexed image operations preserve the editing contract", () => {
+  it("makes only the requested colors and checkerboard phase transparent", () => {
+    const doc = artwork();
+    doc.frames[0].cels[0][3] = 1;
+    const scope = { frame: 0, layer: 0, allFrames: false, rect: { x: 0, y: 0, w: 3, h: 1 } };
+    const ghost = ditherTransparency(doc, scope, 0);
+    const threshold = makeColorTransparent(doc, scope, 1);
+    expect([...ghost.frames[0].cels[0].slice(0, 4)]).toEqual([0, 1, 0, 1]);
+    expect([...threshold.frames[0].cels[0].slice(0, 4)]).toEqual([0, 0, 2, 1]);
+    for (const candidate of [ghost, threshold]) {
+      expect(candidate.palettes).toBe(doc.palettes);
+      expect(candidate.frames[1]).toBe(doc.frames[1]);
+      expect(candidate.frames[0].cels[1]).toBe(doc.frames[0].cels[1]);
+    }
+    expect([...doc.frames[0].cels[0].slice(0, 4)]).toEqual([1, 1, 2, 1]);
+    expect(makeColorTransparent(doc, scope, 0)).toBe(doc);
+    expect(makeColorTransparent(doc, { ...scope, color: 2 }, 1)).toBe(doc);
+  });
+
+  it("rotates indexed pixels around the numeric pivot within the selected area", () => {
+    const doc = artwork();
+    doc.frames[0].cels[0][3] = 2;
+    const scope = { frame: 0, layer: 0, allFrames: false, rect: { x: 0, y: 0, w: 3, h: 3 } };
+    const pivot = { x: 1, y: 1 };
+    const rotated = rotateIndexedSelection(doc, scope, 90, pivot);
+    const cel = rotated.frames[0].cels[0];
+    expect([cel[0], cel[1], cel[2], cel[3], cel[18], cel[34]]).toEqual([0, 0, 1, 2, 1, 2]);
+    expect(rotated.frames[1]).toBe(doc.frames[1]);
+    expect(rotated.frames[0].cels[1]).toBe(doc.frames[0].cels[1]);
+    expect(rotated.palettes).toBe(doc.palettes);
+    expect(rotateIndexedSelection(doc, scope, 360, pivot)).toBe(doc);
+  });
+
   it("fits every cel inside a smaller frame and keeps sparse and hidden content recoverable", () => {
     const doc = createPixelDoc(64, 56, { frames: 53 });
     doc.originalSource = "original.gif";
@@ -176,5 +208,97 @@ describe("indexed image operations preserve the editing contract", () => {
     expect(tiles[0].copies).toBe(3);
     expect(analyzeHardware(doc, 0).uniqueTiles).toBe(1);
     expect(pixels).toEqual(before);
+  });
+});
+
+describe("authoring effects for indexed sprites", () => {
+  it("uses the active bank for Bayer and marks exactly the approximated pixels of each frame", () => {
+    const doc = createPixelDoc(8, 8, { frames: 2 });
+    doc.palettes[0] = doc.palettes[0].map(() => [0, 0, 0]);
+    doc.palettes[0][2] = [7, 7, 7];
+    doc.palettes[0][3] = [7, 0, 0];
+    doc.frames.forEach(frame => frame.cels[0].fill(3));
+    const mask = Uint8Array.from({ length: 64 }, (_, i) => Number(i % 8 < 4));
+    const scope = { frame: 0, layer: 0, allFrames: true, mask };
+    const result = applyPixelEffect(doc, scope, "grayscale", { bayer: 2, strength: 1 });
+    expect(result.doc.palettes).toEqual(doc.palettes);
+    expect(result.approximated).toBe(64);
+    expect(result.masks.get(0)).toEqual(mask);
+    expect(result.masks.get(1)).toEqual(mask);
+    const output = result.doc.frames[0].cels[0];
+    expect(new Set([...output].filter((_, i) => mask[i]))).toEqual(new Set([1, 2]));
+    expect(output[4]).toBe(3);
+    expect(result.doc.frames[1].cels[0]).toEqual(output);
+    expect(applyPixelEffect(doc, scope, "grayscale", { bayer: 4, strength: 1 }).doc.frames[0].cels[0]).not.toEqual(output);
+  });
+
+  it("remaps indexes simultaneously and preserves transparency, scope, and the palette", () => {
+    const doc = artwork(), swap = Array.from({ length: 15 }, (_, i) => i + 1);
+    swap[0] = 2; swap[1] = 1;
+    doc.frames[0].cels[0][3] = 17;
+    const scope = { frame: 0, layer: 0 };
+    const next = remapPixelIndices(doc, scope, 0, swap);
+    expect([...next.frames[0].cels[0].slice(0, 5)]).toEqual([2, 2, 1, 17, 0]);
+    expect(next.frames[1]).toBe(doc.frames[1]);
+    expect(next.palettes).toBe(doc.palettes);
+    const presets = [{ name: "Dano", line: 0, slots: swap }];
+    const reopened = deserializePixelDoc(serializePixelDoc({ ...next, paletteSwaps: presets, colorRamps: { 0: [2, 7, 1] } }));
+    expect(reopened.paletteSwaps).toEqual(presets);
+    expect(reopened.colorRamps).toEqual({ 0: [2, 7, 1] });
+  });
+
+  it("adds only the requested contour or shadow indexes without painting over original art", () => {
+    const doc = createPixelDoc(8, 8);
+    doc.frames[0].cels[0][27] = 3;
+    const scope = { frame: 0, layer: 0 };
+    const outline = addPixelSilhouette(doc, scope, 6, [[1, 0], [0, 1], [-1, 0], [0, -1]]);
+    expect([...outline.frames[0].cels[0]].flatMap((pixel, i) => pixel === 6 ? [i] : [])).toEqual([19, 26, 28, 35]);
+    const shadow = addPixelSilhouette(doc, scope, 9, [[2, 1]]);
+    expect(shadow.frames[0].cels[0][37]).toBe(9);
+    expect(shadow.frames[0].cels[0][27]).toBe(3);
+  });
+
+  it.each([[4, [32, 29, 26, 23]], [6, [32, 27, 22, 17]]] as const)(
+    "shares monotonic %i-division cuts between manual levels, saved originals, and the tile manifest",
+    (divisions, sizes) => {
+      const doc = createPixelDoc(32, 32, { frames: 5 });
+      doc.frames.forEach((frame, i) => { frame.cels[0].fill(i + 1); frame.durationMs = 60 + i; });
+      const options = { ...DEFAULT_PIXEL_ZOOM, divisions };
+      const scope = { frame: 0, layer: 0, allFrames: true };
+      const track = pixelZoomSource(doc, 0);
+      const plan = planPixelZoom(doc, track.sourceFrames, options);
+      expect(plan.map(stage => [stage.width, stage.height])).toEqual(sizes.map(size => [size, size]));
+      const table = buildPixelZoomTable(doc, 0, track, plan, options, true);
+      const raw = buildPixelZoomTable(doc, 0, track, plan, options, false);
+      expect(table.manifest.patterns.length).toBeLessThan(raw.manifest.patterns.length);
+      let edited = doc;
+      for (let level = 1; level <= 3; level++) {
+        const step = plan[level], previous = plan[level - 1];
+        expect(step.columns.every(i => previous.columns.includes(i))).toBe(true);
+        expect(step.rows.every(i => previous.rows.includes(i))).toBe(true);
+        edited = applyPixelZoom(edited, scope, pixelZoomSource(edited, 0), step, options);
+        expect(edited.frames).toEqual(table.sheet.frames.slice(level * 5, level * 5 + 5));
+        expect(edited.frames.every(frame => frame.cels[0].subarray(31 * 32).some(value => pixelIndex(value)))).toBe(true);
+      }
+      const empty = table.manifest.levels[3].frames[0].empty;
+      expect(empty).toEqual(divisions === 4 ? [0, 1, 2, 3] : [0, 1, 2, 3, 7, 11, 15]);
+      const reopened = deserializePixelDoc(serializePixelDoc(edited));
+      expect(pixelZoomSource(reopened, 0).sourceFrames.every(source => source.level === 3)).toBe(true);
+      expect(applyPixelZoom(reopened, scope, pixelZoomSource(reopened, 0), plan[0], options).frames).toEqual(doc.frames);
+    },
+  );
+
+  it("keeps a single-pixel support and respects the floor and per-frame scope", () => {
+    const doc = createPixelDoc(32, 32, { frames: 2 });
+    doc.frames.forEach(frame => { frame.cels[0][20 * 32 + 15] = 3; });
+    const options = { ...DEFAULT_PIXEL_ZOOM, minimum: 28 };
+    const source = pixelZoomSource(doc, 0);
+    const stages = planPixelZoom(doc, source.sourceFrames, options);
+    expect(stages).toHaveLength(2);
+    expect(stages[1].rows).toContain(20);
+    expect(stages[1].columns).toContain(15);
+    const preview = applyPixelZoom(doc, { frame: 0, layer: 0 }, source, stages[1], options);
+    expect(preview.frames[0].cels[0].subarray(20 * 32, 21 * 32).some(value => value === 3)).toBe(true);
+    expect(preview.frames[1]).toBe(doc.frames[1]);
   });
 });

@@ -86,11 +86,7 @@ pub fn validate_scene_draft(project_dir: &Path, scene_json: &str) -> DraftValida
         .as_ref()
         .map(|meta| meta.source_kind.as_str());
 
-    match constraint_engine::hw_status_for_target_with_source_kind(
-        &project.target,
-        &resolved_scene,
-        source_kind,
-    ) {
+    match constraint_engine::hw_status_for_project(&project, &resolved_scene, source_kind) {
         Ok(hw_status) => DraftValidationResult::success(hw_status),
         Err(error) => DraftValidationResult::failure(error),
     }
@@ -109,11 +105,7 @@ pub fn authoritative_hw_status(project_dir: &Path) -> Result<HwStatus, String> {
         .as_ref()
         .map(|meta| meta.source_kind.as_str());
 
-    constraint_engine::hw_status_for_target_with_source_kind(
-        &project.target,
-        &resolved_scene,
-        source_kind,
-    )
+    constraint_engine::hw_status_for_project(&project, &resolved_scene, source_kind)
 }
 
 #[cfg(test)]

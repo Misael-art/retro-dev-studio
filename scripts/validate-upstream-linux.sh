@@ -92,7 +92,7 @@ if [[ -f "$ACTIVE_HOST_POINTER" ]] && command -v node >/dev/null 2>&1; then
   IFS=$'\t' read -r active_host_cache active_lock_digest active_host_fingerprint <<< "$active_values"
   if [[ -n "$active_host_cache" && -d "$active_host_cache" ]]; then
     export PATH="$active_host_cache/toolchains/m68k-elf/bin:$active_host_cache/toolchains/sgdk/bin:$active_host_cache/toolchains/pvsneslib/devkitsnes/bin:$active_host_cache/toolchains/jdk/bin:$active_host_cache/toolchains/ghidra/support:$PATH"
-    [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$active_host_cache/cargo-target"
+    [[ -n "${CARGO_TARGET_DIR:-}" ]] || export CARGO_TARGET_DIR="$(dirname "$active_host_cache")/cargo-target"
     [[ -n "${JAVA_HOME:-}" ]] || export JAVA_HOME="$active_host_cache/toolchains/jdk"
     [[ -n "${RETRODEV_GHIDRA_HOME:-}" ]] || export RETRODEV_GHIDRA_HOME="$active_host_cache/toolchains/ghidra"
     if [[ -z "${SGDK_ROOT:-}" && -z "${GDK:-}" && -d "$active_host_cache/toolchains/sgdk" ]]; then

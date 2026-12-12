@@ -1,3 +1,4 @@
+import { studioFrame, type StudioVideoTarget } from "./studioVideoMode";
 import type { Entity, Scene } from "./ipc/sceneService";
 import { getEntityDisplayName } from "./entityDisplay";
 import { initialVisualCamera, sampleCamera } from "./cameraWorkflow";
@@ -49,13 +50,18 @@ export type ViewportPan = {
 };
 
 /** Resident planes: SNES BG0 is in front of BG1; MD draws BG_B then BG_A. */
-export function sceneArtworkEntities(scene: Scene, target: "megadrive" | "snes"): Entity[] {
+export function megadriveArtworkRank(kind: "sprite" | "tilemap", high: boolean, plane?: string): number {
+  return kind === "sprite" ? (high ? 5 : 2) : (high ? 3 : 0) + (plane === "BG_B" ? 0 : 1);
+}
+
+export function sceneArtworkEntities(scene: Scene, target: StudioVideoTarget): Entity[] {
   const maps = scene.entities.filter(e => e.components.tilemap);
+  if (target === "sms") return [...maps, ...scene.entities.filter(e => !e.components.tilemap)];
   if (target === "snes") return [...maps.reverse(), ...scene.entities.filter(e => !e.components.tilemap)];
   const planes = new Map(resolvedTilemapPlanes(scene.entities).map((item) => [item.entityId, item.plane]));
   const rank = (entity: Entity) => {
-    if (entity.components.tilemap) return (entity.components.tilemap.priority ? 3 : 0) + (planes.get(entity.entity_id) === "BG_B" ? 0 : 1);
-    if (entity.components.sprite) return entity.components.sprite.priority === "background" ? 2 : 5;
+    if (entity.components.tilemap) return megadriveArtworkRank("tilemap", Boolean(entity.components.tilemap.priority), planes.get(entity.entity_id));
+    if (entity.components.sprite) return megadriveArtworkRank("sprite", entity.components.sprite.priority !== "background");
     return 6;
   };
   // SGDK allocates sprites in scene order: earlier sprites win ties in the SAT.
@@ -73,12 +79,7 @@ export type ViewportPanClampOptions = {
   contentHeight: number;
 };
 
-export function getSceneViewportFrame(target: "megadrive" | "snes"): SceneViewportFrame {
-  return {
-    width: target === "snes" ? 256 : 320,
-    height: 224,
-  };
-}
+export const getSceneViewportFrame = studioFrame;
 
 /** Mirrors `camera_world_limits` in compiler/sgdk_emitter.rs. */
 export function legacyCameraLimits(entities: Entity[], frame: { width: number; height: number }) {
@@ -94,8 +95,10 @@ export function legacyCameraLimits(entities: Entity[], frame: { width: number; h
 
 export function getSceneEntityBounds(
   entity: Entity,
-  target: "megadrive" | "snes",
-  entities: Entity[] = []
+  target: StudioVideoTarget,
+  entities: Entity[] = [],
+  megadriveWidth?: number,
+  megadriveHeight?: number,
 ): { x: number; y: number; width: number; height: number; resizable: boolean } {
   if (entity.components?.tilemap) {
     return {
@@ -108,11 +111,11 @@ export function getSceneEntityBounds(
   }
 
   if (entity.components?.camera) {
-    const frame = getSceneViewportFrame(target);
+    const frame = getSceneViewportFrame(target, megadriveWidth, megadriveHeight);
     if (entity.components.camera.visual) {
       const followed = entities.find(e => e.entity_id === entity.components.camera?.follow_entity && e.components?.sprite);
       const position = sampleCamera(entity.components.camera, entity.transform, followed?.transform ?? null, target, undefined, 60,
-        Object.fromEntries(entities.filter(e=>e.components?.sprite).map(e=>[e.entity_id,e.transform])));
+        Object.fromEntries(entities.filter(e=>e.components?.sprite).map(e=>[e.entity_id,e.transform])), megadriveWidth, megadriveHeight);
       return { x: position.x, y: position.y, ...frame, resizable: false };
     }
     const offsetX = entity.components.camera.offset_x ?? 0;
@@ -150,7 +153,7 @@ export function getSceneEntityBounds(
     y: entity.transform.y,
     width: entity.components?.sprite?.frame_width ?? 32,
     height: entity.components?.sprite?.frame_height ?? 32,
-    resizable: Boolean(entity.components?.sprite),
+    resizable: target !== "sms" && Boolean(entity.components?.sprite),
   };
 }
 
@@ -185,9 +188,11 @@ function createInitialBounds(frame: SceneViewportFrame): SceneWorldBounds {
 
 export function resolveSceneWorldMetrics(
   scene: Scene | null | undefined,
-  target: "megadrive" | "snes"
+  target: StudioVideoTarget,
+  megadriveWidth?: number,
+  megadriveHeight?: number,
 ): SceneWorldMetrics {
-  const frame = getSceneViewportFrame(target);
+  const frame = getSceneViewportFrame(target, megadriveWidth, megadriveHeight);
   let bounds = createInitialBounds(frame);
   let dominantTilemapId: string | null = null;
   let dominantTilemapArea = 0;
@@ -205,7 +210,7 @@ export function resolveSceneWorldMetrics(
   }
 
   for (const entity of scene?.entities ?? []) {
-    const entityBounds = getSceneEntityBounds(entity, target, scene?.entities ?? []);
+    const entityBounds = getSceneEntityBounds(entity, target, scene?.entities ?? [], megadriveWidth, megadriveHeight);
     if (!usesVisual || (!entity.components?.camera && !entity.components?.hud)) {
       bounds = unionBounds(bounds, entityBounds);
     }

@@ -76,6 +76,7 @@ struct TemplateRegistryEntry {
     source_kind: String,
     recommended_target: String,
     experimental: bool,
+    #[serde(default)]
     default_donor_path: Option<String>,
 }
 
@@ -121,6 +122,9 @@ pub struct ProjectSettingsPayload {
     pub target: String,
     pub region: String,
     pub video_standard: String,
+    pub video_width: Option<u32>,
+    pub video_height: Option<u32>,
+    pub video_interlace: Option<u8>,
     pub internal_rom_name: String,
     pub sram: SaveRamConfig,
     pub save_slots: u8,
@@ -133,6 +137,9 @@ pub struct ProjectSettingsSnapshot {
     pub target: String,
     pub region: String,
     pub video_standard: String,
+    pub video_width: Option<u32>,
+    pub video_height: Option<u32>,
+    pub video_interlace: Option<u8>,
     pub internal_rom_name: String,
     pub sram: SaveRamConfig,
     pub save_slots: u8,
@@ -992,8 +999,15 @@ pub fn target_spec(target: &str) -> Result<TargetSpec, LoadError> {
             palette_mode: "8x16",
             rom_extensions: &["sfc", "smc"],
         }),
+        "sms" => Ok(TargetSpec {
+            target: "sms",
+            resolution_width: crate::hardware::sms_profile::SMS_RESOLUTION_W,
+            resolution_height: crate::hardware::sms_profile::SMS_RESOLUTION_H,
+            palette_mode: "2x16-rgb222",
+            rom_extensions: &["sms"],
+        }),
         other => Err(LoadError(format!(
-            "project.rds: target '{}' nao reconhecido. Valores aceitos: 'megadrive', 'snes'.",
+            "project.rds: target '{}' nao reconhecido. Valores aceitos: 'megadrive', 'snes', 'sms'.",
             other
         ))),
     }
@@ -1131,6 +1145,7 @@ pub fn seed_project_template(
         "empty" => return load_scene(project_dir, DEFAULT_ENTRY_SCENE),
         "starter_guided" => return seed_onboarding_template(project_dir, target),
         "reference_platformer" => return seed_reference_platformer_template(project_dir, target),
+        "saci_do_vento" => return seed_saci_do_vento_template(project_dir),
         _ => {}
     }
 
@@ -1149,12 +1164,457 @@ pub fn seed_project_template(
     }
 }
 
+const SACI_BACKGROUND_ASSET: &str = "assets/tilesets/saci_do_vento_cenario.ppm";
+const SACI_PORTABLE_SHEETS: [(&str, &str); 2] = [
+    (
+        "assets/sprites/saci.ppm",
+        "assets/sprites/saci_portable.png",
+    ),
+    (
+        "assets/sprites/redemoinho.ppm",
+        "assets/sprites/redemoinho_portable.png",
+    ),
+];
+
+/// Jogo original de uma tela com arte de `sms_art`.
+fn seed_saci_do_vento_template(project_dir: &Path) -> Result<Scene, LoadError> {
+    let project = load_project(project_dir)?;
+    write_project_bytes(
+        project_dir,
+        "assets/sprites/saci.ppm",
+        &crate::hardware::sms_art::saci_ppm(),
+    )?;
+    write_project_bytes(
+        project_dir,
+        "assets/sprites/redemoinho.ppm",
+        &crate::hardware::sms_art::whirl_ppm(),
+    )?;
+    let mut scene = saci_do_vento_scene();
+    add_saci_portable_stage(&mut scene)?;
+    validate_scene(&scene)?;
+    prepare_saci_portable_sheets(project_dir, &mut scene)?;
+    write_project_bytes(
+        project_dir,
+        SACI_BACKGROUND_ASSET,
+        &crate::hardware::sms_art::background_ppm(),
+    )?;
+    save_scene(project_dir, &project.entry_scene, &scene)?;
+    Ok(scene)
+}
+
+fn write_project_bytes(project_dir: &Path, relative: &str, bytes: &[u8]) -> Result<(), LoadError> {
+    let path = project_dir.join(relative);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| {
+            LoadError(format!(
+                "Nao foi possivel criar '{}': {error}",
+                parent.display()
+            ))
+        })?;
+    }
+    fs::write(&path, bytes).map_err(|error| {
+        LoadError(format!(
+            "Nao foi possivel gravar '{}': {error}",
+            path.display()
+        ))
+    })
+}
+
+fn sms_palette_hex(palette: &[u8; 16]) -> Vec<String> {
+    palette
+        .iter()
+        .map(|color| {
+            let (red, green, blue) = crate::hardware::sms_color::sms_to_rgb888(*color);
+            format!("#{red:02X}{green:02X}{blue:02X}")
+        })
+        .collect()
+}
+
+fn saci_motion(frames: &[u32], fps: u32) -> AnimationDef {
+    serde_json::from_value(serde_json::json!({
+        "frames": frames,
+        "fps": fps,
+        "loop": true
+    }))
+    .expect("quadro do saci")
+}
+
+pub(crate) fn saci_preview_animations(asset: &str) -> Option<BTreeMap<String, AnimationDef>> {
+    match asset {
+        "assets/sprites/saci.ppm" | "assets/sprites/saci_portable.png" => Some(BTreeMap::from([
+            ("idle".to_string(), saci_motion(&[0, 1], 4)),
+            ("run".to_string(), saci_motion(&[2, 3], 8)),
+        ])),
+        "assets/sprites/redemoinho.ppm" | "assets/sprites/redemoinho_portable.png" => Some(
+            BTreeMap::from([("spin".to_string(), saci_motion(&[0, 1], 8))]),
+        ),
+        _ => None,
+    }
+}
+
+fn saci_sprite(
+    id: &str,
+    name: &str,
+    asset: &str,
+    x: i32,
+    y: i32,
+    frame_width: u32,
+    frame_height: u32,
+) -> Entity {
+    Entity {
+        entity_id: id.to_string(),
+        display_name: Some(name.to_string()),
+        prefab: None,
+        transform: Transform { x, y },
+        components: Components {
+            sprite: Some(SpriteComponent {
+                asset: asset.to_string(),
+                frame_width,
+                frame_height,
+                pivot: None,
+                palette_slot: 0,
+                animations: saci_preview_animations(asset).unwrap_or_default(),
+                priority: "foreground".to_string(),
+                meta_sprite: frame_width > 8 || frame_height > 16,
+                commands: Vec::new(),
+            }),
+            ..Components::default()
+        },
+    }
+}
+
+fn saci_do_vento_scene() -> Scene {
+    let graph = serde_json::json!({
+        "version": 1,
+        "nodes": [
+            { "id": "run_r", "type": "event_update", "label": "Correr", "x": 0, "y": 0, "params": {} },
+            { "id": "hold_r", "type": "input_held", "label": "Direita", "x": 160, "y": 0, "params": { "pad": "JOY_1", "button": "BUTTON_RIGHT" } },
+            { "id": "move_r", "type": "sprite_move", "label": "Andar", "x": 320, "y": 0, "params": { "target": "saci", "dx": 2, "dy": 0 } },
+            { "id": "run_l", "type": "event_update", "label": "Voltar", "x": 0, "y": 120, "params": {} },
+            { "id": "hold_l", "type": "input_held", "label": "Esquerda", "x": 160, "y": 120, "params": { "pad": "JOY_1", "button": "BUTTON_LEFT" } },
+            { "id": "move_l", "type": "sprite_move", "label": "Andar", "x": 320, "y": 120, "params": { "target": "saci", "dx": -2, "dy": 0 } },
+            { "id": "hop", "type": "event_update", "label": "Pulo", "x": 0, "y": 240, "params": {} },
+            { "id": "press", "type": "input_pressed", "label": "Botao", "x": 160, "y": 240, "params": { "pad": "JOY_1", "button": "BUTTON_B" } },
+            { "id": "ground", "type": "condition_on_ground", "label": "Chao", "x": 320, "y": 240, "params": { "target": "saci" } },
+            { "id": "jump", "type": "set_velocity", "label": "Saltar", "x": 480, "y": 240, "params": { "target": "saci", "vx": 0, "vy": -6 } }
+        ],
+        "edges": [
+            { "id": "e1", "fromNode": "run_r", "fromPort": "exec", "toNode": "hold_r", "toPort": "exec" },
+            { "id": "e2", "fromNode": "hold_r", "fromPort": "exec", "toNode": "move_r", "toPort": "exec" },
+            { "id": "e3", "fromNode": "run_l", "fromPort": "exec", "toNode": "hold_l", "toPort": "exec" },
+            { "id": "e4", "fromNode": "hold_l", "fromPort": "exec", "toNode": "move_l", "toPort": "exec" },
+            { "id": "e5", "fromNode": "hop", "fromPort": "exec", "toNode": "press", "toPort": "exec" },
+            { "id": "e6", "fromNode": "press", "fromPort": "exec", "toNode": "ground", "toPort": "exec" },
+            { "id": "e7", "fromNode": "ground", "fromPort": "true", "toNode": "jump", "toPort": "exec" }
+        ]
+    })
+    .to_string();
+    let mut saci = saci_sprite(
+        "saci",
+        "Saci",
+        "assets/sprites/saci.ppm",
+        32,
+        crate::hardware::sms_art::GROUND_Y - crate::hardware::sms_art::SACI_HEIGHT,
+        crate::hardware::sms_art::SACI_WIDTH as u32,
+        crate::hardware::sms_art::SACI_HEIGHT as u32,
+    );
+    saci.components.physics = Some(PhysicsComponent {
+        gravity: true,
+        gravity_strength: 1,
+        max_velocity: None,
+        friction: 0,
+        bounce: 0,
+    });
+    saci.components.logic = Some(LogicComponent {
+        graph: Some(graph),
+        ..LogicComponent::default()
+    });
+    let whirl_a = saci_sprite(
+        "redemoinho_1",
+        "Redemoinho",
+        "assets/sprites/redemoinho.ppm",
+        112,
+        crate::hardware::sms_art::GROUND_Y - crate::hardware::sms_art::WHIRL_HEIGHT,
+        crate::hardware::sms_art::WHIRL_WIDTH as u32,
+        crate::hardware::sms_art::WHIRL_HEIGHT as u32,
+    );
+    let whirl_b = saci_sprite(
+        "redemoinho_2",
+        "Redemoinho",
+        "assets/sprites/redemoinho.ppm",
+        196,
+        crate::hardware::sms_art::GROUND_Y - crate::hardware::sms_art::WHIRL_HEIGHT,
+        crate::hardware::sms_art::WHIRL_WIDTH as u32,
+        crate::hardware::sms_art::WHIRL_HEIGHT as u32,
+    );
+    Scene {
+        scene_id: DEFAULT_SCENE_ID.to_string(),
+        schema_version: Some(CURRENT_SCHEMA_VERSION.to_string()),
+        display_name: Some("Saci do Vento".to_string()),
+        background_layers: Vec::new(),
+        entities: vec![saci, whirl_a, whirl_b],
+        palettes: vec![
+            PaletteEntry {
+                slot: 0,
+                colors: sms_palette_hex(&crate::hardware::sms_art::saci_sprite_palette()),
+                ..PaletteEntry::default()
+            },
+            PaletteEntry {
+                slot: 1,
+                colors: sms_palette_hex(&crate::hardware::sms_art::saci_background_palette()),
+                ..PaletteEntry::default()
+            },
+        ],
+        retrofx: None,
+        collision_map: None,
+        layers: None,
+    }
+}
+
+fn add_saci_portable_stage(scene: &mut Scene) -> Result<(), LoadError> {
+    let player = scene
+        .entities
+        .iter_mut()
+        .find(|entity| entity.entity_id == "saci")
+        .ok_or_else(|| LoadError("Saci: o ator principal foi removido.".into()))?;
+    let logic = player
+        .components
+        .logic
+        .as_mut()
+        .and_then(|logic| logic.graph.as_mut())
+        .ok_or_else(|| LoadError("Saci: o grafo de movimento não está na cena.".into()))?;
+    let mut graph: serde_json::Value =
+        serde_json::from_str(logic).map_err(|error| LoadError(error.to_string()))?;
+    let jump = graph["nodes"]
+        .as_array_mut()
+        .and_then(|nodes| {
+            nodes.iter_mut().find(|node| {
+                node["id"] == "jump"
+                    && node["type"] == "set_velocity"
+                    && node["params"]["target"] == "saci"
+            })
+        })
+        .ok_or_else(|| LoadError("Saci: o nó de pulo da receita foi substituído.".into()))?;
+    let physics = player
+        .components
+        .physics
+        .as_mut()
+        .ok_or_else(|| LoadError("Saci: o ator principal não tem física.".into()))?;
+    for axis in ["vx", "vy"] {
+        let velocity = jump["params"][axis]
+            .as_i64()
+            .or_else(|| jump["params"][axis].as_str()?.parse().ok())
+            .and_then(|value| value.checked_mul(16))
+            .and_then(|value| i16::try_from(value).ok())
+            .ok_or_else(|| {
+                LoadError(format!(
+                    "Saci: o valor de {axis} no nó de pulo não cabe nos três consoles."
+                ))
+            })?;
+        jump["params"][axis] = serde_json::json!(velocity);
+    }
+    physics.gravity_strength = i16::try_from(physics.gravity_strength.saturating_mul(16))
+        .map_err(|_| LoadError("Saci: a gravidade não cabe nos três consoles.".into()))?
+        .into();
+    *logic = graph.to_string();
+
+    let mut floor = CollisionMap::empty(8, 8, 32, 24);
+    floor.data[32 * (crate::hardware::sms_art::GROUND_Y as usize / 8)..].fill(1);
+    scene.collision_map = Some(floor);
+    scene.entities.push(Entity {
+        entity_id: "saci_cenario".into(),
+        display_name: Some("Cenário do Saci".into()),
+        prefab: None,
+        transform: Transform { x: 0, y: 0 },
+        components: Components {
+            tilemap: Some(TilemapComponent {
+                pattern_height: None,
+                tileset: SACI_BACKGROUND_ASSET.into(),
+                map_width: 32,
+                map_height: 24,
+                scroll_x: 0,
+                scroll_y: 0,
+                cells: Vec::new(),
+                plane: None,
+                priority: false,
+                priority_regions: Vec::new(),
+            }),
+            ..Components::default()
+        },
+    });
+    for item in &mut scene.entities {
+        if item.components.logic.is_some()
+            || !item.entity_id.starts_with("redemoinho_")
+            || !item
+                .components
+                .sprite
+                .as_ref()
+                .is_some_and(|sprite| sprite.asset == "assets/sprites/redemoinho.ppm")
+        {
+            continue;
+        }
+        let collect = serde_json::json!({
+            "version": 1,
+            "nodes": [
+                { "id": "tick", "type": "event_update", "label": "Atualizar", "x": 0, "y": 0, "params": {} },
+                { "id": "touch", "type": "condition_overlap", "label": "Saci toca o redemoinho?", "x": 160, "y": 0, "params": { "a": "saci", "b": item.entity_id } },
+                { "id": "take", "type": "destroy_entity", "label": "Coletar redemoinho", "x": 320, "y": 0, "params": { "target": item.entity_id } }
+            ],
+            "edges": [
+                { "id": "e1", "fromNode": "tick", "fromPort": "exec", "toNode": "touch", "toPort": "exec" },
+                { "id": "e2", "fromNode": "touch", "fromPort": "true", "toNode": "take", "toPort": "exec" }
+            ]
+        });
+        item.components.logic = Some(LogicComponent {
+            graph: Some(collect.to_string()),
+            ..LogicComponent::default()
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn is_saci_portable_sheet(asset: &str) -> bool {
+    SACI_PORTABLE_SHEETS
+        .iter()
+        .any(|(_, portable)| *portable == asset)
+}
+
+fn prepare_saci_portable_sheets(project_dir: &Path, scene: &mut Scene) -> Result<(), LoadError> {
+    use image::ImageEncoder;
+    let (r, g, b) = crate::hardware::sms_color::sms_to_rgb888(
+        crate::hardware::sms_art::saci_sprite_palette()[0],
+    );
+    for (original, portable) in SACI_PORTABLE_SHEETS {
+        if !scene
+            .entities
+            .iter()
+            .filter_map(|entity| entity.components.sprite.as_ref())
+            .any(|sprite| sprite.asset == original)
+        {
+            continue;
+        }
+        let image = image::open(project_dir.join(original))
+            .map_err(|error| LoadError(error.to_string()))?;
+        let mut image = image.to_rgba8();
+        for pixel in image.pixels_mut() {
+            if pixel.0[..3] == [r, g, b] {
+                pixel.0[3] = 0;
+            }
+        }
+        let mut bytes = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut bytes)
+            .write_image(
+                image.as_raw(),
+                image.width(),
+                image.height(),
+                image::ExtendedColorType::Rgba8,
+            )
+            .map_err(|error| LoadError(error.to_string()))?;
+        write_saci_portable_asset(project_dir, portable, &bytes)?;
+        for sprite in scene
+            .entities
+            .iter_mut()
+            .filter_map(|entity| entity.components.sprite.as_mut())
+        {
+            if sprite.asset == original {
+                sprite.asset = portable.into();
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_saci_portable_asset(
+    project_dir: &Path,
+    path: &str,
+    bytes: &[u8],
+) -> Result<(), LoadError> {
+    let asset = project_dir.join(path);
+    match fs::read(&asset) {
+        Ok(current) if current == bytes => Ok(()),
+        Ok(_) => Err(LoadError(format!(
+            "Saci: já existe uma arte diferente em '{path}'."
+        ))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(asset.parent().expect("caminho da arte do Saci"))
+                .map_err(|error| LoadError(error.to_string()))?;
+            write_bytes_atomically_with_retry(&asset, bytes)
+        }
+        Err(error) => Err(LoadError(error.to_string())),
+    }
+}
+
+pub(crate) fn upgrade_saci_on_open(
+    project_dir: &Path,
+    project: &Project,
+) -> Result<bool, LoadError> {
+    if !project
+        .template_metadata
+        .as_ref()
+        .is_some_and(|meta| meta.template_id == "saci_do_vento" && meta.source_kind == "builtin")
+    {
+        return Ok(false);
+    }
+    let guard = super::scene_save::begin(project_dir)?;
+    let mut scene = read_scene_file(project_dir, &project.entry_scene)?;
+    if scene.collision_map.is_some()
+        || !scene.background_layers.is_empty()
+        || scene
+            .entities
+            .iter()
+            .any(|entity| entity.components.tilemap.is_some())
+        || !scene.entities.iter().any(|entity| {
+            entity.entity_id == "saci"
+                && entity.components.sprite.as_ref().is_some_and(|sprite| {
+                    sprite.asset == "assets/sprites/saci.ppm"
+                        && (sprite.frame_width, sprite.frame_height) == (32, 48)
+                })
+        })
+    {
+        return Ok(false);
+    }
+    add_saci_portable_stage(&mut scene)?;
+    validate_scene(&scene)?;
+    prepare_saci_portable_sheets(project_dir, &mut scene)?;
+    write_saci_portable_asset(
+        project_dir,
+        SACI_BACKGROUND_ASSET,
+        &crate::hardware::sms_art::background_ppm(),
+    )?;
+    let backup = project_dir.join(".rds/scene-upgrades/saci-portable-v1.json");
+    if !backup.exists() {
+        fs::create_dir_all(backup.parent().expect("caminho da cópia da cena"))
+            .map_err(|error| LoadError(error.to_string()))?;
+        let original = fs::read(project_dir.join(&project.entry_scene))
+            .map_err(|error| LoadError(error.to_string()))?;
+        write_bytes_atomically_with_retry(&backup, &original)?;
+    }
+    super::scene_save::commit(
+        project_dir,
+        &project.entry_scene,
+        &scene,
+        &BTreeMap::new(),
+        &guard,
+    )?;
+    Ok(true)
+}
+
 /// Shared by the catalog/UI and creation preflight, before reserving any project directory.
 pub fn validate_project_template_target(template_id: &str, target: &str) -> Result<(), LoadError> {
-    if !matches!(target, "megadrive" | "snes") {
+    if !matches!(target, "megadrive" | "snes" | "sms") {
         return Err(LoadError(format!(
             "Console de projeto nao suportado: '{target}'."
         )));
+    }
+    if template_id == "saci_do_vento" && target != "sms" {
+        return Err(LoadError(
+            "O modelo Saci do Vento é do Master System.".into(),
+        ));
+    }
+    if target == "sms" && !matches!(template_id, "saci_do_vento" | "empty") {
+        return Err(LoadError(
+            "No Master System, crie do zero ou use o modelo Saci do Vento.".into(),
+        ));
     }
     let registry = template_registry()?;
     let entry = registry
@@ -2614,6 +3074,9 @@ fn derive_sgdk_sprite_sheet_from_rescomp_png(
             anim_name,
             AnimationDef {
                 occurrence_ids: None,
+                pose_alignment: Default::default(),
+                pose_sockets: Default::default(),
+                pose_code_drafts: Default::default(),
                 frame_events: Vec::new(),
                 frames: frame_indices,
                 fps,
@@ -2623,6 +3086,8 @@ fn derive_sgdk_sprite_sheet_from_rescomp_png(
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
     }
@@ -2658,6 +3123,7 @@ fn derive_sgdk_scene_collision_map_from_tile_cells(
     );
     Some((
         CollisionMap {
+            materials: Vec::new(),
             tile_width: 8,
             tile_height: 8,
             width: map_width,
@@ -4069,6 +4535,7 @@ fn build_sgdk_tilemap_entity(
         transform: crate::ugdm::entities::Transform { x: 0, y: 0 },
         components: Components {
             tilemap: Some(TilemapComponent {
+                pattern_height: None,
                 tileset: destination.to_string(),
                 map_width,
                 map_height,
@@ -4077,6 +4544,7 @@ fn build_sgdk_tilemap_entity(
                 cells,
                 plane: None,
                 priority: false,
+                priority_regions: Vec::new(),
             }),
             logic: if hud_overlay_hint || resource.kind == "TILESET" || had_cells {
                 let mut hints = Vec::new();
@@ -6005,6 +6473,7 @@ fn platformer_tilemap_prefab_with_dims(map_width: u32, map_height: u32) -> Entit
         transform: crate::ugdm::entities::Transform { x: 0, y: 0 },
         components: Components {
             tilemap: Some(TilemapComponent {
+                pattern_height: None,
                 tileset: PLATFORMER_TILESET_ASSET.to_string(),
                 map_width,
                 map_height,
@@ -6013,6 +6482,7 @@ fn platformer_tilemap_prefab_with_dims(map_width: u32, map_height: u32) -> Entit
                 cells: Vec::new(),
                 plane: None,
                 priority: false,
+                priority_regions: Vec::new(),
             }),
             ..Components::default()
         },
@@ -6166,6 +6636,7 @@ fn platformer_gm_collision_data() -> CollisionMap {
     }
 
     CollisionMap {
+        materials: Vec::new(),
         tile_width: 8,
         tile_height: 8,
         width,
@@ -8482,6 +8953,7 @@ fn static_mugen_sprite_entity(
                 commands: Vec::new(),
             }),
             tilemap: Some(TilemapComponent {
+                pattern_height: None,
                 tileset: asset_rel.to_string(),
                 map_width,
                 map_height,
@@ -8490,6 +8962,7 @@ fn static_mugen_sprite_entity(
                 cells: Vec::new(),
                 plane: None,
                 priority: false,
+                priority_regions: Vec::new(),
             }),
             ..Components::default()
         },
@@ -8571,6 +9044,9 @@ fn mugen_actions_to_animation_defs(
             format!("action_{}", action.action_no),
             AnimationDef {
                 occurrence_ids: None,
+                pose_alignment: Default::default(),
+                pose_sockets: Default::default(),
+                pose_code_drafts: Default::default(),
                 frame_events: Vec::new(),
                 frames,
                 fps,
@@ -8580,6 +9056,8 @@ fn mugen_actions_to_animation_defs(
                 mugen_frames: Some(mugen_frames),
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
     }
@@ -10639,6 +11117,7 @@ fn build_gamemaker_collision_map(
     }
 
     CollisionMap {
+        materials: Vec::new(),
         tile_width: 8,
         tile_height: 8,
         width,
@@ -10653,6 +11132,9 @@ fn gamemaker_player_animations(frame_count: u32) -> BTreeMap<String, AnimationDe
         "idle".to_string(),
         AnimationDef {
             occurrence_ids: None,
+            pose_alignment: Default::default(),
+            pose_sockets: Default::default(),
+            pose_code_drafts: Default::default(),
             frame_events: Vec::new(),
             frames: vec![0],
             fps: 6,
@@ -10662,6 +11144,8 @@ fn gamemaker_player_animations(frame_count: u32) -> BTreeMap<String, AnimationDe
             mugen_frames: None,
             onion_skin: None,
             hitboxes: Vec::new(),
+            occurrence_phases: None,
+            aerial: false,
         },
     );
     if frame_count > 1 {
@@ -10670,6 +11154,9 @@ fn gamemaker_player_animations(frame_count: u32) -> BTreeMap<String, AnimationDe
             "walk".to_string(),
             AnimationDef {
                 occurrence_ids: None,
+                pose_alignment: Default::default(),
+                pose_sockets: Default::default(),
+                pose_code_drafts: Default::default(),
                 frame_events: Vec::new(),
                 frames: walk_frames,
                 fps: 10,
@@ -10679,6 +11166,8 @@ fn gamemaker_player_animations(frame_count: u32) -> BTreeMap<String, AnimationDe
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
     }
@@ -10806,6 +11295,7 @@ fn import_gamemaker_tile_layer_entities(
             transform: crate::ugdm::entities::Transform { x: 0, y: 0 },
             components: Components {
                 tilemap: Some(TilemapComponent {
+                    pattern_height: None,
                     tileset: asset,
                     map_width: layer.map_width,
                     map_height: layer.map_height,
@@ -10814,6 +11304,7 @@ fn import_gamemaker_tile_layer_entities(
                     cells,
                     plane: None,
                     priority: false,
+                    priority_regions: Vec::new(),
                 }),
                 ..Components::default()
             },
@@ -12201,6 +12692,9 @@ fn godot_animation_defs<'a>(
             trimmed.to_string(),
             AnimationDef {
                 occurrence_ids: None,
+                pose_alignment: Default::default(),
+                pose_sockets: Default::default(),
+                pose_code_drafts: Default::default(),
                 frame_events: Vec::new(),
                 frames: vec![0],
                 fps: 8,
@@ -12210,6 +12704,8 @@ fn godot_animation_defs<'a>(
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             },
         );
     }
@@ -13861,6 +14357,9 @@ fn openbor_animation_to_def(block: &OpenBorAnimationBlock) -> AnimationDef {
 
     AnimationDef {
         occurrence_ids: None,
+        pose_alignment: Default::default(),
+        pose_sockets: Default::default(),
+        pose_code_drafts: Default::default(),
         frame_events: Vec::new(),
         frames,
         fps,
@@ -13870,6 +14369,8 @@ fn openbor_animation_to_def(block: &OpenBorAnimationBlock) -> AnimationDef {
         mugen_frames,
         onion_skin: None,
         hitboxes: Vec::new(),
+        occurrence_phases: None,
+        aerial: false,
     }
 }
 
@@ -15530,6 +16031,7 @@ fn imported_tilemap_entity(
         transform: crate::ugdm::entities::Transform { x, y },
         components: Components {
             tilemap: Some(TilemapComponent {
+                pattern_height: None,
                 tileset: asset,
                 map_width,
                 map_height,
@@ -15538,6 +16040,7 @@ fn imported_tilemap_entity(
                 cells: Vec::new(),
                 plane: None,
                 priority: false,
+                priority_regions: Vec::new(),
             }),
             ..Components::default()
         },
@@ -15689,6 +16192,16 @@ pub fn update_project_target(project_dir: &Path, target: &str) -> Result<Project
 
     project.target = spec.target.to_string();
     project.resolution = spec.resolution();
+    if spec.target == "megadrive" {
+        project.resolution.width = project
+            .settings
+            .video_width
+            .unwrap_or(project.resolution.width);
+        project.resolution.height = project
+            .settings
+            .video_height
+            .unwrap_or(project.resolution.height);
+    }
     project.palette_mode = spec.palette_mode.to_string();
 
     save_project(project_dir, &project)?;
@@ -15701,6 +16214,9 @@ pub fn project_settings_snapshot(project: &Project) -> ProjectSettingsSnapshot {
         target: project.target.clone(),
         region: project.settings.region.clone(),
         video_standard: project.settings.video_standard.clone(),
+        video_width: project.settings.video_width,
+        video_height: project.settings.video_height,
+        video_interlace: project.settings.video_interlace,
         internal_rom_name: project.settings.internal_rom_name.clone(),
         sram: project.settings.sram.clone(),
         save_slots: project.settings.save_slots,
@@ -15727,9 +16243,27 @@ pub fn update_project_settings(
         "pal" => 50,
         _ => 60,
     };
+    let video_width = payload.video_width.or(project.settings.video_width);
+    let video_height = payload.video_height.or_else(|| {
+        project.settings.video_height.map(|height| {
+            if height == 240 && payload.video_standard == "ntsc" {
+                224
+            } else {
+                height
+            }
+        })
+    });
+    let video_interlace = payload.video_interlace.or(project.settings.video_interlace);
+    if project.target == "megadrive" {
+        project.resolution.width = video_width.unwrap_or(project.resolution.width);
+        project.resolution.height = video_height.unwrap_or(project.resolution.height);
+    }
     project.settings = ProjectSettings {
         region: payload.region,
         video_standard: payload.video_standard,
+        video_width,
+        video_height,
+        video_interlace,
         internal_rom_name: payload.internal_rom_name.trim().to_string(),
         sram: payload.sram,
         save_slots: payload.save_slots,
@@ -16059,6 +16593,9 @@ fn reference_player_prefab() -> Entity {
         "idle".to_string(),
         AnimationDef {
             occurrence_ids: None,
+            pose_alignment: Default::default(),
+            pose_sockets: Default::default(),
+            pose_code_drafts: Default::default(),
             frame_events: Vec::new(),
             frames: vec![0, 1],
             fps: 4,
@@ -16068,12 +16605,17 @@ fn reference_player_prefab() -> Entity {
             mugen_frames: None,
             onion_skin: None,
             hitboxes: Vec::new(),
+            occurrence_phases: None,
+            aerial: false,
         },
     );
     animations.insert(
         "run".to_string(),
         AnimationDef {
             occurrence_ids: None,
+            pose_alignment: Default::default(),
+            pose_sockets: Default::default(),
+            pose_code_drafts: Default::default(),
             frame_events: Vec::new(),
             frames: vec![2, 3],
             fps: 8,
@@ -16083,12 +16625,17 @@ fn reference_player_prefab() -> Entity {
             mugen_frames: None,
             onion_skin: None,
             hitboxes: Vec::new(),
+            occurrence_phases: None,
+            aerial: false,
         },
     );
     animations.insert(
         "jump".to_string(),
         AnimationDef {
             occurrence_ids: None,
+            pose_alignment: Default::default(),
+            pose_sockets: Default::default(),
+            pose_code_drafts: Default::default(),
             frame_events: Vec::new(),
             frames: vec![4],
             fps: 1,
@@ -16098,6 +16645,8 @@ fn reference_player_prefab() -> Entity {
             mugen_frames: None,
             onion_skin: None,
             hitboxes: Vec::new(),
+            occurrence_phases: None,
+            aerial: false,
         },
     );
 
@@ -16228,6 +16777,9 @@ fn reference_goal_prefab() -> Entity {
                     "idle".to_string(),
                     AnimationDef {
                         occurrence_ids: None,
+                        pose_alignment: Default::default(),
+                        pose_sockets: Default::default(),
+                        pose_code_drafts: Default::default(),
                         frame_events: Vec::new(),
                         frames: vec![0],
                         fps: 1,
@@ -16237,6 +16789,8 @@ fn reference_goal_prefab() -> Entity {
                         mugen_frames: None,
                         onion_skin: None,
                         hitboxes: Vec::new(),
+                        occurrence_phases: None,
+                        aerial: false,
                     },
                 )]),
                 priority: "foreground".to_string(),
@@ -16265,6 +16819,9 @@ fn reference_passage_prefab() -> Entity {
                     "closed".to_string(),
                     AnimationDef {
                         occurrence_ids: None,
+                        pose_alignment: Default::default(),
+                        pose_sockets: Default::default(),
+                        pose_code_drafts: Default::default(),
                         frame_events: Vec::new(),
                         frames: vec![0],
                         fps: 1,
@@ -16274,6 +16831,8 @@ fn reference_passage_prefab() -> Entity {
                         mugen_frames: None,
                         onion_skin: None,
                         hitboxes: Vec::new(),
+                        occurrence_phases: None,
+                        aerial: false,
                     },
                 )]),
                 priority: "foreground".to_string(),
@@ -16343,6 +16902,7 @@ fn reference_tilemap_prefab() -> Entity {
         transform: Transform { x: 0, y: 0 },
         components: Components {
             tilemap: Some(TilemapComponent {
+                pattern_height: None,
                 tileset: REFERENCE_PLATFORMER_TILESET_ASSET.to_string(),
                 map_width: 40,
                 map_height: 28,
@@ -16351,6 +16911,7 @@ fn reference_tilemap_prefab() -> Entity {
                 cells: Vec::new(),
                 plane: None,
                 priority: false,
+                priority_regions: Vec::new(),
             }),
             ..Components::default()
         },
@@ -16538,6 +17099,7 @@ fn reference_platformer_scene() -> Scene {
         data[(21 * width + x) as usize] = 1;
     }
     scene.collision_map = Some(CollisionMap {
+        materials: Vec::new(),
         tile_width: 8,
         tile_height: 8,
         width,
@@ -17076,9 +17638,12 @@ pub fn sgdk_asset_authoring(project_dir: &Path) -> HashMap<String, SgdkAssetAuth
 
 /// Le e desserializa um arquivo de cena (ex: `scenes/level_01.json`).
 pub fn load_scene(project_dir: &Path, scene_path: &str) -> Result<Scene, LoadError> {
-    validate_scene_path(scene_path)?;
     super::scene_save::recover(project_dir)?;
+    read_scene_file(project_dir, scene_path)
+}
 
+fn read_scene_file(project_dir: &Path, scene_path: &str) -> Result<Scene, LoadError> {
+    validate_scene_path(scene_path)?;
     let full_path = project_dir.join(scene_path);
 
     let content = fs::read_to_string(&full_path).map_err(|e| {
@@ -17266,7 +17831,17 @@ pub fn validate_project(project: &Project) -> Result<(), LoadError> {
     }
 
     let spec = target_spec(&project.target)?;
-    let expected_resolution = spec.resolution();
+    let mut expected_resolution = spec.resolution();
+    if spec.target == "megadrive" {
+        expected_resolution.width = project
+            .settings
+            .video_width
+            .unwrap_or(expected_resolution.width);
+        expected_resolution.height = project
+            .settings
+            .video_height
+            .unwrap_or(expected_resolution.height);
+    }
     if project.resolution != expected_resolution {
         return Err(LoadError(format!(
             "project.rds: resolution invalida para '{}'. Esperado {}x{}, recebido {}x{}.",
@@ -17304,6 +17879,30 @@ pub fn validate_project(project: &Project) -> Result<(), LoadError> {
 }
 
 fn validate_project_settings(project: &Project) -> Result<(), LoadError> {
+    if !matches!(project.settings.video_width, None | Some(256 | 320)) {
+        return Err(LoadError(
+            "Largura do Mega Drive invalida. Use 256 (H32) ou 320 (H40).".into(),
+        ));
+    }
+    if !matches!(project.settings.video_height, None | Some(224 | 240)) {
+        return Err(LoadError(
+            "Altura do Mega Drive inválida. Use 224 ou 240 linhas.".into(),
+        ));
+    }
+    if !matches!(project.settings.video_interlace, None | Some(0..=2)) {
+        return Err(LoadError(
+            "Varredura do Mega Drive inválida. Escolha progressiva ou entrelaçamento 1 ou 2."
+                .into(),
+        ));
+    }
+    if project.target == "megadrive"
+        && project.settings.video_height == Some(240)
+        && (project.settings.video_standard != "pal" || project.settings.region != "europe")
+    {
+        return Err(LoadError(
+            "240 linhas no Mega Drive exigem vídeo PAL e região Europa.".into(),
+        ));
+    }
     match project.settings.region.as_str() {
         "world" | "usa" | "japan" | "europe" => {}
         other => {
@@ -18087,6 +18686,19 @@ pub fn validate_scene(scene: &Scene) -> Result<(), LoadError> {
         return Err(LoadError(
             "scene: campo 'scene_id' nao pode ser vazio.".into(),
         ));
+    }
+    for entity in &scene.entities {
+        if entity
+            .components
+            .tilemap
+            .as_ref()
+            .is_some_and(|map| !matches!(map.pattern_height, None | Some(8 | 16)))
+        {
+            return Err(LoadError(format!(
+                "Mapa '{}': use padrões de 8 × 8 ou 8 × 16.",
+                entity.entity_id
+            )));
+        }
     }
 
     ensure_unique_ids(
@@ -19838,6 +20450,71 @@ void tick_player(void) {\n\
     }
 
     #[test]
+    fn saci_upgrade_preserves_existing_actors_and_is_idempotent() {
+        let directory = temp_dir("saci-upgrade");
+        let mut project = create_project_skeleton(&directory, "Saci", "sms").unwrap();
+        project.template_metadata = Some(TemplateMetadata {
+            template_id: "saci_do_vento".into(),
+            template_version: "1".into(),
+            source_kind: "builtin".into(),
+            source_path: String::new(),
+            source_engine: None,
+            import_profile: None,
+            imported_at_ms: 0,
+        });
+        save_project(&directory, &project).unwrap();
+        let mut legacy = saci_do_vento_scene();
+        legacy.entities[1].transform.x = 144;
+        write_project_bytes(
+            &directory,
+            SACI_PORTABLE_SHEETS[0].0,
+            &crate::hardware::sms_art::saci_ppm(),
+        )
+        .unwrap();
+        write_project_bytes(
+            &directory,
+            SACI_PORTABLE_SHEETS[1].0,
+            &crate::hardware::sms_art::whirl_ppm(),
+        )
+        .unwrap();
+        save_scene(&directory, &project.entry_scene, &legacy).unwrap();
+        let original = fs::read(directory.join(&project.entry_scene)).unwrap();
+
+        assert!(upgrade_saci_on_open(&directory, &project).unwrap());
+        let portable = load_scene(&directory, &project.entry_scene).unwrap();
+        assert_eq!(portable.entities[1].transform.x, 144);
+        let sprite = portable.entities[1].components.sprite.as_ref().unwrap();
+        assert_eq!(sprite.asset, SACI_PORTABLE_SHEETS[1].1);
+        assert_eq!(
+            sprite.animations,
+            legacy.entities[1]
+                .components
+                .sprite
+                .as_ref()
+                .unwrap()
+                .animations
+        );
+        let floor = portable.collision_map.as_ref().unwrap();
+        assert_eq!(floor.data[21 * 32], 0);
+        assert_eq!(floor.data[22 * 32], 1);
+        assert!(directory.join(SACI_BACKGROUND_ASSET).is_file());
+        assert_eq!(
+            fs::read(directory.join(".rds/scene-upgrades/saci-portable-v1.json")).unwrap(),
+            original
+        );
+        assert!(!upgrade_saci_on_open(&directory, &project).unwrap());
+        assert_eq!(
+            load_scene(&directory, &project.entry_scene)
+                .unwrap()
+                .entities[0]
+                .components
+                .physics,
+            portable.entities[0].components.physics
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn list_project_templates_reads_registry_and_builtin_entries_are_available() {
         let templates = list_project_templates().expect("list templates");
         let ids = templates
@@ -19857,6 +20534,7 @@ void tick_player(void) {\n\
                 "racing_seed",
                 "action_seed",
                 "platformer_gm",
+                "saci_do_vento",
             ]
         );
         assert!(
@@ -23771,6 +24449,15 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                 offset_x: 6,
                 enabled: true,
             }],
+            wave: Some(crate::ugdm::entities::RetroFXWaveBand {
+                entity_id: "plano".to_string(),
+                first_line: 105,
+                last_line: 140,
+                amplitude: 5,
+                wavelength: 24,
+                speed: -3,
+                phase: 47,
+            }),
         });
 
         save_scene(&project_dir, &project.entry_scene, &scene).expect("save retrofx scene");
@@ -23805,6 +24492,9 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                             "idle".to_string(),
                             AnimationDef {
                                 occurrence_ids: None,
+                                pose_alignment: Default::default(),
+                                pose_sockets: Default::default(),
+                                pose_code_drafts: Default::default(),
                                 frame_events: Vec::new(),
                                 frames: vec![0],
                                 fps: 6,
@@ -23814,12 +24504,17 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                                 mugen_frames: None,
                                 onion_skin: None,
                                 hitboxes: Vec::new(),
+                                occurrence_phases: None,
+                                aerial: false,
                             },
                         ),
                         (
                             "run".to_string(),
                             AnimationDef {
                                 occurrence_ids: None,
+                                pose_alignment: Default::default(),
+                                pose_sockets: Default::default(),
+                                pose_code_drafts: Default::default(),
                                 frame_events: Vec::new(),
                                 frames: vec![1, 2, 3],
                                 fps: 12,
@@ -23829,6 +24524,8 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                                 mugen_frames: None,
                                 onion_skin: None,
                                 hitboxes: Vec::new(),
+                                occurrence_phases: None,
+                                aerial: false,
                             },
                         ),
                     ]),
@@ -23875,6 +24572,9 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
             sprite.animations.get("idle"),
             Some(&AnimationDef {
                 occurrence_ids: None,
+                pose_alignment: Default::default(),
+                pose_sockets: Default::default(),
+                pose_code_drafts: Default::default(),
                 frame_events: Vec::new(),
                 frames: vec![0],
                 fps: 6,
@@ -23884,12 +24584,17 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             })
         );
         assert_eq!(
             sprite.animations.get("run"),
             Some(&AnimationDef {
                 occurrence_ids: None,
+                pose_alignment: Default::default(),
+                pose_sockets: Default::default(),
+                pose_code_drafts: Default::default(),
                 frame_events: Vec::new(),
                 frames: vec![1, 2, 3],
                 fps: 12,
@@ -23899,6 +24604,8 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                 mugen_frames: None,
                 onion_skin: None,
                 hitboxes: Vec::new(),
+                occurrence_phases: None,
+                aerial: false,
             })
         );
         assert_eq!(sprite.commands.len(), 1);
@@ -23940,6 +24647,9 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
         project.settings = ProjectSettings {
             region: "europe".to_string(),
             video_standard: "pal".to_string(),
+            video_width: None,
+            video_height: Some(240),
+            video_interlace: Some(1),
             internal_rom_name: "SAVE READY RPG".to_string(),
             sram: SaveRamConfig {
                 enabled: true,
@@ -23949,6 +24659,7 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
             debug_overlay: true,
         };
         project.fps = 50;
+        project.resolution.height = 240;
 
         save_project(&project_dir, &project).expect("save project settings");
         let reloaded = load_project(&project_dir).expect("reload project settings");
@@ -23956,6 +24667,8 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
         assert_eq!(reloaded.schema_version, CURRENT_SCHEMA_VERSION);
         assert_eq!(reloaded.settings.region, "europe");
         assert_eq!(reloaded.settings.video_standard, "pal");
+        assert_eq!(reloaded.resolution.height, 240);
+        assert_eq!(reloaded.settings.video_interlace, Some(1));
         assert_eq!(reloaded.settings.internal_rom_name, "SAVE READY RPG");
         assert!(reloaded.settings.sram.enabled);
         assert_eq!(reloaded.settings.sram.size_bytes, 32768);
@@ -23966,6 +24679,15 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
             fs::read_to_string(project_dir.join("project.rds")).expect("read project.rds");
         assert!(raw_project.contains("\"settings\""));
         assert!(raw_project.contains("\"sram\""));
+        project.settings.region = "usa".into();
+        assert!(save_project(&project_dir, &project)
+            .unwrap_err()
+            .0
+            .contains("Europa"));
+        assert_eq!(
+            load_project(&project_dir).unwrap().settings.region,
+            "europe"
+        );
 
         let _ = fs::remove_dir_all(project_dir);
     }
@@ -23982,6 +24704,9 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                 target: "megadrive".to_string(),
                 region: "world".to_string(),
                 video_standard: "ntsc".to_string(),
+                video_width: Some(256),
+                video_height: None,
+                video_interlace: None,
                 internal_rom_name: "  TRIMMED TITLE  ".to_string(),
                 sram: SaveRamConfig {
                     enabled: true,
@@ -23995,6 +24720,8 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
 
         let reloaded = load_project(&project_dir).expect("reload project settings");
         assert_eq!(snapshot.internal_rom_name, "TRIMMED TITLE");
+        assert_eq!(snapshot.video_width, Some(256));
+        assert_eq!(reloaded.resolution.width, 256);
         assert_eq!(reloaded.settings.internal_rom_name, "TRIMMED TITLE");
 
         let _ = fs::remove_dir_all(project_dir);

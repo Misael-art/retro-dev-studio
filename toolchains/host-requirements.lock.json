@@ -30,7 +30,9 @@
     "pvsneslib": "4.5.0",
     "libretro": "1.22.2",
     "m68k_gcc": "13.2.0",
-    "binutils": "2.41"
+    "binutils": "2.41",
+    "sdcc": "4.6.0",
+    "devkitsms": "b434941552d3c76b1d82460fc6a5ed435b8358be"
   },
   "sources": {
     "sgdk": {
@@ -62,6 +64,11 @@
       "repository": "https://github.com/libretro/RetroArch.git",
       "tag": "v1.22.2",
       "commit": "69a4f0ea1e8aaf442ae4858f2e7f2b31a1776576"
+    },
+    "devkitsms": {
+      "repository": "https://github.com/sverx/devkitSMS.git",
+      "reference": "sdcc-4.6-compatible-psglib",
+      "commit": "b434941552d3c76b1d82460fc6a5ed435b8358be"
     }
   },
   "artifacts": [
@@ -212,6 +219,36 @@
       "format": "zip",
       "url": "https://github.com/alekmaul/pvsneslib/releases/download/4.5.0/pvsneslib_450_64b_windows.zip",
       "sha256": "22c56150f3e8cb38702d4ad5e565c0b4b685807300d612061d87a7f5aea2a69f"
+    },
+    {
+      "id": "sdcc-linux-x64",
+      "platform": "linux",
+      "arch": "x64",
+      "version": "4.6.0",
+      "size": 23853152,
+      "format": "tar.bz2",
+      "url": "https://downloads.sourceforge.net/project/sdcc/sdcc-linux-amd64/4.6.0/sdcc-4.6.0-amd64-unknown-linux2.5.tar.bz2",
+      "sha256": "f6b929c62ed3082a26087885e0f1f9bf41878602ef1f57e40b11b4a01bf4f366"
+    },
+    {
+      "id": "sdcc-win32-x64",
+      "platform": "win32",
+      "arch": "x64",
+      "version": "4.6.0",
+      "size": 9949266,
+      "format": "7z",
+      "url": "https://downloads.sourceforge.net/project/sdcc/sdcc-win64/4.6.0/sdcc-4.6.0-x64-setup.exe",
+      "sha256": "0a165e155a052fcf7c29ea703ee77d5a8eb578eba58279e79e885618dc4b2e1a"
+    },
+    {
+      "id": "devkitsms-source",
+      "platform": "all",
+      "arch": "x64",
+      "version": "b434941552d3c76b1d82460fc6a5ed435b8358be",
+      "size": 7813485,
+      "format": "tar.gz",
+      "url": "https://codeload.github.com/sverx/devkitSMS/tar.gz/b434941552d3c76b1d82460fc6a5ed435b8358be",
+      "sha256": "421df4b58e90590b341754cc79e63942fe6fb735504b2770ee021b5553a5c252"
     }
   ],
   "requirements": [
@@ -1043,6 +1080,159 @@
       "install": {
         "kind": "winget",
         "id": "Microsoft.EdgeWebView2Runtime"
+      }
+    },
+    {
+      "id": "sdcc",
+      "label": "SDCC 4.6.0 (Z80, Master System)",
+      "probe": {
+        "kind": "path",
+        "env_candidates": [
+          "RDS_SDCC_HOME"
+        ],
+        "candidates": [
+          "${hostCache}/toolchains/sdcc"
+        ],
+        "required": [
+          "bin/sdcc",
+          "bin/sdcpp",
+          "bin/sdasz80",
+          "bin/sdldz80",
+          "bin/sdar",
+          "share/sdcc/lib/z80/z80.lib"
+        ],
+        "required_by_platform": {
+          "win32": [
+            "bin/sdcc.exe",
+            "bin/sdcpp.exe",
+            "bin/sdasz80.exe",
+            "bin/sdldz80.exe",
+            "bin/sdar.exe",
+            "lib/z80/z80.lib"
+          ]
+        }
+      },
+      "install_by_platform": {
+        "linux": {
+          "kind": "artifact",
+          "artifact": "sdcc-linux-x64",
+          "target": "${hostCache}/toolchains/sdcc",
+          "executables": [
+            "bin/sdcc",
+            "bin/sdcpp",
+            "bin/sdasz80",
+            "bin/sdldz80",
+            "bin/sdar"
+          ]
+        },
+        "win32": {
+          "kind": "artifact",
+          "artifact": "sdcc-win32-x64",
+          "target": "${hostCache}/toolchains/sdcc"
+        }
+      }
+    },
+    {
+      "id": "devkitsms",
+      "label": "devkitSMS (SMSlib, PSGlib, makesms)",
+      "probe": {
+        "kind": "path",
+        "env_candidates": [
+          "RDS_DEVKITSMS_HOME"
+        ],
+        "candidates": [
+          "${hostCache}/toolchains/devkitsms"
+        ],
+        "required": [
+          "SMSlib/SMSlib.lib",
+          "PSGlib/PSGlib.lib",
+          "crt0/crt0_sms.rel",
+          "SMSlib/src/SMSlib.h",
+          "PSGlib/src/PSGlib.h",
+          "makesms/makesms"
+        ],
+        "required_by_platform": {
+          "win32": [
+            "SMSlib/SMSlib.lib",
+            "PSGlib/PSGlib.lib",
+            "crt0/crt0_sms.rel",
+            "SMSlib/src/SMSlib.h",
+            "PSGlib/src/PSGlib.h",
+            "makesms/Windows/makesms.exe"
+          ]
+        }
+      },
+      "install_by_platform": {
+        "linux": {
+          "kind": "source_build",
+          "minimum_free_bytes": 268435456,
+          "artifacts": [
+            "devkitsms-source"
+          ],
+          "depends_on": [
+            "sdcc"
+          ],
+          "path_prepend": [
+            "${hostCache}/toolchains/sdcc/bin"
+          ],
+          "steps": [
+            {
+              "label": "smslib",
+              "program": "make",
+              "args": [
+                "-C",
+                "SMSlib/src",
+                "SMSlib.lib"
+              ],
+              "cwd": "${source}"
+            },
+            {
+              "label": "psglib",
+              "program": "make",
+              "args": [
+                "-C",
+                "PSGlib/src",
+                "PSGlib.lib"
+              ],
+              "cwd": "${source}"
+            },
+            {
+              "label": "install-smslib",
+              "program": "cp",
+              "args": [
+                "SMSlib/src/SMSlib.lib",
+                "SMSlib/SMSlib.lib"
+              ],
+              "cwd": "${source}"
+            },
+            {
+              "label": "install-psglib",
+              "program": "cp",
+              "args": [
+                "PSGlib/src/PSGlib.lib",
+                "PSGlib/PSGlib.lib"
+              ],
+              "cwd": "${source}"
+            },
+            {
+              "label": "makesms",
+              "program": "cc",
+              "args": [
+                "-O2",
+                "-o",
+                "makesms/makesms",
+                "makesms/src/makesms.c"
+              ],
+              "cwd": "${source}"
+            }
+          ],
+          "target": "${hostCache}/toolchains/devkitsms"
+        },
+        "win32": {
+          "kind": "artifact",
+          "artifact": "devkitsms-source",
+          "target": "${hostCache}/toolchains/devkitsms"
+        }
       }
     }
   ]

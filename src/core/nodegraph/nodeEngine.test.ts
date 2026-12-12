@@ -377,12 +377,17 @@ describe("validateNodeGraph sound references", () => {
 
   it("flags nodes unsupported on the project platform before the build", async () => {
     const { validateNodeGraph } = await import("./nodeEngine");
-    const graph = {
+    const ground = {
       nodes: [{ id: "g", type: "condition_on_ground" as const, label: "Chao", x: 0, y: 0, inputs: [], outputs: [], params: { target: "hero" } }],
       edges: [],
     };
-    const codes = (target: string) => validateNodeGraph(graph, { target }).errors.map((issue) => issue.code);
-    expect(codes("snes")).toContain("unsupported_on_platform");
-    expect(codes("megadrive")).not.toContain("unsupported_on_platform");
+    const crushed = {
+      nodes: [{ id: "c", type: "condition_crushed" as const, label: "Esmagado", x: 0, y: 0, inputs: [], outputs: [], params: { target: "hero" } }],
+      edges: [],
+    };
+    const codes = (graph: typeof ground | typeof crushed, target: string) => validateNodeGraph(graph, { target }).errors.map((issue) => issue.code);
+    expect(codes(ground, "snes")).not.toContain("unsupported_on_platform");
+    expect(codes(ground, "megadrive")).not.toContain("unsupported_on_platform");
+    expect(codes(crushed, "snes")).toContain("unsupported_on_platform");
   });
 });

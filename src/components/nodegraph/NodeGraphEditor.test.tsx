@@ -975,6 +975,43 @@ describe("NodeGraphEditor", () => {
     );
   });
 
+  it("keeps the minus sign while typing sprite_move.dy and commits -2 as one undo", async () => {
+    const field = () => container.querySelector("[data-testid='node-param-move_node-dy']") as HTMLInputElement;
+    const set = (value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), value);
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    expect(field().value).toBe("0");
+    const rules = container.querySelector("[data-testid='rule-edit-move_node-dy']") as HTMLInputElement | null;
+    expect(rules?.value).toBe("0");
+    await act(async () => {
+      set("-");
+      await flush();
+    });
+    expect(field().value).toBe("-");
+    field().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(field().value).toBe("-");
+    await act(async () => {
+      set("-2");
+      await flush();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    });
+    expect(field().value).toBe("-2");
+    const readDy = () => {
+      const raw = useEditorStore.getState().activeScene?.entities.find((entity) => entity.entity_id === "hero")?.components.logic?.graph;
+      const saved = (typeof raw === "string" ? JSON.parse(raw) : raw) as NodeGraph;
+      return saved.nodes.find((node) => node.id === "move_node")?.params.dy;
+    };
+    expect(readDy()).toBe(-2);
+    await act(async () => {
+      (container.querySelector("[data-testid='nodegraph-undo']") as HTMLButtonElement).click();
+      await flush();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    });
+    expect(readDy()).toBe(0);
+    expect(field().value).toBe("0");
+  });
+
   it("keeps the minimap in the main toolbar, collapsible and remembered across visits", async () => {
     const toggle = () => container.querySelector("[data-testid='nodegraph-toggle-minimap']") as HTMLButtonElement;
     expect(toggle().closest("[data-testid='nodegraph-visual-tools']")).toBeNull();

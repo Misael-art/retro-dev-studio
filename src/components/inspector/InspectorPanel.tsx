@@ -1,3 +1,4 @@
+import { limitFighterX, type Positions } from "../../core/smsFightScene";
 import { pathBlockedReason } from "../../core/objectPath";
 import { describeEntityEditLock, entityEditLock, entityLockScopeKey, resolvedTilemapPlanes } from "../../core/sceneComposition";
 import { SpritePriorityControls } from "./SpritePriorityControls";
@@ -5,6 +6,7 @@ import { ObjectPathSection } from "./ObjectPathSection";
 import { TilemapPlaneControls } from "./TilemapPlaneControls";
 import { type ChangeEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import AssetPreview from "../common/AssetPreview";
+import Icon from "../common/Icon";
 import EditScopeBadge from "./EditScopeBadge";
 import { EntityPaletteSection, PaletteSummary } from "./PalettePanel";
 import { EntitySpriteCodeLink } from "./SpriteCodeLink";
@@ -47,6 +49,8 @@ import {
 import { serializeNodeGraph } from "../../core/nodegraph/nodeTypes";
 import { deserializeNodeGraph } from "../../core/nodegraph/nodeDefinitions";
 import { getEntityDisplayName } from "../../core/entityDisplay";
+import { nativeAnimationNames } from "../../core/characterTimeline";
+import PoseDurationField from "../artstudio/PoseDurationField";
 import { resolveSceneWorkspaceContext } from "../../core/sceneWorkspaceContext";
 import { buildTilemapAuthoringBrush } from "../../core/entityAuthoring";
 import { openProjectSourcePath } from "../../core/ipc/projectService";
@@ -632,7 +636,8 @@ function graphSummary(serializedGraph?: string): string {
   }
 }
 
-function targetDisplayName(target: "megadrive" | "snes"): string {
+function targetDisplayName(target: "megadrive" | "snes" | "sms"): string {
+  if (target === "sms") return "Master System";
   return target === "megadrive" ? "Mega Drive" : "SNES";
 }
 
@@ -715,21 +720,23 @@ function LogicVariableSlider({ varName, variable, onChange }: LogicVariableSlide
 function BuildProvenancePanel({
   sourceMap,
   serializedGraph,
+  instanceId,
 }: {
   sourceMap: BuildSourceMap | null;
   serializedGraph: string | null | undefined;
+  instanceId: string;
 }) {
   const [resolution, setResolution] = useState<BuildProvenanceResolution | null>(null);
 
   useEffect(() => {
     let active = true;
-    void resolveBuildProvenanceForGraph(sourceMap, serializedGraph).then((next) => {
+    void resolveBuildProvenanceForGraph(sourceMap, serializedGraph, instanceId).then((next) => {
       if (active) setResolution(next);
     });
     return () => {
       active = false;
     };
-  }, [serializedGraph, sourceMap]);
+  }, [instanceId, serializedGraph, sourceMap]);
 
   if (!sourceMap && resolution?.status === "missing") return null;
 
@@ -779,7 +786,54 @@ function BuildProvenancePanel({
   );
 }
 
-export default function InspectorPanel() {
+function TransformFields({commitOnBlur = false, position, onChange, locked, onDuplicate, duplicateTitle, duplicateReason}: {
+  commitOnBlur?: boolean; position: { x: number; y: number }; onChange: (axis: "x" | "y", value: string) => void;
+  locked?: { x?: string; y?: string }; onDuplicate?: () => void; duplicateTitle?: string; duplicateReason?: string;
+}) {
+  return (
+            <div className="flex flex-wrap items-center gap-2 border-b border-[#313244] px-3 py-1.5 text-[10px] text-[#a6adc8]">
+              <label className="flex items-center gap-1">
+                X
+                <input
+                  data-testid="inspector-transform-x"
+                  disabled={Boolean(locked?.x)} title={locked?.x}
+                  type="number"
+                  {...(commitOnBlur ? { defaultValue: position.x } : { value: position.x })}
+                  key={commitOnBlur ? position.x : "x"}
+                  onBlur={commitOnBlur ? (event) => { const next = event.currentTarget.value; event.currentTarget.value = String(position.x); onChange("x", next); } : undefined}
+                  onKeyDown={commitOnBlur ? (event) => { if (event.key === "Enter") event.currentTarget.blur(); } : undefined}
+                  onChange={commitOnBlur ? undefined : (event) => onChange("x", event.target.value)}
+                  className="w-14 rounded border border-[#45475a] bg-[#11111b] px-1 py-0.5 font-mono text-[#cdd6f4]"
+                />
+              </label>
+              <label className="flex items-center gap-1">
+                Y
+                <input
+                  data-testid="inspector-transform-y"
+                  disabled={Boolean(locked?.y)} title={locked?.y}
+                  type="number"
+                  value={position.y}
+                  onChange={(event) => onChange("y", event.target.value)}
+                  className="w-14 rounded border border-[#45475a] bg-[#11111b] px-1 py-0.5 font-mono text-[#cdd6f4]"
+                />
+              </label>
+              <button
+                type="button"
+                data-testid="inspector-duplicate-entity"
+                onClick={onDuplicate}
+                disabled={Boolean(duplicateReason)}
+                title={duplicateReason || duplicateTitle}
+                className="ml-auto rounded border border-[#45475a] px-2 py-0.5 hover:bg-[#313244]"
+              >
+                Duplicar
+              </button>
+            </div>
+  );
+}
+
+export default function InspectorPanel({ round }: {
+  round?: { positions: Positions | null; busy: boolean; edit: (next: Positions) => void };
+} = {}) {
   const {
     activeProjectDir,
     activeScene,
@@ -803,6 +857,7 @@ export default function InspectorPanel() {
     setActiveBrush,
     lastBuildSourceMap,
     openStudioEditor,
+    studio,
   } = useEditorStore();
 
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "error">("idle");
@@ -828,6 +883,7 @@ export default function InspectorPanel() {
   const layer = isLayer
     ? activeScene?.background_layers.find((item) => `layer::${item.layer_id}` === selectedEntityId) ?? null
     : null;
+  const nativeAnimations = nativeAnimationNames(entity?.components.sprite, activeTarget, projectSourceKind);
   const entityLogicSummary = useMemo(() => {
     const logic = entity?.components.logic;
     if (!logic) {
@@ -1293,6 +1349,22 @@ export default function InspectorPanel() {
     scheduleAutoSave();
   }
 
+  if (round) {
+    const fighter = selectedEntityId === "p1" || selectedEntityId === "p2" ? selectedEntityId : null;
+    const fixed = "A receita define esta propriedade.";
+    return <Panel title="Propriedades" className="flex h-full flex-col">
+      <p className="px-3 py-2 text-sm">{entity ? getEntityDisplayName(entity) : "Selecione um objeto da arena."}</p>
+      {entity && <TransformFields commitOnBlur position={{ x: fighter && round.positions ? round.positions[fighter] : entity.transform.x, y: entity.transform.y }}
+        locked={{ x: fighter && !round.busy ? undefined : fixed, y: fixed }}
+        duplicateReason="Este round possui dois lutadores."
+        onChange={(axis, text) => {
+          if (axis !== "x" || !fighter || !round.positions || !text.trim()) return;
+          round.edit({ ...round.positions, [fighter]: limitFighterX(round.positions, fighter, Number(text)) });
+        }} />}
+      {fighter && <p className="px-3 py-1 text-xs text-[var(--rds-text-secondary)]">X indica o centro do lutador no início do round.</p>}
+    </Panel>;
+  }
+
   return (
     <Panel title="Propriedades" className="flex h-full flex-col">
       <div className="flex-1 overflow-x-hidden overflow-y-auto">
@@ -1341,7 +1413,7 @@ export default function InspectorPanel() {
                 <p className="truncate font-mono text-[11px] font-semibold text-[#cdd6f4]" title={getEntityDisplayName(entity)}>
                   {getEntityDisplayName(entity)}
                 </p>
-                <p className="truncate text-[9px] text-[#7f849c]" title={entity.entity_id}>
+                <p data-testid="inspector-entity-id" className="truncate text-[9px] text-[#7f849c]" title={entity.entity_id}>
                   id: {entity.entity_id}
                 </p>
                 {entity.prefab && (
@@ -1355,12 +1427,23 @@ export default function InspectorPanel() {
                     <button
                       type="button"
                       data-testid="inspector-open-character"
-                      onClick={() => openStudioEditor({ focus: { task: "character", entityId: entity.entity_id } })}
+                      onClick={() => openStudioEditor({ focus: {
+                        task: "character", entityId: entity.entity_id,
+                        ...(nativeAnimations.length > 0 ? { animation: null, occurrenceId: null } : {}),
+                      } })}
                       className="rounded border border-[#89b4fa]/50 px-2 py-0.5 text-[9px] text-[#89b4fa] hover:bg-[#89b4fa]/10"
                       title="Editar o sprite e as animações deste objeto na Arte"
                     >
                       Abrir na Arte
                     </button>
+                    {nativeAnimations.length > 0 ? (
+                      <button type="button" data-testid="inspector-open-animation"
+                        onClick={() => openStudioEditor({ focus: { task: "character", entityId: entity.entity_id,
+                          animation: nativeAnimations.includes(studio.focus.animation ?? "") ? studio.focus.animation : nativeAnimations[0] } })}
+                        className="rounded border border-[#89b4fa]/50 px-2 py-0.5 text-[10px] text-[#89b4fa] hover:bg-[#89b4fa]/10">
+                        Animar
+                      </button>
+                    ) : null}
                     <AssetRenameControl asset={entity.components.sprite.asset} />
                     <button
                       type="button"
@@ -1373,6 +1456,7 @@ export default function InspectorPanel() {
                     </button>
                   </div>
                 ) : null}
+                <PoseDurationField testId="inspector-pose-duration" />
                 {entity.components.sprite ? (
                   <EntitySpriteCodeLink entityId={entity.entity_id} asset={entity.components.sprite.asset} />
                 ) : null}
@@ -1432,38 +1516,9 @@ export default function InspectorPanel() {
               </div>
             </div>
             <EntityAttentionSection entityId={entity.entity_id} />
-            <div className="flex flex-wrap items-center gap-2 border-b border-[#313244] px-3 py-1.5 text-[10px] text-[#a6adc8]">
-              <label className="flex items-center gap-1">
-                X
-                <input
-                  data-testid="inspector-transform-x"
-                  type="number"
-                  value={entity.transform.x}
-                  onChange={(event) => handleTransformChange("x", event.target.value)}
-                  className="w-14 rounded border border-[#45475a] bg-[#11111b] px-1 py-0.5 font-mono text-[#cdd6f4]"
-                />
-              </label>
-              <label className="flex items-center gap-1">
-                Y
-                <input
-                  data-testid="inspector-transform-y"
-                  type="number"
-                  value={entity.transform.y}
-                  onChange={(event) => handleTransformChange("y", event.target.value)}
-                  className="w-14 rounded border border-[#45475a] bg-[#11111b] px-1 py-0.5 font-mono text-[#cdd6f4]"
-                />
-              </label>
-              <button
-                type="button"
-                data-testid="inspector-duplicate-entity"
-                onClick={requestDuplicateEntity}
-                disabled={Boolean(entity.components.camera?.visual&&(activeScene?.entities.filter(e=>e.components.camera?.visual).length??0)>=8)}
-                title={entity.components.camera?.visual?"Duplicar configuração de câmera (a cópia começa inativa; até oito por cena)":undefined}
-                className="ml-auto rounded border border-[#45475a] px-2 py-0.5 hover:bg-[#313244]"
-              >
-                Duplicar
-              </button>
-            </div>
+            <TransformFields position={entity.transform} onChange={handleTransformChange} onDuplicate={requestDuplicateEntity}
+              duplicateTitle={entity.components.camera?.visual ? "Duplicar configuração de câmera (a cópia começa inativa; até oito por cena)" : undefined}
+              duplicateReason={entity.components.camera?.visual && (activeScene?.entities.filter(e => e.components.camera?.visual).length ?? 0) >= 8 ? "Até oito configurações de câmera por cena." : undefined} />
             <EntityPaletteSection entityId={entity.entity_id} />
             {entity.components.sprite ? (
               <ObjectPathSection
@@ -1590,7 +1645,7 @@ export default function InspectorPanel() {
                 </div>
               </div>
             ) : null}
-            {entity.components.hud ? <HudTextInspector entity={entity} /> : null}
+            {entity.components.hud ? <HudTextInspector key={JSON.stringify([activeProjectDir, activeScenePath, entity.entity_id])} entity={entity} /> : null}
             {entity.components.camera ? <div className="p-3"><CameraConfigurator entityId={entity.entity_id} /></div> : null}
             {entity.components.sprite &&
             Object.values(entity.components.sprite.animations ?? {}).some((def) => isMugenAnimation(def)) ? (
@@ -1957,22 +2012,27 @@ export default function InspectorPanel() {
                     <p className="mb-2 text-[10px] leading-relaxed text-[#7f849c]">
                       {activeTarget === "megadrive"
                         ? "Mega Drive usa grid de 8px, sprite simples ate 32x32 e palette slots 0-3."
-                        : "SNES usa sprites simples quadrados 8/16/32/64 e palette slots 0-7."}
+                        : activeTarget === "sms"
+                          ? "Master System: colunas de 8 px, altura 8 ou 16, duas paletas."
+                          : "SNES: quadrado 8/16/32/64 e um sprite. Retangulo vira celulas de 8 px. Paletas 0-7."}
                     </p>
                     <div className="flex flex-col gap-2">
                       <button
                         type="button"
                         data-testid="inspector-normalize-sprite-target"
-                        className="rounded border border-[#89b4fa]/40 bg-[#89b4fa]/10 px-2 py-1.5 text-[10px] font-mono text-[#89b4fa] transition-colors hover:border-[#89b4fa] hover:bg-[#89b4fa]/20 hover:text-[#cdd6f4]"
+                        className="inline-flex items-center justify-center gap-1.5 rounded border border-[#89b4fa]/40 bg-[#89b4fa]/10 px-2 py-1.5 text-[10px] font-mono text-[#89b4fa] transition-colors hover:border-[#89b4fa] hover:bg-[#89b4fa]/20 hover:text-[#cdd6f4]"
                         onClick={() => handleNormalizeSpriteTarget(entity)}
                       >
-                        {`📐 Normalizar Sprite para ${targetDisplayName(activeTarget)}`}
+                        <Icon name="ruler" size={13} />
+                        <span>{`Normalizar Sprite para ${targetDisplayName(activeTarget)}`}</span>
                       </button>
                     </div>
                   </div>
                 ) : null}
                 {section.id === "tilemap" && (() => {
                   const tm = entity.components.tilemap!;
+                  const lock = entityEditLock(entity.entity_id, activeScene?.layers,
+                    useEditorStore.getState().lockedEntityIdsByScene[entityLockScopeKey(activeProjectDir, activeScenePath)] ?? []);
                   const total = tm.map_width * tm.map_height;
                   const cells = tm.cells ?? [];
                   const filled = cells.reduce(
@@ -1996,9 +2056,10 @@ export default function InspectorPanel() {
                       <TilemapPlaneControls
                         key={JSON.stringify([activeProjectDir, activeScenePath, entity.entity_id])}
                         tilemap={tm} entities={activeScene?.entities ?? []} entityId={entity.entity_id}
-                        blockedReason={activeTarget !== "megadrive" ? "Planos/prioridade de tilemap disponíveis somente no Mega Drive (Experimental)." : null}
+                        blockedReason={lock.locked ? describeEntityEditLock(lock) : activeTarget !== "megadrive" ? "Planos/prioridade de tilemap disponíveis somente no Mega Drive (Experimental)." : null}
                         implicitPlane={resolvedTilemapPlanes((activeScene?.entities ?? []).map((item) => item.entity_id === entity.entity_id ? { ...item, components: { ...item.components, tilemap: { ...tm, plane: null } } } : item)).find((item) => item.entityId === entity.entity_id)?.plane ?? "desconhecido"}
                         onChange={(patch) => {
+                          if (lock.locked) return;
                           updateEntity(entity.entity_id, buildEntityPatch(entity, ["components", "tilemap"], { ...tm, ...patch }));
                           scheduleAutoSave();
                         }}
@@ -2113,9 +2174,10 @@ export default function InspectorPanel() {
                         <button
                           type="button"
                           disabled
-                          className="cursor-not-allowed rounded border border-[#45475a] bg-slate-800/50 px-2 py-1.5 text-[10px] font-mono text-[#6c7086] opacity-60"
+                          className="inline-flex cursor-not-allowed items-center justify-center gap-1.5 rounded border border-[#45475a] bg-slate-800/50 px-2 py-1.5 text-[10px] font-mono text-[#6c7086] opacity-60"
                         >
-                          🧩 Extrair Tilemap/Tileset
+                          <Icon name="puzzle" size={13} />
+                          <span>Extrair Tilemap/Tileset</span>
                         </button>
                       </div>
                     </div>
@@ -2251,6 +2313,7 @@ export default function InspectorPanel() {
                 <BuildProvenancePanel
                   sourceMap={lastBuildSourceMap}
                   serializedGraph={entity.components.logic.graph}
+                  instanceId={entity.entity_id}
                 />
                 <table className="w-full table-fixed text-xs">
                   <tbody>

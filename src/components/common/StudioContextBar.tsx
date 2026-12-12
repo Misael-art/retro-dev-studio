@@ -1,9 +1,10 @@
 import { UNDO_STACK_LIMIT, useEditorStore } from "../../core/store/editorStore";
 import { revertLastFileOperation } from "../../core/projectFileOps";
 import { getEntityDisplayName } from "../../core/entityDisplay";
-import { describeBuildFreshness } from "../../core/buildFreshness";
+import { describeBuildFreshness, type BuildFreshness } from "../../core/buildFreshness";
 import { requestCameraConfiguration } from "../../core/cameraWorkflow";
 import { STUDIO_TASK_LABEL, STUDIO_TASK_WORKSPACE, type StudioTask, workspaceToStudioTask } from "../../core/studioContext";
+import Icon from "./Icon";
 
 type FlowEntity = { components: { sprite?: unknown; hud?: unknown; camera?: unknown } };
 
@@ -25,7 +26,11 @@ const FLOW_STEPS: { task: StudioTask; testId: string; label: string; hint: strin
  * Faixa de contexto compartilhado (Experimental): mostra o que está em foco na tarefa atual e
  * oferece retorno à origem com seleção e câmera preservadas. Some quando não há nada a mostrar.
  */
-export function StudioContextBar({ compact = false }: { compact?: boolean } = {}) {
+export function StudioContextBar({ compact = false, buildFreshness, fileBreadcrumb }: {
+  compact?: boolean;
+  buildFreshness?: BuildFreshness;
+  fileBreadcrumb?: string | null;
+} = {}) {
   const studio = useEditorStore((state) => state.studio);
   const activeWorkspace = useEditorStore((state) => state.activeWorkspace);
   const activeScene = useEditorStore((state) => state.activeScene);
@@ -38,7 +43,7 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
   const artifact = useEditorStore((state) => state.lastBuildArtifact);
   const mappedRomSha = useEditorStore((state) => state.lastBuildSourceMap?.artifact.sha256 ?? null);
   const nativeCodeRevision = useEditorStore((state) => state.nativeCodeRevision);
-  const freshness = describeBuildFreshness({
+  const workspaceBuild = describeBuildFreshness({
     sceneRevision: useEditorStore((state) => state.sceneRevision),
     lastBuildSceneRevision: useEditorStore((state) => state.lastBuildSceneRevision),
     builtRomSha256: artifact?.sha256 ?? mappedRomSha,
@@ -46,6 +51,7 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
     testedBuild: useEditorStore((state) => state.lastBuildTest),
     nativeCode: artifact?.nativeCodeRevision != null ? { revision: nativeCodeRevision, builtRevision: artifact.nativeCodeRevision } : null,
   });
+  const freshness = buildFreshness ?? workspaceBuild;
 
   const origin = studio.returnStack[studio.returnStack.length - 1] ?? null;
   const task = STUDIO_TASK_WORKSPACE[studio.focus.task] === activeWorkspace
@@ -55,11 +61,11 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
     ? activeScene?.entities.find((candidate) => candidate.entity_id === selectedEntityId) ?? null
     : null;
 
-  if (!origin && !entity && !lastFileBackup && undoDepth < UNDO_STACK_LIMIT) {
+  if (!origin && !entity && !fileBreadcrumb && !lastFileBackup && undoDepth < UNDO_STACK_LIMIT) {
     return null;
   }
 
-  const crumbs = [
+  const crumbs = task === "files" ? [STUDIO_TASK_LABEL[task], fileBreadcrumb].filter(Boolean) : [
     STUDIO_TASK_LABEL[task],
     entity ? getEntityDisplayName(entity) : null,
     entity?.entity_id === focus.entityId ? focus.animation : null,
@@ -100,7 +106,7 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
           </li>
         ))}
       </ol>
-      {entity ? (
+      {entity && task !== "pixels" && task !== "files" ? (
         <div
           role="group"
           aria-label={`Trabalhar em ${getEntityDisplayName(entity)}`}
@@ -165,9 +171,9 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
         data-testid="studio-build-freshness"
         data-kind={freshness.kind}
         title="Estado da última mudança em relação à ROM"
-        className={`text-[10px] ${compact ? "shrink-0 whitespace-nowrap" : ""} ${freshness.kind === "confirmed" || freshness.kind === "tested" ? "text-[#a6e3a1]" : "text-[#fbbf24]"}`}
+        className={`inline-flex items-center gap-1 text-[10px] ${compact ? "shrink-0 whitespace-nowrap" : ""} ${freshness.kind === "confirmed" || freshness.kind === "tested" ? "text-[#a6e3a1]" : "text-[#fbbf24]"}`}
       >
-        {freshness.kind === "confirmed" ? "✓ " : "◷ "}
+        <Icon name={freshness.kind === "confirmed" ? "check-circle" : "clock"} size={12} />
         {freshness.label}
       </span>
       {origin ? (

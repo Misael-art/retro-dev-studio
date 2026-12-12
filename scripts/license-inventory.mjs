@@ -42,6 +42,15 @@ export const TOOLCHAIN_LICENSES = Object.freeze({
   },
   "sgdk-source": { license: "MIT", redistributed: false },
   "sgdk-win32-x64": { license: "MIT", redistributed: false },
+  "sdcc-linux-x64": {
+    license: "GPL-2.0-or-later (compiler) + GPL-2.0-or-later WITH linking exception (device libraries)",
+    redistributed: false,
+  },
+  "sdcc-win32-x64": {
+    license: "GPL-2.0-or-later (compiler) + GPL-2.0-or-later WITH linking exception (device libraries)",
+    redistributed: false,
+  },
+  "devkitsms-source": { license: "Unlicense", redistributed: false },
 });
 
 function readJson(file) {

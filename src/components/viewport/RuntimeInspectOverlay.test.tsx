@@ -174,11 +174,9 @@ describe("RuntimeInspectOverlay", () => {
     expect(assetBytes).toHaveBeenCalledWith(expect.anything(), "a.png");
     expect(useEditorStore.getState().activeWorkspace).toBe("game");
     assetBytes.mockResolvedValue([]);
-    // The non-interactive alert belongs to the inspection surface. A native
-    // click on its text bubbles with the same canvas coordinates after Undo.
-    await act(async () => q("inspect-message")!.dispatchEvent(new MouseEvent("click", {
-      bubbles: true, clientX: 2 * 60, clientY: 2 * 80,
-    })));
+    // The alert is outside the game. Read the same point again after Undo.
+    expect(q("inspect-overlay")?.contains(q("inspect-message"))).toBe(false);
+    await clickAt(2 * 60, 2 * 80);
     await vi.waitFor(() => expect(useEditorStore.getState().activeWorkspace).toBe("artstudio"));
     expect(useEditorStore.getState().studio.focus).toMatchObject({ entityId: "ken", animation: "action_200", occurrenceId: "o3" });
   });

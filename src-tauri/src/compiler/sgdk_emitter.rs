@@ -1,14 +1,15 @@
 use crate::compiler::ast_generator::{
     collect_bgm_tracks, collect_collision_checks, collect_logic_sound_names,
     collect_parallax_layers, collect_physics_applications, collect_raster_lines,
-    collect_sfx_resources, collect_tilemap_assets, AabbCollisionCheck, AstNode, AstOutput,
-    CompareOp, HardwareEventKind, LogicBoolExpr, LogicCollisionTarget, LogicFsmState,
-    LogicFsmTransition, LogicMathExpr, LogicOp, LogicPositionSource, LogicScript,
-    LogicTimelineSlot, ParallaxLayerConfig, PhysicsApplication, RasterLineConfig, SpriteAsset,
-    TilemapAsset,
+    collect_sfx_resources, collect_tilemap_assets, uses_explicit_atlas_layout, AabbCollisionCheck,
+    AstNode, AstOutput, CompareOp, GroundProbe, HardwareEventKind, LogicBoolExpr,
+    LogicCollisionTarget, LogicFsmState, LogicFsmTransition, LogicMathExpr, LogicOp,
+    LogicPositionSource, LogicScript, LogicTimelineSlot, ParallaxLayerConfig, PhysicsApplication,
+    RasterLineConfig, SpriteAsset, TilemapAsset,
 };
 use crate::compiler::build_provenance::{begin_marker, end_marker};
 use crate::core::input_commands::parse_command_notation;
+use crate::hardware::md_profile::MdVideoProfile;
 use std::collections::BTreeMap;
 
 #[derive(Debug)]
@@ -94,32 +95,50 @@ struct InputCommandSpec {
     unsupported_tokens: Vec<String>,
 }
 
-#[allow(dead_code)] // Used in tests; production code uses emit_sgdk_with_collision
+#[cfg(test)]
 pub fn emit_sgdk(ast: &AstOutput, project_name: &str) -> EmitOutput {
     emit_sgdk_with_collision(ast, project_name, None)
 }
 
-/// Gera código C (SGDK) a partir do AST + dados opcionais do collision map.
-/// Emite `rds_collision_map[]` como array estático se `collision_map_data` for Some.
-/// Como `emit_sgdk_with_collision`, cumprindo o plano de paletas (bancos, texto e trocas).
-pub fn emit_sgdk_with_palette_plan(
-    ast: &AstOutput,
-    project_name: &str,
-    collision_map_data: Option<&[u8]>,
-    palette: EmitPalette,
-) -> EmitOutput {
-    PALETTE.with(|p| *p.borrow_mut() = Some(palette));
-    let output = emit_sgdk_with_collision(ast, project_name, collision_map_data);
-    PALETTE.with(|p| *p.borrow_mut() = None);
-    output
-}
-
+#[cfg(test)]
 pub fn emit_sgdk_with_collision(
     ast: &AstOutput,
     project_name: &str,
     collision_map_data: Option<&[u8]>,
 ) -> EmitOutput {
-    let mut main_c = build_main_c_with_collision(ast, project_name, collision_map_data);
+    emit_sgdk_profile(
+        ast,
+        project_name,
+        collision_map_data,
+        MdVideoProfile::default(),
+    )
+}
+
+pub fn emit_sgdk_with_video(
+    ast: &AstOutput,
+    project_name: &str,
+    collision_map_data: Option<&[u8]>,
+    project: &crate::ugdm::entities::Project,
+    palette: Option<EmitPalette>,
+) -> EmitOutput {
+    PALETTE.with(|p| *p.borrow_mut() = palette);
+    let output = emit_sgdk_profile(
+        ast,
+        project_name,
+        collision_map_data,
+        MdVideoProfile::for_project(project),
+    );
+    PALETTE.with(|p| *p.borrow_mut() = None);
+    output
+}
+
+fn emit_sgdk_profile(
+    ast: &AstOutput,
+    project_name: &str,
+    collision_map_data: Option<&[u8]>,
+    video: MdVideoProfile,
+) -> EmitOutput {
+    let mut main_c = build_main_c_with_collision(ast, project_name, collision_map_data, video);
     if ast
         .sprite_assets
         .iter()
@@ -135,7 +154,7 @@ pub fn emit_sgdk_with_collision(
     }
     EmitOutput {
         main_c,
-        resources_res: build_resources_res(ast),
+        resources_res: build_resources_res(ast, video.interlace == 2),
     }
 }
 
@@ -143,6 +162,7 @@ fn build_main_c_with_collision(
     ast: &AstOutput,
     project_name: &str,
     collision_map_data: Option<&[u8]>,
+    video: MdVideoProfile,
 ) -> String {
     // Tile ground/walls need rds_solid_at, which exists only with collision map data.
     let tile_helpers = collision_map_data.is_some_and(|data| !data.is_empty());
@@ -162,7 +182,7 @@ fn build_main_c_with_collision(
     WALL_BODIES.with(|cell| *cell.borrow_mut() = bodies);
     PATH_PLATFORMS.with(|cell| *cell.borrow_mut() = super::path_runtime::collect_platforms(ast));
     TILEMAP_PLANES.with(|cell| *cell.borrow_mut() = resolved_tilemap_planes(ast));
-    let main_c = build_main_c_inner(ast, project_name, collision_map_data);
+    let main_c = build_main_c_inner(ast, project_name, collision_map_data, video);
     WALL_BODIES.with(|cell| cell.borrow_mut().clear());
     PATH_PLATFORMS.with(|cell| cell.borrow_mut().clear());
     TILEMAP_PLANES.with(|cell| cell.borrow_mut().clear());
@@ -173,13 +193,25 @@ fn build_main_c_inner(
     ast: &AstOutput,
     project_name: &str,
     collision_map_data: Option<&[u8]>,
+    video: MdVideoProfile,
 ) -> String {
+    let screen_width = video.width;
+    let screen_height = video.height;
+    let mode2 = video.interlace == 2;
     let mut out = String::new();
     let collision_checks = collect_collision_checks(ast);
     let physics_applications = collect_physics_applications(ast);
     let tilemap_assets = collect_tilemap_assets(ast);
     let parallax_layers = collect_parallax_layers(ast);
     let raster_lines = collect_raster_lines(ast);
+    let wave_band = ast.nodes.iter().find_map(|node| match node {
+        AstNode::SetupWaveBand { wave, plane } => Some((wave, *plane)),
+        _ => None,
+    });
+    let surface = ast.nodes.iter().find_map(|node| match node {
+        AstNode::SurfaceMaterials { cells, materials } => Some((cells, materials)),
+        _ => None,
+    });
     let scroll_tilemap_layers = collect_scroll_tilemap_layers(ast);
     let logic_vars = collect_logic_var_names(ast);
     let has_rom_addq_word = ast
@@ -194,27 +226,42 @@ fn build_main_c_inner(
     let input_commands = collect_input_commands(ast);
     let unsupported_semantics = crate::compiler::ast_generator::collect_unsupported_semantics(ast);
     let hardware_event_scripts = collect_hardware_event_scripts(ast);
+    let has_event = |kind| {
+        hardware_event_scripts
+            .iter()
+            .any(|(event, _)| *event == kind)
+    };
+    let scoped_events =
+        has_event(HardwareEventKind::HBlank) || has_event(HardwareEventKind::DmaDone);
+    let finish_frame = if scoped_events {
+        "rds_finish_frame();"
+    } else {
+        "SYS_doVBlankProcess();"
+    };
     let logic_velocity_targets = collect_logic_velocity_targets(ast);
     let sfx_resources = collect_sfx_resources(ast);
     let bgm_tracks = collect_bgm_tracks(ast);
     let runtime_probe_enabled = runtime_evidence_probe_enabled();
-    let managed_sprites = ast
-        .nodes
-        .iter()
-        .filter_map(|node| {
-            if let AstNode::SpawnSprite { resource_name, .. } = node {
-                ast.sprite_assets
-                    .iter()
-                    .find(|a| a.resource_name == *resource_name)
-                    .map(|a| {
-                        u64::from(a.frame_width.div_ceil(8)) * u64::from(a.frame_height.div_ceil(8))
-                    })
-            } else {
-                None
-            }
-        })
-        .sum::<u64>()
-        > 420;
+    let mode2_sprites = mode2 && !ast.sprite_assets.is_empty();
+    let managed_sprites = mode2_sprites
+        || ast
+            .nodes
+            .iter()
+            .filter_map(|node| {
+                if let AstNode::SpawnSprite { resource_name, .. } = node {
+                    ast.sprite_assets
+                        .iter()
+                        .find(|a| a.resource_name == *resource_name)
+                        .map(|a| {
+                            u64::from(a.frame_width.div_ceil(8))
+                                * u64::from(a.frame_height.div_ceil(8))
+                        })
+                } else {
+                    None
+                }
+            })
+            .sum::<u64>()
+            > 420;
     let runtime_probe_scene_id = stable_runtime_probe_id(project_name);
     let runtime_probe_framebuffer_useful = (!ast.sprite_assets.is_empty()
         || !tilemap_assets.is_empty()
@@ -224,7 +271,7 @@ fn build_main_c_inner(
             .any(|node| matches!(node, AstNode::DrawText { .. })))
         as u8;
     let include_resources = !ast.sprite_assets.is_empty()
-        || !tilemap_assets.is_empty()
+        || (!mode2 && !tilemap_assets.is_empty())
         || !sfx_resources.is_empty()
         || !bgm_tracks.is_empty();
 
@@ -237,18 +284,33 @@ fn build_main_c_inner(
     if include_resources {
         out.push_str("#include \"resources.h\"\n");
     }
+    if mode2 {
+        render_interlace_mode2(&mut out);
+    }
+    if mode2_sprites {
+        render_mode2_sprite_adapter(&mut out);
+    }
     out.push('\n');
+    if super::pose_runtime::needs_screen_position(ast) {
+        out.push_str("static void rds_pose_screen_position(Sprite *sprite, s16 x, s16 y) { SPR_setPosition(sprite, x, y); }\n");
+    }
+    let pose_callbacks: std::collections::HashSet<_> = super::pose_runtime::distinct_actors(ast)
+        .map(|(_, sprite, _)| sprite)
+        .collect();
     let has_sprite_pages = render_sprite_page_definitions(&mut out, ast);
     render_sound_id_macros(&mut out, ast);
     let visual_camera = super::camera_runtime::find(ast).filter(|c| c.errors.is_empty());
     if visual_camera.is_some() {
         out.push_str("static s16 rds_camera_ratio_x[2] = {100,100}, rds_camera_ratio_y[2] = {100,100};\nstatic void rds_visual_camera_control(s16 index,s16 action,u16 frames,s16 x,s16 y);\n");
     }
+    if let Some((wave, plane)) = wave_band {
+        render_wave_band_definitions(&mut out, wave, plane, screen_height);
+    }
     let camera_follow = visual_camera.is_some() || ast_has_camera_follow(ast);
     if camera_follow {
         // Camera do mundo (Experimental): sprites e planos usam coordenadas de mundo; a tela mostra
         // mundo - camera. Limites = maior tilemap da cena (sem tilemap: so o limite inferior 0).
-        let (max_x, max_y) = camera_world_limits(ast, &tilemap_assets);
+        let (max_x, max_y) = camera_world_limits(ast, &tilemap_assets, screen_width, screen_height);
         out.push_str(&format!(
             "static volatile s16 rds_camera_x = 0;\nstatic volatile s16 rds_camera_y = 0;\n#define RDS_CAMERA_MAX_X {max_x}\n#define RDS_CAMERA_MAX_Y {max_y}\n"
         ));
@@ -278,8 +340,15 @@ fn build_main_c_inner(
             } else {
                 (0, 0)
             };
+            let horizontal = if wave_band.is_some() {
+                "rds_wave_scroll"
+            } else {
+                "VDP_setHorizontalScrollVSync"
+            };
+            // The wave tables reach VRAM in VBlank. Commit ordinary camera
+            // scroll there as well so both modes present the same camera step.
             out.push_str(&format!(
-                " VDP_setHorizontalScroll({plane}, {x} - ((s32)rds_camera_x * rds_camera_ratio_x[{layer}]) / 100); VDP_setVerticalScroll({plane}, ((s32)rds_camera_y * rds_camera_ratio_y[{layer}]) / 100 - {y});", x=origin.0,y=origin.1
+                " {horizontal}({plane}, {x} - ((s32)rds_camera_x * rds_camera_ratio_x[{layer}]) / 100); VDP_setVerticalScrollVSync({plane}, ((s32)rds_camera_y * rds_camera_ratio_y[{layer}]) / 100 - {y});", x=origin.0,y=origin.1
             ));
         }
         out.push_str(" }\n#define RDS_CAMERA_SCREEN_X rds_camera_x\n#define RDS_CAMERA_SCREEN_Y rds_camera_y\n");
@@ -298,7 +367,7 @@ fn build_main_c_inner(
             .iter()
             .filter(|n| matches!(n, AstNode::SpawnSprite { .. }))
             .count();
-        render_sprite_residency_runtime(&mut out, count);
+        render_sprite_residency_runtime(&mut out, count, mode2_sprites);
     }
 
     let mut sprite_handles: Vec<String> = ast
@@ -371,6 +440,11 @@ fn build_main_c_inner(
             var_name, initial_value
         ));
     }
+    for name in triggered_timelines(&ast.logic_scripts).keys() {
+        out.push_str(&format!(
+            "static u8 rds_{name}_request, rds_{name}_previous, rds_{name}_running;\n"
+        ));
+    }
     if !logic_vars.is_empty() {
         out.push('\n');
     }
@@ -386,12 +460,15 @@ fn build_main_c_inner(
     }
     // Resolved after the body is rendered: only declared when edge input / music guards are used.
     out.push_str(RUNTIME_STATE_DECL_MARKER);
+    super::pose_runtime::emit_declarations(&mut out, ast);
     // Perfil MUGEN (Experimental): tabelas e tick de animacao gerados a partir do modelo.
     out.push_str(&super::mugen_runtime::render_decls(ast));
     out.push_str(&render_palette_decls());
     out.push_str(&super::hud_runtime::render_decls(
         ast,
         &collect_logic_var_names(ast),
+        screen_width / 8,
+        screen_height / 8,
     ));
     out.push_str(&super::path_runtime::render_decls(ast));
     if has_rom_addq_word {
@@ -415,7 +492,9 @@ fn build_main_c_inner(
         out.push_str("static u16 rds_branch_recovery_index = 0;\n\n");
     }
     if !parallax_layers.is_empty() || !raster_lines.is_empty() {
-        out.push_str("static s16 retro_hscroll_table[224];\n");
+        out.push_str(&format!(
+            "static s16 retro_hscroll_table[{screen_height}];\n"
+        ));
         for (index, _) in parallax_layers.iter().enumerate() {
             out.push_str(&format!(
                 "static s16 retro_parallax_offset_{}_x = 0;\n",
@@ -442,6 +521,15 @@ fn build_main_c_inner(
     }
     if !hardware_event_scripts.is_empty() {
         render_sgdk_hardware_event_handlers(&mut out, &hardware_event_scripts);
+        if has_event(HardwareEventKind::HBlank) {
+            out.push_str("#define RDS_EVENT_HBLANK\n");
+        }
+        if has_event(HardwareEventKind::DmaDone) {
+            out.push_str("#define RDS_EVENT_DMA\n");
+        }
+        if scoped_events {
+            out.push_str(include_str!("sgdk_hardware_events.h"));
+        }
         out.push('\n');
     }
     if runtime_probe_enabled {
@@ -469,6 +557,9 @@ fn build_main_c_inner(
                 .into_iter()
                 .find_map(|physics| physics.ground)
             {
+                if let Some((cells, materials)) = surface {
+                    render_surface_materials(&mut out, &ground, cells, materials);
+                }
                 out.push_str(&format!(
                     "static u8 rds_solid_at(s16 x, s16 y)\n{{\n    if (x < 0 || y < 0) return 0;\n    u16 tx = (u16)x / {tw};\n    u16 ty = (u16)y / {th};\n    if (tx >= {mw} || ty >= {mh}) return 0;\n    return rds_collision_map[ty * {mw} + tx] != 0;\n}}\n\n\
 // Side walls: moving by dx, the body's leading edge (right if dx>0, left if dx<0) must not\n\
@@ -488,6 +579,15 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
         out.push_str(&super::camera_runtime::render_definitions(camera));
     }
     out.push_str("int main() {\n");
+    if screen_width == 256 {
+        out.push_str("    VDP_setScreenWidth256();\n    DMA_setMaxTransferSize(IS_PAL_SYSTEM ? 6500 : 6000);\n");
+    }
+    if screen_height == 240 {
+        out.push_str("    VDP_setScreenHeight240();\n");
+    }
+    if video.interlace == 1 {
+        out.push_str("    VDP_setReg(12, (VDP_getReg(12) & ~0x06) | 0x02);\n");
+    }
     if has_sprite_pages {
         out.push_str("    rds_init_sprite_pages();\n");
     }
@@ -495,37 +595,53 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
         out.push_str("    rds_probe_last_tick = getTick();\n");
         out.push_str("    rds_probe_emulation_status = 1;\n");
     }
-    if let Some(error) = plane_size_error(&tilemap_assets) {
+    if let Some(error) = plane_size_error(&tilemap_assets, video) {
         out.push_str(&error);
     }
-    if let Some((plane_width, plane_height)) = plane_size_for_tilemaps(&tilemap_assets) {
+    if let Some((plane_width, plane_height)) = plane_size_for_tilemaps(&tilemap_assets, video) {
         out.push_str(&format!(
             "    VDP_setPlaneSize({}, {}, TRUE);\n",
             plane_width, plane_height
         ));
+    }
+    if mode2 {
+        out.push_str(
+            "    VDP_setReg(12, (VDP_getReg(12) & ~0x06) | 0x06);\n    rds_mode2_prepare_vram();\n",
+        );
+        for asset in &tilemap_assets {
+            let resource = &asset.resource_name;
+            out.push_str(&format!("    if (rds_{resource}_count) VDP_loadTileData(rds_{resource}_patterns, 2 * rds_{resource}_base, 2 * rds_{resource}_count, CPU);\n"));
+        }
     }
 
     if camera_follow {
         out.push_str(&super::hud_runtime::render_window_setup(
             ast,
             &collect_logic_var_names(ast),
+            screen_width / 8,
+            screen_height / 8,
         ));
     }
     out.push_str(&render_palette_init());
     let mut tilemap_draw_index = 0usize;
     let mut sprite_spawn_index = 0usize;
     let mut retrofx_initialized = false;
-    for (event, _) in &hardware_event_scripts {
-        out.push_str(&sgdk_event_registration(*event));
+    if has_event(HardwareEventKind::VBlank) {
+        out.push_str("    SYS_setVBlankCallback(retro_on_vblank);\n");
+    }
+    if scoped_events {
+        out.push_str("    rds_hardware_events_init();\n");
     }
     for node in &ast.nodes {
         match node {
             AstNode::ConfigureCamera(_) => {},
             AstNode::SpriteSystemInit => {
-                if managed_sprites {
+                if mode2_sprites {
+                    out.push_str("    rds_mode2_init_sprites();\n    rds_residency_ready = TRUE;\n");
+                } else if managed_sprites {
                     let background_tiles = tilemap_assets
                         .iter()
-                        .map(|a| format!("{}.tileset->numTile", a.resource_name))
+                        .flat_map(tilemap_resident_terms)
                         .collect::<Vec<_>>()
                         .join(" + ");
                     let background_tiles = if background_tiles.is_empty() {
@@ -591,6 +707,11 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                 };
                 sprite_spawn_index += 1;
                 let priority = if *priority_high { "TRUE" } else { "FALSE" };
+                let callback = if pose_callbacks.contains(var_name.as_str()) {
+                    format!("rds_pose_{var_name}_change")
+                } else {
+                    "NULL".to_string()
+                };
 
                 out.push_str(&format!(
                     "    {var_name}_x = {x}; {var_name}_y = {y};\n",
@@ -599,12 +720,15 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     y = y
                 ));
                 if managed_sprites {
-                    out.push_str(&format!("    rds_register_sprite(&{var_name}, &{resource_name}, &{var_name}_x, &{var_name}_y, TILE_ATTR({palette}, {priority}, FALSE, FALSE));\n"));
+                    out.push_str(&format!("    rds_register_sprite(&{var_name}, &{resource_name}, &{var_name}_x, &{var_name}_y, TILE_ATTR({palette}, {priority}, FALSE, FALSE), {callback});\n"));
                 } else {
                     out.push_str(&format!(
                         "    {} = SPR_addSprite(&{}, {}_x, {}_y, TILE_ATTR({}, {}, FALSE, FALSE));\n",
                         var_name, resource_name, var_name, var_name, palette, priority
                     ));
+                    if callback != "NULL" {
+                        out.push_str(&format!("    if ({var_name}) SPR_setFrameChangeCallback({var_name}, {callback});\n"));
+                    }
                 }
                 out.push_str(&format!("    SPR_setVisibility({}, VISIBLE);\n", var_name));
             }
@@ -615,6 +739,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                 scroll_x,
                 scroll_y,
                 priority_high,
+                priority_regions,
                 ..
             } => {
                 let tile_priority = if *priority_high { "TRUE" } else { "FALSE" };
@@ -623,33 +748,84 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     .copied()
                     .unwrap_or("WINDOW");
                 let base_tile = tilemap_base_expression(resource_name, &tilemap_assets);
+                let origin_x = if visual_camera.is_some() { 0 } else { (*x).max(0) / 8 };
+                let origin_y = if visual_camera.is_some() { 0 } else { (*y).max(0) / 8 };
                 // Com plano: banco planejado e sem carregar a paleta da imagem (loadpal FALSE),
                 // que sobrescreveria o banco 0 de outros usos.
                 let (tile_palette, load_palette) = match planned_bank_for("tilemap", tilemap_draw_index) {
                     Some(bank) => (palette_const(bank as u8), "FALSE"),
                     None => ("PAL0".to_string(), "TRUE"),
                 };
-                out.push_str(&format!(
-                    "    VDP_drawImageEx({}, &{}, TILE_ATTR_FULL({}, {}, FALSE, FALSE, {}), {}, {}, {}, TRUE);\n",
-                    plane,
-                    resource_name,
-                    tile_palette,
-                    tile_priority,
-                    base_tile,
-                    if visual_camera.is_some() { 0 } else { (*x).max(0) / 8 },
-                    if visual_camera.is_some() { 0 } else { (*y).max(0) / 8 },
-                    load_palette
-                ));
-                if let Some(asset) = tilemap_assets
-                    .iter()
-                    .find(|asset| asset.resource_name == *resource_name && !asset.cells.is_empty())
-                {
+                let asset = tilemap_assets.iter().find(|asset| asset.resource_name == *resource_name);
+                if mode2 {
+                    if let Some(asset) = asset {
+                        let width = asset.map_width;
+                        let height = asset.map_height;
+                        if load_palette == "TRUE" {
+                            out.push_str(&format!("    PAL_setPalette({tile_palette}, rds_{resource_name}_palette, CPU);\n"));
+                        }
+                        out.push_str(&format!(
+                            "    rds_mode2_draw_map({plane}, rds_{resource_name}_map, {width}, {origin_x}, {origin_y}, 0, 0, {width}, {height}, TILE_ATTR({tile_palette}, {tile_priority}, FALSE, FALSE));\n"
+                        ));
+                        for region in priority_regions {
+                            let priority = if region.high { "TRUE" } else { "FALSE" };
+                            let dest_x = origin_x as u32 + region.x;
+                            let dest_y = origin_y as u32 + region.y;
+                            out.push_str(&format!(
+                                "    rds_mode2_draw_map({plane}, rds_{resource_name}_map, {width}, {dest_x}, {dest_y}, {x}, {y}, {w}, {h}, TILE_ATTR({tile_palette}, {priority}, FALSE, FALSE));\n",
+                                x = region.x, y = region.y, w = region.width, h = region.height,
+                            ));
+                        }
+                    }
+                    if *scroll_x != 0 {
+                        out.push_str(&format!("    VDP_setHorizontalScroll({plane}, {scroll_x});\n"));
+                    }
+                    if *scroll_y != 0 {
+                        out.push_str(&format!("    VDP_setVerticalScroll({plane}, {scroll_y});\n"));
+                    }
+                    tilemap_draw_index += 1;
+                    continue;
+                }
+                let explicit = asset.is_some_and(explicit_tilemap_layout);
+                if explicit {
+                    if load_palette == "TRUE" {
+                        out.push_str(&format!("    PAL_setPalette({tile_palette}, {resource_name}.palette->data, CPU);\n"));
+                    }
+                } else {
+                    out.push_str(&format!(
+                        "    VDP_drawImageEx({plane}, &{resource_name}, TILE_ATTR_FULL({tile_palette}, {tile_priority}, FALSE, FALSE, {base_tile}), {origin_x}, {origin_y}, {load_palette}, TRUE);\n"
+                    ));
+                }
+                // Reuse the loaded image tiles. Only the VDP name-table attributes change.
+                for region in priority_regions.iter().filter(|_| !explicit) {
+                    let x = region.x;
+                    let y = region.y;
+                    let width = region.width;
+                    let height = region.height;
+                    let dest_x = origin_x as u32 + x;
+                    let dest_y = origin_y as u32 + y;
+                    let priority = if region.high { "TRUE" } else { "FALSE" };
+                    out.push_str(&format!(
+                        "    if ({x} < {resource_name}.tilemap->w && {y} < {resource_name}.tilemap->h) {{
+        const u16 remaining_w = {resource_name}.tilemap->w - {x};
+        const u16 region_w = remaining_w < {width} ? remaining_w : {width};
+        const u16 remaining_h = {resource_name}.tilemap->h - {y};
+        const u16 region_h = remaining_h < {height} ? remaining_h : {height};
+        VDP_setTileMapEx({plane}, {resource_name}.tilemap, TILE_ATTR_FULL({tile_palette}, {priority}, FALSE, FALSE, {base_tile}), {dest_x}, {dest_y}, {x}, {y}, region_w, region_h, CPU);
+    }}\n"
+                    ));
+                }
+                if let Some(asset) = asset.filter(|asset| !asset.cells.is_empty()) {
                     // Painted cells override the base picture. Tile N>0 is tile N-1 of the
                     // tileset image in row-major order (TILESET ... NONE NONE, no dedup), so
                     // the ROM shows exactly what the editor palette shows; only the tiles used
                     // are uploaded after the image tiles. TILEMAP_CELL_EMPTY is a blank tile.
                     let used = tilemap_overlay_tiles(asset);
-                    let slot_base = format!("{} + {}.tileset->numTile", base_tile, resource_name);
+                    let slot_base = if explicit {
+                        base_tile
+                    } else {
+                        format!("{base_tile} + {resource_name}.tileset->numTile")
+                    };
                     for (slot, value) in used.iter().enumerate() {
                         out.push_str(&format!(
                             "    if ({index} < {res}_cells.numTile) VDP_loadTileData({res}_cells.tiles + {offset}, {slot_base} + {slot}, 1, DMA);\n",
@@ -658,16 +834,18 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                             offset = (value - 1) * 8,
                         ));
                     }
-                    let origin_x = if visual_camera.is_some() { 0 } else { (*x).max(0) / 8 };
-                    let origin_y = if visual_camera.is_some() { 0 } else { (*y).max(0) / 8 };
                     let total =
                         (asset.map_width as usize).saturating_mul(asset.map_height as usize);
                     for (index, value) in asset.cells.iter().copied().enumerate().take(total) {
                         if value == TILEMAP_CELL_BASE {
                             continue;
                         }
-                        let cell_x = origin_x as usize + index % asset.map_width as usize;
-                        let cell_y = origin_y as usize + index / asset.map_width as usize;
+                        let col = index as u32 % asset.map_width;
+                        let row = index as u32 / asset.map_width;
+                        let cell_x = origin_x as u32 + col;
+                        let cell_y = origin_y as u32 + row;
+                        let cell_priority = priority_regions.iter().rev().find(|region| region.contains(col, row))
+                            .map_or(tile_priority, |region| if region.high { "TRUE" } else { "FALSE" });
                         let tile = if value == TILEMAP_CELL_EMPTY {
                             "0".to_string()
                         } else {
@@ -676,7 +854,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                         };
                         out.push_str(&format!(
                             "    VDP_setTileMapXY({}, TILE_ATTR_FULL({}, {}, FALSE, FALSE, {}), {}, {});\n",
-                            plane, tile_palette, tile_priority, tile, cell_x, cell_y
+                            plane, tile_palette, cell_priority, tile, cell_x, cell_y
                         ));
                     }
                 }
@@ -704,6 +882,9 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     layers.len()
                 ));
             }
+            AstNode::SetupWaveBand { .. } => {
+                out.push_str("    VDP_setScrollingMode(HSCROLL_LINE, VSCROLL_PLANE);\n");
+            }
             AstNode::SetupRasterEffect { lines } => {
                 if !retrofx_initialized {
                     out.push_str("    VDP_setScrollingMode(HSCROLL_LINE, VSCROLL_PLANE);\n");
@@ -724,7 +905,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                 }
             }
             AstNode::PlayBgm { resource_name, .. } => {
-                out.push_str("    SYS_doVBlankProcess();\n");
+                out.push_str(&format!("    {finish_frame}\n"));
                 out.push_str("#ifndef RDS_CORPUS_VISIBLE_SMOKE\n");
                 out.push_str(&format!("    XGM_startPlay({});\n", resource_name));
                 out.push_str("#endif\n");
@@ -789,6 +970,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     floor_y: *floor_y,
                     ground: ground.clone(),
                 },
+                surface.is_some(),
             ),
             AstNode::SetAnimation {
                 var_name,
@@ -815,7 +997,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     .into_iter()
                     .find(|h| matches!(node, AstNode::HudText { entity_id, .. } if *entity_id == h.entity_id))
                 {
-                    if super::hud_runtime::validate(&hud, &collect_logic_var_names(ast), ast).is_ok() {
+                    if super::hud_runtime::validate(&hud, &collect_logic_var_names(ast), ast, screen_width / 8, screen_height / 8).is_ok() {
                         out.push_str(&super::hud_runtime::render_init(&hud));
                     }
                 }
@@ -849,7 +1031,8 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     "        for (rds_boot_frame = 0; rds_boot_frame < 8; rds_boot_frame++) {\n",
                 );
                 out.push_str("            SPR_update();\n");
-                out.push_str("            SYS_doVBlankProcess();\n");
+                super::pose_runtime::emit_events(&mut out, ast, 12);
+                out.push_str(&format!("            {finish_frame}\n"));
                 out.push_str("        }\n");
                 out.push_str("    }\n");
                 if has_rom_addq_word {
@@ -858,7 +1041,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     out.push_str(
                         "        for (rds_logic_recovery_prelude_frame = 0; rds_logic_recovery_prelude_frame < 83; rds_logic_recovery_prelude_frame++) {\n",
                     );
-                    out.push_str("            SYS_doVBlankProcess();\n");
+                    out.push_str(&format!("            {finish_frame}\n"));
                     out.push_str("        }\n");
                     out.push_str("    }\n");
                 }
@@ -869,7 +1052,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                 out.push_str("        VDP_setTextPalette(PAL0);\n");
                 out.push_str("        VDP_drawText(\"RDS SGDK corpus smoke\", 8, 12);\n");
                 out.push_str("    }\n");
-                out.push_str("    SYS_doVBlankProcess();\n");
+                out.push_str(&format!("    {finish_frame}\n"));
                 out.push_str("#endif\n");
                 if visual_camera.is_some() { out.push_str("    rds_visual_camera_init();\n"); }
                 out.push_str("\n    while (TRUE) {\n");
@@ -891,6 +1074,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     ));
                 }
                 render_logic_scripts(&mut out, &ast.logic_scripts, 8);
+                render_triggered_timelines(&mut out, &ast.logic_scripts);
                 if has_rom_branch_compare_word {
                     out.push_str(
                         "        *rds_branch_recovery_input = (u16)logic_var_branch_input;\n",
@@ -906,19 +1090,36 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                         "        *rds_logic_recovery_oracle_flags = (logic_var_rom_d0_n ? 1 : 0) | (logic_var_rom_d0_z ? 2 : 0) | (logic_var_rom_d0_v ? 4 : 0) | (logic_var_rom_d0_c ? 8 : 0) | (logic_var_rom_d0_x ? 16 : 0);\n",
                     );
                 }
-                render_retrofx_frame(&mut out, &parallax_layers, &raster_lines, 8);
+                render_retrofx_frame(&mut out, &parallax_layers, &raster_lines, screen_height as usize, 8);
                 out.push_str(&super::mugen_runtime::render_ticks(ast, 8));
                 out.push_str(&render_palette_updates(8));
                 out.push_str(&super::hud_runtime::render_updates(
                     ast,
                     &collect_logic_var_names(ast),
                     8,
+                    screen_width / 8,
+                    screen_height / 8,
                 ));
                 out.push_str(&super::path_runtime::render_updates(ast, 8));
                 out.push_str(&super::path_runtime::render_platform_transport(ast, 8));
                 if visual_camera.is_some() {
                     out.push_str("        rds_visual_camera_tick();\n        rds_camera_apply_scroll();\n");
                 }
+                if let Some((wave, _)) = wave_band {
+                    if visual_camera.is_none() {
+                        let planes = resolved_tilemap_planes(ast);
+                        for (index, node) in ast.nodes.iter().filter(|node| matches!(node, AstNode::DrawTilemap { .. })).enumerate() {
+                            if let AstNode::DrawTilemap { scroll_x, .. } = node {
+                                let plane = planes[index];
+                                if plane != "WINDOW" {
+                                    out.push_str(&format!("        rds_wave_scroll({plane}, {scroll_x});\n"));
+                                }
+                            }
+                        }
+                    }
+                    out.push_str(&format!("        rds_wave_phase += ({});\n", wave.speed));
+                }
+                super::pose_runtime::emit_attachment_residency_positions(&mut out, ast);
                 if managed_sprites {
                     out.push_str("        rds_sync_sprite_residency();\n");
                 }
@@ -927,14 +1128,20 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                         out.push_str(&format!("        SPR_setPosition({var}, {var}_x, {var}_y);\n"));
                     }
                 }
+                super::pose_runtime::emit_positions(&mut out, ast);
                 out.push_str("        SPR_update();\n");
+                super::pose_runtime::emit_events(&mut out, ast, 8);
+                out.push_str(&super::mugen_runtime::render_native_strike_ticks(ast, 8));
             }
             AstNode::VSync => {
                 out.push_str(JOY_PREV_UPDATE_MARKER);
-                out.push_str("        SYS_doVBlankProcess();\n");
+                out.push_str(&format!("        {finish_frame}\n"));
             }
             AstNode::GameLoopEnd => {
                 out.push_str("    }\n");
+            }
+            AstNode::AuthoredPosePlayback { .. } | AstNode::PoseAttachment(_) | AstNode::SurfaceMaterials { .. } => {
+                // Declarations and sprite callbacks consume this metadata.
             }
         }
     }
@@ -994,19 +1201,32 @@ fn render_palette_decls() -> String {
             ));
         }
         for swap in p.plan.swaps.iter().filter(|s| s.ok) {
-            let (Some(bank), Some(strike)) = (swap.bank, swap.trigger.strip_prefix("golpe:")) else { continue };
+            let Some(bank) = swap.bank else { continue };
             let id = &swap.id;
+            let (state, condition, consume) = if let Some(strike) = swap.trigger.strip_prefix("golpe:") {
+                (
+                    format!("static u16 rds_palswap_{id}_seen = 0;"),
+                    format!("rds_strike_{strike}_hits != rds_palswap_{id}_seen"),
+                    format!("rds_palswap_{id}_seen = rds_strike_{strike}_hits;"),
+                )
+            } else if swap.trigger == "fluxo" {
+                (
+                    format!("static bool rds_palswap_{id}_requested;"),
+                    format!("rds_palswap_{id}_requested"),
+                    format!("rds_palswap_{id}_requested = FALSE;"),
+                )
+            } else { continue };
             out.push_str(&format!(
                 "static const u16 rds_palswap_{id}_on[16] = {{{on}}};\n\
                  static const u16 rds_palswap_{id}_off[16] = {{{off}}};\n\
                  static volatile u16 rds_palswap_{id}_count = 0;\n\
                  static volatile u16 rds_palswap_{id}_restores = 0;\n\
                  static volatile u16 rds_palswap_{id}_left = 0;\n\
-                 static u16 rds_palswap_{id}_seen = 0;\n\
+                 {state}\n\
                  /* Troca '{id}': banco {bank}, indices {idx:?}, {frames} quadros; fila DMA aplicada no proximo VBlank. */\n\
                  static void rds_palswap_{id}_update(void) {{\n\
-                 \x20   if (rds_strike_{strike}_hits != rds_palswap_{id}_seen) {{\n\
-                 \x20       rds_palswap_{id}_seen = rds_strike_{strike}_hits;\n\
+                 \x20   if ({condition}) {{\n\
+                 \x20       {consume}\n\
                  \x20       rds_palswap_{id}_count++;\n\
                  \x20       rds_palswap_{id}_left = {frames};\n\
                  \x20       PAL_setColors({base}, rds_palswap_{id}_on, 16, DMA);\n\
@@ -1109,11 +1329,65 @@ fn resolve_runtime_state_markers(out: String) -> String {
         .replace(JOY_PREV_UPDATE_MARKER, &updates)
 }
 
-fn build_resources_res(ast: &AstOutput) -> String {
+fn render_interlace_mode2(out: &mut String) {
+    out.push_str(r#"
+#include <libres.h>
+#include "rds_interlace_maps.h"
+
+static u16 rds_mode2_font_base;
+
+static void rds_mode2_prepare_vram(void)
+{
+    u32 source[FONT_LEN * 8];
+    TileSet font = { .tiles = source };
+    const u16 font_length = font_default.numTile;
+    // SGDK addresses 32-byte tiles; mode 2 name tables address 64-byte patterns.
+    rds_mode2_font_base = (TILE_FONT_INDEX / 2) - FONT_LEN;
+    VDP_fillTileData(0, 0, 2, TRUE);
+    unpackTileSet(&font_default, &font);
+    for (u16 glyph = 0; glyph < font_length; glyph++) {
+        u32 pattern[16];
+        for (u16 line = 0; line < 16; line++)
+            pattern[line] = source[glyph * 8 + line / 2];
+        VDP_loadTileData(pattern, 2 * (rds_mode2_font_base + glyph), 2, CPU);
+    }
+}
+
+static inline void rds_mode2_draw_map(VDPPlane plane, const u16 *cells, u16 stride,
+    u16 x, u16 y, u16 source_x, u16 source_y, u16 width, u16 height, u16 attrs)
+{
+    const u16 plane_width = plane == WINDOW ? (VDP_getScreenWidth() == 320 ? 64 : 32) : VDP_getPlaneWidth();
+    const u16 plane_height = plane == WINDOW ? 32 : VDP_getPlaneHeight();
+    for (u16 row = 0; row < height && y + row < plane_height; row++) {
+        const u16 *line = &cells[(source_y + row) * stride + source_x];
+        for (u16 column = 0; column < width && x + column < plane_width; column++)
+            VDP_setTileMapXY(plane, attrs | line[column], x + column, y + row);
+    }
+}
+
+static inline void rds_mode2_draw_text(const char *text, u16 x, u16 y)
+{
+    const VDPPlane plane = VDP_getTextPlane();
+    const u16 width = plane == WINDOW ? (VDP_getScreenWidth() == 320 ? 64 : 32) : VDP_getPlaneWidth();
+    const u16 attrs = TILE_ATTR(VDP_getTextPalette(), VDP_getTextPriority(), FALSE, FALSE);
+    while (*text && x < width) {
+        const u8 ch = (u8) *text++;
+        const u16 glyph = ch >= 32 && ch < 128 ? ch - 32 : 0;
+        VDP_setTileMapXY(plane, attrs | (rds_mode2_font_base + glyph), x++, y);
+    }
+}
+
+#define VDP_drawText(text, x, y) rds_mode2_draw_text((text), (x), (y))
+#define VDP_setVerticalScroll(plane, y) VDP_setVerticalScroll((plane), (s32) (y) * 2)
+#define VDP_setVerticalScrollVSync(plane, y) VDP_setVerticalScrollVSync((plane), (s32) (y) * 2)
+"#);
+}
+
+fn build_resources_res(ast: &AstOutput, mode2: bool) -> String {
     let mut out = String::new();
     out.push_str("// Generated by RetroDev Studio - DO NOT EDIT\n\n");
 
-    for asset in collect_tilemap_assets(ast) {
+    for asset in collect_tilemap_assets(ast).into_iter().filter(|_| !mode2) {
         out.push_str(&format!(
             "IMAGE {} \"{}\" NONE\n",
             asset.resource_name,
@@ -1157,9 +1431,123 @@ fn build_resources_res(ast: &AstOutput) -> String {
     out
 }
 
-fn render_sprite_residency_runtime(out: &mut String, count: usize) {
-    out.push_str(&format!("#define RDS_SPRITE_SLOTS {count}\n"));
+fn render_mode2_sprite_adapter(out: &mut String) {
     out.push_str(r#"
+#include "rds_interlace_sprite_fields.h"
+
+// SGDK controls animations, callbacks, priority and metasprite grouping.
+// Reserve native pattern indices separately from its 32-byte VRAM allocator.
+static VRAMRegion rds_mode2_sprite_vram;
+static const TileSet *rds_mode2_uploaded[RDS_MODE2_SPRITE_LIMIT - RDS_MODE2_SPRITE_BASE + 1];
+
+static void rds_mode2_init_sprites(void)
+{
+    SPR_initEx(1);
+    if (RDS_MODE2_SPRITE_BASE < RDS_MODE2_SPRITE_LIMIT)
+        VRAM_createRegion(&rds_mode2_sprite_vram, RDS_MODE2_SPRITE_BASE,
+            RDS_MODE2_SPRITE_LIMIT - RDS_MODE2_SPRITE_BASE);
+}
+
+static Sprite *rds_mode2_add_sprite(const SpriteDefinition *definition, s16 x, s16 y, u16 attributes)
+{
+    s16 base = 0;
+    if (definition->maxNumTile) {
+        if (!rds_mode2_sprite_vram.vram) return NULL;
+        base = VRAM_alloc(&rds_mode2_sprite_vram, definition->maxNumTile);
+        if (base < 0) return NULL;
+        rds_mode2_uploaded[base - RDS_MODE2_SPRITE_BASE] = NULL;
+    }
+    Sprite *sprite = SPR_addSpriteEx(definition, x, y, (attributes & TILE_ATTR_MASK) | base, 0);
+    if (!sprite && base) VRAM_free(&rds_mode2_sprite_vram, base);
+    return sprite;
+}
+
+static void rds_mode2_release_sprite(Sprite *sprite)
+{
+    const u16 base = sprite->attribut & TILE_INDEX_MASK;
+    if (base >= RDS_MODE2_SPRITE_BASE && base < RDS_MODE2_SPRITE_LIMIT)
+        VRAM_free(&rds_mode2_sprite_vram, base);
+    SPR_releaseSprite(sprite);
+}
+
+static void rds_mode2_expand_sprite_tiles(u32 *destination, const u32 *source, u16 count)
+{
+    for (u16 row = 0; row < count * 8; row++) {
+        *destination++ = *source;
+        *destination++ = *source++;
+    }
+}
+
+static void rds_mode2_upload_sprite(u16 base, const TileSet *tiles)
+{
+    // Generated SPRITE resources use NONE compression and column-major VDP tile order.
+    const u16 count = tiles->numTile;
+    const u16 size = count * 64;
+    const bool native = rds_mode2_native_tiles(tiles);
+    const u32 *source = FAR_SAFE(tiles->tiles, native ? size : count * 32);
+    const u16 budget = DMA_getMaxTransferSize();
+    if (!budget || (u32) DMA_getQueueTransferSize() + size <= budget) {
+        if (native) {
+            if (DMA_queueDma(DMA_VRAM, (void*) source, base * 64, size / 2, 2)) return;
+        } else {
+            u32 *staging = DMA_allocateAndQueueDma(DMA_VRAM, base * 64, size / 2, 2);
+            if (staging) {
+                rds_mode2_expand_sprite_tiles(staging, source, count);
+                return;
+            }
+        }
+    }
+
+    // A full queue must never publish new SAT entries with stale graphics.
+    if (native) {
+        VDP_loadTileData(source, base * 2, count * 2, CPU);
+        return;
+    }
+    u32 patterns[4 * 16];
+    for (u16 offset = 0; offset < count;) {
+        const u16 remaining = count - offset;
+        const u16 batch = remaining < 4 ? remaining : 4;
+        rds_mode2_expand_sprite_tiles(patterns, source + offset * 8, batch);
+        VDP_loadTileData(patterns, (base + offset) * 2, batch * 2, CPU);
+        offset += batch;
+    }
+}
+
+static void rds_mode2_update_sprites(void)
+{
+    SPR_update();
+    for (Sprite *sprite = firstSprite; sprite; sprite = sprite->next) {
+        if (!sprite->visibility || !sprite->frame) continue;
+        const u16 base = sprite->attribut & TILE_INDEX_MASK;
+        if (base < RDS_MODE2_SPRITE_BASE || base >= RDS_MODE2_SPRITE_LIMIT) continue;
+        const TileSet *tiles = sprite->frame->tileset;
+        const u16 slot = base - RDS_MODE2_SPRITE_BASE;
+        if (tiles != rds_mode2_uploaded[slot] && tiles->numTile) {
+            rds_mode2_upload_sprite(base, tiles);
+            rds_mode2_uploaded[slot] = tiles;
+        }
+    }
+
+    // SPR_update queues DMA from this cache. Double Y (including its bias)
+    // before VBlank reads the cache, leaving X, SIZE, attributes and links intact.
+    u8 link = 0;
+    do {
+        VDPSprite *entry = &vdpSpriteCache[link];
+        entry->y = ((u16)entry->y * 2) & 0x03FF;
+        link = entry->link;
+    } while (link && link < SAT_MAX_SIZE);
+}
+
+#define SPR_addSprite(definition, x, y, attributes) rds_mode2_add_sprite((definition), (x), (y), (attributes))
+#define SPR_releaseSprite(sprite) rds_mode2_release_sprite((sprite))
+#define SPR_update() rds_mode2_update_sprites()
+"#);
+}
+
+fn render_sprite_residency_runtime(out: &mut String, count: usize, mode2: bool) {
+    out.push_str(&format!("#define RDS_SPRITE_SLOTS {count}\n"));
+    out.push_str(
+        r#"
 /* Keep logical state offscreen; only viewport residents consume sprite VRAM.
  * Macros below adapt the generated operations, not SGDK library internals. */
 typedef struct {
@@ -1169,6 +1557,7 @@ typedef struct {
     u16 attributes;
     s16 animation, visibility;
     bool looping;
+    FrameChangeCallback *on_frame_change;
 } RdsSpriteSlot;
 static RdsSpriteSlot rds_sprite_slots[RDS_SPRITE_SLOTS];
 static u16 rds_sprite_slot_count;
@@ -1182,17 +1571,26 @@ static RdsSpriteSlot *rds_sprite_slot(Sprite **instance) {
         if (rds_sprite_slots[i].instance == instance) return &rds_sprite_slots[i];
     return NULL;
 }
-static void rds_init_sprite_residency(u32 backgroundTiles) {
+"#,
+    );
+    if !mode2 {
+        out.push_str(
+            r#"static void rds_init_sprite_residency(u32 backgroundTiles) {
     u32 available = TILE_FONT_INDEX - TILE_USER_INDEX;
     if (backgroundTiles >= available) { rds_residency_error = 1; return; }
     SPR_initEx((u16)(available - backgroundTiles));
     rds_residency_ready = TRUE;
 }
+"#,
+        );
+    }
+    out.push_str(r#"
 static void rds_register_sprite(Sprite **instance, const SpriteDefinition *definition,
-                               s16 *x, s16 *y, u16 attributes) {
+                               s16 *x, s16 *y, u16 attributes, FrameChangeCallback *on_frame_change) {
     RdsSpriteSlot *slot = &rds_sprite_slots[rds_sprite_slot_count++];
     slot->instance = instance; slot->definition = definition;
     slot->x = x; slot->y = y; slot->attributes = attributes;
+    slot->on_frame_change = on_frame_change;
     slot->animation = 0; slot->visibility = VISIBLE; slot->looping = TRUE;
     *instance = NULL;
 }
@@ -1220,6 +1618,7 @@ static void rds_sync_sprite_residency(void) {
             Sprite *sprite = SPR_addSprite(slot->definition, *slot->x, *slot->y, slot->attributes);
             *slot->instance = sprite;
             if (!sprite) { rds_residency_error = 1; continue; }
+            if (slot->on_frame_change) SPR_setFrameChangeCallback(sprite, slot->on_frame_change);
             SPR_setAnim(sprite, slot->animation);
             SPR_setAnimationLoop(sprite, slot->looping);
             SPR_setVisibility(sprite, slot->visibility);
@@ -1352,7 +1751,48 @@ fn render_aabb_helper() -> &'static str {
 }\n"
 }
 
-fn render_apply_physics(out: &mut String, physics: &PhysicsApplication) {
+fn render_surface_materials(
+    out: &mut String,
+    ground: &GroundProbe,
+    cells: &[u8],
+    materials: &[crate::ugdm::entities::SurfaceMaterial],
+) {
+    use std::fmt::Write as _;
+    out.push_str("static const u8 rds_material_map[] = {\n");
+    for row in cells.chunks(32) {
+        for cell in row {
+            write!(out, "{cell}, ").unwrap();
+        }
+        out.push('\n');
+    }
+    out.push_str("};\nstatic const u8 rds_material_friction[] __attribute__((unused)) = {0");
+    for material in materials {
+        write!(out, ", {}", material.friction).unwrap();
+    }
+    out.push_str("};\nstatic const u8 rds_material_sound[] __attribute__((unused)) = {0");
+    for material in materials {
+        if let Some(sound) = &material.step_sound {
+            write!(out, ", SFX_{}", sound.to_uppercase()).unwrap();
+        } else {
+            out.push_str(", 0");
+        }
+    }
+    writeln!(
+        out,
+        "}};\nstatic u8 __attribute__((unused)) rds_material_at(s16 x, s16 y) {{\n\
+         \x20   if (x < 0 || y < 0) return 0;\n\
+         \x20   const u16 col = (u16)x / {}, row = (u16)y / {};\n\
+         \x20   return col < {} && row < {} ? rds_material_map[row * {} + col] : 0;\n}}",
+        ground.tile_width,
+        ground.tile_height,
+        ground.map_width,
+        ground.map_height,
+        ground.map_width,
+    )
+    .unwrap();
+}
+
+fn render_apply_physics(out: &mut String, physics: &PhysicsApplication, surface: bool) {
     let next_x_var = format!("{}_next_x", physics.var_name);
     let next_y_var = format!("{}_next_y", physics.var_name);
     out.push_str(&format!("        {}_on_ground = 0;\n", physics.var_name));
@@ -1385,7 +1825,22 @@ fn render_apply_physics(out: &mut String, physics: &PhysicsApplication) {
         max_velocity_y = physics.max_velocity_y
     ));
 
-    if physics.friction > 0 {
+    let surface_ground = physics
+        .ground
+        .as_ref()
+        .filter(|_| surface && physics.gravity);
+    if let Some(ground) = surface_ground {
+        let name = &physics.var_name;
+        let half_width = ground.body_width / 2;
+        let height = ground.body_height;
+        out.push_str(&format!(
+            "        const u8 rds_material_{name} = rds_material_at({name}_x + {half_width}, {name}_y + {height});\n\
+             \x20       const s32 rds_friction_{name} = rds_material_{name} ? rds_material_friction[rds_material_{name}] : {};\n\
+             \x20       if ({name}_vel_x > 0) {{ {name}_vel_x -= rds_friction_{name}; if ({name}_vel_x < 0) {name}_vel_x = 0; }}\n\
+             \x20       if ({name}_vel_x < 0) {{ {name}_vel_x += rds_friction_{name}; if ({name}_vel_x > 0) {name}_vel_x = 0; }}\n",
+            physics.friction.max(0),
+        ));
+    } else if physics.friction > 0 {
         out.push_str(&format!(
             "        if ({var_name}_vel_x > 0) {{ {var_name}_vel_x -= {friction}; if ({var_name}_vel_x < 0) {var_name}_vel_x = 0; }}\n",
             var_name = physics.var_name,
@@ -1486,6 +1941,20 @@ fn render_apply_physics(out: &mut String, physics: &PhysicsApplication) {
         ));
     }
 
+    if let Some(ground) = surface_ground {
+        let name = &physics.var_name;
+        let half_width = ground.body_width / 2;
+        let height = ground.body_height;
+        out.push_str(&format!(
+            "        {{ static u8 step_wait, last_surface;\n\
+             \x20           const u8 surface = {name}_on_ground && {next_x_var} != {name}_x ? rds_material_at({next_x_var} + {half_width}, {next_y_var} + {height}) : 0;\n\
+             \x20           if (surface != last_surface) step_wait = 0;\n\
+             \x20           if (surface && rds_material_sound[surface] && !step_wait) {{ XGM_startPlayPCM(rds_material_sound[surface], 1, SOUND_PCM_CH3); step_wait = 12; }}\n\
+             \x20           if (step_wait) --step_wait;\n\
+             \x20           last_surface = surface;\n\
+             \x20       }}\n"
+        ));
+    }
     out.push_str(&format!(
         "        {var_name}_x = {next_x_var}; {var_name}_y = {next_y_var};\n",
         var_name = physics.var_name,
@@ -1793,16 +2262,6 @@ fn collect_hardware_event_scripts(ast: &AstOutput) -> Vec<(HardwareEventKind, Ve
         .collect()
 }
 
-fn sgdk_event_registration(event: HardwareEventKind) -> String {
-    match event {
-        HardwareEventKind::VBlank => "    SYS_setVBlankCallback(retro_on_vblank);\n".to_string(),
-        HardwareEventKind::HBlank => "    SYS_setHIntCallback(retro_on_hblank);\n".to_string(),
-        HardwareEventKind::DmaDone => {
-            "    VDP_setDMACompleteCallback(retro_on_dma_done);\n".to_string()
-        }
-    }
-}
-
 fn sgdk_event_handler_name(event: HardwareEventKind) -> &'static str {
     match event {
         HardwareEventKind::VBlank => "retro_on_vblank",
@@ -1815,12 +2274,28 @@ fn render_sgdk_hardware_event_handlers(
     out: &mut String,
     scripts: &[(HardwareEventKind, Vec<LogicOp>)],
 ) {
-    for (event, ops) in scripts {
+    for kind in [
+        HardwareEventKind::VBlank,
+        HardwareEventKind::HBlank,
+        HardwareEventKind::DmaDone,
+    ] {
+        let mut handlers = scripts
+            .iter()
+            .filter(|(event, _)| *event == kind)
+            .peekable();
+        if handlers.peek().is_none() {
+            continue;
+        }
         out.push_str(&format!(
             "static void {}(void) {{\n",
-            sgdk_event_handler_name(*event)
+            sgdk_event_handler_name(kind)
         ));
-        render_logic_ops(out, ops, 4);
+        for (_, ops) in handlers {
+            // Each graph can declare the same local names.
+            out.push_str("    {\n");
+            render_logic_ops(out, ops, 8);
+            out.push_str("    }\n");
+        }
         out.push_str("}\n");
     }
 }
@@ -1833,20 +2308,27 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], indent: usize) {
         match op {
             LogicOp::SourceMapped {
                 graph_sha256,
+                instance_id,
                 node_id,
                 semantic_stage,
                 op,
             } => {
                 out.push_str(&format!(
                     "{indent}{}\n",
-                    begin_marker(graph_sha256, node_id, semantic_stage),
+                    begin_marker(graph_sha256, instance_id, node_id, semantic_stage),
                     indent = indent_str
                 ));
                 render_logic_ops(out, std::slice::from_ref(op.as_ref()), indent);
                 out.push_str(&format!(
                     "{indent}{}\n",
-                    end_marker(graph_sha256, node_id),
+                    end_marker(graph_sha256, instance_id, node_id),
                     indent = indent_str
+                ));
+            }
+            LogicOp::RawC { code } => {
+                out.push_str(&crate::compiler::code_binding::indent_code_block(
+                    code,
+                    &indent_str,
                 ));
             }
             LogicOp::MoveSprite {
@@ -1923,8 +2405,17 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], indent: usize) {
                     indent = indent_str
                 ));
             }
-            LogicOp::PaletteSwapOnHit { .. } => {
-                // A troca e atualizada uma vez por quadro depois dos golpes (rds_palswap_*_update).
+            LogicOp::PalettePulse {
+                swap_id,
+                strike_id: None,
+                ..
+            } => {
+                out.push_str(&format!(
+                    "{indent_str}rds_palswap_{swap_id}_requested = TRUE;\n"
+                ));
+            }
+            LogicOp::PalettePulse { .. } => {
+                // O plano de paletas emite a observação dos acertos do golpe.
             }
             LogicOp::SetVelocity {
                 target_name,
@@ -2200,8 +2691,16 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], indent: usize) {
                 out.push_str(&format!("{indent}}}\n", indent = indent_str));
                 render_logic_ops(out, done, indent);
             }
-            LogicOp::TimelineSequence { counter_var, slots } => {
-                render_timeline_sequence(out, counter_var, slots, indent);
+            LogicOp::TimelineSequence {
+                counter_var,
+                slots,
+                triggered,
+            } => {
+                if *triggered {
+                    out.push_str(&format!("{indent_str}rds_{counter_var}_request = 1;\n"));
+                } else {
+                    render_timeline_sequence(out, counter_var, slots, indent);
+                }
             }
             LogicOp::HardwareBudgetCheck {
                 vram_kb,
@@ -2286,7 +2785,7 @@ fn collect_logic_velocity_targets_from_ops(
             LogicOp::MugenSetVelocityX { .. }
             | LogicOp::MugenProgramStep { .. }
             | LogicOp::AuthoredStrike { .. }
-            | LogicOp::PaletteSwapOnHit { .. } => {}
+            | LogicOp::PalettePulse { .. } => {}
             LogicOp::SetVelocity {
                 target_name,
                 runtime_var,
@@ -2346,8 +2845,84 @@ fn collect_logic_velocity_targets_from_ops(
             | LogicOp::RomBranchCompareWord { .. }
             | LogicOp::PlaySound { .. }
             | LogicOp::PlayMusic { .. }
+            | LogicOp::RawC { .. }
             | LogicOp::SourceBridgeError { .. } => {}
         }
+    }
+}
+
+fn triggered_timelines(
+    scripts: &[LogicScript],
+) -> std::collections::BTreeMap<&str, &[LogicTimelineSlot]> {
+    fn walk<'a>(
+        ops: &'a [LogicOp],
+        found: &mut std::collections::BTreeMap<&'a str, &'a [LogicTimelineSlot]>,
+    ) {
+        for op in ops {
+            match op {
+                LogicOp::SourceMapped { op, .. } => walk(std::slice::from_ref(op.as_ref()), found),
+                LogicOp::TimelineSequence {
+                    counter_var,
+                    slots,
+                    triggered,
+                } => {
+                    if *triggered {
+                        found.entry(counter_var).or_insert(slots);
+                    }
+                    for slot in slots {
+                        walk(&slot.actions, found);
+                    }
+                }
+                LogicOp::ConditionOverlap {
+                    if_true, if_false, ..
+                }
+                | LogicOp::ConditionBool {
+                    if_true, if_false, ..
+                } => {
+                    walk(if_true, found);
+                    walk(if_false, found);
+                }
+                LogicOp::WhileLoop { body, done, .. } | LogicOp::ForLoop { body, done, .. } => {
+                    walk(body, found);
+                    walk(done, found);
+                }
+                LogicOp::HardwareBudgetCheck { if_ok, if_warn, .. } => {
+                    walk(if_ok, found);
+                    walk(if_warn, found);
+                }
+                LogicOp::HardwareEvent { ops, .. } => walk(ops, found),
+                LogicOp::StateMachine { states, .. } => {
+                    for state in states {
+                        walk(&state.body, found);
+                        for t in &state.transitions {
+                            walk(&t.if_matched, found);
+                            walk(&t.if_unmatched, found);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut found = std::collections::BTreeMap::new();
+    for script in scripts {
+        walk(&script.ops, &mut found);
+    }
+    found
+}
+
+fn render_triggered_timelines(out: &mut String, scripts: &[LogicScript]) {
+    for (name, slots) in triggered_timelines(scripts) {
+        let last = slots.last().map_or(0, |slot| slot.delay_frames);
+        out.push_str(&format!(
+            "        if (rds_{name}_request && !rds_{name}_previous) {{ rds_{name}_running = 1; logic_var_{name} = 0; }}\n\
+             \x20       rds_{name}_previous = rds_{name}_request; rds_{name}_request = 0;\n\
+             \x20       if (rds_{name}_running) {{\n"
+        ));
+        render_timeline_slots(out, name, slots, 12);
+        out.push_str(&format!(
+            "            if (logic_var_{name}++ >= {last}) rds_{name}_running = 0;\n        }}\n"
+        ));
     }
 }
 
@@ -2363,18 +2938,30 @@ fn render_timeline_sequence(
         indent = indent_str,
         counter = counter_var
     ));
+    render_timeline_slots(out, counter_var, slots, indent);
+}
+
+fn render_timeline_slots(
+    out: &mut String,
+    counter_var: &str,
+    slots: &[LogicTimelineSlot],
+    indent: usize,
+) {
+    let indent_str = " ".repeat(indent);
     out.push_str(&format!(
         "{indent}switch (logic_var_{counter}) {{\n",
         indent = indent_str,
         counter = counter_var
     ));
-    for slot in slots {
+    for group in slots.chunk_by(|left, right| left.delay_frames == right.delay_frames) {
         out.push_str(&format!(
             "{indent}case {delay}:\n",
             indent = " ".repeat(indent + 4),
-            delay = slot.delay_frames
+            delay = group[0].delay_frames
         ));
-        render_logic_ops(out, &slot.actions, indent + 8);
+        for slot in group {
+            render_logic_ops(out, &slot.actions, indent + 8);
+        }
         out.push_str(&format!(
             "{indent}break;\n",
             indent = " ".repeat(indent + 8)
@@ -2565,10 +3152,58 @@ fn render_math_expr(expr: &LogicMathExpr) -> String {
     }
 }
 
+fn render_wave_band_definitions(
+    out: &mut String,
+    wave: &crate::ugdm::entities::RetroFXWaveBand,
+    plane: &str,
+    screen_height: u32,
+) {
+    let dma_bytes = screen_height * 4;
+    let first = wave.first_line;
+    let end = wave.last_line + 1;
+    let phase = wave.phase;
+    let offsets = (first..end)
+        .map(|line| {
+            let phase = u32::from(line - first) * 256 / u32::from(wave.wavelength);
+            (phase % 256).to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let samples = (0..32)
+        .map(|index| {
+            let angle = f64::from(index) * std::f64::consts::TAU / 32.0;
+            (angle.sin() * f64::from(wave.amplitude))
+                .round()
+                .to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    out.push_str(&format!(
+        r#"// RetroFX wave: {dma_bytes} B per frame for both line tables.
+static u8 rds_wave_phase = {phase};
+static const u8 rds_wave_offsets[] = {{{offsets}}};
+static const s8 rds_wave_samples[32] = {{{samples}}};
+static s16 rds_wave_a[{screen_height}], rds_wave_b[{screen_height}];
+static void rds_wave_scroll(VDPPlane plane, s16 base) {{
+    s16 *table = plane == BG_A ? rds_wave_a : rds_wave_b;
+    for (u16 y = 0; y < {screen_height}; y++) table[y] = base;
+    if (plane == {plane}) {{
+        for (u16 y = {first}; y < {end}; y++) {{
+            const u8 index = (u8)(rds_wave_phase + rds_wave_offsets[y - {first}]) >> 3;
+            table[y] += rds_wave_samples[index];
+        }}
+    }}
+    VDP_setHorizontalScrollLine(plane, 0, table, {screen_height}, DMA_QUEUE);
+}}
+"#
+    ));
+}
+
 fn render_retrofx_frame(
     out: &mut String,
     parallax_layers: &[ParallaxLayerConfig],
     raster_lines: &[RasterLineConfig],
+    screen_height: usize,
     indent: usize,
 ) {
     if parallax_layers.is_empty() && raster_lines.is_empty() {
@@ -2592,7 +3227,7 @@ fn render_retrofx_frame(
     }
 
     out.push_str(&format!(
-        "{indent}for (u16 retro_line = 0; retro_line < 224; retro_line++) {{\n",
+        "{indent}for (u16 retro_line = 0; retro_line < {screen_height}; retro_line++) {{\n",
         indent = indent_str
     ));
     out.push_str(&format!(
@@ -2600,8 +3235,8 @@ fn render_retrofx_frame(
         indent = indent_str
     ));
     for (index, _) in parallax_layers.iter().enumerate() {
-        let start = (index * 224) / parallax_layers.len();
-        let end = ((index + 1) * 224) / parallax_layers.len();
+        let start = (index * screen_height) / parallax_layers.len();
+        let end = ((index + 1) * screen_height) / parallax_layers.len();
         out.push_str(&format!(
             "{indent}    if (retro_line >= {start} && retro_line < {end}) retro_hscroll_table[retro_line] = -retro_parallax_offset_{index}_x;\n",
             indent = indent_str,
@@ -2622,7 +3257,7 @@ fn render_retrofx_frame(
     }
 
     out.push_str(&format!(
-        "{indent}VDP_setHorizontalScrollLine(BG_A, 0, retro_hscroll_table, 224, DMA);\n",
+        "{indent}VDP_setHorizontalScrollLine(BG_A, 0, retro_hscroll_table, {screen_height}, DMA);\n",
         indent = indent_str
     ));
     if parallax_layers
@@ -2846,7 +3481,9 @@ fn extract_vars_from_op(op: &LogicOp, vars: &mut std::collections::BTreeSet<Stri
                 extract_vars_from_op(sub_op, vars);
             }
         }
-        LogicOp::TimelineSequence { counter_var, slots } => {
+        LogicOp::TimelineSequence {
+            counter_var, slots, ..
+        } => {
             vars.insert(counter_var.clone());
             for slot in slots {
                 for sub_op in &slot.actions {
@@ -2941,7 +3578,7 @@ fn logic_y_expr(target: &LogicCollisionTarget) -> String {
     }
 }
 
-fn script_uses_overlap(script: &LogicScript) -> bool {
+pub(super) fn script_uses_overlap(script: &LogicScript) -> bool {
     script.ops.iter().any(op_uses_overlap)
 }
 
@@ -3117,7 +3754,10 @@ fn sgdk_button_mask(button: &str) -> Option<&'static str> {
     }
 }
 
-fn plane_size_for_tilemaps(tilemap_assets: &[TilemapAsset]) -> Option<(u16, u16)> {
+pub(crate) fn plane_size_for_tilemaps(
+    tilemap_assets: &[TilemapAsset],
+    video: MdVideoProfile,
+) -> Option<(u16, u16)> {
     if tilemap_assets.is_empty() {
         return None;
     }
@@ -3133,11 +3773,18 @@ fn plane_size_for_tilemaps(tilemap_assets: &[TilemapAsset]) -> Option<(u16, u16)
             32
         }
     };
+    // A 32-cell plane wraps at pixel 256 and repeats content inside an H40 frame.
+    let minimum_width = if video.interlace == 2 && video.width > 256 {
+        64
+    } else {
+        32
+    };
     let max_width = tilemap_assets
         .iter()
         .map(|a| size(a.map_width))
         .max()
-        .unwrap_or(32);
+        .unwrap_or(32)
+        .max(minimum_width);
     let max_height = tilemap_assets
         .iter()
         .map(|a| size(a.map_height))
@@ -3147,8 +3794,8 @@ fn plane_size_for_tilemaps(tilemap_assets: &[TilemapAsset]) -> Option<(u16, u16)
 }
 
 /// Mapa que nao cabe num plano do VDP: erro explicito em vez de dar a volta.
-fn plane_size_error(tilemap_assets: &[TilemapAsset]) -> Option<String> {
-    let (w, h) = plane_size_for_tilemaps(tilemap_assets)?;
+fn plane_size_error(tilemap_assets: &[TilemapAsset], video: MdVideoProfile) -> Option<String> {
+    let (w, h) = plane_size_for_tilemaps(tilemap_assets, video)?;
     let too_big = tilemap_assets
         .iter()
         .any(|a| a.map_width > 128 || a.map_height > 128);
@@ -3299,8 +3946,13 @@ fn ast_has_camera_follow(ast: &AstOutput) -> bool {
     ast.logic_scripts.iter().any(|script| walk(&script.ops))
 }
 
-/// Maior deslocamento de camera: mundo (maior tilemap) menos a tela 320x224 do Mega Drive.
-fn camera_world_limits(ast: &AstOutput, tilemaps: &[TilemapAsset]) -> (i32, i32) {
+/// Maior deslocamento de camera: mundo (maior tilemap) menos a área ativa do perfil do Mega Drive.
+fn camera_world_limits(
+    ast: &AstOutput,
+    tilemaps: &[TilemapAsset],
+    screen_width: u32,
+    screen_height: u32,
+) -> (i32, i32) {
     let mut width = 0i32;
     let mut height = 0i32;
     for node in &ast.nodes {
@@ -3317,7 +3969,10 @@ fn camera_world_limits(ast: &AstOutput, tilemaps: &[TilemapAsset]) -> (i32, i32)
             }
         }
     }
-    ((width - 320).max(0), (height - 224).max(0))
+    (
+        (width - screen_width as i32).max(0),
+        (height - screen_height as i32).max(0),
+    )
 }
 
 fn collect_camera_scroll_planes(ast: &AstOutput) -> Vec<&'static str> {
@@ -3408,17 +4063,34 @@ fn tilemap_base_expression(resource_name: &str, tilemap_assets: &[TilemapAsset])
         if asset.resource_name == resource_name {
             break;
         }
-        terms.push(format!("{}.tileset->numTile", asset.resource_name));
-        let overlay = tilemap_overlay_tiles(asset).len();
-        if overlay > 0 {
-            terms.push(overlay.to_string());
-        }
+        terms.extend(tilemap_resident_terms(asset));
     }
     terms.join(" + ")
 }
 
+fn explicit_tilemap_layout(asset: &TilemapAsset) -> bool {
+    uses_explicit_atlas_layout(
+        &asset.asset_path,
+        asset.map_width,
+        asset.map_height,
+        &asset.cells,
+    )
+}
+
+fn tilemap_resident_terms(asset: &TilemapAsset) -> Vec<String> {
+    let mut terms = Vec::new();
+    if !explicit_tilemap_layout(asset) {
+        terms.push(format!("{}.tileset->numTile", asset.resource_name));
+    }
+    let overlay = tilemap_overlay_tiles(asset).len();
+    if overlay > 0 {
+        terms.push(overlay.to_string());
+    }
+    terms
+}
+
 /// Cell value meaning "no change over the base map".
-const TILEMAP_CELL_BASE: u32 = 0;
+pub(crate) const TILEMAP_CELL_BASE: u32 = 0;
 /// Cell value meaning "explicitly empty" (blank tile), distinct from the base map.
 pub(crate) const TILEMAP_CELL_EMPTY: u32 = u32::MAX;
 
@@ -3460,6 +4132,26 @@ fn palette_const(slot: u8) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wave_band_queues_complete_planes_and_offsets_only_the_selected_rows_and_plane() {
+        let config = crate::ugdm::entities::RetroFXWaveBand {
+            entity_id: "agua".to_string(),
+            first_line: 130,
+            last_line: 133,
+            amplitude: 4,
+            wavelength: 8,
+            speed: 3,
+            phase: 64,
+        };
+        let mut c = String::new();
+        render_wave_band_definitions(&mut c, &config, "BG_B", 224);
+        assert!(c.contains("896 B per frame"));
+        assert!(c.contains("rds_wave_offsets[] = {0,32,64,96}"));
+        assert!(c.contains("if (plane == BG_B)"));
+        assert!(c.contains("for (u16 y = 130; y < 134; y++)"));
+        assert!(c.contains("table[y] = base"));
+        assert!(c.contains("VDP_setHorizontalScrollLine(plane, 0, table, 224, DMA_QUEUE)"));
+    }
 
     #[test]
     fn move_sprite_faces_its_direction_only_when_requested() {
@@ -3531,6 +4223,7 @@ mod tests {
         };
         let mapped = LogicOp::SourceMapped {
             graph_sha256: "g".to_string(),
+            instance_id: "e".to_string(),
             node_id: "n".to_string(),
             semantic_stage: "s".to_string(),
             op: Box::new(overlap.clone()),
@@ -3789,6 +4482,7 @@ mod tests {
     fn resources_res_emits_image_resource_for_tilemap_assets() {
         let ast = AstOutput {
             nodes: vec![AstNode::LoadTilemap {
+                pattern_height: 8,
                 resource_name: "background_tilemap".to_string(),
                 asset_path: "assets/tilesets/level.ppm".to_string(),
                 map_width: 32,
@@ -4011,6 +4705,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "background_tilemap".to_string(),
                     asset_path: "assets/tilesets/level.ppm".to_string(),
                     map_width: 64,
@@ -4025,6 +4720,7 @@ mod tests {
                     scroll_y: 4,
                     plane: None,
                     priority_high: false,
+                    priority_regions: Vec::new(),
                 },
                 AstNode::GameLoopBegin,
                 AstNode::SpriteUpdate,
@@ -4046,10 +4742,74 @@ mod tests {
     }
 
     #[test]
+    fn tilemap_priority_regions_share_the_loaded_tiles_and_override_painted_cells() {
+        use crate::ugdm::components::TilePriorityRegion;
+
+        let ast = AstOutput {
+            nodes: vec![
+                AstNode::LoadTilemap {
+                    pattern_height: 8,
+                    resource_name: "pillar".into(),
+                    asset_path: "assets/pillar.png".into(),
+                    map_width: 2,
+                    map_height: 2,
+                    cells: vec![2, 2, 0, u32::MAX],
+                },
+                AstNode::DrawTilemap {
+                    resource_name: "pillar".into(),
+                    x: 16,
+                    y: 24,
+                    scroll_x: 0,
+                    scroll_y: 0,
+                    plane: Some("BG_A".into()),
+                    priority_high: false,
+                    priority_regions: vec![
+                        TilePriorityRegion {
+                            x: 0,
+                            y: 0,
+                            width: 2,
+                            height: 1,
+                            high: true,
+                        },
+                        TilePriorityRegion {
+                            x: 1,
+                            y: 0,
+                            width: 1,
+                            height: 1,
+                            high: false,
+                        },
+                    ],
+                },
+                AstNode::GameLoopBegin,
+                AstNode::VSync,
+                AstNode::GameLoopEnd,
+            ],
+            sprite_assets: Vec::new(),
+            logic_scripts: Vec::new(),
+        };
+        let main = emit_sgdk(&ast, "Pilastra").main_c;
+        let draw = main.find("VDP_drawImageEx(BG_A, &pillar").unwrap();
+        let high = main
+            .find("VDP_setTileMapEx(BG_A, pillar.tilemap, TILE_ATTR_FULL(PAL0, TRUE")
+            .unwrap();
+        let low = main
+            .find("VDP_setTileMapEx(BG_A, pillar.tilemap, TILE_ATTR_FULL(PAL0, FALSE")
+            .unwrap();
+        let painted = main
+            .find("VDP_setTileMapXY(BG_A, TILE_ATTR_FULL(PAL0, TRUE")
+            .unwrap();
+        assert!(draw < high && high < low && low < painted);
+        assert!(main.contains("TILE_USER_INDEX), 2, 3, 0, 0, region_w, region_h, CPU);"));
+        assert!(main.contains("TILE_USER_INDEX), 3, 3, 1, 0, region_w, region_h, CPU);"));
+        assert!(main.contains("TILE_ATTR_FULL(PAL0, FALSE, FALSE, FALSE, TILE_USER_INDEX + pillar.tileset->numTile + 0), 3, 3);"));
+    }
+
+    #[test]
     fn main_c_applies_painted_tilemap_cells_as_sparse_overlay() {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "background_tilemap".to_string(),
                     asset_path: "assets/tilesets/level.ppm".to_string(),
                     map_width: 2,
@@ -4064,6 +4824,7 @@ mod tests {
                     scroll_y: 0,
                     plane: None,
                     priority_high: false,
+                    priority_regions: Vec::new(),
                 },
             ],
             sprite_assets: Vec::new(),
@@ -4241,6 +5002,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "level_bg".to_string(),
                     asset_path: "assets/tilesets/level.png".to_string(),
                     map_width: 32,
@@ -4255,6 +5017,7 @@ mod tests {
                     scroll_y: 0,
                     plane: None,
                     priority_high: false,
+                    priority_regions: Vec::new(),
                 },
                 AstNode::GameLoopBegin,
                 AstNode::ScrollTilemap {
@@ -4328,6 +5091,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "level_bg".to_string(),
                     asset_path: "assets/tilesets/level.png".to_string(),
                     map_width: 32,
@@ -4342,8 +5106,10 @@ mod tests {
                     scroll_y: 0,
                     plane: None,
                     priority_high: false,
+                    priority_regions: Vec::new(),
                 },
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "foreground".to_string(),
                     asset_path: "assets/tilesets/foreground.png".to_string(),
                     map_width: 32,
@@ -4358,6 +5124,7 @@ mod tests {
                     scroll_y: 0,
                     plane: None,
                     priority_high: false,
+                    priority_regions: Vec::new(),
                 },
                 AstNode::GameLoopBegin,
                 AstNode::MoveCamera {
@@ -4492,6 +5259,7 @@ mod tests {
             logic_scripts: vec![LogicScript {
                 ops: vec![LogicOp::SourceMapped {
                     graph_sha256: "fixture-graph".to_string(),
+                    instance_id: "player".to_string(),
                     node_id: "velocity".to_string(),
                     semantic_stage: "set_velocity".to_string(),
                     op: Box::new(LogicOp::SetVelocity {
@@ -4672,6 +5440,7 @@ mod tests {
             sprite_assets: Vec::new(),
             logic_scripts: vec![LogicScript {
                 ops: vec![LogicOp::TimelineSequence {
+                    triggered: false,
                     counter_var: "timeline_intro".to_string(),
                     slots: vec![
                         crate::compiler::ast_generator::LogicTimelineSlot {
@@ -4756,7 +5525,7 @@ mod tests {
             .contains("SYS_setVBlankCallback(retro_on_vblank);"));
         assert!(output
             .main_c
-            .contains("SYS_setHIntCallback(retro_on_hblank);"));
+            .contains("SYS_setHIntCallback(rds_latch_hblank);"));
         assert!(output
             .main_c
             .contains("XGM_startPlayPCM(SFX_JUMP, 1, SOUND_PCM_CH2);"));
@@ -4776,6 +5545,7 @@ mod tilemap_plane_tests {
             scroll_y: 0,
             plane: plane.map(str::to_string),
             priority_high: false,
+            priority_regions: Vec::new(),
         }
     }
 

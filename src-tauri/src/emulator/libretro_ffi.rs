@@ -6,11 +6,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use libloading::Library;
 
+use super::save_journey::EmulatorSaveIdentity;
 use crate::core::rom_mastering::sha256_hex;
 use crate::tools::reverse::manifest::SaveRamStatus;
 use crate::tools::reverse::trace::{CpuState, ExecutionTraceLog};
 
 const RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: u32 = 10;
+const RETRO_ENVIRONMENT_GET_VARIABLE: u32 = 15;
 const RETRO_MEMORY_SAVE_RAM: u32 = 0;
 const RETRO_MEMORY_SYSTEM_RAM: u32 = 2;
 const RETRO_MEMORY_VIDEO_RAM: u32 = 3;
@@ -260,6 +262,8 @@ fn with_active_emulator<R>(f: impl FnOnce(&mut EmulatorState) -> R) -> Option<R>
 enum CoreTarget {
     MegaDrive,
     Snes,
+    /// Master System no mesmo Genesis Plus GX fixado no lock (modo SMS do core).
+    MasterSystem,
 }
 
 impl CoreTarget {
@@ -267,6 +271,7 @@ impl CoreTarget {
         match self {
             Self::MegaDrive => "Mega Drive",
             Self::Snes => "SNES",
+            Self::MasterSystem => "Master System",
         }
     }
 
@@ -274,6 +279,7 @@ impl CoreTarget {
         match self {
             Self::MegaDrive => "RETRODEV_LIBRETRO_CORE_MEGADRIVE",
             Self::Snes => "RETRODEV_LIBRETRO_CORE_SNES",
+            Self::MasterSystem => "RETRODEV_LIBRETRO_CORE_SMS",
         }
     }
 
@@ -285,6 +291,11 @@ impl CoreTarget {
                 "blastem_libretro",
             ],
             Self::Snes => &["snes9x_libretro", "bsnes_libretro"],
+            // Genesis Plus GX continua primeiro: a telemetria de VRAM/CRAM lê o savestate dele.
+            // Gearsystem é o segundo core de paridade, aprovado em 06/12/2026. O binário ainda
+            // não está no lock, então o host não o instala. Ele entra quando o arquivo existe
+            // e o Genesis Plus GX não está na pasta, ou quando RETRODEV_LIBRETRO_CORE_SMS aponta para ele.
+            Self::MasterSystem => &["genesis_plus_gx_libretro", "gearsystem_libretro"],
         }
     }
 }
@@ -355,6 +366,12 @@ struct RetroSystemTiming {
 struct RetroSystemAvInfo {
     geometry: RetroGameGeometry,
     timing: RetroSystemTiming,
+}
+
+#[repr(C)]
+struct RetroVariable {
+    key: *const c_char,
+    value: *const c_char,
 }
 
 struct CoreApi {
@@ -453,7 +470,8 @@ struct LoadedCore {
     sample_rate: u32,
     label: String,
     core_path: PathBuf,
-    _target: CoreTarget,
+    core_sha256: String,
+    target: CoreTarget,
     trace_backend: Option<TraceBackend>,
     trace_base_pc: u32,
 }
@@ -538,6 +556,14 @@ impl RuntimeExecutionTraceCapture {
 
 impl LoadedCore {
     fn new(core_path: &Path, rom_path: &Path, target: CoreTarget) -> Result<Self, String> {
+        let core_bytes = fs::read(core_path).map_err(|error| {
+            format!(
+                "Não foi possível identificar o core '{}': {error}",
+                core_path.display()
+            )
+        })?;
+        let core_sha256 = crate::core::rom_mastering::sha256_hex(&core_bytes);
+        drop(core_bytes);
         let library = load_core_library(core_path)?;
         let api = unsafe { CoreApi::load(&library) }?;
 
@@ -661,7 +687,8 @@ impl LoadedCore {
             sample_rate: av_info.timing.sample_rate.round().max(1.0) as u32,
             label: core_label,
             core_path: core_path.to_path_buf(),
-            _target: target,
+            core_sha256,
+            target,
             trace_backend,
             trace_base_pc,
         })
@@ -791,7 +818,7 @@ impl EmulatorCore {
 
         let target = detect_rom_target(rom_path).ok_or_else(|| {
             format!(
-                "Nao foi possivel inferir a plataforma da ROM '{}'. Use extensoes .md/.gen/.bin para Mega Drive ou .sfc/.smc para SNES.",
+                "Nao foi possivel inferir a plataforma da ROM '{}'. Use extensoes .md/.gen/.bin para Mega Drive, .sms para Master System ou .sfc/.smc para SNES.",
                 rom_path.display()
             )
         })?;
@@ -907,6 +934,70 @@ impl EmulatorCore {
         let state = self.serialize_runtime_state()?;
         let (wram, _) = self.read_memory(RETRO_MEMORY_SYSTEM_RAM, 0, usize::MAX)?;
         crate::emulator::vdp_snapshot::parse_gpgx_state(&state, &wram)
+    }
+
+    pub fn megadrive_hardware_snapshot(
+        &self,
+    ) -> Result<crate::emulator::vdp_snapshot::VdpSnapshot, String> {
+        let runtime = self
+            .runtime
+            .as_ref()
+            .ok_or("Carregue uma ROM Mega Drive.")?;
+        if runtime.target != CoreTarget::MegaDrive {
+            return Err("A ROM em execução pertence a outro console.".to_string());
+        }
+        self.vdp_snapshot()
+    }
+
+    pub fn video_timing_hz(&self) -> Result<f64, String> {
+        let runtime = self
+            .runtime
+            .as_ref()
+            .ok_or("Carregue uma ROM para medir a cadência de vídeo.")?;
+        // Libretro writes the complete geometry and timing structure.
+        let mut info = std::mem::MaybeUninit::<RetroSystemAvInfo>::zeroed();
+        unsafe { (runtime.api.get_system_av_info)(info.as_mut_ptr()) };
+        let fps = unsafe { info.assume_init() }.timing.fps;
+        if fps.is_finite() && fps > 0.0 {
+            Ok(fps)
+        } else {
+            Err("O core Libretro não informou uma cadência de vídeo válida.".into())
+        }
+    }
+
+    pub fn video_frame_size(&self) -> Result<FrameSize, String> {
+        self.handle
+            .lock()
+            .map(|state| state.frame_size)
+            .map_err(|error| error.to_string())
+    }
+
+    /// VDP do Master System (modo 4) e os 8 KiB de RAM do Z80, lidos do core em execucao.
+    /// Recusa quando a ROM carregada nao e de Master System.
+    pub fn master_system_snapshot(
+        &self,
+    ) -> Result<(crate::emulator::vdp_snapshot::SmsVdpSnapshot, Vec<u8>), String> {
+        let runtime = self.runtime.as_ref().ok_or_else(|| {
+            "Nenhum core Libretro carregado. Carregue uma ROM primeiro.".to_string()
+        })?;
+        if runtime.target != CoreTarget::MasterSystem {
+            return Err("A ROM em execucao nao e de Master System.".to_string());
+        }
+        let core_name = runtime
+            .core_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        if !core_name.starts_with("genesis_plus_gx_libretro") {
+            return Err(
+                "A telemetria de VRAM/CRAM do Master System lê o savestate do Genesis Plus GX. O core carregado não é esse, então a captura do VDP foi recusada."
+                    .to_string(),
+            );
+        }
+        let state = self.serialize_runtime_state()?;
+        let (wram, _) = self.read_memory(RETRO_MEMORY_SYSTEM_RAM, 0, usize::MAX)?;
+        let snapshot = crate::emulator::vdp_snapshot::parse_gpgx_sms_state(&state, &wram)?;
+        Ok((snapshot, wram))
     }
 
     pub fn capture_runtime_state_bytes(&self) -> Result<Vec<u8>, String> {
@@ -1256,6 +1347,36 @@ impl EmulatorCore {
             .map(|runtime| runtime.core_path.clone())
     }
 
+    pub fn loaded_save_identity(&self) -> Result<EmulatorSaveIdentity, String> {
+        let runtime = self.runtime.as_ref().ok_or_else(|| {
+            "Nenhum core Libretro carregado. Carregue uma ROM primeiro.".to_string()
+        })?;
+        let rom_path = self
+            .loaded_rom_path()
+            .ok_or_else(|| "Nenhuma ROM carregada.".to_string())?;
+        let (rom_sha256, rom_size) = self
+            .loaded_rom_identity()
+            .ok_or_else(|| "A identidade da ROM carregada não está disponível.".to_string())?;
+        Ok(EmulatorSaveIdentity {
+            rom_sha256,
+            rom_name: rom_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("ROM")
+                .to_string(),
+            rom_size: rom_size as u64,
+            core_sha256: runtime.core_sha256.clone(),
+            core_label: runtime.label.clone(),
+            core_name: runtime
+                .core_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("core")
+                .to_string(),
+            target: runtime.target.label().to_string(),
+        })
+    }
+
     pub fn loaded_rom_path(&self) -> Option<PathBuf> {
         self.handle
             .lock()
@@ -1401,6 +1522,13 @@ impl EmulatorCore {
         let size = unsafe { (runtime.api.serialize_size)() };
         if size == 0 {
             return Err("O core Libretro atual nao suporta save states.".to_string());
+        }
+        const MAX_SERIALIZED_STATE_BYTES: usize = 128 * 1024 * 1024;
+        if size > MAX_SERIALIZED_STATE_BYTES {
+            return Err(format!(
+                "O estado do core excede o limite seguro de {} MiB.",
+                MAX_SERIALIZED_STATE_BYTES / (1024 * 1024)
+            ));
         }
 
         let mut buffer = vec![0u8; size];
@@ -1562,7 +1690,7 @@ struct ActiveHostPointer {
     native_cache: PathBuf,
 }
 
-fn active_host_cache_root() -> Option<PathBuf> {
+pub(crate) fn active_host_cache_root() -> Option<PathBuf> {
     let cache_base = std::env::var_os("RDS_HOST_CACHE")
         .map(PathBuf::from)
         .or_else(|| {
@@ -1636,6 +1764,7 @@ fn detect_rom_target(rom_path: &Path) -> Option<CoreTarget> {
     {
         Some(ext) if ext == "md" || ext == "gen" => Some(CoreTarget::MegaDrive),
         Some(ext) if ext == "sfc" || ext == "smc" => Some(CoreTarget::Snes),
+        Some(ext) if ext == "sms" => Some(CoreTarget::MasterSystem),
         Some(ext) if ext == "bin" => sniff_rom_target(rom_path),
         _ => sniff_rom_target(rom_path),
     }
@@ -1651,7 +1780,20 @@ fn sniff_rom_target(rom_path: &Path) -> Option<CoreTarget> {
     {
         return Some(CoreTarget::MegaDrive);
     }
+    if has_master_system_header(&header) {
+        return Some(CoreTarget::MasterSystem);
+    }
     None
+}
+
+/// Cabecalho `TMR SEGA` em 0x7FF0/0x3FF0/0x1FF0 com codigo de regiao de Master System
+/// (3 = SMS Japao, 4 = SMS exportacao). Game Gear (5..7) fica de fora.
+pub(crate) fn has_master_system_header(data: &[u8]) -> bool {
+    [0x7ff0usize, 0x3ff0, 0x1ff0].into_iter().any(|offset| {
+        data.get(offset..offset + 16).is_some_and(|header| {
+            header.starts_with(b"TMR SEGA") && matches!(header[15] >> 4, 3 | 4)
+        })
+    })
 }
 
 fn c_string_or_default(ptr: *const c_char, fallback: &str) -> String {
@@ -1668,6 +1810,16 @@ fn c_string_or_default(ptr: *const c_char, fallback: &str) -> String {
 }
 
 unsafe extern "C" fn retro_environment_callback(cmd: u32, data: *mut c_void) -> bool {
+    if cmd == RETRO_ENVIRONMENT_GET_VARIABLE && !data.is_null() {
+        let variable = &mut *data.cast::<RetroVariable>();
+        if !variable.key.is_null() && CStr::from_ptr(variable.key) == c"genesis_plus_gx_render" {
+            variable.value = c"double field".as_ptr();
+            return true;
+        }
+        // Genesis Plus GX reuses this record and reads value even on a miss.
+        variable.value = std::ptr::null();
+        return false;
+    }
     if cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT && !data.is_null() {
         let raw = *(data as *const u32);
         if let Some(pixel_format) = PixelFormat::from_raw(raw) {
@@ -2138,6 +2290,26 @@ mod tests {
     };
 
     #[test]
+    fn core_option_lookup_clears_the_previous_value_on_a_miss() {
+        let query = |variable: &mut RetroVariable| unsafe {
+            retro_environment_callback(
+                RETRO_ENVIRONMENT_GET_VARIABLE,
+                std::ptr::from_mut(variable).cast(),
+            )
+        };
+        let mut variable = RetroVariable {
+            key: c"genesis_plus_gx_render".as_ptr(),
+            value: std::ptr::null(),
+        };
+        assert!(query(&mut variable));
+        assert_eq!(unsafe { CStr::from_ptr(variable.value) }, c"double field");
+
+        variable.key = c"genesis_plus_gx_overclock".as_ptr();
+        assert!(!query(&mut variable));
+        assert!(variable.value.is_null());
+    }
+
+    #[test]
     fn bin_com_cabecalho_sega_genesis_tambem_e_megadrive_e_sem_cabecalho_sega_nao() {
         let _serial = test_serial_guard();
         let dir = temp_dir("detect_genesis");
@@ -2183,6 +2355,36 @@ mod tests {
         bytes[0x10f] = b' ';
         fs::write(&path, &bytes[..0x10f]).unwrap();
         assert_eq!(detect_rom_target(&path), None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn detects_master_system_rom_from_extension_and_tmr_sega_header() {
+        let _serial = test_serial_guard();
+        let dir = temp_dir("detect_sms");
+        let mut rom = vec![0u8; 0x8000];
+        rom[0x7ff0..0x7ff8].copy_from_slice(b"TMR SEGA");
+        rom[0x7fff] = 0x4c;
+        let by_extension = dir.join("jogo.sms");
+        fs::write(&by_extension, vec![0u8; 0x4000]).unwrap();
+        assert_eq!(
+            detect_rom_target(&by_extension),
+            Some(CoreTarget::MasterSystem)
+        );
+        let by_header = dir.join("jogo.bin");
+        fs::write(&by_header, &rom).unwrap();
+        assert_eq!(
+            detect_rom_target(&by_header),
+            Some(CoreTarget::MasterSystem)
+        );
+        rom[0x7fff] = 0x6c;
+        let game_gear = dir.join("portatil.bin");
+        fs::write(&game_gear, &rom).unwrap();
+        assert_eq!(detect_rom_target(&game_gear), None);
+        assert_eq!(
+            CoreTarget::MasterSystem.candidate_names(),
+            &["genesis_plus_gx_libretro", "gearsystem_libretro"]
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 

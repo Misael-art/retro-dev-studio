@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
   addFrame,
@@ -7,30 +8,128 @@ import {
   compositeFrame,
   constrainLine,
   createPixelDoc,
+  createPixelLayerGroup,
   deserializePixelDoc,
   drawEllipse,
   drawRect,
   drawStroke,
+  enableSpriteFields,
   encodeIndexedPng,
+  exportPixelAsset,
   exportSheetPng,
   flipCel,
   floodFill,
   mdColorToCram,
+  movePixelLayerGroup,
   packIndexedScanlines,
   packPixel,
   paletteToC,
+  pixelFrameHeight,
   quantizeRgba,
+  readSpriteField,
   removePixelBackground,
   replaceCel,
   resLine,
   resizeDoc,
   rotateCel,
   serializePixelDoc,
+  selectPixelColor,
+  selectPixelPolygon,
   shadeValue,
   shiftCel,
+  setPixelLayerGroup,
+  transformDoc,
+  ungroupPixelLayers,
+  writeSpriteField,
 } from "./pixelEditor";
+import { applyPixelEffect, cropPixelDoc, erasePixelRegion, fitPixelDoc, mergePixelLayerDown } from "./pixelImageOps";
 
 describe("pixelEditor", () => {
+  it("persists independently edited sprite fields and keeps the scene PNG at logical size", async () => {
+    const original = createPixelDoc(8, 8, { frames: 2 });
+    original.frames[0].cels[0].fill(1);
+    let doc = enableSpriteFields(original);
+    const cel = doc.frames[0].cels[0];
+    const odd = readSpriteField(cel, 8, 1);
+    odd.set([2, 0]);
+    doc = replaceCel(doc, 0, 0, writeSpriteField(cel, 8, 1, odd));
+    expect(readSpriteField(doc.frames[0].cels[0], 8, 0)).toEqual(original.frames[0].cels[0]);
+    const saved = await exportPixelAsset(doc);
+    expect([saved.width, saved.height]).toEqual([16, 8]);
+    const raw = JSON.parse(saved.document);
+    expect(atob(raw.spriteFieldData).charCodeAt(8)).toBe(0x20);
+    const reopened = deserializePixelDoc(saved.document);
+    expect(reopened.frames.map(f => f.id)).toEqual(original.frames.map(f => f.id));
+    expect(readSpriteField(reopened.frames[0].cels[0], 8, 1)).toEqual(odd);
+    const enlarged = fitPixelDoc(reopened, 16, 32);
+    expect(pixelFrameHeight(enlarged)).toBe(16);
+    expect(readSpriteField(enlarged.frames[0].cels[0], 16, 0)[0]).toBe(1);
+    expect(readSpriteField(enlarged.frames[0].cels[0], 16, 1)[0]).toBe(2);
+    expect(analyzeHardware(doc, 0).vramBytes).toBe(64);
+  });
+
+  it("clips indexed pixels through the layer below on each frame without changing the editable drawings", () => {
+    const doc = addLayer(createPixelDoc(8, 8, { frames: 2 }), "Brilho");
+    doc.frames[0].cels[0][0] = 1;
+    doc.frames[1].cels[0][1] = 1;
+    doc.frames.forEach(frame => frame.cels[1].set([2, 2, 2]));
+    doc.layers[1].clipToBelow = true;
+    expect([...compositeFrame(doc, 0).slice(0, 3)]).toEqual([2, 0, 0]);
+    expect([...compositeFrame(doc, 1).slice(0, 3)]).toEqual([0, 2, 0]);
+    expect(buildSheetIndices(doc).indices[8 + 1]).toBe(2);
+    const chain = addLayer(doc, "Reflexo");
+    chain.layers[2].clipToBelow = true;
+    chain.frames[0].cels[2].set([3, 3, 3]);
+    expect([...compositeFrame(chain, 0).slice(0, 3)]).toEqual([3, 0, 0]);
+    doc.layers[0].visible = false;
+    expect(compositeFrame(doc, 1).every(value => value === 0)).toBe(true);
+    expect([...doc.frames[1].cels[1].slice(0, 3)]).toEqual([2, 2, 2]);
+  });
+
+  it("keeps each frame's drawing with its layer when adding, moving and leaving groups", () => {
+    let doc = createPixelLayerGroup(createPixelDoc(8, 8, { frames: 2 }), 0);
+    const group = doc.layerGroups![0];
+    doc = addLayer(doc, "Roupa", group.id);
+    doc = addLayer(doc, "Poeira");
+    doc = addLayer(doc, "Arma");
+    for (const [frame, { cels }] of doc.frames.entries()) cels.forEach((cel, i) => { cel[0] = 4 * frame + i + 1; });
+    doc = setPixelLayerGroup(doc, 3, group.id);
+    expect(doc.layers.map(layer => layer.name)).toEqual(["Sprite", "Roupa", "Arma", "Poeira"]);
+    doc = movePixelLayerGroup(doc, group.id, 1);
+    expect(doc.layers.map(layer => layer.name)).toEqual(["Poeira", "Sprite", "Roupa", "Arma"]);
+    expect(doc.frames.map(frame => frame.cels.map(cel => cel[0]))).toEqual([[3, 1, 2, 4], [7, 5, 6, 8]]);
+    doc = setPixelLayerGroup(doc, 1);
+    expect(doc.layers.map(layer => layer.name)).toEqual(["Poeira", "Roupa", "Arma", "Sprite"]);
+    expect(movePixelLayerGroup(doc, group.id, -1).frames[1].cels.map(cel => cel[0])).toEqual([6, 8, 7, 5]);
+  });
+
+  it("saves and reopens group metadata while protecting the cels of locked groups", () => {
+    const original = createPixelDoc(8, 8);
+    expect(serializePixelDoc(original)).toContain("retrodev.pixel/v1");
+    let doc = createPixelLayerGroup(deserializePixelDoc(serializePixelDoc(original)), 0);
+    const group = doc.layerGroups![0];
+    doc = addLayer(doc, "Detalhes", group.id);
+    doc.frames[0].cels[0][0] = 1;
+    doc.frames[0].cels[1][0] = 2;
+    group.visible = false;
+    group.locked = true;
+    const saved = serializePixelDoc(doc);
+    expect(saved).toContain("retrodev.pixel/v2");
+    const reopened = deserializePixelDoc(saved);
+    expect(compositeFrame(reopened, 0)[0]).toBe(0);
+    expect(replaceCel(reopened, 0, 1, new Uint8Array(64))).toBe(reopened);
+    const scope = { frame: 0, layer: 1, allFrames: true };
+    expect(erasePixelRegion(reopened, scope, 0, 0, 0)).toBe(reopened);
+    expect(applyPixelEffect(reopened, scope, "invert").doc).toBe(reopened);
+    expect(transformDoc(reopened, "all", cel => cel.map(() => 0))).toBe(reopened);
+    expect(() => mergePixelLayerDown(reopened, 1)).toThrow("Desbloqueie");
+    expect(() => cropPixelDoc(reopened, { x: 0, y: 0, w: 4, h: 4 })).toThrow("Desbloqueie");
+    const ungrouped = ungroupPixelLayers(reopened, group.id);
+    expect(ungrouped.layerGroups).toBeUndefined();
+    expect(ungrouped.layers.every(layer => !layer.visible && layer.locked)).toBe(true);
+    expect(ungrouped.frames[0].cels[1][0]).toBe(2);
+  });
+
   it("refuses a PNG that would silently recolor conflicting banks while retaining compatible aliases", async () => {
     const doc = createPixelDoc(8, 8);
     doc.palettes[0][1] = [7, 0, 0]; doc.palettes[2][1] = [0, 0, 7];
@@ -212,5 +311,36 @@ describe("pixelEditor", () => {
     expect(back.frames[0].cels[0][10]).toBe(packPixel(3, 15));
     expect(back.palettes).toEqual(doc.palettes);
     expect(() => deserializePixelDoc('{"schema":"other"}')).toThrow();
+  });
+});
+
+describe("contextual drawing tools", () => {
+  it("keeps the diagonal endpoints, removes only the new L corner, and wraps the brush", () => {
+    const pixels = new Uint8Array(64);
+    pixels[1] = 7;
+    const result = drawStroke(pixels, 8, 8, [[0, 0], [1, 0], [1, 1]], 3, { size: 1, pixelPerfect: true });
+    expect([result[0], result[1], result[9]]).toEqual([3, 7, 3]);
+    const wrapped = drawStroke(pixels, 8, 8, [[7, 5], [9, 5]], 2, { size: 1, wrap: true });
+    expect([wrapped[47], wrapped[40], wrapped[41]]).toEqual([2, 2, 2]);
+  });
+
+  it("distinguishes exact packed index and island selections, and masks a drawn polygon", () => {
+    const cel = new Uint8Array(64);
+    cel[0] = cel[1] = cel[63] = 2;
+    cel[8] = 18;
+    const selected = (mask: Uint8Array) => [...mask].flatMap((value, i) => value ? [i] : []);
+    expect(selected(selectPixelColor(cel, 8, 0, 0, true))).toEqual([0, 1]);
+    expect(selected(selectPixelColor(cel, 8, 0, 0, false))).toEqual([0, 1, 63]);
+    const triangle = selectPixelPolygon(8, 8, [[1, 1], [5, 1], [1, 5]]);
+    expect(triangle[2 * 8 + 2]).toBe(1);
+    expect(triangle[4 * 8 + 4]).toBe(0);
+  });
+
+  it("walks an explicit bank ramp in both directions and preserves slots outside it", () => {
+    const doc = { ...createPixelDoc(8, 8), colorRamps: { 0: [4, 10, 2] } };
+    expect(shadeValue(doc, 10, true)).toBe(2);
+    expect(shadeValue(doc, 10, false)).toBe(4);
+    expect(shadeValue(doc, 5, false)).toBe(5);
+    expect(shadeValue(doc, 0, true)).toBe(0);
   });
 });
