@@ -36,6 +36,7 @@ Window {
         capacity: ["Conferindo o espaço e a memória", "A atualização começa quando houver margem no Deck."],
         build: ["Atualizando o Studio", "Compilando a versão de desenvolvimento. Isso pode levar alguns minutos."],
         editor: ["Abrindo o editor", "Carregando a interface do RetroDev Studio."],
+        recover: ["Recuperando a abertura", "Tentando desenhar a janela pelo Wayland."],
         previous: ["Abrindo a versão anterior", "Carregando a última compilação disponível."]
     })
     property string phase: "check"

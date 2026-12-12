@@ -6,14 +6,29 @@ work=${RDS_WORK_ROOT:-"$HOME/RetroDevStudio-work"}
 state="$work/desktop-launcher"
 exe="$PWD/src-tauri/target-test/debug/retro-dev-studio"
 record="$PWD/src-tauri/target-test/validation/debug-build.identity"
+host_cache=${RDS_HOST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/retrodevstudio}
+
+build_ram_mib() {
+  # new-host.sh builds in the shared Cargo target and publishes the executable
+  # into the checkout. A warm one-job rebuild peaked at 2160 MiB on the Deck.
+  local cargo_debug="$host_cache/cargo-target/debug"
+  if [[ -x "$cargo_debug/retro-dev-studio" ]] &&
+     [[ -n $(find "$cargo_debug/deps" -maxdepth 1 -type f -name '*.rlib' -size +0c -print -quit 2>/dev/null) ]]; then
+    printf '2800\n'
+  else
+    printf '3900\n'
+  fi
+}
+
 mode=${1:-}
 case $mode in
+  --build-ram-mib) build_ram_mib; exit 0 ;;
   ""|--prepare|--last-built) ;;
-  *) printf 'Uso: %s [--prepare|--last-built]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Uso: %s [--prepare|--last-built|--build-ram-mib]\n' "$0" >&2; exit 2 ;;
 esac
 mkdir -p "$state" "$work/tmp"
 # KDE launches desktop files without the development shell's managed Bison path.
-bison_root="${RDS_HOST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/retrodevstudio}/bootstrap/bison-3.8.2-8/usr"
+bison_root="$host_cache/bootstrap/bison-3.8.2-8/usr"
 export PATH="$HOME/.cargo/bin:$PATH"
 if [[ -x "$bison_root/bin/bison" ]]; then
   export PATH="$bison_root/bin:$PATH" BISON_PKGDATADIR="$bison_root/share/bison"
@@ -67,18 +82,87 @@ start_splash() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
 }
-editor_visible() {
+editor_pid() {
   local child
   while read -r child; do
-    [[ $(readlink -- "/proc/$child/exe" 2>/dev/null) == "$exe" ]] || continue
-    if command -v kdotool >/dev/null; then
-      timeout 1s kdotool search --pid "$child" --title --all '^RetroDev Studio$' 2>/dev/null | grep -q . && return 0
-    fi
-    if [[ -n ${DISPLAY:-} ]] && command -v xdotool >/dev/null; then
-      timeout 1s xdotool search --onlyvisible --all --pid "$child" --name '^RetroDev Studio$' >/dev/null 2>&1 && return 0
+    if [[ $(readlink -- "/proc/$child/exe" 2>/dev/null) == "$exe" ]]; then
+      printf '%s\n' "$child"
+      return 0
     fi
   done < <(ps -o pid= --ppid "$1")
   return 1
+}
+editor_visible() {
+  local child window
+  child=$(editor_pid "$1") || return 1
+  if command -v kdotool >/dev/null; then
+    window=$(timeout 1s kdotool search --pid "$child" --title --all --limit 1 '^RetroDev Studio$' 2>/dev/null) || window=
+    if [[ -n $window ]]; then
+      printf '%s\n' "$window"
+      return 0
+    fi
+  fi
+  if [[ -n ${DISPLAY:-} ]] && command -v xdotool >/dev/null; then
+    timeout 1s xdotool search --onlyvisible --all --pid "$child" --name '^RetroDev Studio$' >/dev/null 2>&1 && return 0
+  fi
+  return 1
+}
+await_editor_paint() {
+  local session=$1 paint_file=$2 deadline=$((SECONDS + 35)) visible_since=-1 window
+  while [[ -n $splash_pid ]] && kill -0 "$splash_pid" "$session" 2>/dev/null; do
+    if [[ -f $paint_file ]]; then
+      if [[ $(cat -- "$paint_file" 2>/dev/null) == ready ]] && editor_visible "$session"; then return 0; fi
+    elif window=$(editor_visible "$session"); then
+      # An older recorded build can open without the paint handshake.
+      if ((visible_since < 0)); then visible_since=$SECONDS; fi
+      if ((SECONDS - visible_since >= 3)); then
+        printf '%s\n' "$window"
+        return 0
+      fi
+    else
+      visible_since=-1
+    fi
+    if ((SECONDS >= deadline)); then return 124; fi
+    sleep 0.25
+  done
+  return 1
+}
+stop_unpainted_editor() {
+  local session=$1 paint_file=$2 child attempt
+  child=$(editor_pid "$session") || return 1
+  [[ $(cat -- "$paint_file" 2>/dev/null) == loading ]] || return 1
+  kill "$child" 2>/dev/null || return 1
+  for ((attempt=0; attempt<20; attempt++)); do
+    if ! kill -0 "$session" 2>/dev/null; then
+      wait "$session" 2>/dev/null || :
+      rm -f -- "$paint_file"
+      return
+    fi
+    sleep 0.1
+  done
+  return 1
+}
+fit_editor_on_kde() {
+  local window=$1 geometry screen screen_x screen_y screen_width screen_height width height
+  [[ -n ${WAYLAND_DISPLAY:-} ]] && command -v kscreen-doctor >/dev/null && command -v jq >/dev/null || return 0
+  geometry=$(timeout 1s kdotool getwindowgeometry "$window" 2>/dev/null) || return 0
+  [[ $geometry =~ Geometry:[[:space:]]+([0-9]+)(\.[0-9]+)?x([0-9]+)(\.[0-9]+)? ]] || return 0
+  width=${BASH_REMATCH[1]}
+  height=${BASH_REMATCH[3]}
+  # Apply the compositor's logical limits when a single output is active.
+  screen=$(timeout 1s kscreen-doctor -j 2>/dev/null | jq -r '
+    [.outputs[] | select(.connected and .enabled and .scale > 0)]
+    | if length == 1 then .[0] | [.pos.x, .pos.y, (.size.width / .scale | floor), (.size.height / .scale | floor)] | @tsv else empty end
+  ') || return 0
+  read -r screen_x screen_y screen_width screen_height <<< "$screen"
+  [[ $screen_x =~ ^-?[0-9]+$ && $screen_y =~ ^-?[0-9]+$ && $screen_width =~ ^[0-9]+$ && $screen_height =~ ^[0-9]+$ ]] || return 0
+  ((screen_width > 16 && screen_height > 64 && (width > screen_width || height > screen_height))) || return 0
+  if ((width > screen_width - 16)); then width=$((screen_width - 16)); fi
+  if ((height > screen_height - 64)); then height=$((screen_height - 64)); fi
+  if timeout 2s kdotool windowsize "$window" "$width" "$height" >/dev/null 2>&1; then
+    timeout 2s kdotool windowmove "$window" "$((screen_x + (screen_width - width) / 2))" \
+      "$((screen_y + (screen_height - height) / 2))" >/dev/null 2>&1 || :
+  fi
 }
 release_lock() {
   flock -u 9
@@ -118,7 +202,8 @@ show_problem() {
   exit 1
 }
 open_editor() {
-  local session deadline paint_file= visible_since=-1
+  local session status=0 paint_file= visible_window=
+  local -a display_environment=()
   if ! has_recorded_build; then
     release_lock
     show_problem 'O executável mudou durante a abertura. A versão registrada foi preservada para revisão.' no
@@ -128,24 +213,30 @@ open_editor() {
   if [[ -n $splash_state ]] && kill -0 "$splash_pid" 2>/dev/null; then
     paint_file="$splash_state/editor-paint"
   fi
-  RDS_STARTUP_PAINT_FILE="$paint_file" bash scripts/new-host.sh --run "$exe" > "$state/open.log" 2>&1 &
+  # The pinned Tao Wayland decorations can swallow title-bar clicks after
+  # the startup splash. Let KWin own this frame through XWayland on KDE.
+  if [[ :${XDG_CURRENT_DESKTOP:-}: == *:KDE:* && -n ${WAYLAND_DISPLAY:-} && -n ${DISPLAY:-} && -z ${GDK_BACKEND:-} ]] &&
+    command -v xdotool >/dev/null && timeout 1s xdotool getdisplaygeometry >/dev/null 2>&1; then
+    display_environment=(GDK_BACKEND=x11 GTK_CSD=0)
+  fi
+  env "${display_environment[@]}" RDS_STARTUP_PAINT_FILE="$paint_file" bash scripts/new-host.sh --run "$exe" > "$state/open.log" 2>&1 &
   session=$!
-  deadline=$((SECONDS + 35))
-  while [[ -n $splash_pid && $SECONDS -lt $deadline ]] && kill -0 "$splash_pid" "$session" 2>/dev/null; do
-    if [[ -f $paint_file ]]; then
-      if [[ $(cat -- "$paint_file" 2>/dev/null) == ready ]] && editor_visible "$session"; then break; fi
-    elif editor_visible "$session"; then
-      # Already-verified executables built before the paint handshake.
-      if ((visible_since < 0)); then visible_since=$SECONDS; fi
-      if ((SECONDS - visible_since >= 3)); then break; fi
-    else
-      visible_since=-1
-    fi
-    sleep 0.25
-  done
-  if [[ -n $splash_pid && $SECONDS -ge $deadline ]] && kill -0 "$splash_pid" "$session" 2>/dev/null; then
+  visible_window=$(await_editor_paint "$session" "$paint_file") || status=$?
+  # A stalled first paint on KDE can leave an otherwise live XWayland window
+  # black. Retry the same verified binary with GTK's native Wayland backend.
+  if ((status == 124 && ${#display_environment[@]} > 0)) &&
+    stop_unpainted_editor "$session" "$paint_file"; then
+    set_phase recover
+    printf '\n[Abertura KDE] XWayland sem pintura inicial. Tentando Wayland.\n' >> "$state/open.log"
+    env GDK_BACKEND=wayland RDS_STARTUP_PAINT_FILE="$paint_file" bash scripts/new-host.sh --run "$exe" >> "$state/open.log" 2>&1 &
+    session=$!
+    status=0
+    visible_window=$(await_editor_paint "$session" "$paint_file") || status=$?
+  fi
+  if ((status == 124)); then
     notify "A interface demorou mais que o esperado. Consulte $state/open.log."
   fi
+  if [[ -n $visible_window ]]; then fit_editor_on_kde "$visible_window"; fi
   stop_splash
   if ! wait "$session"; then
     show_problem "Não foi possível abrir o editor. Consulte $state/open.log." no
@@ -194,13 +285,7 @@ if ! has_current_record || [[ ${stamp%% *} != "$revision" ]]; then
   if [[ ! -x $folego ]]; then
     defer_update 'Fôlego indisponível para atualizar a versão.'
   fi
-  # An existing native build can reuse the managed Cargo artifacts. The one-job
-  # rebuild peaked at 2160 MiB on the Deck. Keep the larger cold-build allowance
-  # when the dependency libraries are absent: a leftover executable is not a warm cache.
-  ram_mib=3900
-  if [[ -x $exe ]] && find "$PWD/src-tauri/target-test" -name '*.rlib' -print -quit 2>/dev/null | grep -q .; then
-    ram_mib=2800
-  fi
+  ram_mib=$(build_ram_mib)
   limits=(--ram-mib "$ram_mib" --disk-mib 6000 --destination "$work")
   set_phase capacity
   if ! "$folego" session capacity "${limits[@]}" > "$state/capacity.log" 2>&1; then
