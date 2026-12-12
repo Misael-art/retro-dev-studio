@@ -100,16 +100,18 @@ export async function captureClipboardImage(projectRoot:string):Promise<Prepared
 
 /** SGDK timers are bytes. Split long holds into occurrences of the same source
  * frame instead of wrapping their delay or duplicating the source PNG pixels. */
-export function pixelDocAnimation(doc: PixelDoc): AnimationDef {
+export function pixelDocAnimation(doc: PixelDoc, indices = doc.frames.flatMap((frame, index) => frame.generatedClip ? [] : [index]), loop = true): AnimationDef {
   const frames: number[] = [], frame_durations: number[] = [];
-  doc.frames.forEach((frame, index) => {
+  const poses = indices.length ? indices : [0];
+  poses.forEach(index => {
+    const frame = doc.frames[index];
     let ticks = Math.max(1, Math.round(frame.durationMs * 60 / 1000));
     while (ticks > 0) {
       frames.push(index); frame_durations.push(Math.min(ticks, 255)); ticks -= 255;
       if (frames.length > 255) throw new Error("A animação excede 255 ocorrências no Mega Drive. O original foi preservado; use uma versão com menos quadros ou menor duração.");
     }
   });
-  return { frames, frame_durations, fps: Math.max(1, Math.min(60, Math.round(1000 / doc.frames[0].durationMs))), loop: true };
+  return { frames, frame_durations, fps: Math.max(1, Math.min(60, Math.round(1000 / doc.frames[poses[0]].durationMs))), loop };
 }
 
 export async function publishImage(projectDir: string, prepared: PreparedImage, role: ImageRole, scene: Scene, position?: { x: number; y: number }): Promise<ImageCandidate> {
@@ -191,6 +193,14 @@ export function imageAnimations(definitions: Record<string, AnimationDef> | unde
   if (previousIdle ? !scopedAtlas && !isAuthoredIdle(previousIdle) : Object.keys(animations).length === 0) {
     animations.idle = { ...pixelDocAnimation(doc), loop: previousIdle?.loop ?? true };
   }
+  const clips = new Map<string, { indices: number[]; loop: boolean }>();
+  doc.frames.forEach(({ generatedClip }, index) => {
+    if (!generatedClip || Object.prototype.hasOwnProperty.call(animations, generatedClip.name)) return;
+    const clip = clips.get(generatedClip.name) ?? { indices: [], loop: generatedClip.loop };
+    clip.indices.push(index);
+    clips.set(generatedClip.name, clip);
+  });
+  for (const [name, clip] of clips) animations[name] = pixelDocAnimation(doc, clip.indices, clip.loop);
   return animations;
 }
 

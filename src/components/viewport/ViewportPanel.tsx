@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { fighterPositions, smsApronScroll, smsFightArtwork, type ArenaArt } from "../../core/smsFightScene";
 import { megadriveDmaBudget, studioVideoMode } from "../../core/studioVideoMode";
 import MdRomHardwarePanel from "../inspector/MdRomHardwarePanel";
@@ -335,6 +336,8 @@ export default function ViewportPanel({
   onAnimateInScene,
   stopSessionButton,
   materialDock,
+  canvasToolsHost,
+  canvasToolsDocked = false,
 }: {
   smsArt?: ArenaArt;
   adapterCode?: ReactNode;
@@ -349,7 +352,12 @@ export default function ViewportPanel({
   onAnimateInScene?: () => void;
   stopSessionButton?: ReactNode;
   materialDock?: HTMLElement | null;
+  canvasToolsHost?: HTMLElement;
+  canvasToolsDocked?: boolean;
 }) {
+  const mountInlineSceneTools = useCallback((node: HTMLDivElement | null) => {
+    if (node && canvasToolsHost) node.append(canvasToolsHost);
+  }, [canvasToolsHost]);
   const {
     activeViewportTab,
     setActiveViewportTab,
@@ -720,7 +728,6 @@ export default function ViewportPanel({
     .map(([name]) => name);
   const animationNames = nativeAnimations.length > 0 ? nativeAnimations : importedAnimations;
   const pixelBlock = !activeProjectDir ? "Abra um projeto para editar pixels."
-    : !selectedSprite?.asset ? "Selecione um sprite com imagem na Cena."
     : adapterPalettes ? "A arte deste round é editada no painel de recursos do Master System." : null;
   const animationBlock = !selectedSprite ? "Selecione um sprite na Cena."
     : animationNames.length === 0 && !adapterAnimation ? "Crie uma animação para este sprite na área Arte."
@@ -729,7 +736,15 @@ export default function ViewportPanel({
     if (activeViewportTab === "scene") {
       rememberWorkspaceCamera("scene", { ...latestSceneCamera.current, scenePath: activeScenePath ?? undefined });
     }
-    const entityId = selectedEntity?.entity_id ?? null;
+    const background = task === "pixels" && !selectedSprite
+      ? activeScene?.background_layers.find(layer => selectedEntityId === `layer::${layer.layer_id}`) : undefined;
+    const pixelEntity = selectedSprite ? selectedEntity : activeScene?.entities.find(entity => entity.components.sprite?.asset);
+    const defaultBackground = task === "pixels" && !pixelEntity ? activeScene?.background_layers[0] : undefined;
+    const pixelBackground = background ?? defaultBackground;
+    const entityId = task === "pixels" ? (pixelBackground ? null : pixelEntity?.entity_id ?? null) : selectedEntity?.entity_id ?? null;
+    if (task === "pixels" && activeViewportTab === "scene") {
+      useEditorStore.getState().setArtStudioAssetPath(pixelBackground?.tileset ?? null);
+    }
     const focus = studio.focus;
     const animation = task === "character" && !animationNames.includes(focus.animation ?? "")
       ? animationNames[0] ?? null : focus.animation;
@@ -5222,6 +5237,102 @@ export default function ViewportPanel({
     </nav>
   );
 
+  const sceneToolRail = (
+    <aside className={canvasToolsDocked ? "rds-canvas-tool-rail rds-canvas-tool-rail-docked" : "rds-canvas-tool-rail"} aria-label="Ferramentas da Cena">
+      {canvasWorkspaceSwitcher}
+      <div data-testid="viewport-scene-toolbar" role="group" aria-label="Editar no Canvas" className="rds-canvas-tool-buttons">
+        {([
+          { id: "select" as const, icon: "cursor" as IconName, label: "Selecionar (V)", activeColor: "bg-[#89b4fa]" },
+          { id: "paint" as const, icon: "brush" as IconName, label: "Pintar (B)", activeColor: "bg-[#89b4fa]" },
+          { id: "erase" as const, icon: "eraser" as IconName, label: "Apagar (E)", activeColor: "bg-[#89b4fa]" },
+          { id: "collision" as const, icon: "collision" as IconName, label: "Colis\u00e3o (C)", activeColor: "bg-[#f38ba8]" },
+        ]).map((tool) => (
+          <button
+            key={tool.id}
+            type="button"
+            data-testid={`viewport-tool-${tool.id}`}
+            disabled={!!smsArt && tool.id !== "select"}
+            aria-label={tool.label}
+            aria-pressed={editorMode === tool.id}
+            onClick={() => setEditorMode(tool.id)}
+            className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-[10px] font-semibold transition-all ${
+              editorMode === tool.id
+                ? `${tool.activeColor} text-[#11111b]`
+                : "text-[#7f849c] hover:bg-[#313244] hover:text-[#cdd6f4]"
+            }`}
+            data-tool-hint={tool.label}
+            title={smsArt && tool.id !== "select" ? "A receita deste round permite editar as posições dos lutadores." : tool.label}
+          >
+            <Icon name={tool.icon} size={18} /><span>{tool.label}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          data-testid="viewport-move-object"
+          aria-pressed={moveScope === "entity"}
+          onClick={() => { setRoundMotionOpen(false); setMoveScope("entity"); setMoveGlobalCollisionMap(false); setEditorMode("select"); }}
+          className={`rounded border px-2 py-1 text-[10px] font-semibold ${moveScope === "entity" ? "border-[#89b4fa] text-[#89b4fa]" : "border-[#313244] text-[#a6adc8]"}`}
+          title="Selecionar: arrastar move somente o objeto; espaço+arraste ou botão central move a vista"
+        >
+          Mover objeto
+        </button>
+        <button
+          type="button"
+          data-testid="viewport-move-layer"
+          aria-pressed={smsArt ? movingRoundBand : moveScope === "layer"}
+          disabled={smsArt ? !roundMotionAvailable : !compositionMembers}
+          onClick={() => {
+            if (smsArt) setRoundMotionOpen(open => !open);
+            else setMoveScope("layer");
+            setEditorMode("select");
+          }}
+          className={`rounded border px-2 py-1 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${moveScope === "layer" ? "border-[#fab387] text-[#fab387]" : "border-[#313244] text-[#a6adc8]"}`}
+          title={smsArt
+            ? roundMotionAvailable ? "Editar a rolagem da faixa distante do porto."
+              : roundMotion ? "Selecione o cenário para mover a faixa de paralaxe." : "A receita fixa a composição e a rolagem."
+            : compositionMembers
+            ? `Arrastar um objeto da camada ${compositionLayer?.name} move os ${compositionMembers.length} objetos dessa camada`
+            : "Selecione uma camada visível, desbloqueada e com objetos no painel Camadas"}
+        >
+          {smsArt ? "Mover faixa" : "Mover camada"}{!smsArt && compositionMembers ? ` (${compositionMembers.length})` : ""}
+        </button>
+        {moveScope === "layer" && (
+          <button
+            type="button"
+            data-testid="viewport-move-collision"
+            aria-pressed={moveGlobalCollisionMap}
+            disabled={!activeScene?.collision_map}
+            onClick={() => setMoveGlobalCollisionMap((current) => !current)}
+            className={`rounded border px-2 py-1 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${moveGlobalCollisionMap ? "border-[#f38ba8] text-[#f38ba8]" : "border-[#313244] text-[#a6adc8]"}`}
+            title="Opcional: mover TODO o mapa de colisão global junto da camada. Grade alinhada; movimento recusado se cortar células sólidas."
+          >
+            Mapa global {moveGlobalCollisionMap ? "incluído" : "separado"}
+          </button>
+        )}
+        {templateCompositionBaseline ? (
+          <button type="button" data-testid="viewport-template-restore" onClick={previewTemplateComposition} className="rounded border border-[#a6e3a1]/50 px-2 py-1 text-[10px] font-semibold text-[#a6e3a1]" title="Prévia das posições originais do Reference Platformer sem sobrescrever suas edições">
+            Restaurar template…
+          </button>
+        ) : null}
+      </div>
+      <CanvasAuthoringBar vertical contextTarget={sceneToolOptions} transformTools={{
+        openPixels: pixelBlock ? undefined : () => switchCanvasWorkspace("pixels"),
+        openAnimation: showNativePoses ? () => switchCanvasWorkspace("character") : undefined,
+      }} onRoundPalette={smsArt ? () => { setActiveWorkspace("artstudio"); setActiveViewportTab("artstudio"); } : undefined} pathTool={pathTool} onPathToolChange={(tool) => { cancelPriorityDrawing(); pathDragRef.current = null; setPathPreview(null); setPathTool(tool); }}
+        onDrawPriorityRegion={(high) => {
+          setSceneProbeArmed(false);
+          setSceneProbe(null);
+          setPriorityBrush({ scope: priorityScope, high });
+          sceneOverlayCanvasRef.current?.focus();
+        }}
+        choosingPoint={sceneProbeArmed} onInspectPoint={activeScene ? () => {
+          cancelPriorityDrawing();
+          if (sceneProbeArmed) setSceneProbeArmed(false);
+          else inspectScenePoint(sceneMousePos ?? { x: sceneWorld.centerX, y: sceneWorld.centerY });
+        } : undefined} />
+    </aside>
+  );
+
   return (
     <div className="flex h-full flex-col bg-[#1e1e2e]">
       {templateCompositionPreview && activeViewportTab === "scene" ? (
@@ -5416,99 +5527,12 @@ export default function ViewportPanel({
         >
           {activeViewportTab === "scene" && (
             <div className="flex flex-1 min-h-0 min-w-0">
-            <aside className="rds-canvas-tool-rail" aria-label="Ferramentas da Cena">
-              {canvasWorkspaceSwitcher}
-              <div data-testid="viewport-scene-toolbar" role="group" aria-label="Editar no Canvas" className="rds-canvas-tool-buttons">
-              {([
-                { id: "select" as const, icon: "cursor" as IconName, label: "Selecionar (V)", activeColor: "bg-[#89b4fa]" },
-                { id: "paint" as const, icon: "brush" as IconName, label: "Pintar (B)", activeColor: "bg-[#89b4fa]" },
-                { id: "erase" as const, icon: "eraser" as IconName, label: "Apagar (E)", activeColor: "bg-[#89b4fa]" },
-                { id: "collision" as const, icon: "collision" as IconName, label: "Colis\u00e3o (C)", activeColor: "bg-[#f38ba8]" },
-              ]).map((tool) => (
-                <button
-                  key={tool.id}
-                  type="button"
-                  data-testid={`viewport-tool-${tool.id}`}
-                  disabled={!!smsArt && tool.id !== "select"}
-                  aria-label={tool.label}
-                  aria-pressed={editorMode === tool.id}
-                  onClick={() => setEditorMode(tool.id)}
-                  className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-[10px] font-semibold transition-all ${
-                    editorMode === tool.id
-                      ? `${tool.activeColor} text-[#11111b]`
-                      : "text-[#7f849c] hover:bg-[#313244] hover:text-[#cdd6f4]"
-                  }`}
-                  data-tool-hint={tool.label}
-                  title={smsArt && tool.id !== "select" ? "A receita deste round permite editar as posições dos lutadores." : tool.label}
-                >
-                  <Icon name={tool.icon} size={18} /><span>{tool.label}</span>
-                </button>
-              ))}
-              <button
-                type="button"
-                data-testid="viewport-move-object"
-                aria-pressed={moveScope === "entity"}
-                onClick={() => { setRoundMotionOpen(false); setMoveScope("entity"); setMoveGlobalCollisionMap(false); setEditorMode("select"); }}
-                className={`rounded border px-2 py-1 text-[10px] font-semibold ${moveScope === "entity" ? "border-[#89b4fa] text-[#89b4fa]" : "border-[#313244] text-[#a6adc8]"}`}
-                title="Selecionar: arrastar move somente o objeto; espaço+arraste ou botão central move a vista"
-              >
-                Mover objeto
-              </button>
-              <button
-                type="button"
-                data-testid="viewport-move-layer"
-                aria-pressed={smsArt ? movingRoundBand : moveScope === "layer"}
-                disabled={smsArt ? !roundMotionAvailable : !compositionMembers}
-                onClick={() => {
-                  if (smsArt) setRoundMotionOpen(open => !open);
-                  else setMoveScope("layer");
-                  setEditorMode("select");
-                }}
-                className={`rounded border px-2 py-1 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${moveScope === "layer" ? "border-[#fab387] text-[#fab387]" : "border-[#313244] text-[#a6adc8]"}`}
-                title={smsArt
-                  ? roundMotionAvailable ? "Editar a rolagem da faixa distante do porto."
-                    : roundMotion ? "Selecione o cenário para mover a faixa de paralaxe." : "A receita fixa a composição e a rolagem."
-                  : compositionMembers
-                  ? `Arrastar um objeto da camada ${compositionLayer?.name} move os ${compositionMembers.length} objetos dessa camada`
-                  : "Selecione uma camada visível, desbloqueada e com objetos no painel Camadas"}
-              >
-                {smsArt ? "Mover faixa" : "Mover camada"}{!smsArt && compositionMembers ? ` (${compositionMembers.length})` : ""}
-              </button>
-              {moveScope === "layer" && (
-                <button
-                  type="button"
-                  data-testid="viewport-move-collision"
-                  aria-pressed={moveGlobalCollisionMap}
-                  disabled={!activeScene?.collision_map}
-                  onClick={() => setMoveGlobalCollisionMap((current) => !current)}
-                  className={`rounded border px-2 py-1 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${moveGlobalCollisionMap ? "border-[#f38ba8] text-[#f38ba8]" : "border-[#313244] text-[#a6adc8]"}`}
-                  title="Opcional: mover TODO o mapa de colisão global junto da camada. Grade alinhada; movimento recusado se cortar células sólidas."
-                >
-                  Mapa global {moveGlobalCollisionMap ? "incluído" : "separado"}
-                </button>
-              )}
-              {templateCompositionBaseline ? (
-                <button type="button" data-testid="viewport-template-restore" onClick={previewTemplateComposition} className="rounded border border-[#a6e3a1]/50 px-2 py-1 text-[10px] font-semibold text-[#a6e3a1]" title="Prévia das posições originais do Reference Platformer sem sobrescrever suas edições">
-                  Restaurar template…
-                </button>
-              ) : null}
-              </div>
-            <CanvasAuthoringBar vertical contextTarget={sceneToolOptions} transformTools={{
-              openPixels: pixelBlock ? undefined : () => switchCanvasWorkspace("pixels"),
-              openAnimation: showNativePoses ? () => switchCanvasWorkspace("character") : undefined,
-            }} onRoundPalette={smsArt ? () => { setActiveWorkspace("artstudio"); setActiveViewportTab("artstudio"); } : undefined} pathTool={pathTool} onPathToolChange={(tool) => { cancelPriorityDrawing(); pathDragRef.current = null; setPathPreview(null); setPathTool(tool); }}
-              onDrawPriorityRegion={(high) => {
-                setSceneProbeArmed(false);
-                setSceneProbe(null);
-                setPriorityBrush({ scope: priorityScope, high });
-                sceneOverlayCanvasRef.current?.focus();
-              }}
-              choosingPoint={sceneProbeArmed} onInspectPoint={activeScene ? () => {
-                cancelPriorityDrawing();
-                if (sceneProbeArmed) setSceneProbeArmed(false);
-                else inspectScenePoint(sceneMousePos ?? { x: sceneWorld.centerX, y: sceneWorld.centerY });
-              } : undefined} />
-            </aside>
+            {canvasToolsHost ? (
+              <>
+                {!canvasToolsDocked && <div ref={mountInlineSceneTools} className="contents" />}
+                {createPortal(sceneToolRail, canvasToolsHost)}
+              </>
+            ) : sceneToolRail}
             <div className="min-h-0 min-w-0 flex flex-1 flex-col">
               <div className="rds-canvas-command-row">
               <button type="button" onClick={() => setShowSaveJourney(true)} disabled={!hasEmulatorSession}
@@ -6757,18 +6781,20 @@ export default function ViewportPanel({
 
         {activeViewportTab === "artstudio" && (
           <div className="flex h-full min-w-0 w-full">
-            <aside className="rds-canvas-tool-rail rds-canvas-tool-rail-compact">{canvasWorkspaceSwitcher}</aside>
-            <div className="h-full min-w-0 flex-1">
             {timelineWorkspace && selectedEntity ? (
-              <Suspense fallback={<WorkspaceViewportFallback label="Carregando Personagem..." />}>
-                <CharacterTimelinePanel key={selectedEntity.entity_id} entity={selectedEntity} authored={showNativePoses} onAnimateInScene={onAnimateInScene} />
-              </Suspense>
+              <>
+                <aside className="rds-canvas-tool-rail rds-canvas-tool-rail-compact">{canvasWorkspaceSwitcher}</aside>
+                <div className="h-full min-w-0 flex-1">
+                  <Suspense fallback={<WorkspaceViewportFallback label="Carregando Personagem..." />}>
+                    <CharacterTimelinePanel key={selectedEntity.entity_id} entity={selectedEntity} authored={showNativePoses} onAnimateInScene={onAnimateInScene} />
+                  </Suspense>
+                </div>
+              </>
             ) : (
               <Suspense fallback={<WorkspaceViewportFallback label="Carregando ArtStudio..." />}>
-                <ArtStudioPanel adapterPalettes={adapterPalettes} adapterAnimation={adapterAnimation} adapterLibrary={adapterLibrary} />
+                <ArtStudioPanel workspaceSwitcher={canvasWorkspaceSwitcher} adapterPalettes={adapterPalettes} adapterAnimation={adapterAnimation} adapterLibrary={adapterLibrary} />
               </Suspense>
             )}
-            </div>
           </div>
         )}
       </div>

@@ -33,6 +33,8 @@ import {
   resizeDoc,
   rotateCel,
   serializePixelDoc,
+  selectPixelColor,
+  selectPixelPolygon,
   shadeValue,
   shiftCel,
   setPixelLayerGroup,
@@ -309,5 +311,36 @@ describe("pixelEditor", () => {
     expect(back.frames[0].cels[0][10]).toBe(packPixel(3, 15));
     expect(back.palettes).toEqual(doc.palettes);
     expect(() => deserializePixelDoc('{"schema":"other"}')).toThrow();
+  });
+});
+
+describe("contextual drawing tools", () => {
+  it("keeps the diagonal endpoints, removes only the new L corner, and wraps the brush", () => {
+    const pixels = new Uint8Array(64);
+    pixels[1] = 7;
+    const result = drawStroke(pixels, 8, 8, [[0, 0], [1, 0], [1, 1]], 3, { size: 1, pixelPerfect: true });
+    expect([result[0], result[1], result[9]]).toEqual([3, 7, 3]);
+    const wrapped = drawStroke(pixels, 8, 8, [[7, 5], [9, 5]], 2, { size: 1, wrap: true });
+    expect([wrapped[47], wrapped[40], wrapped[41]]).toEqual([2, 2, 2]);
+  });
+
+  it("distinguishes exact packed index and island selections, and masks a drawn polygon", () => {
+    const cel = new Uint8Array(64);
+    cel[0] = cel[1] = cel[63] = 2;
+    cel[8] = 18;
+    const selected = (mask: Uint8Array) => [...mask].flatMap((value, i) => value ? [i] : []);
+    expect(selected(selectPixelColor(cel, 8, 0, 0, true))).toEqual([0, 1]);
+    expect(selected(selectPixelColor(cel, 8, 0, 0, false))).toEqual([0, 1, 63]);
+    const triangle = selectPixelPolygon(8, 8, [[1, 1], [5, 1], [1, 5]]);
+    expect(triangle[2 * 8 + 2]).toBe(1);
+    expect(triangle[4 * 8 + 4]).toBe(0);
+  });
+
+  it("walks an explicit bank ramp in both directions and preserves slots outside it", () => {
+    const doc = { ...createPixelDoc(8, 8), colorRamps: { 0: [4, 10, 2] } };
+    expect(shadeValue(doc, 10, true)).toBe(2);
+    expect(shadeValue(doc, 10, false)).toBe(4);
+    expect(shadeValue(doc, 5, false)).toBe(5);
+    expect(shadeValue(doc, 0, true)).toBe(0);
   });
 });

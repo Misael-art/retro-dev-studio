@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   MAX_SPRITES_PER_LINE,
   TILE,
@@ -32,6 +32,7 @@ import {
   pixelFrameHeight,
   pixelIndex,
   pixelLine,
+  pixelMaskBounds,
   pixelPaletteUsage,
   pixelTileHeight,
   quantizeRgba,
@@ -43,6 +44,8 @@ import {
   resLine,
   rotateCel,
   sanitizeSymbol,
+  selectPixelColor,
+  selectPixelPolygon,
   serializePixelDoc,
   shiftCel,
   transformDoc,
@@ -57,12 +60,12 @@ import {
 import { loadPixelArtDoc, savePixelArtAsset, type SavedPixelArt } from "../../core/ipc/artStudioService";
 import { useEditorStore } from "../../core/store/editorStore";
 import { prepareImage } from "../../core/imageIngress";
-import { clearUnusedPixelColors, copyPixelDoc, disablePixelPalette, enablePixelPalette, erasePixelRegion, fitPixelDoc, type PixelEditScope } from "../../core/pixelImageOps";
+import { clearUnusedPixelColors, copyPixelDoc, disablePixelPalette, enablePixelPalette, erasePixelRegion, fitPixelDoc, retainPixelZoomSources, type PixelEditScope } from "../../core/pixelImageOps";
 import Icon, { type IconName } from "../common/Icon";
 import type { SpriteSequenceBinding } from "../../core/pixelDeformation";
 import PixelFrameCanvas from "./PixelFrameCanvas";
 import PixelLayersPanel from "./PixelLayersPanel";
-import PixelImagePanel, { PIXEL_TASKS, type PixelTask, type PixelTileView } from "./PixelImagePanel";
+import PixelImagePanel, { PIXEL_TASKS, type PixelPreviewOverlay, type PixelTask, type PixelTileView } from "./PixelImagePanel";
 
 const retainLayer = (current: PixelDoc, next: PixelDoc, index: number) => {
   const id = current.layers[Math.min(index, current.layers.length - 1)].id;
@@ -127,11 +130,19 @@ export interface PixelEditorSource {
   frames: number[];
   /** Open the canonical imported document; previous edits remain in Undo. */
   autoOpen?: boolean;
+  openAsCopy?: boolean;
+  sessionKey?: string;
+  target?: PixelTarget;
   initialFrame?: number;
   originalPath?: string;
 }
 
 interface PixelEditorProps {
+  workspaceSwitcher?: ReactNode;
+  onOpenLibrary?: () => void;
+  onOpenPrepare?: () => void;
+  onOpenLogic?: () => void;
+  onOpenPalettes?: () => void;
   binding?: SpriteSequenceBinding;
   projectDir: string | null;
   source: PixelEditorSource | null;
@@ -177,7 +188,7 @@ export async function importFramesFromSheet(source: PixelEditorSource, line: num
   });
   const rgba = ctx.getImageData(0, 0, strip.width, strip.height).data;
   const result = quantizeRgba(rgba, strip.width, strip.height, line);
-  let doc = createPixelDoc(fw, fh, { name: sanitizeSymbol(source.name), frames: frames.length, target: "sprite" });
+  let doc = createPixelDoc(fw, fh, { name: sanitizeSymbol(source.name), frames: frames.length, target: source.target ?? "sprite" });
   doc = { ...doc, palettes: base.palettes.map((p, i) => (i === line ? result.palette : p)) };
   doc = {
     ...doc,
@@ -190,10 +201,13 @@ export async function importFramesFromSheet(source: PixelEditorSource, line: num
   return { doc, warnings: result.warnings };
 }
 
-export default function PixelEditor({ projectDir, source, binding, log, beforeSave, onSaved }: PixelEditorProps) {
+export default function PixelEditor({ projectDir, source, binding, log, beforeSave, onSaved, workspaceSwitcher, onOpenLibrary, onOpenPalettes, onOpenPrepare, onOpenLogic }: PixelEditorProps) {
   const mode2 = useEditorStore(state => state.activeTarget === "megadrive" && state.megadriveVideoInterlace === 2);
-  const projectKey = projectDir ?? "";
+  const managedSource = Boolean(source?.autoOpen || source?.openAsCopy);
+  const resourceIdentity = source?.sessionKey ?? (source?.openAsCopy ? source.sourcePath : null);
+  const projectKey = resourceIdentity ? JSON.stringify([projectDir, resourceIdentity]) : projectDir ?? "";
   const initial = useRef(useEditorStore.getState().pixelEditorSessions[projectKey]).current;
+  const [sourceReady, setSourceReady] = useState(!managedSource || Boolean(initial));
   const [doc, setDocState] = useState<PixelDoc>(() => initial?.doc ?? createPixelDoc(32, 32));
   const [past, setPast] = useState<PixelDoc[]>(initial?.past ?? []);
   const [future, setFuture] = useState<PixelDoc[]>(initial?.future ?? []);
@@ -213,6 +227,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   const [allImageFrames, setAllImageFrames] = useState(false);
   const [backgroundTolerance, setBackgroundTolerance] = useState(0);
   const [imagePreview, setImagePreview] = useState<PixelDoc | null>(null);
+  const [previewOverlay, setPreviewOverlay] = useState<PixelPreviewOverlay | null>(null);
   const [activeLine, setActiveLine] = useState(0);
   const [primary, setPrimary] = useState(packPixel(0, 1));
   const [secondary, setSecondary] = useState(packPixel(0, 2));
@@ -220,6 +235,10 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   const [mirrorX, setMirrorX] = useState(false);
   const [mirrorY, setMirrorY] = useState(false);
   const [filled, setFilled] = useState(false);
+  const [pixelPerfect, setPixelPerfect] = useState(false);
+  const [darken, setDarken] = useState(false);
+  const [wrapBrush, setWrapBrush] = useState(false);
+  const [tileBanks, setTileBanks] = useState(false);
   const [lockTilePalette, setLockTilePalette] = useState(true);
   const [onion, setOnion] = useState(false);
   const [sizeHistory, setSizeHistory] = useState<{ base: PixelDoc; result: PixelDoc } | null>(null);
@@ -229,6 +248,10 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   const adjustZoom = (step: number) => setManualZoom((current) => Math.max(1, Math.min(48, (current ?? fittedZoom) + step)));
   const [hover, setHover] = useState<[number, number] | null>(null);
   const [selection, setSelection] = useState<PixelRect | null>(null);
+  const [selectionMode, setSelectionMode] = useState<"rect" | "lasso" | "island" | "index">("rect");
+  const [maskedSelection, setMaskedSelection] = useState<{ rect: PixelRect; mask: Uint8Array } | null>(null);
+  const [lassoPath, setLassoPath] = useState<[number, number][] | null>(null);
+  const selectionMask = maskedSelection?.rect === selection ? maskedSelection?.mask : undefined;
   const [moveAll, setMoveAll] = useState(false);
   const [wrapMove, setWrapMove] = useState(false);
   const [editingSlot, setEditingSlot] = useState<number | null>(null);
@@ -236,12 +259,8 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   const [showAllPalettes, setShowAllPalettes] = useState(false);
   const [fps, setFps] = useState(10);
   const [playing, setPlaying] = useState(true);
+  const [proposalHost, setProposalHost] = useState<HTMLDivElement | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(() => window.innerWidth >= 1280);
-  useEffect(() => {
-    const resize = () => { if (window.innerWidth < 1100) setOptionsOpen(false); };
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
   const [lightComparison, setLightComparison] = useState(false);
   const [previewFrame, setPreviewFrame] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
@@ -268,13 +287,16 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   const isSaved = savedPath !== null && serialized === savedSource;
   const sourceDocument = Boolean(source && /(?:^|\/)assets\/(?:sprites|tilesets)\/pixel\/[^/]+\.png$/.test(source.sourcePath.replace(/\\/g, "/")));
   const sharedResource = Boolean(sourceDocument && source?.sourcePath.replace(/\\/g, "/").endsWith(`/${doc.name}.png`));
+  const documentLabel = sharedResource ? "Editando recurso compartilhado"
+    : source?.openAsCopy ? "Cópia de trabalho" : source ? "Editando outro recurso" : "Documento";
   useLayoutEffect(() => { if (optionsRef.current) optionsRef.current.scrollTop = 0; }, [task, sourceIdentity]);
 
   useLayoutEffect(() => {
+    if (!sourceReady) return;
     useEditorStore.getState().setPixelEditorSession(projectKey, {
       doc, past, future, frameIndex, layerIndex, savedPath, savedSource, manualZoom: manualZoom ?? undefined,
     });
-  }, [projectKey, doc, past, future, frameIndex, layerIndex, savedPath, savedSource, manualZoom]);
+  }, [sourceReady, projectKey, doc, past, future, frameIndex, layerIndex, savedPath, savedSource, manualZoom]);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; importRequest.current += 1; };
@@ -296,6 +318,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       setStatus("Escolha um tamanho alinhado a 8 × 16 pixels nativos, até 128 × 128 pixels lógicos.");
       return;
     }
+    next = retainPixelZoomSources(current, next);
     setPast((p) => [...p.slice(-HISTORY_LIMIT + 1), current]);
     setFuture([]);
     docRef.current = next;
@@ -328,15 +351,26 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
     setFuture(future.slice(1));
   }, [future]);
 
-  const compareSprite = Boolean(imagePreview && doc.target === "sprite");
+  function activateTask(next: PixelTask) {
+    if (next !== "draw" && field !== null) switchField(null);
+    if (next === "deform") setTool("select");
+    setTask(next);
+    setOptionsOpen(true);
+    setTileMap(next === "tiles");
+    if (optionsRef.current) optionsRef.current.scrollTop = 0;
+  }
+
+  const compareImage = Boolean(imagePreview && (doc.target === "sprite" || task === "colors" || task === "compose" || task === "tiles"));
+  const fitWidth = Math.max(doc.width, imagePreview?.width ?? doc.width);
+  const fitHeight = Math.max(canvasHeight, imagePreview?.height ?? canvasHeight);
   const fitCanvas = useCallback(() => {
     const stage = stageRef.current;
     if (!stage || stage.clientWidth === 0 || stage.clientHeight === 0) return;
-    const availableWidth = compareSprite ? (stage.clientWidth - 32) / 2 : stage.clientWidth - 24;
-    const availableHeight = stage.clientHeight - (compareSprite ? 44 : 24);
-    const fit = Math.floor(Math.min(availableWidth / doc.width, availableHeight / canvasHeight));
+    const availableWidth = compareImage ? (stage.clientWidth - 32) / 2 : stage.clientWidth - 24;
+    const availableHeight = stage.clientHeight - (compareImage ? 44 : 24);
+    const fit = Math.floor(Math.min(availableWidth / fitWidth, availableHeight / fitHeight));
     setFittedZoom(Math.max(1, Math.min(48, fit)));
-  }, [compareSprite, doc.width, canvasHeight]);
+  }, [compareImage, fitWidth, fitHeight]);
   // First layout can be zero-sized while CSS/panels load. Fit again when the
   // actual stage becomes available, and keep oversized canvases scrollable.
   useEffect(() => {
@@ -351,7 +385,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   const paletteLines = useMemo(() => enabledPixelPalettes(doc), [doc]);
   useEffect(() => { setSizeHistory(null); }, [sourceIdentity]);
   const displayDoc = imagePreview ?? doc;
-  const editScope: PixelEditScope = { frame, layer, allFrames: allImageFrames, rect: selection, color: isolation };
+  const editScope: PixelEditScope = { frame, layer, allFrames: allImageFrames, rect: selection, color: isolation, mask: field === null ? selectionMask : undefined };
   useEffect(() => { setImagePreview(null); setTransparencyPreview(null); setSelection(null); setIsolation(null); }, [doc.width, doc.height, sourceIdentity]);
 
   // ── Desenho do canvas ──
@@ -371,10 +405,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
     if (!ctx) return;
     ctx.imageSmoothingEnabled = false;
     const cell = Math.max(4, Math.round(zoom / 2));
-    if (imagePreview && doc.target === "sprite") {
-      ctx.fillStyle = lightComparison ? "#eadfcf" : "#18202b";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    } else
+    if (!compareImage)
     for (let y = 0; y < canvas.height; y += cell)
       for (let x = 0; x < canvas.width; x += cell) {
         ctx.fillStyle = ((x + y) / cell) % 2 === 0 ? "#1e2433" : "#272e40";
@@ -398,7 +429,29 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       if (frame < doc.frames.length - 1) paint(compositeFrame(doc, frame + 1), 0.12);
     }
     paint(composite, 1);
-    if (imagePreview && doc.target === "sprite") return;
+    if (compareImage) {
+      if (previewOverlay?.mask) {
+        ctx.fillStyle = "rgba(255,0,200,.78)";
+        previewOverlay.mask.forEach((value, i) => {
+          if (value) ctx.fillRect(i % doc.width * zoom, Math.floor(i / doc.width) * zoom, zoom, zoom);
+        });
+      }
+      if (previewOverlay?.tiles) {
+        ctx.strokeStyle = "rgba(80,190,255,.42)";
+        const size = TILE * zoom, columns = doc.width / TILE;
+        ctx.beginPath();
+        for (const id of previewOverlay.tiles) {
+          const x = id % columns * size, y = Math.floor(id / columns) * size;
+          for (let step = 1; step < TILE; step++) {
+            const d = step * zoom;
+            ctx.moveTo(x, y + d); ctx.lineTo(x + d, y);
+            ctx.moveTo(x + d, y + size); ctx.lineTo(x + size, y + d);
+          }
+        }
+        ctx.stroke();
+      }
+      return;
+    }
     // Tiles com mais de uma linha de paleta.
     for (const tile of analyzeTiles(displayDoc, composite))
       if (tile.lines.length > 1) {
@@ -419,7 +472,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       }
       ctx.stroke();
     }
-    if (showGrid || tileMap) {
+    if (showGrid || tileMap || tileBanks) {
     ctx.strokeStyle = "rgba(125,211,252,0.35)";
     ctx.beginPath();
     for (let x = 0; x <= displayDoc.width; x += TILE) {
@@ -439,6 +492,16 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       ctx.globalAlpha = .2; ctx.fillStyle = color; ctx.fillRect(tile.tx * TILE * zoom, tile.ty * canvasTileHeight * zoom, TILE * zoom, canvasTileHeight * zoom); ctx.globalAlpha = 1;
       if (zoom >= 3) { ctx.fillStyle = "#111827"; ctx.fillRect(tile.tx * TILE * zoom + 1, tile.ty * canvasTileHeight * zoom + 1, TILE * zoom - 2, 10); ctx.fillStyle = color; ctx.font = "9px monospace"; ctx.fillText(String(tile.pattern + 1), tile.tx * TILE * zoom + 2, tile.ty * canvasTileHeight * zoom + 9); }
     }
+    if (tileBanks && zoom >= 3) for (const tile of tileReuse) {
+      if (tile.empty) continue;
+      const x = tile.tx * TILE * zoom + 1, y = (tile.ty + 1) * canvasTileHeight * zoom - 11;
+      ctx.fillStyle = "#111827";
+      ctx.fillRect(x, y, TILE * zoom - 2, 10);
+      ctx.fillStyle = tile.lines.length > 1 ? "#f38ba8" : "#a6e3a1";
+      ctx.font = "9px monospace";
+      const marker = tile.flip !== "original" ? " ↔" : tile.copies > 1 ? " =" : "";
+      ctx.fillText(tile.lines.map(line => `P${line}`).join("+") + marker, x + 1, y + 8, TILE * zoom - 3);
+    }
     if (hover && !imagePreview) {
       const [hx, hy] = hover;
       ctx.strokeStyle = "rgba(249,226,175,0.55)";
@@ -454,7 +517,22 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       ctx.strokeRect(selection.x * zoom + 0.5, selection.y * zoom + 0.5, selection.w * zoom - 1, selection.h * zoom - 1);
       ctx.setLineDash([]);
     }
-  }, [doc, displayDoc, frame, composite, zoom, onion, hover, selection, tool, brushSize, imagePreview, lightComparison, showGrid, isolation, tileMap, tileView, tileReuse, field, canvasHeight, canvasTileHeight]);
+    if (selectionMask && !imagePreview) {
+      ctx.fillStyle = "rgba(110,210,255,.3)";
+      selectionMask.forEach((value, i) => {
+        if (value) ctx.fillRect(i % doc.width * zoom, Math.floor(i / doc.width) * zoom, zoom, zoom);
+      });
+    }
+    if (lassoPath && !imagePreview) {
+      ctx.strokeStyle = "#f9e2af";
+      ctx.beginPath();
+      lassoPath.forEach(([x, y], i) => {
+        if (i === 0) ctx.moveTo((x + .5) * zoom, (y + .5) * zoom);
+        else ctx.lineTo((x + .5) * zoom, (y + .5) * zoom);
+      });
+      ctx.stroke();
+    }
+  }, [doc, displayDoc, frame, composite, zoom, onion, hover, selection, selectionMask, lassoPath, tool, brushSize, imagePreview, compareImage, previewOverlay, showGrid, isolation, tileMap, tileBanks, tileView, tileReuse, field, canvasHeight, canvasTileHeight]);
 
   // ── Preview animado ──
   useEffect(() => {
@@ -469,30 +547,29 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   useEffect(() => {
     const canvas = previewRef.current;
     if (!canvas) return;
-    const scale = Math.max(1, Math.floor(128 / Math.max(doc.width, doc.height)));
-    canvas.width = doc.width * scale;
-    canvas.height = doc.height * scale;
+    const scale = Math.max(1, Math.floor(128 / Math.max(displayDoc.width, displayDoc.height)));
+    canvas.width = displayDoc.width * scale;
+    canvas.height = displayDoc.height * scale;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const pixels = compositeFrame(doc, Math.min(previewFrame, doc.frames.length - 1));
+    const pixels = compositeFrame(displayDoc, Math.min(previewFrame, displayDoc.frames.length - 1));
     for (let i = 0; i < pixels.length; i += 1) {
-      const css = pixelCss(doc, pixels[i]);
+      const css = pixelCss(displayDoc, pixels[i]);
       if (!css) continue;
       ctx.fillStyle = css;
-      ctx.fillRect((i % doc.width) * scale, Math.floor(i / doc.width) * scale, scale, scale);
+      ctx.fillRect((i % displayDoc.width) * scale, Math.floor(i / displayDoc.width) * scale, scale, scale);
     }
-  }, [doc, previewFrame]);
+  }, [displayDoc, previewFrame]);
 
   // ── Ferramentas ──
-  const brush = useMemo(() => ({ size: brushSize, mirrorX, mirrorY }), [brushSize, mirrorX, mirrorY]);
+  const brush = useMemo(() => ({ size: brushSize, mirrorX, mirrorY, wrap: wrapBrush && doc.target === "plane" }), [brushSize, mirrorX, mirrorY, wrapBrush, doc.target]);
 
-  const toPixel = (event: ReactPointerEvent<HTMLCanvasElement>): [number, number] => {
+  const toPixel = (event: ReactPointerEvent<HTMLCanvasElement>, wrap = false): [number, number] => {
     const rect = event.currentTarget.getBoundingClientRect();
-    return [
-      Math.max(0, Math.min(doc.width - 1, Math.floor(((event.clientX - rect.left) / rect.width) * doc.width))),
-      Math.max(0, Math.min(canvasHeight - 1, Math.floor(((event.clientY - rect.top) / rect.height) * canvasHeight))),
-    ];
+    const limit = (value: number, size: number) => Math.max(wrap ? -size : 0, Math.min((wrap ? 2 : 1) * size - 1, value));
+    return [limit(Math.floor((event.clientX - rect.left) / rect.width * doc.width), doc.width),
+      limit(Math.floor((event.clientY - rect.top) / rect.height * canvasHeight), canvasHeight)];
   };
 
   const currentCel = doc.frames[frame].cels[layer];
@@ -509,6 +586,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   const chooseTool = (next: PixelTool) => {
     if (field !== null && (next === "background" || next === "transparent")) switchField(null);
     setTool(next);
+    setLassoPath(null);
     setTileMap(false);
   };
 
@@ -518,13 +596,13 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       const height = canvasHeight;
       switch (drag.tool) {
         case "pencil":
-          return drawStroke(canvasCel, width, height, drag.points, drag.value, brush);
+          return drawStroke(canvasCel, width, height, drag.points, drag.value, { ...brush, pixelPerfect });
         case "eraser":
           return drawStroke(canvasCel, width, height, drag.points, 0, brush);
         case "dither":
           return drawDither(canvasCel, width, height, drag.points, drag.value, drag.secondary, brush);
         case "lighten":
-          return drawShade({ ...doc, height }, canvasCel, drag.points, !drag.right, brush);
+          return drawShade({ ...doc, height }, canvasCel, drag.points, darken === drag.right, brush);
         case "line": {
           const end = drag.shift ? constrainLine(drag.start[0], drag.start[1], at[0], at[1]) : at;
           return drawStroke(canvasCel, width, height, [drag.start, end], drag.value, { size: brushSize });
@@ -542,15 +620,15 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
           return null;
       }
     },
-    [doc, canvasCel, canvasHeight, brush, brushSize, filled]
+    [doc, canvasCel, canvasHeight, brush, brushSize, filled, pixelPerfect, darken]
   );
 
   /** Recusa pixels que criariam tile com duas linhas de paleta (quando a trava esta ligada). */
   const guardTiles = useCallback(
     (cel: Uint8Array): Uint8Array => {
-      if (selection || isolation !== null) cel = Uint8Array.from(cel, (value, i) => {
+      if (selection || selectionMask || isolation !== null) cel = Uint8Array.from(cel, (value, i) => {
         const x = i % doc.width, y = Math.floor(i / doc.width);
-        return isolation !== null && canvasCel[i] !== isolation || selection && (x < selection.x || y < selection.y || x >= selection.x + selection.w || y >= selection.y + selection.h) ? canvasCel[i] : value;
+        return selectionMask && !selectionMask[i] || isolation !== null && canvasCel[i] !== isolation || selection && (x < selection.x || y < selection.y || x >= selection.x + selection.w || y >= selection.y + selection.h) ? canvasCel[i] : value;
       });
       if (field !== null) cel = writeSpriteField(currentCel, doc.width, field, cel);
       if (!lockTilePalette) return cel;
@@ -569,11 +647,16 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       setStatus(`${after.length} tile(s) recusado(s): já usam outra linha de paleta. Troque a paleta ativa ou desligue a trava.`);
       return out;
     },
-    [lockTilePalette, doc, frame, layer, currentCel, canvasCel, selection, isolation, field, tileHeight]
+    [lockTilePalette, doc, frame, layer, currentCel, canvasCel, selection, selectionMask, isolation, field, tileHeight]
   );
 
   const previewCanvasCel = (cel: Uint8Array | null) => {
     setPreview(cel && field !== null ? writeSpriteField(currentCel, doc.width, field, cel) : cel);
+  };
+  const applySelectionMask = (mask: Uint8Array) => {
+    const rect = pixelMaskBounds(mask, doc.width);
+    setSelection(rect);
+    setMaskedSelection(rect ? { rect, mask } : null);
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -609,29 +692,36 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       return;
     }
     if (tool === "bucket") {
-      commit(replaceCel(doc, frame, layer, guardTiles(floodFill(canvasCel, doc.width, canvasHeight, at[0], at[1], value, selection))));
+      commit(replaceCel(doc, frame, layer, guardTiles(floodFill(canvasCel, doc.width, canvasHeight, at[0], at[1], value, selection, selectionMask))));
       return;
     }
     if (tool === "replace") {
       commit(replaceCel(doc, frame, layer, guardTiles(replaceAllColor(canvasCel, canvasCel[at[1] * doc.width + at[0]], value))));
       return;
     }
+    if (tool === "select" && (selectionMode === "island" || selectionMode === "index")) {
+      applySelectionMask(selectPixelColor(canvasCel, doc.width, ...at, selectionMode === "island"));
+      return;
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
     const drag: Drag = { tool, value, secondary: other, right, start: at, points: [at], shift: event.shiftKey };
     dragRef.current = drag;
-    if (tool === "select") setSelection(normalizeRect(at, at, doc.width, canvasHeight));
+    if (tool === "select") setSelection(selectionMode === "rect" ? normalizeRect(at, at, doc.width, canvasHeight) : null);
     else if (tool !== "move") previewCanvasCel(renderDrag(drag, at));
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    const at = toPixel(event);
-    setHover(at);
     const drag = dragRef.current;
+    const at = toPixel(event, Boolean(drag && brush.wrap && ["pencil", "eraser", "dither", "lighten"].includes(drag.tool)));
+    setHover(toPixel(event));
     if (!drag) return;
     drag.shift = event.shiftKey;
     const last = drag.points[drag.points.length - 1];
     if (last[0] !== at[0] || last[1] !== at[1]) drag.points.push(at);
-    if (drag.tool === "select") setSelection(normalizeRect(drag.start, at, doc.width, canvasHeight));
+    if (drag.tool === "select") {
+      if (selectionMode === "lasso") setLassoPath([...drag.points]);
+      else setSelection(normalizeRect(drag.start, at, doc.width, canvasHeight));
+    }
     else if (drag.tool === "move") setStatus(`Mover ${at[0] - drag.start[0]}, ${at[1] - drag.start[1]} px`);
     else previewCanvasCel(renderDrag(drag, at));
   };
@@ -640,13 +730,19 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
     const drag = dragRef.current;
     dragRef.current = null;
     if (!drag) return;
-    const at = toPixel(event);
+    const at = toPixel(event, Boolean(brush.wrap && ["pencil", "eraser", "dither", "lighten"].includes(drag.tool)));
     if (drag.tool === "select") {
+      if (selectionMode === "lasso") {
+        setLassoPath(null);
+        applySelectionMask(selectPixelPolygon(doc.width, canvasHeight, [...drag.points, at]));
+        return;
+      }
       const rect = normalizeRect(drag.start, at, doc.width, canvasHeight);
       setSelection(rect.w > 1 || rect.h > 1 ? rect : null);
       return;
     }
     if (drag.tool === "move") {
+      if (selectionMask) { setStatus("Use seleção retangular para deslocar a área."); return; }
       const dx = at[0] - drag.start[0];
       const dy = at[1] - drag.start[1];
       setStatus(null);
@@ -656,12 +752,15 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       if (selection) setSelection({ ...selection, x: selection.x + dx, y: selection.y + dy });
       return;
     }
+    const last = drag.points[drag.points.length - 1];
+    if (!last || last[0] !== at[0] || last[1] !== at[1]) drag.points.push(at);
     const result = renderDrag(drag, at);
     setPreview(null);
     if (result) commit(replaceCel(doc, frame, layer, guardTiles(result)));
   };
 
   const applyTransform = (fn: (cel: Uint8Array) => Uint8Array) => {
+    if (selectionMask) { setStatus("Use seleção retangular para transformar a área."); return; }
     const next = transformDoc(doc, moveAll ? "all" : { frame, layer }, cel =>
       field === null ? fn(cel) : writeSpriteField(cel, doc.width, field, fn(readSpriteField(cel, doc.width, field))));
     if (next === doc) setStatus("Desbloqueie uma camada para transformar os pixels.");
@@ -736,7 +835,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   };
 
   // ── Abrir / salvar ──
-  const importFromArt = async () => {
+  const importFromArt = async (restoreDraft = false) => {
     if (!source) return;
     const request = ++importRequest.current;
     const startingDoc = docRef.current;
@@ -750,6 +849,8 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
         if (json) {
           const opened = deserializePixelDoc(json);
           if (source.autoOpen) boundDocumentRef.current = { source: autoSourceIdentity, doc: opened };
+          if (restoreDraft) return;
+          setSourceReady(true);
           if (serializePixelDoc(opened) !== serializePixelDoc(docRef.current)) {
             commit(opened);
             setLayerIndex(0);
@@ -761,10 +862,12 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
           return;
         }
       }
+      if (restoreDraft) return;
       const { doc: imported, warnings } = await importFramesFromSheet(source, activeLine, doc);
       if (!stillCurrent()) return;
+      setSourceReady(true);
       commit(imported);
-      setFrameIndex(0);
+      setFrameIndex(Math.max(0, Math.min(source.initialFrame ?? 0, imported.frames.length - 1)));
       setLayerIndex(0);
       setSelection(null);
       setStatus(
@@ -781,11 +884,12 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   const openSourceRef = useRef(importFromArt);
   openSourceRef.current = importFromArt;
   useEffect(() => {
-    if (source?.autoOpen && autoSourceIdentity !== autoOpenedSource.current) {
+    if ((source?.autoOpen || (source?.openAsCopy && source.url)) && autoSourceIdentity !== autoOpenedSource.current) {
+      const restoreDraft = !autoOpenedSource.current && Boolean(resourceIdentity && initial);
       autoOpenedSource.current = autoSourceIdentity;
-      void openSourceRef.current();
+      void openSourceRef.current(restoreDraft);
     }
-  }, [source?.autoOpen, autoSourceIdentity]);
+  }, [source?.autoOpen, source?.openAsCopy, source?.url, autoSourceIdentity, initial, resourceIdentity]);
 
   const reopenOriginal = async (conversion?: PixelConversion) => {
     if (!originalPath || !projectDir) return;
@@ -888,12 +992,43 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       onKeyDown={onKeyDown}
       data-testid="pixel-editor"
       data-dirty={String(!isSaved)}
-      className="flex h-full min-h-0 flex-col gap-2 outline-none"
+      className="rds-pixel-workspace h-full min-h-0 outline-none"
       onContextMenu={(e) => e.preventDefault()}
     >
+        {/* Ferramentas */}
+        <div className="rds-pixel-tools flex flex-col gap-1 overflow-y-auto rounded-xl border border-[#313244] bg-[#111827] p-1.5" data-testid="pixel-tools">
+          {workspaceSwitcher}
+          <div role="group" aria-label="Ferramentas de desenho" className="grid gap-1">
+          {PIXEL_TOOLS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              data-testid={`pixel-tool-${t.id}`}
+              data-active={tool === t.id}
+              onClick={() => chooseTool(t.id)}
+              data-tool-hint={`${t.label} (${t.key}) — ${t.hint}`} title={`${t.label} (${t.key}) — ${t.hint}`}
+              aria-label={`${t.label} (${t.key})`}
+              aria-pressed={tool === t.id}
+              className={`flex min-h-8 shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7dd3fc] ${tool === t.id ? "bg-[#7dd3fc]/20 text-[#7dd3fc] ring-1 ring-[#7dd3fc]/60" : "text-[#cdd6f4] hover:bg-[#1f2937]"}`}
+            >
+              <Icon name={t.icon} size={21} className="shrink-0" />
+              <span className="flex-1 text-left">{t.label}</span><kbd className="text-[9px] text-[#a6adc8]">{t.key}</kbd>
+            </button>
+          ))}
+          </div>
+          <div className="mt-1 border-t border-[#313244] pt-1 text-center text-[9px] text-[#94a3b8]">
+            <div className="mx-auto h-7 w-7 rounded border border-[#45475a]" style={{ background: swatch(primary) ?? "transparent" }} title="Primária (clique esquerdo)" />
+            <div className="mx-auto -mt-2 ml-5 h-5 w-5 rounded border border-[#45475a]" style={{ background: swatch(secondary) ?? "transparent" }} title="Secundária (clique direito)" />
+            <button type="button" onClick={() => { setPrimary(secondary); setSecondary(primary); }} className="mt-1 inline-flex items-center gap-1 text-[#94a3b8] hover:text-white" title="Trocar (X)">
+              <Icon name="swap" size={12} /> X
+            </button>
+          </div>
+        </div>
+
+      <div className="rds-pixel-main">
       <div data-testid="pixel-edit-context" className="flex min-w-0 items-center gap-2 rounded border border-[var(--rds-border-default)] px-2 py-1 text-xs text-[var(--rds-text-primary)]">
         {source?.url && <img src={source.url} alt="Imagem de origem" className="h-8 w-8 shrink-0 object-contain [image-rendering:pixelated]" />}
-        <div className="min-w-0"><strong>{sharedResource ? "Editando recurso compartilhado" : "Editando outro recurso"}: {doc.name}</strong>
+        <div className="min-w-0"><strong>{documentLabel}: {doc.name}</strong>
           {source && <p className="truncate" title={source.name}>Origem selecionada: {source.name}{!source.autoOpen ? ` · ${source.frames.length} quadros disponíveis para criar cópia` : ""}</p>}</div>
       </div>
       {/* Barra do documento */}
@@ -927,7 +1062,8 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
             try {
               const fitted = fitPixelDoc(base, w, h);
               const result = source?.autoOpen ? copyPixelDoc(fitted) : fitted;
-              setSizeHistory({ base, result }); commit(result);
+              commit(result);
+              setSizeHistory({ base, result: docRef.current });
               setStatus("Quadros ajustados sem recortar o desenho. Mudanças seguidas usam a imagem antes do ajuste; Voltar ao tamanho anterior recupera seus pixels.");
             } catch (error) { setStatus(error instanceof Error ? error.message : String(error)); }
           }}
@@ -979,7 +1115,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
           <button
             type="button"
             data-testid="pixel-save"
-            disabled={saving || imagePreview !== null}
+            disabled={!sourceReady || saving || imagePreview !== null}
             onClick={() => void save()}
             className="inline-flex items-center gap-1 rounded border border-[#a6e3a1]/50 bg-[#a6e3a1]/15 px-3 py-1 font-semibold text-[#a6e3a1] hover:bg-[#a6e3a1]/25"
           >
@@ -987,14 +1123,20 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
           </button>
         </span>
       </div>
-      <p data-testid="pixel-save-state" role="status" className="px-1 text-[10px] text-[#a6adc8]">
-        {imagePreview ? "Prévia não aplicada · use Aplicar ou Cancelar no painel da imagem antes de salvar." : isSaved ? `PNG e documento salvos: ${savedPath}.` : "Pixels pendentes · mantidos nesta sessão ao trocar de ferramenta. Salve antes de fechar o aplicativo."}
-        {" "}{source?.autoOpen ? "Salvar recurso atualiza os usos compartilhados. Salvar cópia e alterações na estrutura do atlas usam outro recurso para esta instância. Ctrl+Z recupera edições desta sessão." : sourceDocument ? "Salvar atualiza este documento no projeto. Outros objetos podem usar o mesmo recurso. Renomeie para gravar outra cópia." : "Salvar grava este documento no projeto. A imagem de origem permanece preservada. Aplique a cópia à cena quando desejar."}
-      </p>
-
-      <nav aria-label="Tarefas de edição de imagem" className="flex shrink-0 flex-wrap gap-1 rounded-xl border border-[#313244] bg-[#111827] p-1 text-xs">
-        <button type="button" data-testid="pixel-toggle-options" aria-expanded={optionsOpen} onClick={() => setOptionsOpen(v => !v)} className="rounded-lg border px-3 py-2">Opções da tarefa</button>
-        {PIXEL_TASKS.filter(t => t.id !== "deform" || doc.target === "sprite").map(t => <button type="button" key={t.id} data-testid={`pixel-task-${t.id}`} aria-pressed={task === t.id} onClick={() => { if (t.id !== "draw" && field !== null) switchField(null); setTask(t.id); if (t.id === "deform") setTool("select"); setOptionsOpen(true); setTileMap(t.id === "tiles"); if (optionsRef.current) optionsRef.current.scrollTop = 0; }} className={`rounded-lg px-3 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7dd3fc] ${task === t.id ? "bg-[#7dd3fc]/20 font-semibold text-[#7dd3fc]" : "text-[#cdd6f4] hover:bg-[#7dd3fc]/10"}`}>{t.label}</button>)}
+      <nav aria-label="Tarefas de edição de imagem" className="rds-pixel-taskbar flex shrink-0 flex-wrap items-center gap-1 rounded border border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)] p-1 text-xs">
+        {onOpenPrepare && <button type="button" onClick={onOpenPrepare} className="rds-authoring-button">Arte e animação</button>}
+        {onOpenLogic && <button type="button" onClick={onOpenLogic} className="rds-authoring-button">Lógica (nodes)</button>}
+        {onOpenLibrary && <button type="button" data-testid="pixel-library" onClick={onOpenLibrary} className="rds-authoring-button"><Icon name="studio-files" size={15} /> Biblioteca de arte</button>}
+        <button type="button" data-testid="pixel-task-colors" aria-pressed={task === "colors" && optionsOpen}
+          className="rds-authoring-button" disabled={!sourceReady} onClick={() => activateTask("colors")}>
+          <Icon name="studio-fx" size={15} /> Efeitos e paletas prontas
+        </button>
+        <button type="button" data-testid="pixel-toggle-options" aria-expanded={optionsOpen} onClick={() => setOptionsOpen(v => !v)} className="rds-authoring-button">Opções da tarefa</button>
+        {PIXEL_TASKS.filter(t => t.id !== "colors").map(t => (
+          <button type="button" key={t.id} data-testid={`pixel-task-${t.id}`} aria-pressed={task === t.id && optionsOpen}
+            disabled={t.id === "deform" && doc.target !== "sprite"} title={t.id === "deform" && doc.target !== "sprite" ? "A deformação de poses usa um documento de sprite." : undefined}
+            className="rds-authoring-button" onClick={() => activateTask(t.id)}>{t.label}</button>
+        ))}
       </nav>
       {(mode2 || doc.spriteFields) && doc.target === "sprite" && <div className="flex shrink-0 flex-wrap items-center gap-2 rounded border border-[#313244] bg-[#111827] px-2 py-1 text-xs">
         <span>Campos do sprite · Modo 2 · Experimental</span>
@@ -1022,37 +1164,9 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
         </>}
       </div>}
 
-      <div className="grid min-h-0 flex-1 gap-2" style={{ gridTemplateColumns: optionsOpen ? "110px minmax(0,1fr) minmax(230px,280px)" : "110px minmax(0,1fr)" }}>
-        {/* Ferramentas */}
-        <div className="flex flex-col gap-1 overflow-y-auto rounded-xl border border-[#313244] bg-[#111827] p-1.5" data-testid="pixel-tools" aria-label="Ferramentas de desenho">
-          <p className="px-2 py-1 text-[10px] font-semibold text-[#a6adc8]">DESENHAR E RECORTAR</p>
-          {PIXEL_TOOLS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              data-testid={`pixel-tool-${t.id}`}
-              data-active={tool === t.id}
-              onClick={() => chooseTool(t.id)}
-              data-tool-hint={`${t.label} (${t.key}) — ${t.hint}`} title={`${t.label} (${t.key}) — ${t.hint}`}
-              aria-label={`${t.label} (${t.key})`}
-              aria-pressed={tool === t.id}
-              className={`flex min-h-8 shrink-0 items-center gap-2 rounded-lg px-2 py-1.5 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7dd3fc] ${tool === t.id ? "bg-[#7dd3fc]/20 text-[#7dd3fc] ring-1 ring-[#7dd3fc]/60" : "text-[#cdd6f4] hover:bg-[#1f2937]"}`}
-            >
-              <Icon name={t.icon} size={21} className="shrink-0" />
-              <span className="flex-1 text-left">{t.label}</span><kbd className="text-[9px] text-[#a6adc8]">{t.key}</kbd>
-            </button>
-          ))}
-          <div className="mt-1 border-t border-[#313244] pt-1 text-center text-[9px] text-[#94a3b8]">
-            <div className="mx-auto h-7 w-7 rounded border border-[#45475a]" style={{ background: swatch(primary) ?? "transparent" }} title="Primária (clique esquerdo)" />
-            <div className="mx-auto -mt-2 ml-5 h-5 w-5 rounded border border-[#45475a]" style={{ background: swatch(secondary) ?? "transparent" }} title="Secundária (clique direito)" />
-            <button type="button" onClick={() => { setPrimary(secondary); setSecondary(primary); }} className="mt-1 inline-flex items-center gap-1 text-[#94a3b8] hover:text-white" title="Trocar (X)">
-              <Icon name="swap" size={12} /> X
-            </button>
-          </div>
-        </div>
-
+      <div className="rds-pixel-layout" data-options-open={optionsOpen}>
         {/* Canvas + frames */}
-        <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
+        <div className="rds-pixel-document flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto">
           <p className="px-1 text-xs text-[#a6adc8]" data-testid="pixel-tool-help"><strong className="text-[#cdd6f4]">{tileMap ? "Mapa de tiles" : PIXEL_TOOLS.find(t => t.id === tool)?.label}</strong> · {tileMap ? "Clique num tile para ver padrão, repetições e espelhos." : PIXEL_TOOLS.find(t => t.id === tool)?.hint}{isolation !== null ? " · Outras cores estão protegidas." : ""}</p>
           <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#313244] bg-[#111827] px-2 py-1 text-[10px] text-[#cdd6f4]">
             <label className="flex items-center gap-1" title="Tamanho do pincel ([ e ])">
@@ -1072,18 +1186,39 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
               <input type="checkbox" checked={filled} onChange={(e) => setFilled(e.target.checked)} />
               Formas cheias
             </label>
+            {tool === "pencil" && <label title="Remove o pixel do meio de um canto em L no traço de 1 px">
+              <input type="checkbox" disabled={brushSize !== 1} checked={pixelPerfect} onChange={e => setPixelPerfect(e.target.checked)} /> Traço pixel-perfect
+            </label>}
+            {tool === "lighten" && <label>Rampa
+              <select aria-label="Direção da rampa" value={darken ? "darken" : "lighten"} onChange={e => setDarken(e.target.value === "darken")}>
+                <option value="lighten">Clarear</option><option value="darken">Escurecer</option>
+              </select>
+            </label>}
+            {tool === "select" && <label>Seleção
+              <select aria-label="Modo de seleção" value={selectionMode} onChange={e => { setSelectionMode(e.target.value as typeof selectionMode); setSelection(null); }}>
+                <option value="rect">Retângulo</option><option value="lasso">Laço</option><option value="island">Varinha · ilha contígua</option><option value="index">Varinha · mesmo índice</option>
+              </select>
+            </label>}
             <label className="flex items-center gap-1" title={`Impede misturar linhas de paleta no mesmo tile 8×${tileHeight}`}>
               <input type="checkbox" data-testid="pixel-lock-tile-palette" checked={lockTilePalette} onChange={(e) => setLockTilePalette(e.target.checked)} />
               Trava de paleta por tile
             </label>
+            <label title="P0–P3 identificam o banco; = indica repetição; ↔ indica espelho">
+              <input type="checkbox" checked={tileBanks} onChange={e => setTileBanks(e.target.checked)} /> Bancos por tile
+            </label>
+            {doc.target === "plane" && <label title="Ao pintar além da borda, o traço continua do lado oposto">
+              <input type="checkbox" checked={wrapBrush} onChange={e => setWrapBrush(e.target.checked)} /> Pintura contínua nas bordas
+            </label>}
+            <div className="character-visibility" role="group" aria-label="Visibilidade da prévia">
             <label className="flex items-center gap-1">
               <input type="checkbox" data-testid="pixel-onion" checked={onion} onChange={(e) => setOnion(e.target.checked)} />
               Guia de movimento
             </label>
             {onion && <span className="text-[#f9e2af]" data-testid="pixel-onion-notice">Quadros vizinhos são só uma guia; não são salvos nem aparecem no jogo.</span>}
             <label className="flex items-center gap-1"><input type="checkbox" data-testid="pixel-grid" checked={showGrid} onChange={e => setShowGrid(e.target.checked)} />Grade</label>
+            </div>
             <span className="ml-auto flex items-center gap-1">
-              <button type="button" onClick={() => { setManualZoom(null); fitCanvas(); }} className="rounded border border-[#313244] px-1.5 py-1">Enquadrar</button>
+              <button type="button" data-testid="pixel-auto-zoom" aria-pressed={manualZoom === null} title="Enquadrar automaticamente" onClick={() => { setManualZoom(null); fitCanvas(); }} className="rounded border border-[#313244] px-1.5 py-1">Auto</button>
               <button type="button" aria-label="Diminuir zoom" onClick={() => adjustZoom(-1)} className="rounded border border-[#313244] px-1.5">−</button>
               <span className="w-10 text-center" data-testid="pixel-zoom">{zoom}×</span>
               <button type="button" aria-label="Aumentar zoom" onClick={() => adjustZoom(1)} className="rounded border border-[#313244] px-1.5">+</button>
@@ -1104,22 +1239,25 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
               }}>Cancelar</button>
             </div>
           ) : null}
-          {imagePreview && doc.target === "sprite" && <div className="flex shrink-0 items-center justify-between text-xs">
+          {compareImage && <div className="flex shrink-0 items-center justify-between text-xs">
             <span>Original e tratamento · quadro {frame + 1} · {zoom}×</span>
             <label><input type="checkbox" checked={lightComparison} onChange={e => setLightComparison(e.target.checked)} /> Fundo claro</label>
           </div>}
-          <div ref={stageRef} data-testid="pixel-stage" className="min-h-24 flex-1 overflow-auto rounded-xl border border-[#313244] bg-[#0b0f19] p-3"><div className="flex min-h-full min-w-full w-max items-center justify-center gap-2">
-            {imagePreview && doc.target === "sprite" &&
-              <figure style={{ background: lightComparison ? "#eadfcf" : "#18202b" }}><figcaption className="bg-[var(--rds-surface-panel)] text-xs">Original</figcaption>
-                <PixelFrameCanvas doc={doc} index={frame} scale={zoom} label="Pose original" /></figure>}
+          <div ref={stageRef} data-testid="pixel-stage" className="min-h-24 flex-1 overflow-auto rounded-xl border border-[#313244] bg-[var(--rds-surface-panel-strong)] p-3"><div className={compareImage ? "rds-pixel-comparison" : "flex min-h-full min-w-full w-max items-center justify-center gap-2"} data-light={lightComparison}>
+            {compareImage &&
+              <figure><figcaption>Original</figcaption><div className="rds-pixel-compare-canvas">
+                <PixelFrameCanvas doc={previewOverlay?.original ?? doc} index={frame} scale={zoom} label="Pose original" cutX={previewOverlay?.cutX} cutY={previewOverlay?.cutY} /></div></figure>}
             <figure>
-            {imagePreview && doc.target === "sprite" && <figcaption className="bg-[var(--rds-surface-panel)] text-xs">Tratamento</figcaption>}
+            {compareImage && <figcaption>Prévia do tratamento</figcaption>}
+            <div className={compareImage ? "rds-pixel-compare-canvas" : undefined}>
             <canvas
+              inert={!sourceReady}
               ref={canvasRef}
               data-testid="pixel-canvas"
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
+              onPointerCancel={() => { dragRef.current = null; setLassoPath(null); setPreview(null); }}
               onPointerLeave={() => setHover(null)}
               onWheel={(e) => {
                 if (!e.ctrlKey) return;
@@ -1127,7 +1265,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
               }}
               className={`${layerLocked && !tileMap && tool !== "select" && tool !== "picker" ? "cursor-not-allowed" : "cursor-crosshair"} [image-rendering:pixelated]`}
             />
-            </figure>
+            </div></figure>
           </div></div>
           <div className="flex items-center gap-3 px-1 text-[10px] text-[#94a3b8]" data-testid="pixel-status">
             <span>{hover ? `x ${hover[0]} · y ${hover[1]} · tile ${Math.floor(hover[0] / TILE)},${Math.floor(hover[1] / canvasTileHeight)}` : `${doc.width}×${canvasHeight} px · ${doc.width / TILE}×${canvasHeight / canvasTileHeight} tiles`}</span>
@@ -1136,9 +1274,10 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
                 cores neste tile {tileUnderCursor.colors}/15 · {tileUnderCursor.lines.length === 0 ? "vazio" : tileUnderCursor.lines.map((l) => `PAL${l}`).join("+")}
               </span>
             ) : null}
-            {selection ? <span>seleção {selection.w}×{selection.h} (Esc limpa)</span> : null}
+            {selection ? <span>seleção {selection.w}×{selection.h}{selectionMask ? " com máscara" : ""} (Esc limpa)</span> : null}
             {status ? <span className="text-[#f9e2af]">{status}</span> : null}
           </div>
+          <div ref={setProposalHost} />
           {/* Faixa de frames */}
           <div className="flex items-stretch gap-2 overflow-x-auto rounded-xl border border-[#313244] bg-[#111827] p-2" data-testid="pixel-frames">
             {doc.frames.map((f, i) => (
@@ -1159,15 +1298,15 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
         </div>
 
         {/* Coluna direita */}
-        <div ref={optionsRef} hidden={!optionsOpen} inert={Boolean(transparencyPreview)} aria-label="Opções da tarefa de edição" className={`${optionsOpen ? "flex" : "hidden"} min-h-0 flex-col gap-2 overflow-y-auto pr-1 text-xs text-[#cdd6f4]`}>
-          <PixelImagePanel hardware={report} binding={binding} previous={boundDocumentRef.current?.source === autoSourceIdentity ? boundDocumentRef.current.doc : undefined} onFrame={setFrameIndex} task={task} doc={doc} projectDir={projectDir} scope={editScope} primary={primary} assetLine={report.lineUsage[0]?.line ?? pixelLine(primary)} onPrimary={value => { setPrimary(value); setActiveLine(pixelLine(value)); }} originalAvailable={Boolean(originalPath)} onReconvert={method => void reopenOriginal(method)}
+        <div ref={optionsRef} hidden={!optionsOpen} inert={Boolean(transparencyPreview)} aria-label="Opções da tarefa de edição" className={`rds-pixel-properties ${optionsOpen ? "flex" : "hidden"} min-h-0 flex-col gap-2 overflow-y-auto pr-1 text-xs text-[#cdd6f4]`}>
+          <PixelImagePanel proposalHost={task === "colors" ? proposalHost : null} hardware={report} binding={binding} previous={boundDocumentRef.current?.source === autoSourceIdentity ? boundDocumentRef.current.doc : undefined} onFrame={setFrameIndex} task={task} doc={doc} projectDir={projectDir} scope={editScope} primary={primary} activeLine={activeLine} assetLine={report.lineUsage[0]?.line ?? pixelLine(primary)} onPrimary={value => { setPrimary(value); setActiveLine(pixelLine(value)); }} originalAvailable={Boolean(originalPath)} onReconvert={method => void reopenOriginal(method)}
             onCommit={(next, base, separate) => { if (docRef.current !== base) { setStatus("A imagem mudou. Gere uma nova prévia; seu trabalho foi preservado."); return; } commit(separate && source?.autoOpen ? copyPixelDoc(next) : next); if (!enabledPixelPalettes(next).includes(activeLine)) { const line = enabledPixelPalettes(next)[0]; setActiveLine(line); setPrimary(packPixel(line, 1)); setSecondary(packPixel(line, 2)); setEditingSlot(null); } setImagePreview(null); setIsolation(null); }}
-            onPreview={(next) => { if (!transparencyPreview) setImagePreview(next); }}
-            onSelectLayer={setLayerIndex} onSelectTool={chooseTool} onSelection={setSelection} onIsolation={setIsolation}
+            onPreview={(next, overlay) => { if (!transparencyPreview) { setImagePreview(next); setPreviewOverlay(overlay ?? null); } }}
+            onSelectLayer={setLayerIndex} onSelectTool={next => { if (next === "select") setSelectionMode("rect"); chooseTool(next); }} onSelection={setSelection} onIsolation={setIsolation}
             tolerance={backgroundTolerance} onTolerance={setBackgroundTolerance} allFrames={allImageFrames} onAllFrames={setAllImageFrames}
             tileMap={tileMap} onTileMap={setTileMap} tileView={tileView} onTileView={setTileView} tiles={tileReuse} selectedTile={selectedTile}
             onTileTransform={type => { if (!selection) return; const cel = type === "rotate" ? rotateCel(canvasCel, doc.width, canvasHeight, selection) : flipCel(canvasCel, doc.width, canvasHeight, type === "h", selection); commit(replaceCel(doc, frame, layer, guardTiles(cel))); }} />
-          <Section title={imagePreview ? "Antes de aplicar" : "Prévia"}>
+          <Section title="Prévia" priority={task !== "colors"}>
             <div className="flex items-center justify-center rounded bg-[repeating-conic-gradient(#1e2433_0_25%,#272e40_0_50%)] bg-[length:12px_12px] p-2">
               <canvas ref={previewRef} data-testid="pixel-preview" className="max-h-48 max-w-full [image-rendering:pixelated]" />
             </div>
@@ -1194,7 +1333,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
             </>}
           </Section>
 
-          <Section title="Paletas · escolha uma cor" priority={task === "colors"}>
+          <Section title="Paleta do recurso" priority={task === "colors"}>
             <p className="mb-1 text-[#a6adc8]">{paletteLines.length} paleta(s) neste recurso · contagem de todos os quadros e camadas. A posição 0 é transparente. Os outros quadrados são cores disponíveis para pintar; a contagem mostra apenas as usadas.</p>
             <div className="flex flex-col gap-1" data-testid="pixel-palettes">
               {doc.palettes.map((palette, line) => {
@@ -1250,6 +1389,29 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
                 );
               })}
             </div>
+            {onOpenPalettes && <button type="button" className="rds-authoring-button" onClick={onOpenPalettes}>Biblioteca de paletas</button>}
+            <details className="mt-2 rounded border border-[var(--rds-border-subtle)] p-2">
+              <summary className="cursor-pointer font-semibold">Rampa de sombreamento · PAL{activeLine}</summary>
+              <form key={`${activeLine}:${doc.colorRamps?.[activeLine]?.join(",") ?? ""}`} className="grid gap-1" onSubmit={e => {
+                e.preventDefault();
+                const text = String(new FormData(e.currentTarget).get("slots")).trim();
+                const slots = text ? text.split(/[ ,]+/).map(Number) : [];
+                if (text && (slots.length < 2 || new Set(slots).size !== slots.length || slots.some(slot => !Number.isInteger(slot) || slot < 1 || slot > 15))) {
+                  setStatus("Informe pelo menos dois índices diferentes entre 1 e 15, do escuro ao claro.");
+                  return;
+                }
+                const ramps = { ...doc.colorRamps };
+                if (slots.length) ramps[activeLine] = slots; else delete ramps[activeLine];
+                commit({ ...doc, colorRamps: Object.keys(ramps).length ? ramps : undefined });
+                setStatus(slots.length ? "Rampa salva no recurso." : "Rampa personalizada removida.");
+              }}>
+                <label>Índices do escuro ao claro
+                  <input className="rds-authoring-input w-full" name="slots" placeholder="3, 7, 12" defaultValue={doc.colorRamps?.[activeLine]?.join(", ")} />
+                </label>
+                <span>Índices fora da rampa são preservados. Campo vazio restaura a ordem por luminância.</span>
+                <button type="submit" className="rds-authoring-button">Salvar rampa</button>
+              </form>
+            </details>
             <button type="button" data-testid="pixel-show-all-palettes" aria-expanded={showAllPalettes} onClick={() => setShowAllPalettes(!showAllPalettes)} className="mt-1 rounded border border-[#313244] px-2 py-1">{showAllPalettes ? "Fechar bancos disponíveis" : "Adicionar outra paleta"}</button>
             <button type="button" className="mt-1 rounded border border-[#313244] px-2 py-1" onClick={() => { setActiveLine(pixelLine(primary)); setEditingSlot(pixelIndex(primary) || 1); }}>Editar cor selecionada</button>
             <p className="mt-1 text-[#a6adc8]">Cada tile 8×8 usa uma paleta. O PNG deste recurso sai com uma paleta; em Cores e filtros, Unificar paletas prepara as cores extras para salvar com prévia.</p>
@@ -1345,6 +1507,12 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
             {savedPath ? <p className="mt-1 break-all text-[#a6e3a1]">{savedPath}</p> : null}
           </Section>
         </div>
+      </div>
+      <p data-testid="pixel-save-state" role="status" className="shrink-0 px-1 text-[10px] text-[#a6adc8]">
+        {imagePreview ? "Prévia não aplicada · use Aplicar ou Cancelar no painel da imagem antes de salvar." : isSaved ? `PNG e documento salvos: ${savedPath}.` : "Pixels pendentes · mantidos nesta sessão ao trocar de ferramenta. Salve antes de fechar o aplicativo."}
+        {" "}{source?.autoOpen ? "Salvar recurso atualiza os usos compartilhados. Salvar cópia e alterações na estrutura do atlas usam outro recurso para esta instância. Ctrl+Z recupera edições desta sessão." : sourceDocument ? "Salvar atualiza este documento no projeto. Outros objetos podem usar o mesmo recurso. Renomeie para gravar outra cópia." : "Salvar grava este documento no projeto. A imagem de origem permanece preservada. Aplique a cópia à cena quando desejar."}
+      </p>
+
       </div>
     </div>
   );

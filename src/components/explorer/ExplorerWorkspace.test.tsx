@@ -228,6 +228,23 @@ describe("ExplorerWorkspace", () => {
     expect(container.querySelector("[data-testid='explorer-selection-source']")?.textContent).toContain("assets canônicos");
   });
 
+  it("keeps the gallery selection when switching to the file tree and restores auto zoom", async () => {
+    const selector = "[data-testid='explorer-asset-assets/sprites/hero.png']";
+    await act(async () => { container.querySelector<HTMLButtonElement>(selector)!.click(); await flush(); });
+    expect(container.querySelector("[data-testid='explorer-gallery']")).not.toBeNull();
+    expect(container.querySelector("[data-testid='explorer-file-properties']")?.textContent).toContain("hero.png");
+    const stage = container.querySelector("[data-testid='explorer-image-stage']");
+    expect(stage?.getAttribute("data-zoom")).toBe("auto");
+    await act(async () => findButton(container, "1×").click());
+    expect(stage?.getAttribute("data-zoom")).toBe("manual");
+    await act(async () => findButton(container, "Auto").click());
+    expect(stage?.getAttribute("data-zoom")).toBe("auto");
+    await act(async () => findButton(container, "Lista").click());
+    expect(container.querySelector("[data-testid='explorer-gallery']")).toBeNull();
+    expect(container.querySelector(selector)).not.toBeNull();
+    expect(container.querySelector("[data-testid='explorer-file-properties']")?.textContent).toContain("hero.png");
+  });
+
   it("opens an unused image as a file while keeping the previous scene selection for return", async () => {
     const scene: Scene = {
       scene_id: "main", background_layers: [], collision_map: null,

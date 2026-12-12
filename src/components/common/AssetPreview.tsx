@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 
 import {
   type AssetVisualLoadStatus,
@@ -14,6 +14,9 @@ type AssetPreviewProps = {
   projectDir?: string | null;
   relativePath?: string | null;
   imageClassName: string;
+  imageStyle?: CSSProperties;
+  eager?: boolean;
+  onImageSize?: (width: number, height: number) => void;
   fallbackClassName: string;
   fallbackLabel?: string;
   pixelated?: boolean;
@@ -31,6 +34,9 @@ export default function AssetPreview({
   projectDir,
   relativePath,
   imageClassName,
+  imageStyle,
+  eager = false,
+  onImageSize,
   fallbackClassName,
   fallbackLabel,
   pixelated = false,
@@ -41,6 +47,7 @@ export default function AssetPreview({
   onStatusChange,
   onVisualStateChange,
 }: AssetPreviewProps) {
+  const imageRef = useRef<HTMLImageElement>(null);
   const statusCallbackRef = useRef<AssetPreviewProps["onStatusChange"]>(onStatusChange);
   const visualStateCallbackRef = useRef<AssetPreviewProps["onVisualStateChange"]>(onVisualStateChange);
 
@@ -65,6 +72,15 @@ export default function AssetPreview({
     legacyFallback,
     legacyFallbackDetail,
   });
+
+  useEffect(() => {
+    const image = imageRef.current;
+    if (previewStatus === "loading" && image?.complete && image.naturalWidth > 0) {
+      // Cached images may finish before the source effect sets the loading state.
+      setLoaded();
+      onImageSize?.(image.naturalWidth, image.naturalHeight);
+    }
+  }, [src, previewStatus, setLoaded, onImageSize]);
 
   useEffect(() => {
     statusCallbackRef.current?.(previewStatus);
@@ -101,16 +117,20 @@ export default function AssetPreview({
         </div>
       ) : null}
       <img
+        ref={imageRef}
         data-testid={testId}
         data-visual-state={visualState.kind}
         src={src}
         alt={alt}
-        loading="lazy"
+        loading={eager ? "eager" : "lazy"}
         draggable={false}
-        onLoad={setLoaded}
+        onLoad={(event) => {
+          setLoaded();
+          onImageSize?.(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight);
+        }}
         onError={setFailed}
         className={`${imageClassName} ${previewStatus === "loading" ? "opacity-25" : ""}`}
-        style={pixelated ? { imageRendering: "pixelated" } : undefined}
+        style={{ imageRendering: pixelated ? "pixelated" : undefined, ...imageStyle }}
       />
     </div>
   );

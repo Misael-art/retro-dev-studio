@@ -1,5 +1,5 @@
 import Icon from "../common/Icon";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import AssetPreview from "../common/AssetPreview";
 import { CGraphPanel } from "./CGraphPanel";
 import ReplaceLinkedAtlasPanel from "./ReplaceLinkedAtlasPanel";
@@ -19,6 +19,9 @@ import { listenToProjectAssetChanges } from "../../core/ipc/projectWatcherServic
 import { hydrateSceneResult, persistActiveScene } from "../../core/scenePersistence";
 import { useEditorStore } from "../../core/store/editorStore";
 import { buildTilemapAuthoringBrush } from "../../core/entityAuthoring";
+import { nativeAnimationNames } from "../../core/characterTimeline";
+import { useSceneAttentionStore } from "../../core/sceneAttentionStore";
+import { resolveProjectAssetPreviewSrc } from "../../core/pathUtils";
 import { collectAssetReferences } from "../tools/assetBrowserModel";
 
 function describeError(error: unknown): string {
@@ -29,6 +32,7 @@ interface ExplorerWorkspaceProps {
   adapterDocument?: ReactNode;
   onSelectionChange?: (label: string | null) => void;
   onOpenSceneEditor?: () => void;
+  onOpenElements?: () => void;
 }
 
 interface LegacyIndexSection {
@@ -202,13 +206,84 @@ function AssetTreeBranch({
   );
 }
 
+type AssetCategory = "Todos" | "Sprites" | "Fundos" | "Tilesets" | "Áudio" | "Outros";
+const ASSET_CATEGORIES: AssetCategory[] = ["Todos", "Sprites", "Fundos", "Tilesets", "Áudio", "Outros"];
+const GALLERY_PAGE = 36;
+
+function assetCategory(asset: ProjectAssetEntry): Exclude<AssetCategory, "Todos"> {
+  if (asset.kind === "audio") return "Áudio";
+  const path = asset.relative_path.replace(/\\/g, "/");
+  if (/(?:^|\/)(?:backgrounds|scenery)\//i.test(path)) return "Fundos";
+  if (/(?:^|\/)(?:tilesets|tilemaps)\//i.test(path) || asset.sgdk_resource?.resource_kind === "TILESET") return "Tilesets";
+  return asset.kind === "image" ? "Sprites" : "Outros";
+}
+
+function AssetGalleryThumbnail({ asset, projectDir, sprite }: {
+  asset: ProjectAssetEntry;
+  projectDir: string;
+  sprite?: NonNullable<ProjectAssetEntry["sgdk_resource"]>["sprite"];
+}) {
+  const frame = asset.sgdk_resource?.sprite ?? sprite;
+  const scale = frame && frame.frame_width > 0 && frame.frame_height > 0
+    ? Math.min(3, 96 / frame.frame_width, 76 / frame.frame_height) : 1;
+  const crop = frame && asset.image_width && asset.image_height && frame.frame_width > 0 && frame.frame_height > 0
+    ? { width: frame.frame_width * scale, height: frame.frame_height * scale } : undefined;
+  return <div className={crop ? "rds-resource-frame" : "contents"} style={crop}>
+    <AssetPreview projectDir={projectDir} relativePath={asset.relative_path} alt="" eager pixelated
+      imageClassName={crop ? "max-w-none max-h-none" : "h-20 w-full object-contain"} fallbackClassName="p-2 text-xs"
+      imageStyle={crop ? { width: asset.image_width! * scale, height: asset.image_height! * scale } : undefined} />
+  </div>;
+}
+
+function AssetImageStage({ asset, projectDir }: { asset: ProjectAssetEntry; projectDir: string }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<[number, number] | null>(
+    asset.image_width && asset.image_height ? [asset.image_width, asset.image_height] : null
+  );
+  const [area, setArea] = useState<[number, number]>([0, 0]);
+  const [manual, setManual] = useState<number | null>(null);
+  useEffect(() => {
+    const stage = frame.current;
+    if (!stage) return;
+    const measure = () => setArea([stage.clientWidth, stage.clientHeight]);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, []);
+  const fit = size && area[0] > 24 && area[1] > 24 ? Math.min((area[0] - 24) / size[0], (area[1] - 24) / size[1]) : null;
+  const scale = manual ?? (fit && fit >= 1 ? Math.floor(fit) : fit);
+  const step = (delta: number) => setManual(Math.max(1, Math.min(32, Math.floor(scale ?? 1) + delta)));
+  return <>
+    <div ref={frame} className="rds-explorer-image-stage" data-testid="explorer-image-stage" data-zoom={manual === null ? "auto" : "manual"}>
+      <div className="rds-explorer-image-centering">
+        <AssetPreview projectDir={projectDir} relativePath={asset.relative_path} alt={asset.relative_path}
+          testId="explorer-image-preview" imageClassName="object-contain" eager pixelated
+          imageStyle={size && scale ? { width: Math.round(size[0] * scale), height: Math.round(size[1] * scale), maxWidth: "none" } : { maxHeight: 200 }}
+          onImageSize={(width, height) => { if (width && height) setSize([width, height]); }}
+          fallbackClassName="p-4 text-center text-xs" />
+      </div>
+    </div>
+    <div className="flex shrink-0 flex-wrap items-center gap-1" aria-label="Zoom da prévia">
+      <button type="button" className="rds-authoring-button" data-testid="explorer-zoom-auto" aria-pressed={manual === null} onClick={() => setManual(null)}>Auto</button>
+      <button type="button" className="rds-authoring-button" aria-pressed={manual === 1} onClick={() => setManual(1)}>1×</button>
+      <button type="button" className="rds-authoring-button" aria-label="Diminuir zoom da imagem" onClick={() => step(-1)}>−</button>
+      <button type="button" className="rds-authoring-button" aria-label="Aumentar zoom da imagem" onClick={() => step(1)}>+</button>
+      {scale !== null && <span className="px-2 text-xs">{Math.round(scale * 100)}%</span>}
+    </div>
+  </>;
+}
+
 export default function ExplorerWorkspace({
   adapterDocument,
   onSelectionChange,
   onOpenSceneEditor,
+  onOpenElements,
 }: ExplorerWorkspaceProps) {
   const {
     activeProjectDir,
+    activeTarget,
     activeScenePath,
     activeScene,
     sceneRevision,
@@ -240,11 +315,34 @@ export default function ExplorerWorkspace({
   const [switchingScene, setSwitchingScene] = useState(false);
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
 
-  const assetTree = useMemo(() => buildAssetTree(assets), [assets]);
+  const [view, setView] = useState<"gallery" | "list">("gallery");
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<AssetCategory>("Todos");
+  const [galleryLimit, setGalleryLimit] = useState(GALLERY_PAGE);
+  const visibleAssets = useMemo(() => {
+    const match = query.trim().toLocaleLowerCase();
+    return assets.filter(asset => (category === "Todos" || category === assetCategory(asset))
+      && asset.relative_path.toLocaleLowerCase().includes(match));
+  }, [assets, category, query]);
+  const assetTree = useMemo(() => buildAssetTree(visibleAssets), [visibleAssets]);
   const assetReferences = useMemo(() => collectAssetReferences(activeScene, activeScenePath), [activeScene, activeScenePath]);
+  const spritesByAsset = useMemo(() => {
+    const sprites = new Map<string, NonNullable<ProjectAssetEntry["sgdk_resource"]>["sprite"]>();
+    for (const entity of activeScene?.entities ?? []) {
+      const sprite = entity.components.sprite;
+      if (sprite?.asset && !sprites.has(sprite.asset)) sprites.set(sprite.asset, sprite);
+    }
+    return sprites;
+  }, [activeScene]);
   const selectedAssetUses = selection?.kind === "asset" ? assetReferences.get(selection.asset.relative_path) ?? [] : [];
   const selectableUses = selectedAssetUses.filter((use) => activeScene?.entities.some((entity) => entity.entity_id === use.entityId));
   const chosenUse = selectableUses.length === 1 ? selectableUses[0] : selectableUses[selectedUseIndex] ?? null;
+  const linkedEntity = activeScene?.entities.find(entity => entity.entity_id === chosenUse?.entityId);
+  const linkedSprite = linkedEntity?.components.sprite;
+  const linkedAnimations = nativeAnimationNames(linkedSprite, activeTarget, projectSourceKind);
+  const firstAnimation = linkedAnimations[0] ?? Object.entries(linkedSprite?.animations ?? {})
+    .find(([, animation]) => Array.isArray(animation.mugen_frames) && animation.frames.length > 0)?.[0];
+  const linkedPalette = linkedSprite ? activeScene?.palettes?.find(palette => palette.slot === linkedSprite.palette_slot) : undefined;
   const isLegacyOverlayProject = projectSourceKind === "external_sgdk" && Boolean(projectLegacyIndex);
   useEffect(() => {
     if (!explorerAssetPath) return;
@@ -509,7 +607,7 @@ export default function ExplorerWorkspace({
       return;
     }
     setArtStudioAssetPath(selection.asset.relative_path);
-    openStudioEditor({ focus: { task: "character", entityId: entity?.components.sprite ? entity.entity_id : null } });
+    openStudioEditor({ focus: { task: "pixels", entityId: entity?.components.sprite ? entity.entity_id : null } });
   }
 
   function openSelectedAssetUse(task: "scene" | "actions") {
@@ -520,12 +618,19 @@ export default function ExplorerWorkspace({
     if (task === "scene") setEditorMode("select");
   }
 
+  function selectAsset(asset: ProjectAssetEntry) {
+    setSelection({ kind: "asset", asset });
+    setExplorerAssetPath(asset.relative_path);
+    setSelectedUseIndex(-1);
+    setShowUses(false);
+  }
+
   const sceneCount = scenes.length;
   const legacyCount = legacySections.reduce((count, section) => count + section.files.length, 0);
   const selectedAssetPath = selection?.kind === "asset" ? selection.asset.relative_path : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#09090b]">
+    <div className="rds-explorer flex h-full min-h-0 flex-col bg-[var(--rds-surface-panel)]" data-testid="explorer-workspace">
       <div role="group" aria-label="Catálogo do projeto" className="flex items-center justify-between gap-2 border-b border-[#27272a] px-3 py-1">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2">
@@ -560,9 +665,26 @@ export default function ExplorerWorkspace({
         </button>
       </div>
 
-      <div className="grid min-h-0 flex-1 gap-0 xl:grid-cols-[minmax(180px,30%)_minmax(0,1fr)]">
-        <aside className="min-h-0 overflow-auto border-r border-[#27272a] bg-[#0b1120]">
-          <div className="space-y-4 p-3">
+      <div className="rds-explorer-layout">
+        <aside className="rds-explorer-library" aria-label="Biblioteca do projeto">
+          <div className="flex flex-col gap-3 p-3">
+            {!adapterDocument && <div className="grid gap-2">
+              <label className="text-xs font-semibold" htmlFor="explorer-search">Arquivos</label>
+              <input type="search" id="explorer-search" placeholder="Buscar arquivo…" value={query}
+                className="rounded border border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)] p-2 text-sm"
+                onChange={event => { setQuery(event.target.value); setGalleryLimit(GALLERY_PAGE); }} />
+              <div className="grid grid-cols-2 gap-1" aria-label="Vista dos arquivos" role="group">
+                <button type="button" className="rds-authoring-button" aria-pressed={view === "gallery"} onClick={() => setView("gallery")}>Galeria</button>
+                <button type="button" className="rds-authoring-button" aria-pressed={view === "list"} onClick={() => setView("list")}>Lista</button>
+              </div>
+              <div className="flex flex-wrap gap-1" aria-label="Tipos de arquivo" role="group">
+                {ASSET_CATEGORIES.map(type => <button key={type} type="button" className="rds-authoring-button"
+                  aria-pressed={category === type} onClick={() => { setCategory(type); setGalleryLimit(GALLERY_PAGE); }}>{type}</button>)}
+              </div>
+              {onOpenElements && <button type="button" className="rds-authoring-button justify-self-start" onClick={onOpenElements}>
+                <Icon name="grid" size={14} /> Paleta de elementos
+              </button>}
+            </div>}
             {isLegacyOverlayProject ? (
               <section
                 data-testid="legacy-host-summary"
@@ -618,9 +740,9 @@ export default function ExplorerWorkspace({
               </section>
             ) : null}
 
-            <section className="rounded-2xl border border-[#1f2937] bg-[#0f172a]/60 p-3">
-              <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#7dd3fc]">
-                Scenes
+            <section className={`rounded border border-[var(--rds-border-default)] p-2 ${view === "gallery" && !adapterDocument ? "order-2" : ""}`}>
+              <div className="mb-2 text-xs font-semibold">
+                Cenas
               </div>
               <div className="space-y-1">
                 {adapterDocument && activeScene ? <button type="button" onClick={onOpenSceneEditor} className="w-full rounded-lg px-2 py-1 text-left text-[#cdd6f4]">{activeScene.display_name}</button> : scenes.length > 0 ? (
@@ -658,31 +780,29 @@ export default function ExplorerWorkspace({
               </div>
             </section>
 
-            <section className="rounded-2xl border border-[#1f2937] bg-[#0f172a]/60 p-3">
-              <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#cba6f7]">
-                Assets
-              </div>
-              <div className="space-y-1">
-                {adapterDocument ? <span className="break-all px-2 font-mono text-xs text-[#cdd6f4]">src/duel_mirror_round.inc</span> : assets.length > 0 ? (
-                  <AssetTreeBranch
-                    node={assetTree}
-                    collapsed={collapsedFolders}
-                    selectedPath={selectedAssetPath}
-                    onToggle={toggleFolder}
-                    onSelect={(asset) => {
-                      setSelection({ kind: "asset", asset });
-                      setExplorerAssetPath(asset.relative_path);
-                      setSelectedUseIndex(-1);
-                      setShowUses(false);
-                    }}
-                    depth={0}
-                  />
-                ) : (
-                  <div className="rounded-xl border border-dashed border-[#334155] px-3 py-4 text-[11px] text-[#64748b]">
-                    Sem assets canonicos no projeto.
+            <section className={view === "gallery" && !adapterDocument ? "order-1" : ""} aria-label="Recursos do projeto">
+              {adapterDocument ? <span className="break-all px-2 font-mono text-xs">src/duel_mirror_round.inc</span>
+                : visibleAssets.length === 0 ? <p className="p-2 text-xs">Nenhum arquivo para estes filtros.</p>
+                : view === "gallery" ? <>
+                  <div className="rds-explorer-gallery" data-testid="explorer-gallery">
+                    {visibleAssets.slice(0, galleryLimit).map(asset => (
+                      <button key={asset.relative_path} type="button" className="rds-explorer-asset-card"
+                        data-testid={`explorer-asset-${asset.relative_path}`} aria-pressed={asset.relative_path === selectedAssetPath}
+                        onClick={() => selectAsset(asset)} title={asset.relative_path}>
+                        <span className="rds-explorer-thumbnail" aria-hidden="true">
+                          {asset.kind === "image" && activeProjectDir ? (
+                            <AssetGalleryThumbnail asset={asset} projectDir={activeProjectDir} sprite={spritesByAsset.get(asset.relative_path)} />
+                          ) : <Icon name={asset.kind === "audio" ? "music" : "studio-files"} size={31} />}
+                        </span>
+                        <span className="block w-full truncate font-semibold">{asset.relative_path.split("/").pop()}</span>
+                        <span className="block text-[var(--rds-text-secondary)]">{assetCategory(asset)}</span>
+                      </button>
+                    ))}
                   </div>
-                )}
-              </div>
+                  {visibleAssets.length > galleryLimit && <button type="button" className="rds-authoring-button mt-2"
+                    onClick={() => setGalleryLimit(limit => limit + GALLERY_PAGE)}>Mostrar mais</button>}
+                </> : <AssetTreeBranch node={assetTree} collapsed={collapsedFolders} selectedPath={selectedAssetPath}
+                  onToggle={toggleFolder} onSelect={selectAsset} depth={0} />}
             </section>
 
             {legacySections.length > 0 ? (
@@ -727,8 +847,8 @@ export default function ExplorerWorkspace({
           </div>
         </aside>
 
-        <section className="min-h-0 overflow-auto bg-[radial-gradient(circle_at_top,rgba(30,41,59,0.35),transparent_45%),linear-gradient(180deg,#09090b,#111827)]">
-          <div className="min-h-full p-4">
+        <section className="rds-explorer-content">
+          <div className={selection?.kind === "asset" ? "h-full min-h-0" : "min-h-full p-4"}>
             {error ? (
               <div className="rounded-2xl border border-[#f38ba8]/35 bg-[#f38ba8]/10 px-4 py-3 text-[12px] text-[#fecdd3]">
                 {error}
@@ -798,94 +918,102 @@ export default function ExplorerWorkspace({
               </div>
             ) : null}
 
-            {selection?.kind === "asset" ? (
-              <div className="space-y-4">
-                <div className="rounded-3xl border border-[#1f2937] bg-[#0b1120]/70 p-5">
-                  <div className="flex flex-wrap items-start gap-5">
-                    <div className="flex h-48 w-full max-w-[260px] items-center justify-center overflow-hidden rounded-2xl border border-[#1f2937] bg-[#030712]">
-                      {selection.asset.kind === "image" ? (
-                        <AssetPreview
-                          absolutePath={selection.asset.absolute_path}
-                          alt={selection.asset.relative_path}
-                          imageClassName="h-full w-full object-contain"
-                          fallbackClassName="flex h-full w-full items-center justify-center text-[11px] font-semibold uppercase tracking-[0.2em] text-[#7dd3fc]"
-                          fallbackLabel="Preview"
-                          pixelated
-                        />
-                      ) : (
-                        <span className="text-[12px] font-semibold uppercase tracking-[0.2em] text-[#7dd3fc]">
-                          {selection.asset.kind}
-                        </span>
+            {selection?.kind === "asset" && (
+              <div className="rds-explorer-asset-layout">
+                <section className="rds-explorer-file-preview" aria-label="Prévia do arquivo">
+                  <div>
+                    <h2 className="break-words text-lg font-semibold">{selection.asset.relative_path.split("/").pop()}</h2>
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {selection.asset.kind === "image" && (
+                        <button type="button" data-testid="explorer-edit-asset" onClick={openSelectedAssetInArt}
+                          disabled={selectableUses.length > 1 && !chosenUse} className="rds-authoring-button"
+                          title={selectableUses.length > 1 && !chosenUse ? "Escolha uma instância em Propriedades do arquivo." : undefined}>
+                          <Icon name="brush" size={15} /> {linkedEntity?.components.tilemap ? "Editar tilemap" : "Editar em Pixels"}
+                        </button>
                       )}
-                    </div>
-
-                    <div className="min-w-[min(100%,20rem)] flex-1">
-                      <div className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#cba6f7]">
-                        Asset
-                      </div>
-                      <h2 className="mt-2 text-xl font-semibold text-[#f8fafc]">
-                        {selection.asset.relative_path.split("/").pop() ?? selection.asset.relative_path}
-                      </h2>
-                      <p
-                        data-testid="explorer-selection-source"
-                        className="mt-3 text-[11px] text-[#94a3b8]"
-                      >
-                        Origem:{" "}
-                        <span className="font-semibold text-[#e4e4e7]">
-                          {isLegacyOverlayProject ? "assets canônicos do overlay" : "projeto canônico"}
-                        </span>
-                      </p>
-                      <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[12px]">
-                        <dt className="text-[#64748b]">Caminho</dt>
-                        <dd className="break-all font-mono text-[#e4e4e7]">{selection.asset.relative_path}</dd>
-                        <dt className="text-[#64748b]">Tipo</dt>
-                        <dd className="text-[#e4e4e7]">{selection.asset.kind}</dd>
-                        <dt className="text-[#64748b]">Origem</dt>
-                        <dd className="break-all font-mono text-[#94a3b8]">{selection.asset.absolute_path}</dd>
-                      </dl>
-                      <div className="mt-4 flex flex-wrap gap-2">
-                        {selection.asset.kind === "image" ? (
-                          <button type="button" data-testid="explorer-edit-asset" onClick={openSelectedAssetInArt} disabled={selectableUses.length > 1 && !chosenUse} className="rounded border border-[#cba6f7]/50 px-3 py-2 text-xs font-semibold disabled:opacity-40">
-                            {chosenUse && activeScene?.entities.some((entity) => entity.entity_id === chosenUse.entityId && entity.components.tilemap) ? "Editar tilemap" : chosenUse ? "Editar arte/animações" : "Editar imagem"}
-                          </button>
-                        ) : null}
-                        <button type="button" data-testid="explorer-view-uses" onClick={() => setShowUses((value) => !value)} className="rounded border border-[#313244] px-3 py-2 text-xs font-semibold">Ver usos ({selectedAssetUses.length})</button>
-                        {selectableUses.length > 0 ? (
-                          <button type="button" data-testid="explorer-view-in-scene" onClick={() => openSelectedAssetUse("scene")} disabled={!chosenUse} className="rounded border border-[#313244] px-3 py-2 text-xs font-semibold disabled:opacity-40">Ver na cena</button>
-                        ) : null}
-                        {chosenUse && activeScene?.entities.some((entity) => entity.entity_id === chosenUse.entityId && entity.components.logic) ? (
-                          <button type="button" data-testid="explorer-open-logic" onClick={() => openSelectedAssetUse("actions")} className="rounded border border-[#313244] px-3 py-2 text-xs font-semibold">Lógica do usuário</button>
-                        ) : null}
-                      </div>
-                      {selectableUses.length > 1 ? (
-                        <label className="mt-3 block text-xs" htmlFor="explorer-asset-use">Escolha a instância para editar ou localizar
-                          <select id="explorer-asset-use" data-testid="explorer-asset-use" value={selectedUseIndex} onChange={(event) => setSelectedUseIndex(Number(event.target.value))} className="mt-1 block w-full rounded border border-[#313244] bg-[#111827] p-2">
-                            <option value={-1}>Escolha uma instância</option>
-                            {selectableUses.map((use, index) => <option key={`${use.entityId}-${index}`} value={index}>{use.label}</option>)}
-                          </select>
-                        </label>
-                      ) : null}
-                      {showUses ? (
-                        <div data-testid="explorer-asset-uses" className="mt-3 rounded border border-[#313244] p-3 text-xs">
-                          {selectedAssetUses.length === 0 ? <p>Sem uso na cena ativa. O arquivo continua disponível para edição.</p> : (
-                            <ul className="space-y-1">
-                              {selectedAssetUses.map((use, index) => <li key={`${use.entityId}-${index}`}>{use.label}{use.positionLabel ? ` · ${use.positionLabel}` : ""}{use.entityId.startsWith("layer::") ? " · camada sem objeto selecionável" : ""}</li>)}
-                            </ul>
-                          )}
-                        </div>
-                      ) : null}
-                      {activeProjectDir && activeScene && selection.asset.kind === "image" ? (
-                        <ReplaceLinkedAtlasPanel
-                          key={JSON.stringify([activeProjectDir, activeScenePath, sceneRevision, selection.asset.relative_path, chosenUse?.entityId])}
-                          projectDir={activeProjectDir} scene={activeScene} assets={assets}
-                          asset={selection.asset.relative_path} chosen={chosenUse?.entityId}
-                        />
-                      ) : null}
+                      {linkedSprite && (
+                        <button type="button" data-testid="explorer-open-animate" className="rds-authoring-button"
+                          disabled={!firstAnimation} title={!firstAnimation ? "Este sprite ainda não tem animações disponíveis." : undefined}
+                          onClick={() => openStudioEditor({ focus: { task: "character", entityId: linkedEntity.entity_id, animation: firstAnimation } })}>
+                          <Icon name="play" size={15} /> Animar
+                        </button>
+                      )}
+                      {selectableUses.length > 0 && (
+                        <button type="button" data-testid="explorer-view-in-scene" className="rds-authoring-button"
+                          onClick={() => openSelectedAssetUse("scene")} disabled={!chosenUse}>Ver na cena</button>
+                      )}
+                      <button type="button" data-testid="explorer-view-uses" className="rds-authoring-button" aria-expanded={showUses}
+                        onClick={() => setShowUses(value => !value)}>Ver usos ({selectedAssetUses.length})</button>
                     </div>
                   </div>
-                </div>
+                  {selection.asset.kind === "image" && activeProjectDir ? (
+                    <AssetImageStage key={selection.asset.relative_path} asset={selection.asset} projectDir={activeProjectDir} />
+                  ) : (
+                    <div className="grid min-h-48 place-items-center rounded border border-[var(--rds-border-default)]">
+                      {selection.asset.kind === "audio" && activeProjectDir && /\.(?:wav|ogg|mp3|flac|m4a)$/i.test(selection.asset.relative_path)
+                        ? <audio aria-label="Ouvir arquivo" controls preload="none" src={resolveProjectAssetPreviewSrc(activeProjectDir, selection.asset.relative_path) ?? undefined} />
+                        : <p className="p-3 text-sm">Prévia indisponível para este formato.</p>}
+                    </div>
+                  )}
+                </section>
+                <aside className="rds-explorer-file-properties" data-testid="explorer-file-properties" aria-label="Propriedades do arquivo">
+                  <h3 className="border-b border-[var(--rds-border-default)] pb-2 text-sm font-semibold">Propriedades do arquivo</h3>
+                  <dl className="rds-explorer-metadata">
+                    <dt>Tipo</dt><dd>{linkedSprite ? "Atlas de sprite" : assetCategory(selection.asset)}</dd>
+                    {selection.asset.image_width && selection.asset.image_height ? <>
+                      <dt>Dimensões</dt><dd>{selection.asset.image_width} × {selection.asset.image_height} px</dd>
+                    </> : null}
+                    {linkedSprite && <>
+                      <dt>Célula</dt><dd>{linkedSprite.frame_width} × {linkedSprite.frame_height} px</dd>
+                    </>}
+                    <dt>Caminho</dt><dd className="break-all font-mono">{selection.asset.relative_path}</dd>
+                    <dt className="sr-only">Origem</dt>
+                    <dd data-testid="explorer-selection-source" className="col-span-2 break-all" title={selection.asset.absolute_path}>
+                      Origem: {isLegacyOverlayProject ? "assets canônicos do overlay" : "projeto canônico"}
+                    </dd>
+                  </dl>
+                  {linkedSprite && <>
+                    <h4 className="mt-4 text-xs font-semibold">Paleta vinculada · PAL {linkedSprite.palette_slot ?? 0}</h4>
+                    {linkedPalette && <div className="mt-2 flex flex-wrap gap-1" aria-label="Cores da paleta">
+                      {linkedPalette.colors.map((color, index) => <span key={index} className="size-4 rounded border border-[var(--rds-border-default)]"
+                        style={{ backgroundColor: color }} title={color} />)}
+                    </div>}
+                    <button type="button" className="rds-authoring-button mt-2" onClick={() => {
+                      openSelectedAssetUse("scene");
+                      useSceneAttentionStore.getState().requestPalettes();
+                    }}><Icon name="palette" size={14} /> Abrir paleta</button>
+                  </>}
+                  {selectableUses.length > 1 && (
+                    <label className="mt-4 grid gap-1 text-xs" htmlFor="explorer-asset-use">Instância usada nas ações
+                      <select id="explorer-asset-use" data-testid="explorer-asset-use" value={selectedUseIndex}
+                        onChange={event => setSelectedUseIndex(Number(event.target.value))} className="w-full rounded border border-[var(--rds-border-default)] p-2">
+                        <option value={-1}>Escolha uma instância</option>
+                        {selectableUses.map((use, index) => <option key={`${use.entityId}-${index}`} value={index}>{use.label}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  {showUses && (
+                    <div data-testid="explorer-asset-uses" className="mt-3 rounded border border-[var(--rds-border-default)] p-2 text-xs">
+                      {selectedAssetUses.length === 0 ? <p>Sem uso na cena ativa.</p> :
+                        <ul className="space-y-1">{selectedAssetUses.map((use, index) => <li key={`${use.entityId}-${index}`}>
+                          {use.label}{use.positionLabel ? ` · ${use.positionLabel}` : ""}
+                        </li>)}</ul>}
+                    </div>
+                  )}
+                  {linkedEntity?.components.logic && (
+                    <button type="button" data-testid="explorer-open-logic" className="rds-authoring-button mt-3"
+                      onClick={() => openSelectedAssetUse("actions")}>Lógica do objeto</button>
+                  )}
+                  {activeProjectDir && activeScene && selection.asset.kind === "image" && (
+                    <ReplaceLinkedAtlasPanel
+                      key={JSON.stringify([activeProjectDir, activeScenePath, sceneRevision, selection.asset.relative_path, chosenUse?.entityId])}
+                      projectDir={activeProjectDir} scene={activeScene} assets={assets}
+                      asset={selection.asset.relative_path} chosen={chosenUse?.entityId}
+                    />
+                  )}
+                </aside>
               </div>
-            ) : null}
+            )}
 
             {selection?.kind === "legacy" ? (
               <div className="space-y-4">

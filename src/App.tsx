@@ -181,6 +181,9 @@ import {
   normalizeTimelinePercent,
   placeScenePanels,
   readWorkspaceLayout,
+  readWorkspaceLayoutProfiles,
+  saveWorkspaceLayoutProfile,
+  type WorkspaceLayoutSnapshot,
   resolveWorkspaceShellConfig,
   fitWorkspaceLayout,
   type LayoutMap,
@@ -300,6 +303,12 @@ function ToolbarButton({
 }
 
 
+
+const DESKTOP_WINDOW_ACTIONS = [
+  { id: "minimize", method: "minimize", label: "Minimizar janela", icon: "minus" },
+  { id: "maximize", method: "toggleMaximize", label: "Maximizar ou restaurar janela", icon: "window-maximize" },
+  { id: "close", method: "close", label: "Fechar RetroDev Studio", icon: "close" },
+] as const satisfies readonly { id: string; method: "minimize" | "toggleMaximize" | "close"; label: string; icon: IconName }[];
 
 const LAYOUT_STORAGE_KEY = "retrodev-shell-saved-layout";
 
@@ -1725,6 +1734,11 @@ export default function App() {
   const [sceneDesk, setSceneDesk] = useState<SceneDeskPreferences>(() =>
     readWorkspaceLayout(localStorage.getItem(`${LAYOUT_STORAGE_KEY}::last-scene-desk`))?.scene ?? DEFAULT_SCENE_DESK
   );
+  const [canvasToolsHost] = useState(() => {
+    const host = document.createElement("div");
+    host.className = "contents";
+    return host;
+  });
   const [layoutNameDraft, setLayoutNameDraft] = useState<string | null>(null);
   const [propertiesDock, setPropertiesDock] = useState<"choose" | "drag" | null>(null);
   const propertiesDrag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
@@ -2040,6 +2054,9 @@ export default function App() {
     WORKSPACE_ITEMS.find((workspace) => workspace.id === activeWorkspace) ?? WORKSPACE_ITEMS[0];
   const shellConfig = resolveWorkspaceShellConfig(activeWorkspace, shellWidth);
   const layoutKey = workspaceLayoutKey(activeWorkspace, shellDensity);
+  const profilesKey = `${LAYOUT_STORAGE_KEY}::profiles::${activeWorkspace}`;
+  const serializedLayoutProfiles = localStorage.getItem(profilesKey);
+  const savedProfiles = useMemo(() => readWorkspaceLayoutProfiles(serializedLayoutProfiles), [serializedLayoutProfiles]);
   const compactShell = shellWidth < 960;
   const propertiesLeft = activeWorkspace === "scene" && sceneDesk.propertiesLeft;
   const projectPaneAvailable = activeWorkspace === "scene" && !focusedShell && !showProjectWizard;
@@ -2051,7 +2068,7 @@ export default function App() {
   const sceneDocks = activeWorkspace === "scene" && !focusedShell ? sceneDesk.docks : undefined;
   const projectDockVisible = !sceneDocks || (["project", "layers"] as const).some((panel) => {
     const target = sceneDocks.destinations[panel];
-    return target === "floating" || (target !== "hidden" && !sceneDocks.collapsed.includes(target)
+    return target === "floating" || (target !== "hidden" && target !== "inline" && !sceneDocks.collapsed.includes(target)
       && sceneDocks.active[target] === panel);
   });
   const floating = useFloatingStudioPanels(useCallback((reason: string) => {
@@ -2131,8 +2148,8 @@ export default function App() {
   ) {
     if (sceneDocks) setSceneDesk((current) => {
       if (!current.docks) return current;
-      const target = current.docks.destinations.properties;
-      return { ...current, docks: moveSceneDockPanel(current.docks, "properties", target === "hidden" ? "right" : target) };
+      const target = current.docks.destinations.tools;
+      return { ...current, docks: moveSceneDockPanel(current.docks, "tools", target === "hidden" ? "right" : target) };
     });
     setRightPanelMode("tools");
     setToolPanelActive(activeTool);
@@ -2149,6 +2166,15 @@ export default function App() {
     setActiveWorkspace("debug");
     openToolsWorkspace("reverse", "debug", true);
   }, [rexBridgeRequest]);
+
+  function openPropertiesWorkspace() {
+    setRightPanelMode("inspector");
+    if (sceneDocks) setSceneDesk((current) => {
+      if (!current.docks) return current;
+      const target = current.docks.destinations.properties;
+      return { ...current, docks: moveSceneDockPanel(current.docks, "properties", target === "hidden" ? "right" : target) };
+    });
+  }
 
   function openRuntimeSetupForIssue() {
     setActiveWorkspace("debug");
@@ -2426,6 +2452,13 @@ export default function App() {
   }
 
   function moveProperties() {
+    if (sceneDocks) {
+      const side = sceneDocks.destinations.properties === "left" ? "right" : "left";
+      setSceneDesk((current) => current.docks
+        ? { ...current, docks: moveSceneDockPanel(current.docks, "properties", side) }
+        : current);
+      return;
+    }
     const previous = getCurrentLayout() ?? getRememberedLayout();
     rememberLayout(layoutWithProjectWidth(previous));
     setSceneDesk((current) => ({ ...current, propertiesLeft: !current.propertiesLeft }));
@@ -2494,7 +2527,9 @@ export default function App() {
     const current = !focusedShell && getCurrentLayout();
     const layout = current ? layoutWithProjectWidth(current) : getRememberedLayout();
     const savedName = name?.trim().slice(0, 60) || readWorkspaceLayout(localStorage.getItem(layoutKey))?.name || "Minha disposição";
-    localStorage.setItem(layoutKey, JSON.stringify({ layout, scene: sceneDesk, name: savedName, timelinePercent: timelineShareRef.current }));
+    const snapshot = { layout, scene: sceneDesk, name: savedName, timelinePercent: timelineShareRef.current };
+    localStorage.setItem(layoutKey, JSON.stringify(snapshot));
+    localStorage.setItem(profilesKey, JSON.stringify(saveWorkspaceLayoutProfile(savedProfiles, snapshot)));
     logMessage("success", `[Layout] ${savedName} salva para a densidade ${shellDensity}.`);
   }
 
@@ -2506,8 +2541,19 @@ export default function App() {
       logMessage("warn", "[Layout] Nenhum layout salvo neste host.");
       return;
     }
+    restoreLayoutProfile(saved);
+  }
+
+  function restoreLayoutProfile(saved: WorkspaceLayoutSnapshot) {
+    localStorage.setItem(layoutKey, JSON.stringify(saved));
     rememberLayout(saved.layout, activeWorkspace === "scene" && saved.scene.propertiesLeft);
     if (activeWorkspace === "scene") {
+      setProjectPeek(false);
+      setRightPanelMode("inspector");
+      if (saved.scene.docks) {
+        floating.dockPanel("timeline");
+        floating.dockPanel("properties");
+      }
       timelineShareRef.current = saved.timelinePercent;
       timelinePanelRef.current?.resize(`${saved.timelinePercent}%`);
       localStorage.setItem(`${LAYOUT_STORAGE_KEY}::timeline`, String(saved.timelinePercent));
@@ -2525,6 +2571,12 @@ export default function App() {
     setCompactPanel("canvas");
     setFocusedShell(false);
     applyShellLayout(layout);
+  }
+
+  function customizeSceneDocks() {
+    floating.dockPanel("timeline");
+    floating.dockPanel("properties");
+    setSceneDesk((current) => ({ ...current, docks: defaultSceneDocks(current.desk, current.propertiesLeft, current.projectTab) }));
   }
 
   useEffect(() => {
@@ -2876,34 +2928,26 @@ export default function App() {
       : activeScenePath || workspaceMeta.label,
     ...(activeWorkspace === "explorer" && explorerBreadcrumb ? [explorerBreadcrumb] : []),
   ];
-  async function runWindowAction(action: "toggleMaximize" | "close") {
+  async function runWindowAction(action: (typeof DESKTOP_WINDOW_ACTIONS)[number]) {
     try {
-      const desktopWindow = getCurrentWindow();
-      await desktopWindow[action]();
+      await getCurrentWindow()[action.method]();
     } catch (error) {
-      const description = action === "close" ? "fechar o RetroDev Studio" : "maximizar ou restaurar a janela";
-      logMessage("error", `[Janela] Não foi possível ${description}. ${String(error)}`);
+      logMessage("error", `[Janela] Falha ao executar “${action.label}”. ${String(error)}`);
     }
   }
 
+  const isDesktopWindow = isTauri();
   const desktopWindowMenu: UnifiedTopBarSection = {
     title: "Janela",
-    actions: [
-      {
-        label: "Maximizar ou restaurar janela",
-        onClick: () => void runWindowAction("toggleMaximize"),
-        testId: "menu-action-window-maximize",
-      },
-      {
-        label: "Fechar RetroDev Studio",
-        onClick: () => void runWindowAction("close"),
-        accent: "danger",
-        testId: "menu-action-window-close",
-      },
-    ],
+    actions: DESKTOP_WINDOW_ACTIONS.map((action) => ({
+      label: action.label,
+      onClick: () => void runWindowAction(action),
+      accent: action.id === "close" ? "danger" : undefined,
+      testId: `menu-action-window-${action.id}`,
+    })),
   };
   const topBarMenuSections: UnifiedTopBarSection[] = [
-    ...(isTauri() ? [desktopWindowMenu] : []),
+    ...(isDesktopWindow ? [desktopWindowMenu] : []),
     {
       title: "Projeto",
       actions: [
@@ -3064,13 +3108,17 @@ export default function App() {
       actions: [
         { label: "Compor fase", onClick: () => changeSceneDesk("compose"), testId: "workspace-preset-compose" },
         { label: "Animar", onClick: () => changeSceneDesk("animate"), testId: "workspace-preset-animate" },
+        ...(activeWorkspace === "scene" && !sceneDocks && !focusedShell ? [{
+          label: "Personalizar painéis da Cena", onClick: customizeSceneDocks,
+        }] : []),
         { label: "Depurar", onClick: () => {
           setFocusedShell(false);
           handleWorkspaceSelect("debug");
           if (emulatorLoaded) setActiveViewportTab("game");
         }, testId: "workspace-preset-debug" },
         ...(activeWorkspace === "scene" ? [{
-          label: propertiesLeft ? "Mover Propriedades para a direita" : "Mover Propriedades para a esquerda",
+          label: (sceneDocks ? sceneDocks.destinations.properties === "left" : propertiesLeft)
+            ? "Mover Propriedades para a direita" : "Mover Propriedades para a esquerda",
           onClick: moveProperties,
           testId: "workspace-move-properties",
         }] : []),
@@ -3088,6 +3136,10 @@ export default function App() {
           title: getShortcutTitle("layout.restore", "Restaurar disposição salva neste host", shortcuts),
           testId: "workspace-restore-layout",
         },
+        ...savedProfiles.map((profile) => ({
+          label: `Abrir perfil: ${profile.name}`,
+          onClick: () => restoreLayoutProfile(profile),
+        })),
         { label: "Restaurar disposição padrão", onClick: restoreDefaultLayout, testId: "workspace-reset-layout" },
       ],
     },
@@ -4495,11 +4547,7 @@ export default function App() {
               },
               {
                 label: "Abrir Asset Browser",
-                onClick: () => openToolsWorkspace("assets", "editing"),
-              },
-              {
-                label: "Abrir Inspector",
-                onClick: () => setRightPanelMode("inspector"),
+                onClick: () => openToolsCommand("assets", "editing"),
               },
             ],
           } satisfies WorkspaceGuide;
@@ -4681,7 +4729,7 @@ export default function App() {
             },
             {
               label: "Abrir Inspector",
-              onClick: () => setRightPanelMode("inspector"),
+              onClick: openPropertiesWorkspace,
             },
             {
               label: "Testar projeto",
@@ -5324,7 +5372,7 @@ export default function App() {
   const customPropertiesTarget = sceneDocks?.destinations.properties;
   const propertiesDockVisible = customPropertiesTarget === undefined
     ? !hiddenSidePanels[propertiesLeft ? "left" : "right"]
-    : customPropertiesTarget === "floating" || (customPropertiesTarget !== "hidden"
+    : customPropertiesTarget === "floating" || (customPropertiesTarget !== "hidden" && customPropertiesTarget !== "inline"
       && !sceneDocks?.collapsed.includes(customPropertiesTarget)
       && (!sceneDocks?.active[customPropertiesTarget] || sceneDocks.active[customPropertiesTarget] === "properties"));
   const useMaterialDock = activeWorkspace === "scene" && !compactShell && !focusedShell
@@ -5353,7 +5401,7 @@ export default function App() {
   const workspaceEditor = activeWorkspace === "explorer" ? (
     <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Explorer..." />}>
       <ExplorerWorkspace onSelectionChange={setExplorerBreadcrumb} adapterDocument={sms.project ? sms.code : undefined}
-        onOpenSceneEditor={() => handleWorkspaceSelect("scene")} />
+        onOpenElements={() => openToolsCommand("palette", "editing")} onOpenSceneEditor={() => handleWorkspaceSelect("scene")} />
     </Suspense>
   ) : (
     <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Workspace..." />}>
@@ -5383,6 +5431,7 @@ export default function App() {
           },
         } : undefined}
         showWorkspaceTabs={false} compactTools={splitTimeline} onAnimateInScene={() => changeSceneDesk("animate")}
+        canvasToolsHost={canvasToolsHost} canvasToolsDocked={Boolean(sceneDocks && sceneDocks.destinations["canvas-tools"] !== "inline")}
         materialDock={useMaterialDock ? materialDock : null} stopSessionButton={transportAtGame ? stopSessionButton : undefined} />
     </Suspense>
   );
@@ -5396,7 +5445,11 @@ export default function App() {
   ) : (
     <div className="p-3 text-sm text-[var(--rds-text-secondary)]">Selecione no Canvas um ator com animações do projeto.</div>
   ));
-  const liveInspector = shellConfig.showRight && rightPanelMode === "inspector";
+  const liveInspector = shellConfig.showRight && (Boolean(sceneDocks) || rightPanelMode === "inspector");
+  const toolsPanelContent = <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Ferramentas..." />}>
+    <ToolsPanel onRequestInspector={openPropertiesWorkspace}
+      initialActive={toolPanelActive} workspace={toolPanelWorkspace} showAdvancedByDefault={toolPanelShowAdvanced} />
+  </Suspense>;
   const workspacePanelContent = (
     <Group orientation="vertical" id="workspace-editor" className="h-full min-h-0" data-testid="workspace-editor-stack"
       onLayoutChanged={(layout) => {
@@ -5525,18 +5578,7 @@ export default function App() {
       </div>
       <div ref={setMaterialDock} className="rds-material-dock" />
       <div className="min-h-0 flex-1 overflow-hidden">
-        {rightPanelMode === "tools" ? (
-          <Suspense fallback={<WorkspacePanelPlaceholder label="Carregando Tools..." />}>
-            <ToolsPanel
-              onRequestInspector={() => setRightPanelMode("inspector")}
-              initialActive={toolPanelActive}
-              workspace={toolPanelWorkspace}
-              showAdvancedByDefault={toolPanelShowAdvanced}
-            />
-          </Suspense>
-        ) : (
-          <div className="h-full" ref={floating.propertiesDock} />
-        )}
+        {rightPanelMode === "tools" ? toolsPanelContent : <div className="h-full" ref={floating.propertiesDock} />}
       </div>
     </div>
   ) : null;
@@ -5602,9 +5644,10 @@ export default function App() {
               value={layoutNameDraft ?? ""} onChange={(event) => setLayoutNameDraft(event.target.value)}
               className="rounded border border-[var(--rds-border-subtle)] bg-[var(--rds-surface-panel)] px-2 py-1" />
           </label>
+          <p className="text-xs text-[var(--rds-text-secondary)]">Use outro nome para criar um perfil. Salvar com o mesmo nome atualiza o perfil existente.</p>
           <div className="flex justify-end gap-2">
             <button type="button" className="rounded px-2 py-1" onClick={() => setLayoutNameDraft(null)}>Cancelar</button>
-            <button type="submit" className="rounded bg-[var(--rds-action-primary)] px-2 py-1 text-[var(--rds-on-accent)]">Salvar disposição</button>
+            <button type="submit" data-testid="workspace-layout-name-save" className="rounded bg-[var(--rds-action-primary)] px-2 py-1 text-[var(--rds-on-accent)]">Salvar disposição</button>
           </div>
         </form>
       </Dialog>
@@ -6316,6 +6359,14 @@ export default function App() {
               onClick={toggleConsole}
               title={getShortcutTitle("console.open", "Abrir Console", shortcuts)}
             />
+            {isDesktopWindow && !(/linux/i.test(navigator.userAgent) && ["artstudio", "explorer"].includes(activeWorkspace)) && (
+              <div role="group" aria-label="Controles da janela" className="flex shrink-0 items-center gap-1 border-s border-[var(--rds-border-subtle)] ps-2">
+                {DESKTOP_WINDOW_ACTIONS.map((action) => (
+                  <ToolbarButton key={action.id} iconOnly icon={action.icon} label={action.label}
+                    testId={`toolbar-window-${action.id}`} onClick={() => void runWindowAction(action)} />
+                ))}
+              </div>
+            )}
           </>
         }
       />
@@ -6399,11 +6450,11 @@ export default function App() {
           activeWorkspace={activeWorkspace}
           onOpenWorkspace={(workspace) => handleWorkspaceSelect(workspace)}
           onOpenPalette={() => openToolsWorkspace("palette", "editing")}
-          onOpenInspector={() => setRightPanelMode("inspector")}
+          onOpenInspector={openPropertiesWorkspace}
           onTest={() => void handleBuildAndRun()}
         />
       ) : null}
-      {!showProjectWizard ? <StudioContextBar compact={compactShell} buildFreshness={sms.project ? sms.buildFreshness : undefined} /> : null}
+      {!showProjectWizard ? <StudioContextBar compact={compactShell} fileBreadcrumb={activeWorkspace === "explorer" ? explorerBreadcrumb : null} buildFreshness={sms.project ? sms.buildFreshness : undefined} /> : null}
       {showDelivery ? <DeliveryPanel onClose={() => setShowDelivery(false)} /> : null}
       {showSceneHistory && activeProjectDir ? <SceneHistoryDialog onClose={() => setShowSceneHistory(false)} /> : null}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -6440,11 +6491,7 @@ export default function App() {
             {activeWorkspace === "scene" && !focusedShell && !sceneDocks && (
               <button type="button" title="Personalizar painéis do espaço de trabalho" data-testid="workspace-customize-docks"
                 className="rds-dock-entry"
-                onClick={() => {
-                  floating.dockPanel("timeline");
-                  floating.dockPanel("properties");
-                  setSceneDesk((current) => ({ ...current, docks: defaultSceneDocks(current.desk, current.propertiesLeft, current.projectTab) }));
-                }}>
+                onClick={customizeSceneDocks}>
                 <Icon name="dock-layout" size={20} /><span>Espaço de trabalho</span>
               </button>
             )}
@@ -6492,6 +6539,8 @@ export default function App() {
         ) : null}
         {sceneDocks ? (
           <SceneWorkspaceDock layout={sceneDocks} showProjectPanels={projectPinned} projectHosts={projectDockHosts}
+            canvasToolsHost={canvasToolsHost} profiles={savedProfiles} onLoadProfile={restoreLayoutProfile}
+            onSaveProfile={() => setLayoutNameDraft("")}
             onChange={(docks, selected) => {
               const projectTab = selected === "layers" ? "layers" : selected === "project" ? "scene" : undefined;
               const pin = (selected === "project" || selected === "layers") && docks.destinations[selected] !== "hidden";
@@ -6508,7 +6557,11 @@ export default function App() {
               project: null,
               layers: null,
               colors: <div className="h-full overflow-auto">{sms.project ? sms.palettes : <PaletteSummary />}</div>,
-              properties: inspectorPanelContent,
+              properties: <div className="flex h-full min-h-0 flex-col">
+                <div ref={setMaterialDock} className="rds-material-dock" />
+                <div className="min-h-0 flex-1 overflow-hidden" ref={floating.propertiesDock} />
+              </div>,
+              tools: sceneDocks.destinations.tools !== "hidden" ? <div className="h-full min-h-0 overflow-auto">{toolsPanelContent}</div> : null,
               timeline: timelineContent,
             }}
           />

@@ -8,11 +8,44 @@ import {
   moveSceneDockPanel,
   placeScenePanels,
   readWorkspaceLayout,
+  readWorkspaceLayoutProfiles,
   resolveLayoutPreset,
   resolveWorkspaceShellConfig,
+  saveWorkspaceLayoutProfile,
+  type WorkspaceLayoutSnapshot,
 } from "./workspaceLayout";
 
 describe("workspaceLayout", () => {
+  it("keeps separate named profiles and restores their panel geometry", () => {
+    const layout = { left: 18, center: 60, right: 22 };
+    const original = defaultSceneDocks("animate", false, "scene");
+    const authoring = moveSceneDockPanel(original, "canvas-tools", "left");
+    const first: WorkspaceLayoutSnapshot = {
+      layout, name: "Cena e poses", timelinePercent: 35,
+      scene: { desk: "animate", propertiesLeft: false, projectTab: "scene", docks: authoring },
+    };
+    const tools = moveSceneDockPanel(moveSceneDockPanel(original, "tools", "top"), "properties", "floating");
+    const second: WorkspaceLayoutSnapshot = {
+      ...first, name: "Inspeção",
+      scene: {
+        ...first.scene,
+        docks: {
+          ...tools, collapsed: ["left"], edgeSizes: { top: 176 },
+          floatingPositions: { properties: { x: 412, y: 80 } },
+          floatingSizes: { properties: { width: 310, height: 380 } },
+        },
+      },
+    };
+    const updated = { ...first, timelinePercent: 31 };
+    const profiles = saveWorkspaceLayoutProfile(saveWorkspaceLayoutProfile([first], second), updated);
+    expect(readWorkspaceLayoutProfiles(JSON.stringify([...profiles, { ...first, name: "" }]))).toEqual([second, updated]);
+
+    const legacy = { ...first, scene: { ...first.scene, docks: { destinations: { timeline: "bottom" } } } };
+    const restored = readWorkspaceLayout(JSON.stringify(legacy));
+    expect(restored?.scene.docks?.destinations["canvas-tools"]).toBe("inline");
+    expect(restored?.scene.docks?.destinations.tools).toBe("hidden");
+  });
+
   it("preserves custom docks in saved workspaces and ignores invalid destinations", () => {
     const start = defaultSceneDocks("animate", false, "layers");
     const docks = moveSceneDockPanel(start, "properties", "left");

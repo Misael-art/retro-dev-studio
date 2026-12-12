@@ -376,8 +376,18 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
   const [eventSound, setEventSound] = useState("");
   const [playing, setPlaying] = useState(false);
   const [pausedPreviewTick, setPausedPreviewTick] = useState<number | null>(null);
-  const [previewZoom, setPreviewZoom] = useState(() => authored
-    ? Math.min(5, Math.max(1, Math.floor(160 / Math.max(sprite.frame_width, sprite.frame_height)))) : 3);
+  const [manualPreviewZoom, setPreviewZoom] = useState<number | null>(null);
+  const [previewSpace, setPreviewSpace] = useState({ width: 0, height: 0 });
+  const [previewHost, setPreviewHost] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!previewHost || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setPreviewSpace((current) => current.width === width && current.height === height ? current : { width, height });
+    });
+    observer.observe(previewHost);
+    return () => observer.disconnect();
+  }, [previewHost]);
   const [selectedBox, setSelectedBox] = useState<{ kind: BoxKind; index: number } | null>(() => {
     const [kind, index] = studio.focus.boxKey?.split(":") ?? [];
     return (kind === "clsn1" || kind === "clsn2") && /^\d+$/.test(index ?? "") ? { kind, index: Number(index) } : null;
@@ -689,9 +699,18 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
   const shown = occurrences[playIndex] ?? selected;
   const shownFrame: MugenAnimationFrame | undefined = def.mugen_frames?.[shown?.index ?? 0];
   const pivot = sprite.pivot ?? { x: 0, y: 0 };
+  const padX = previewSpace.width ? Math.min(80, Math.max(8, Math.floor(previewSpace.width * .09))) : 80;
+  const padY = previewSpace.height ? Math.min(30, Math.max(6, Math.floor(previewSpace.height * .10))) : 30;
+  const fittedZoom = previewSpace.width && previewSpace.height
+    ? Math.min(12, Math.max(.125, Math.floor(Math.min(
+      (previewSpace.width - 2 * padX) / sprite.frame_width,
+      (previewSpace.height - 2 * padY) / sprite.frame_height,
+    ) * 8) / 8))
+    : authored ? Math.min(5, Math.max(1, Math.floor(160 / Math.max(sprite.frame_width, sprite.frame_height)))) : 3;
+  const previewZoom = manualPreviewZoom ?? (fittedZoom >= 1 ? Math.floor(fittedZoom) : fittedZoom);
   const scale = previewZoom;
-  const stage = { w: sprite.frame_width * scale + 160, h: sprite.frame_height * scale + 60 };
-  const axis = authored ? { x: 80 + pivot.x * scale, y: 30 + pivot.y * scale } : { x: stage.w / 2, y: stage.h - 30 };
+  const stage = { w: sprite.frame_width * scale + 2 * padX, h: sprite.frame_height * scale + 2 * padY };
+  const axis = authored ? { x: padX + pivot.x * scale, y: padY + pivot.y * scale } : { x: stage.w / 2, y: stage.h - padY };
   const currentAnchor = anchorDraft.x.trim() && anchorDraft.y.trim()
     ? { x: Number(anchorDraft.x), y: Number(anchorDraft.y) } : null;
   const alignment = authored && aligning && reference && selected && currentAnchor && reference.id !== selected.id
@@ -824,6 +843,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
         </ul>}
         {authored && selected ? <button
           type="button" data-testid="character-open-pixels"
+          title="Abra o quadro no editor de pixels para tratar cores, gerar sequências clássicas e montar os estágios de profundidade do atlas"
           className="mt-2 rounded border border-[#45475a] px-2 py-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#89b4fa]"
           onClick={() => openStudioEditor({ focus: { task: "pixels", entityId: entity.entity_id, animation: animationName, occurrenceId: selected.id } })}
         >{resolveLinkedPixelAsset(entity) ? "Editar pixels do atlas" : "Abrir editor de pixels"}</button> : null}
@@ -869,6 +889,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
               {[0.25, 0.5, 1, 2, 4].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
             </select>
           </label>
+          <div className="character-visibility" role="group" aria-label="Visibilidade da prévia">
           <label className="flex items-center gap-1">
             <input type="checkbox" data-testid="character-onion" checked={onion} onChange={(e) => setOnion(e.target.checked)} />
             Onion
@@ -889,6 +910,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             <input type="checkbox" data-testid="character-silhouette" checked={showSilhouette} onChange={(e) => setShowSilhouette(e.target.checked)} />
             Silhueta
           </label>
+          </div>
           {authored ? (
             <label className="flex items-center gap-1">
               <input type="checkbox" data-testid="character-loop" checked={def.loop}
@@ -897,19 +919,21 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             </label>
           ) : null}
           <div className="flex items-center gap-1" role="group" aria-label="Zoom da prévia">
+            <button type="button" aria-pressed={manualPreviewZoom === null} onClick={() => setPreviewZoom(null)}
+              title="Ajustar a prévia ao espaço disponível" className="rounded border border-[#45475a] px-1 py-0.5">Ajustar</button>
             <button type="button" data-testid="character-scale-1x" title={`${sprite.frame_width}×${sprite.frame_height} px nativos`}
-              onClick={() => setPreviewZoom(1)} aria-pressed={previewZoom === 1} className="rounded border border-[#45475a] px-1 py-0.5">1×</button>
+              onClick={() => setPreviewZoom(1)} aria-pressed={manualPreviewZoom === 1} className="rounded border border-[#45475a] px-1 py-0.5">1×</button>
             <span className="font-mono text-[10px] text-[#94a3b8]">{sprite.frame_width}×{sprite.frame_height}</span>
             <button type="button" aria-label="Reduzir zoom da prévia" disabled={previewZoom <= 1}
-              onClick={() => setPreviewZoom((zoom) => zoom - 1)} className="min-h-6 min-w-6 rounded border border-[#45475a] disabled:opacity-45">−</button>
+              onClick={() => setPreviewZoom(Math.max(1, Math.ceil(previewZoom) - 1))} className="min-h-6 min-w-6 rounded border border-[#45475a] disabled:opacity-45">−</button>
             <span className="font-mono">{previewZoom}×</span>
             <button type="button" aria-label="Ampliar zoom da prévia" disabled={previewZoom >= 12}
-              onClick={() => setPreviewZoom((zoom) => zoom + 1)} className="min-h-6 min-w-6 rounded border border-[#45475a] disabled:opacity-45">+</button>
+              onClick={() => setPreviewZoom(Math.min(12, Math.floor(previewZoom) + 1))} className="min-h-6 min-w-6 rounded border border-[#45475a] disabled:opacity-45">+</button>
           </div>
           {authored && onAnimateInScene && <button type="button" data-testid="character-preview-in-scene" className="rounded border px-2 py-1"
             onClick={onAnimateInScene} title="Abrir a cena e a timeline na mesa Animar">Ver pose na cena</button>}
         </div>
-        <div className="character-stage-scroll" tabIndex={0} aria-label="Palco da animação">
+        <div ref={setPreviewHost} className="character-stage-scroll" tabIndex={0} aria-label="Palco da animação">
           <div
             data-testid="character-preview"
             data-shown-occurrence={shown?.id ?? ""}
@@ -1634,18 +1658,17 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                 onDragEnd={() => { draggedOccurrence.current = null; }}
                 onClick={(event) => selectOccurrence(occ, event)}
                 style={{
-                  ...(authored ? { minWidth: Math.min(240, Math.max(48, (durationPreview?.id === occ.id ? durationPreview.ticks : occ.ticks) * TICK_PIXELS)) } : {}),
                   borderTopColor: PHASE_COLOR[phases[occ.index]] ?? undefined,
                   borderTopWidth: PHASE_COLOR[phases[occ.index]] ? 3 : undefined,
                 }}
-                className={`flex flex-col items-center rounded border p-1 ${occ.id === selected?.id ? "border-[#a78bfa] bg-[#312e81]/40" : "border-[#27272a]"} ${picked.includes(occ.id) ? "ring-1 ring-[#10B981]" : ""}`}
+                className={`character-frame-card rounded border ${occ.id === selected?.id ? "border-[#a78bfa] bg-[#312e81]/40" : "border-[#27272a]"} ${picked.includes(occ.id) ? "ring-1 ring-[#10B981]" : ""}`}
               >
                 <span className="text-[9px] text-[#94a3b8]">{occ.index + 1}</span>
-                <span style={cellStyle(src, sheet, sprite, occ.image, 1)} className="block min-h-6 min-w-6" />
+                <span style={cellStyle(src, sheet, sprite, occ.image, Math.min(1, 26 / Math.max(sprite.frame_width, sprite.frame_height)))} className="block" />
                 <span className="font-mono text-[10px]">
                   {durationPreview?.id === occ.id ? `${durationPreview.ticks}t` : occ.ticks <= 0 ? "parado" : `${occ.ticks}t`}
                 </span>
-                <span className="flex items-center gap-0.5 text-[9px]">
+                <span className="character-frame-markers">
                   {occ.attackBoxes > 0 && (!attackGated || phases[occ.index] === "active") ? <span title="Tem caixa de ataque" className="inline-flex text-[#f97316]"><Icon name="sword" size={11} /></span> : null}
                   {occ.events.map((event) => (
                     <span key={event.id} title={`Som ${event.sound} no tick ${event.tick}`} className="inline-flex text-[#fab387]"><Icon name="sound" size={11} /></span>
@@ -1656,7 +1679,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
                 <button type="button" data-testid={`character-duration-grip-${occ.id}`} data-tick-px={TICK_PIXELS}
                   title="Arraste ou use as setas para alterar a duração"
                   aria-label={`Alterar duração da ocorrência ${occ.index + 1}, ${occ.ticks} ticks`}
-                  className="inline-flex min-h-6 w-6 shrink-0 cursor-ew-resize touch-none items-center justify-center rounded-r border border-l-0 border-[#45475a] focus-visible:ring-2 focus-visible:ring-[#89b4fa]"
+                  className="character-frame-grip inline-flex min-h-6 shrink-0 cursor-ew-resize touch-none items-center justify-center rounded-r border border-l-0 border-[#45475a] focus-visible:ring-2 focus-visible:ring-[#89b4fa]"
                   onPointerDown={(event) => {
                     if (event.button !== 0) return;
                     event.currentTarget.setPointerCapture(event.pointerId);

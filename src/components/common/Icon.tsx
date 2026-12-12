@@ -66,7 +66,7 @@ export type IconName =
   | "gamepad"
   | "info-circle"
   | "magic-wand"
-  | "maximize"
+  | "maximize" | "window-maximize"
   | "menu"
   | "network"
   | "open-new-window"
@@ -418,6 +418,8 @@ function IconPaths({ name }: { name: IconName }) {
       return <><path d="M9.5 14.5L3 21"/><path d="M7.67602 7.8896L6.69713 7.78823L5.00007 9.48528L14.1925 18.6777L15.8895 16.9806L15.7879 16M11.4847 7L15.1568 2.67141L21.0065 8.5211L16.6991 12.175"/><path d="M3 3L21 21"/></>;
     case "maximize":
       return <><path d="M7 4H4V7M17 4H20V7M7 20H4V17M17 20H20V17"/></>;
+    case "window-maximize":
+      return <rect x="5" y="5" width="14" height="14" rx="1" />;
     case "sidebar-collapse":
       return <><path d="M19 21H5C3.89543 21 3 20.1046 3 19V5C3 3.89543 3.89543 3 5 3H19C20.1046 3 21 3.89543 21 5V19C21 20.1046 20.1046 21 19 21Z"/><path d="M7.25 10L5.5 12L7.25 14M9.5 21V3"/></>;
     case "sidebar-expand":

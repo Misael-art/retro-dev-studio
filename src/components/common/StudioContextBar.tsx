@@ -26,7 +26,11 @@ const FLOW_STEPS: { task: StudioTask; testId: string; label: string; hint: strin
  * Faixa de contexto compartilhado (Experimental): mostra o que está em foco na tarefa atual e
  * oferece retorno à origem com seleção e câmera preservadas. Some quando não há nada a mostrar.
  */
-export function StudioContextBar({ compact = false, buildFreshness }: { compact?: boolean; buildFreshness?: BuildFreshness } = {}) {
+export function StudioContextBar({ compact = false, buildFreshness, fileBreadcrumb }: {
+  compact?: boolean;
+  buildFreshness?: BuildFreshness;
+  fileBreadcrumb?: string | null;
+} = {}) {
   const studio = useEditorStore((state) => state.studio);
   const activeWorkspace = useEditorStore((state) => state.activeWorkspace);
   const activeScene = useEditorStore((state) => state.activeScene);
@@ -57,11 +61,11 @@ export function StudioContextBar({ compact = false, buildFreshness }: { compact?
     ? activeScene?.entities.find((candidate) => candidate.entity_id === selectedEntityId) ?? null
     : null;
 
-  if (!origin && !entity && !lastFileBackup && undoDepth < UNDO_STACK_LIMIT) {
+  if (!origin && !entity && !fileBreadcrumb && !lastFileBackup && undoDepth < UNDO_STACK_LIMIT) {
     return null;
   }
 
-  const crumbs = [
+  const crumbs = task === "files" ? [STUDIO_TASK_LABEL[task], fileBreadcrumb].filter(Boolean) : [
     STUDIO_TASK_LABEL[task],
     entity ? getEntityDisplayName(entity) : null,
     entity?.entity_id === focus.entityId ? focus.animation : null,
@@ -102,7 +106,7 @@ export function StudioContextBar({ compact = false, buildFreshness }: { compact?
           </li>
         ))}
       </ol>
-      {entity ? (
+      {entity && task !== "pixels" && task !== "files" ? (
         <div
           role="group"
           aria-label={`Trabalhar em ${getEntityDisplayName(entity)}`}

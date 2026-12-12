@@ -36,7 +36,7 @@ import { getSgdkSpriteCatalog, type SgdkSpriteCatalogEntry } from "../../core/ip
 import { listProjectAssets } from "../../core/ipc/toolsService";
 import { openCodeRef } from "../inspector/SpriteCodeLink";
 import AssetQualityPanel from "./AssetQualityPanel";
-import PixelEditor from "./PixelEditor";
+import PixelEditor, { type PixelEditorSource } from "./PixelEditor";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { applyImageEdits, validateImageBinding } from "../../core/imageIngress";
 import type {
@@ -2742,7 +2742,8 @@ function ArtStudioInspectorSection() {
   );
 }
 
-export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adapterLibrary }: {
+export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adapterLibrary, workspaceSwitcher }: {
+  workspaceSwitcher?: ReactNode;
   adapterPalettes?: ReactNode;
   adapterAnimation?: ReactNode;
   adapterLibrary?: ReactNode;
@@ -2793,7 +2794,8 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
     return constrainSpriteFrameSize(activeTarget, asset, width, height);
   }, [activeTarget]);
   const [artMode, setArtMode] = useState<"prepare" | "pixel" | "palettes" | "library">(
-    () => adapterPalettes && (studio.focus.task !== "character" || !adapterAnimation) ? "palettes" : "prepare",
+    () => adapterPalettes && (studio.focus.task !== "character" || !adapterAnimation) ? "palettes"
+      : studio.focus.task === "pixels" ? "pixel" : "prepare",
   );
   /** Área visível do stage (sem o padding), para o zoom de enquadramento. */
   const stageViewportSize = useCallback(() => {
@@ -2826,6 +2828,33 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
   const focusedImage = focusedPixelAnimation
     ? focusedPixelAnimation.frames[occurrenceIds(focusedPixelAnimation).indexOf(studio.focus.occurrenceId ?? "")] : undefined;
   const imageOriginalRelative = selectedEntity?.components.logic?.logic_hints?.find(h=>h.startsWith("art_ingress:original="))?.slice("art_ingress:original=".length);
+  const explicitPixelSource = studio.focus.task === "pixels";
+  const pixelAsset = selectedEntitySprite?.asset ?? artStudioAssetPath;
+  const paintPlane = Boolean(!selectedEntitySprite && pixelAsset && activeScene?.background_layers.some(layer => layer.tileset === pixelAsset));
+  const sheetMatchesAsset = !pixelAsset || state.spriteSourceAssetPath === pixelAsset;
+  const sourceFrameWidth = selectedEntitySprite?.frame_width ?? state.frameWidth;
+  const sourceFrameHeight = selectedEntitySprite?.frame_height ?? state.frameHeight;
+  const pixelSource: PixelEditorSource | null = importedPixelPath ? {
+    url: "", sourcePath: `${activeProjectDir}/${importedPixelPath}`, name: importedPixelPath,
+    frameWidth: sourceFrameWidth, frameHeight: sourceFrameHeight,
+    frames: selectedEntitySprite?.animations?.idle?.frames ?? [0], autoOpen: true,
+    sessionKey: `${activeScenePath ?? ""}:${selectedEntityId ?? importedPixelPath}`,
+    initialFrame: focusedImage,
+    originalPath: imageOriginalRelative && /^\.rds\/art-sources\/[a-f0-9]{64}\.[a-z0-9]+$/.test(imageOriginalRelative) ? `${activeProjectDir}/${imageOriginalRelative}` : undefined,
+  } : state.spriteSheetUrl && (!explicitPixelSource || sheetMatchesAsset) ? {
+    url: state.spriteSheetUrl, sourcePath: normalizeFsPath(state.spriteSheetSourcePath),
+    name: gameSprite?.name ?? (state.spriteName || state.spriteSheetDisplayName || "sprite"),
+    frameWidth: paintPlane && state.spriteSheetSize ? state.spriteSheetSize.width : gameSprite?.frame_width ?? sourceFrameWidth,
+    frameHeight: paintPlane && state.spriteSheetSize ? state.spriteSheetSize.height : gameSprite?.frame_height ?? sourceFrameHeight,
+    frames: paintPlane ? [0] : gameSprite
+      ? Array.from({ length: Math.max(1, gameSprite.columns * gameSprite.rows) }, (_, index) => index)
+      : explicitPixelSource && selectedEntitySprite && state.spriteSheetSize
+        ? Array.from({ length: Math.max(1, Math.floor(state.spriteSheetSize.width / sourceFrameWidth) * Math.floor(state.spriteSheetSize.height / sourceFrameHeight)) }, (_, index) => index)
+        : activeSequence?.frames ?? [0],
+    openAsCopy: explicitPixelSource && Boolean(pixelAsset), target: paintPlane ? "plane" : "sprite",
+    initialFrame: focusedImage,
+  } : null;
+
   useEffect(() => {
     if (importedPixelPath || studio.focus.task === "pixels") setArtMode("pixel");
   }, [importedPixelPath, studio.focus.task]);
@@ -4230,16 +4259,19 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
 
   return (
     <ArtStudioContext.Provider value={contextValue}>
-      <div className="flex h-full flex-col gap-2 bg-[#0b0f19]">
+      <div className="flex h-full w-full min-w-0">
+      {artMode !== "pixel" && workspaceSwitcher && <aside className="rds-canvas-tool-rail rds-canvas-tool-rail-compact">{workspaceSwitcher}</aside>}
+      <div className="flex h-full min-w-0 flex-1 flex-col gap-2 bg-[#0b0f19]">
+      {!(explicitPixelSource && artMode === "pixel") && (
       <div className="mx-3 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#313244]/80 bg-[#111827]/90 px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="rounded-full border border-[#fab387]/35 bg-[#fab387]/12 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#fab387]">
             Experimental
           </span>
           <span className="truncate text-[11px] font-semibold text-[#e2e8f0]">Art Studio</span>
-          <span className="hidden text-[10px] text-[#94a3b8] sm:inline">
+          {artMode !== "pixel" && <span className="hidden text-[10px] text-[#94a3b8] sm:inline">
             ingestao · slicing · animacao
-          </span>
+          </span>}
         </div>
         <div className="flex items-center gap-2">
           <div className="flex overflow-hidden rounded-lg border border-[#313244] text-[10px] font-semibold" role="tablist">
@@ -4274,6 +4306,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
           <span className="hidden text-[10px] text-[#6c7086] lg:inline">{ARTSTUDIO_SUPPORTED_FORMATS_LABEL}</span>
         </div>
       </div>
+      )}
 
       {adapterPalettes || adapterAnimation || adapterLibrary || artMode === "palettes" ? <div className="min-h-0 flex-1 overflow-auto px-3 py-2">{
         (artMode === "prepare" ? adapterAnimation : artMode === "library" ? adapterLibrary : undefined) ?? adapterPalettes ?? <>
@@ -4318,14 +4351,14 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
         </div>
       ) : null}
 
-      {activeProjectDir && !selectedEntity && !artStudioAssetPath ? (
+      {artMode !== "pixel" && activeProjectDir && !selectedEntity && !artStudioAssetPath ? (
         <div data-testid="artstudio-project-assets-hint" className="mx-3 flex flex-wrap items-center justify-between gap-2 rounded border border-[#89b4fa]/35 px-3 py-2 text-[11px]">
           <span>Escolha uma imagem existente do projeto para editar sem criar outro recurso.</span>
           <button type="button" data-testid="artstudio-open-project-assets" onClick={() => useEditorStore.getState().openStudioEditor({ focus: { task: "files", entityId: null } })} className="rounded border border-[#89b4fa]/50 px-3 py-1.5 font-semibold">Escolher nos Arquivos</button>
         </div>
       ) : null}
 
-      {selectedEntity && selectedEntitySprite ? (
+      {artMode !== "pixel" && selectedEntity && selectedEntitySprite ? (
         <div
           data-testid="artstudio-scene-context-bridge"
           className="mx-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#89b4fa]/35 bg-[#89b4fa]/10 px-3 py-2 text-[11px] text-[#cdd6f4]"
@@ -4361,7 +4394,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
             >
               Editar lógica
             </button>
-            {!(importedPixelPath && artMode === "pixel") && <button
+            <button
               type="button"
               data-testid="artstudio-apply-selected-entity"
               onClick={() => {
@@ -4372,12 +4405,12 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
               title={canApplyToScene ? "Aplicar sprite/animacoes na entidade selecionada" : applyNextStepLabel}
             >
               Aplicar nesta entidade
-            </button>}
+            </button>
           </div>
         </div>
       ) : null}
 
-      {selectedEntity && !selectedEntitySprite && !importedPixelPath ? (
+      {artMode !== "pixel" && selectedEntity && !selectedEntitySprite && !importedPixelPath ? (
         <div
           data-testid="artstudio-no-sprite-context"
           className="mx-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#fab387]/40 bg-[#fab387]/10 px-3 py-2 text-[11px] text-[#fde68a]"
@@ -4425,51 +4458,21 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
 
       {artMode === "pixel" ? (
         <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
-          {selectedEntity && !importedPixelPath && <label className="flex flex-wrap items-center gap-2 p-1 text-xs">
-            <span>{getEntityDisplayName(selectedEntity)} · sem documento de pixels vinculado</span>
-            <select aria-label="Abrir arte vinculada da cena" value="" onChange={event => {
-              if (event.target.value) useEditorStore.getState().openStudioEditor({ focus: { task: "pixels", entityId: event.target.value } });
-            }}>
-              <option value="">Arte vinculada da cena…</option>
-              {activeScene?.entities.filter(entity => resolveLinkedPixelAsset(entity)).map(entity =>
-                <option key={entity.entity_id} value={entity.entity_id}>{getEntityDisplayName(entity)} · {resolveLinkedPixelAsset(entity)}</option>)}
-            </select>
-            <span>Use Novo para começar um documento.</span>
-          </label>}
+          {explicitPixelSource && pixelAsset && !pixelSource && <p role="status" className="px-2 text-xs">
+            {state.spriteSheetLoadStatus === "error" ? state.spriteSheetLoadMessage : `Carregando ${pixelAsset}…`}
+          </p>}
           <PixelEditor
+            workspaceSwitcher={workspaceSwitcher}
+            onOpenLibrary={() => useEditorStore.getState().openStudioEditor({ focus: { task: "files", entityId: selectedEntityId } })}
+            onOpenPalettes={() => setArtMode("palettes")}
+            onOpenPrepare={() => setArtMode("prepare")}
+            onOpenLogic={selectedEntity ? () => useEditorStore.getState().openStudioEditor({ focus: { task: "actions", entityId: selectedEntity.entity_id } }) : undefined}
             binding={importedPixelPath && selectedEntitySprite ? { animations: selectedEntitySprite.animations ?? {},
               animation: focusedPixelAnimation ? studio.focus.animation ?? undefined : undefined,
               occurrence: focusedPixelAnimation ? studio.focus.occurrenceId ?? undefined : undefined } : undefined}
-            key={activeProjectDir ?? ""}
+            key={JSON.stringify([activeProjectDir, pixelSource?.sessionKey ?? (pixelSource?.openAsCopy ? pixelSource.sourcePath : null)])}
             projectDir={activeProjectDir}
-            source={
-              importedPixelPath ? {
-                url: "", sourcePath: `${activeProjectDir}/${importedPixelPath}`, name: importedPixelPath,
-                frameWidth: selectedEntitySprite?.frame_width ?? 8, frameHeight: selectedEntitySprite?.frame_height ?? 8,
-                frames: selectedEntitySprite?.animations?.idle?.frames ?? [0], autoOpen: true,
-                initialFrame: focusedImage,
-                originalPath: imageOriginalRelative && /^\.rds\/art-sources\/[a-f0-9]{64}\.[a-z0-9]+$/.test(imageOriginalRelative) ? `${activeProjectDir}/${imageOriginalRelative}` : undefined,
-              } : state.spriteSheetUrl
-                ? gameSprite && state.spriteSourceAssetPath === gameSprite.asset
-                  ? {
-                      // Sprite do jogo: quadro e grade declarados no .res, todos os frames.
-                      url: state.spriteSheetUrl,
-                      sourcePath: normalizeFsPath(state.spriteSheetSourcePath),
-                      name: gameSprite.name,
-                      frameWidth: gameSprite.frame_width,
-                      frameHeight: gameSprite.frame_height,
-                      frames: Array.from({ length: Math.max(1, gameSprite.columns * gameSprite.rows) }, (_, i) => i),
-                    }
-                  : {
-                      url: state.spriteSheetUrl,
-                      sourcePath: normalizeFsPath(state.spriteSheetSourcePath),
-                      name: state.spriteName || state.spriteSheetDisplayName || "sprite",
-                      frameWidth: state.frameWidth,
-                      frameHeight: state.frameHeight,
-                      frames: activeSequence?.frames ?? [0],
-                    }
-                : null
-            }
+            source={pixelSource}
             log={logMessage}
             beforeSave={importedPixelPath && selectedEntityId ? (doc, previous) => {
               const current = useEditorStore.getState();
@@ -4495,7 +4498,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
                 if (!await persistActiveScene(activeProjectDir, "Imagem")) {
                   throw new Error("A arte foi gravada. Salve a cena para confirmar o vínculo.");
                 }
-              } else if (!importedPixelPath) void ingestSpriteSheet({ sourcePath: pngAbsolute });
+              } else if (!importedPixelPath && !pixelSource?.openAsCopy) void ingestSpriteSheet({ sourcePath: pngAbsolute });
             }}
           />
         </div>
@@ -4681,6 +4684,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
       </div>
       )}
       </>}
+      </div>
       </div>
     </ArtStudioContext.Provider>
   );

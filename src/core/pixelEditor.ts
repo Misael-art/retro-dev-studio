@@ -34,8 +34,23 @@ export interface PixelFrame {
   durationMs: number;
   /** Origem de uma variante criada para ocorrências que compartilham a célula. */
   variant?: { sourceId: string; animation: string; occurrences: string[] };
+  /** Optional named sequence generated inside the existing atlas. */
+  generatedClip?: { name: string; loop: boolean };
   /** Um cel por layer, na mesma ordem de `layers` (0 = fundo). */
   cels: Uint8Array[];
+}
+
+export interface PixelZoomOptions {
+  divisions: 4 | 6;
+  maxLevels: number;
+  anchor: "base" | "center";
+  axes: "xy" | "x" | "y";
+  minimum: number;
+}
+
+export interface PixelZoomTrack {
+  options: PixelZoomOptions;
+  sourceFrames: { id: string; pixels: Uint8Array; level: number }[];
 }
 
 export interface PixelDoc {
@@ -52,6 +67,9 @@ export interface PixelDoc {
   palettes: MdColor[][];
   /** Editing banks explicitly enabled; legacy documents infer banks from pixels. */
   paletteLines?: number[];
+  colorRamps?: Record<number, number[]>;
+  paletteSwaps?: { name: string; line: number; slots: number[] }[];
+  depthZoom?: Record<string, PixelZoomTrack>;
   layers: PixelLayerMeta[];
   layerGroups?: PixelLayerGroup[];
   frames: PixelFrame[];
@@ -416,6 +434,8 @@ export interface BrushOptions {
   size: number;
   mirrorX?: boolean;
   mirrorY?: boolean;
+  pixelPerfect?: boolean;
+  wrap?: boolean;
 }
 
 function plot(cel: Uint8Array, width: number, height: number, x: number, y: number, value: number, brush: BrushOptions) {
@@ -424,8 +444,8 @@ function plot(cel: Uint8Array, width: number, height: number, x: number, y: numb
   const put = (px: number, py: number) => {
     for (let dy = 0; dy < size; dy += 1)
       for (let dx = 0; dx < size; dx += 1) {
-        const tx = px + start + dx;
-        const ty = py + start + dy;
+        const tx = brush.wrap ? ((px + start + dx) % width + width) % width : px + start + dx;
+        const ty = brush.wrap ? ((py + start + dy) % height + height) % height : py + start + dy;
         if (tx >= 0 && ty >= 0 && tx < width && ty < height) cel[ty * width + tx] = value;
       }
   };
@@ -472,6 +492,21 @@ export function constrainLine(x0: number, y0: number, x1: number, y1: number): [
 
 export function drawStroke(cel: Uint8Array, width: number, height: number, points: [number, number][], value: number, brush: BrushOptions): Uint8Array {
   const out = new Uint8Array(cel);
+  if (brush.pixelPerfect && brush.size === 1) {
+    const path = points.slice(0, 1);
+    for (let i = 1; i < points.length; i++) path.push(...linePoints(...points[i - 1], ...points[i]).slice(1));
+    const clean: typeof path = [];
+    for (const point of path) {
+      const a = clean[clean.length - 2], b = clean[clean.length - 1];
+      // The middle pixel of an orthogonal corner makes an otherwise diagonal stroke double-wide.
+      if (a && b && Math.abs(a[0] - point[0]) === 1 && Math.abs(a[1] - point[1]) === 1
+        && Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) === 1
+        && Math.abs(b[0] - point[0]) + Math.abs(b[1] - point[1]) === 1) clean.pop();
+      clean.push(point);
+    }
+    for (const [x, y] of clean) plot(out, width, height, x, y, value, brush);
+    return out;
+  }
   for (let i = 0; i < points.length; i += 1) {
     const [x0, y0] = points[Math.max(0, i - 1)];
     const [x1, y1] = points[i];
@@ -532,7 +567,9 @@ export function removePixelBackground(doc: PixelDoc, tolerance = 0, scope?: Pixe
     if (!pixels) return frame;
     const r = scope?.rect ?? { x: 0, y: 0, w: doc.width, h: doc.height };
     const x0 = Math.max(0, r.x), y0 = Math.max(0, r.y), x1 = Math.min(doc.width, r.x + r.w), y1 = Math.min(doc.height, r.y + r.h);
-    const eligible = (i: number) => i % doc.width >= x0 && i % doc.width < x1 && Math.floor(i / doc.width) >= y0 && Math.floor(i / doc.width) < y1 && (scope?.color == null || pixels[i] === scope.color);
+    const eligible = (i: number) => i % doc.width >= x0 && i % doc.width < x1
+      && Math.floor(i / doc.width) >= y0 && Math.floor(i / doc.width) < y1
+      && (!scope?.mask || Boolean(scope.mask[i])) && (scope?.color == null || pixels[i] === scope.color);
     const border = new Set<number>();
     for (let x = x0; x < x1; x++) { border.add(y0 * doc.width + x); border.add((y1 - 1) * doc.width + x); }
     for (let y = y0; y < y1; y++) { border.add(y * doc.width + x0); border.add(y * doc.width + x1 - 1); }
@@ -576,10 +613,11 @@ export function removePixelBackground(doc: PixelDoc, tolerance = 0, scope?: Pixe
   return changed ? { ...doc, frames } : doc;
 }
 
-export function floodFill(cel: Uint8Array, width: number, height: number, x: number, y: number, value: number, rect?: PixelRect | null): Uint8Array {
+export function floodFill(cel: Uint8Array, width: number, height: number, x: number, y: number, value: number, rect?: PixelRect | null, mask?: Uint8Array): Uint8Array {
   const out = new Uint8Array(cel);
   if (x < 0 || y < 0 || x >= width || y >= height) return out;
-  const inside = (i: number) => !rect || i % width >= rect.x && i % width < rect.x + rect.w && Math.floor(i / width) >= rect.y && Math.floor(i / width) < rect.y + rect.h;
+  const inside = (i: number) => (!mask || Boolean(mask[i]))
+    && (!rect || i % width >= rect.x && i % width < rect.x + rect.w && Math.floor(i / width) >= rect.y && Math.floor(i / width) < rect.y + rect.h);
   const target = out[y * width + x];
   if (target === value) return out;
   const stack = [y * width + x];
@@ -600,10 +638,64 @@ export function replaceAllColor(cel: Uint8Array, from: number, to: number): Uint
   return cel.map((v) => (v === from ? to : v));
 }
 
+export function selectPixelColor(cel: Uint8Array, width: number, x: number, y: number, contiguous: boolean): Uint8Array {
+  const start = y * width + x, value = cel[start];
+  const matches = (pixel: number) => pixelIndex(value) ? pixel === value : !pixelIndex(pixel);
+  if (!contiguous) return Uint8Array.from(cel, pixel => Number(matches(pixel)));
+  const mask = new Uint8Array(cel.length), stack = [start];
+  while (stack.length) {
+    const i = stack.pop()!;
+    if (mask[i] || !matches(cel[i])) continue;
+    mask[i] = 1;
+    if (i % width) stack.push(i - 1);
+    if (i % width < width - 1) stack.push(i + 1);
+    if (i >= width) stack.push(i - width);
+    if (i + width < cel.length) stack.push(i + width);
+  }
+  return mask;
+}
+
+export function selectPixelPolygon(width: number, height: number, points: [number, number][]): Uint8Array {
+  const mask = new Uint8Array(width * height);
+  if (points.length < 3) return mask;
+  const ys = points.map(p => p[1]);
+  for (let y = Math.min(...ys); y <= Math.max(...ys); y++) {
+    const crossings: number[] = [];
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const [ax, ay] = points[j], [bx, by] = points[i];
+      if ((ay > y) !== (by > y)) crossings.push(ax + (bx - ax) * (y - ay) / (by - ay));
+      if (y === ay) mask[y * width + ax] = 1;
+    }
+    crossings.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < crossings.length; i += 2) {
+      mask.fill(1, y * width + Math.ceil(crossings[i]), y * width + Math.floor(crossings[i + 1]) + 1);
+    }
+  }
+  for (let i = 0; i < points.length; i++) {
+    for (const [x, y] of linePoints(...points[i], ...points[(i + 1) % points.length])) mask[y * width + x] = 1;
+  }
+  return mask;
+}
+
+export function pixelMaskBounds(mask: Uint8Array, width: number): PixelRect | null {
+  let left = width, right = -1, top = mask.length / width, bottom = -1;
+  for (let i = 0; i < mask.length; i++) if (mask[i]) {
+    const x = i % width, y = Math.floor(i / width);
+    left = Math.min(left, x); right = Math.max(right, x);
+    top = Math.min(top, y); bottom = Math.max(bottom, y);
+  }
+  return right < 0 ? null : { x: left, y: top, w: right - left + 1, h: bottom - top + 1 };
+}
+
 /** Clarear/escurecer: troca pelo vizinho de luminancia dentro da mesma linha de paleta. */
 export function shadeValue(doc: PixelDoc, value: number, lighten: boolean): number {
   if (pixelIndex(value) === 0) return value;
   const line = pixelLine(value);
+  const ramp = doc.colorRamps?.[line];
+  if (ramp?.length) {
+    const at = ramp.indexOf(pixelIndex(value));
+    return at < 0 ? value : packPixel(line, ramp[Math.max(0, Math.min(ramp.length - 1, at + (lighten ? 1 : -1)))]);
+  }
   const order = doc.palettes[line]
     .map((color, index) => ({ index, lum: mdLuminance(color) }))
     .filter((entry) => entry.index !== 0)
@@ -635,6 +727,7 @@ export interface PixelEditScope {
   allFrames?: boolean;
   rect?: PixelRect | null;
   color?: number | null;
+  mask?: Uint8Array;
 }
 
 export function normalizeRect(a: [number, number], b: [number, number], width: number, height: number): PixelRect {
@@ -736,13 +829,13 @@ function tileKey(tile: Uint8Array): string {
   return Array.from(tile).join(",");
 }
 
-function tilePixels(pixels: Uint8Array, width: number, tx: number, ty: number, height: number): Uint8Array {
+export function tilePixels(pixels: Uint8Array, width: number, tx: number, ty: number, height: number): Uint8Array {
   const out = new Uint8Array(TILE * height);
   for (let y = 0; y < height; y += 1) for (let x = 0; x < TILE; x += 1) out[y * TILE + x] = pixels[(ty * height + y) * width + tx * TILE + x];
   return out;
 }
 
-function tileVariants(tile: Uint8Array, height: number): string[] {
+export function tileVariants(tile: Uint8Array, height: number): string[] {
   const h = flipCel(tile, TILE, height, true);
   const v = flipCel(tile, TILE, height, false);
   const hv = flipCel(h, TILE, height, false);
@@ -1120,9 +1213,10 @@ export async function exportPixelAsset(doc: PixelDoc) {
 
 // ── Formato nativo (.rdspixel.json) ────────────────────────────────────────
 
-interface SerializedDoc extends Omit<PixelDoc, "frames"> {
+interface SerializedDoc extends Omit<PixelDoc, "frames" | "depthZoom"> {
   schema: "retrodev.pixel/v1" | "retrodev.pixel/v2";
   frames: (Omit<PixelFrame, "cels"> & { cels: string[] })[];
+  depthZoom?: Record<string, Omit<PixelZoomTrack, "sourceFrames"> & { sourceFrames: { id: string; pixels: string; level: number }[] }>;
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -1144,7 +1238,11 @@ export function serializePixelDoc(doc: PixelDoc): string {
   const data: SerializedDoc = {
     ...doc,
     schema: extendedLayers ? "retrodev.pixel/v2" : "retrodev.pixel/v1",
-    frames: doc.frames.map((f) => ({ id: f.id, durationMs: f.durationMs, ...(f.variant ? { variant: f.variant } : {}), cels: f.cels.map(toBase64) })),
+    frames: doc.frames.map((f) => ({ id: f.id, durationMs: f.durationMs, ...(f.variant ? { variant: f.variant } : {}),
+      ...(f.generatedClip ? { generatedClip: f.generatedClip } : {}), cels: f.cels.map(toBase64) })),
+    depthZoom: doc.depthZoom && Object.fromEntries(Object.entries(doc.depthZoom).map(([id, track]) => [id, {
+      ...track, sourceFrames: track.sourceFrames.map(frame => ({ ...frame, pixels: toBase64(frame.pixels) })),
+    }])),
   };
   return JSON.stringify(data);
 }
@@ -1161,6 +1259,9 @@ export function deserializePixelDoc(json: string): PixelDoc {
       || !variant.occurrences.length || variant.occurrences.some(id => typeof id !== "string")))) {
     throw new Error("O vínculo de ocorrência da variante de pixels é inválido.");
   }
+  if (data.frames.some(({ generatedClip }) => generatedClip !== undefined && (!generatedClip
+    || typeof generatedClip.name !== "string" || !/^fx_[a-z0-9_]{1,52}$/.test(generatedClip.name)
+    || typeof generatedClip.loop !== "boolean"))) throw new Error("A sequência gerada do atlas tem metadados inválidos.");
   if (data.schema === "retrodev.pixel/v2") validatePixelLayerGroups(data);
   if (data.tilePatternHeight !== undefined && (data.tilePatternHeight !== 16 || data.target !== "plane" || data.height % 16 !== 0)) {
     throw new Error("A biblioteca de tiles 8 × 16 precisa de um plano com altura múltipla de 16 pixels.");
@@ -1169,6 +1270,16 @@ export function deserializePixelDoc(json: string): PixelDoc {
       || data.width > 128 || data.height > 256 || data.height % 16 !== 0)) {
     throw new Error("Os campos do modo 2 precisam de um sprite de até 128 × 128 pixels lógicos, alinhado a 8 × 16 pixels nativos.");
   }
+  const validSlots = (values: unknown, count: number) => Array.isArray(values) && values.length <= count
+    && values.every(v => Number.isInteger(v) && v >= 1 && v <= 15);
+  const tracks = Object.entries(data.depthZoom ?? {});
+  if (tracks.length && (data.spriteFields || data.target !== "sprite" || size * tracks.length * data.frames.length > 16 * 1024 * 1024
+    || tracks.some(([id, track]) => !data.layers.some(layer => layer.id === id) || !track || !validPixelZoomOptions(track.options)
+      || !Array.isArray(track.sourceFrames) || track.sourceFrames.length !== data.frames.length
+      || track.sourceFrames.some((f, i) => f.id !== data.frames[i].id || typeof f.pixels !== "string" || !Number.isInteger(f.level) || f.level < 0 || f.level > 3)))) {
+    throw new Error("Os originais do pseudo-zoom não correspondem aos quadros do recurso.");
+  }
+  const colorRamps = Object.fromEntries(Object.entries(data.colorRamps ?? {}).filter(([line, slots]) => /^[0-3]$/.test(line) && validSlots(slots, 15) && new Set(slots).size === slots.length && slots.length > 1));
   return {
     name: data.name,
     originalSource: data.originalSource,
@@ -1180,10 +1291,21 @@ export function deserializePixelDoc(json: string): PixelDoc {
     ...(data.spriteFields === true ? { spriteFields: true } : {}),
     palettes: data.palettes,
     paletteLines: Array.isArray(data.paletteLines) ? [...new Set(data.paletteLines.filter(line => Number.isInteger(line) && line >= 0 && line < 4))] : undefined,
+    colorRamps: Object.keys(colorRamps).length ? colorRamps : undefined,
+    paletteSwaps: Array.isArray(data.paletteSwaps) ? data.paletteSwaps.filter(p => p && typeof p.name === "string"
+      && Number.isInteger(p.line) && p.line >= 0 && p.line < 4 && validSlots(p.slots, 15) && p.slots.length === 15) : undefined,
+    depthZoom: tracks.length ? Object.fromEntries(tracks.map(([id, track]) => [id, { ...track, sourceFrames: track.sourceFrames.map(f => ({ ...f, pixels: fromBase64(f.pixels, size) })) }])) : undefined,
     layers: data.layers,
     layerGroups: data.layerGroups,
-    frames: data.frames.map((f) => ({ id: f.id, durationMs: f.durationMs, ...(f.variant ? { variant: f.variant } : {}), cels: f.cels.map((c) => fromBase64(c, size)) })),
+    frames: data.frames.map((f) => ({ id: f.id, durationMs: f.durationMs, ...(f.variant ? { variant: f.variant } : {}),
+      ...(f.generatedClip ? { generatedClip: f.generatedClip } : {}), cels: f.cels.map((c) => fromBase64(c, size)) })),
   };
+}
+
+export function validPixelZoomOptions(options: PixelZoomOptions): boolean {
+  return Boolean(options && [4, 6].includes(options.divisions) && [1, 2, 3].includes(options.maxLevels)
+    && ["base", "center"].includes(options.anchor) && ["x", "y", "xy"].includes(options.axes)
+    && Number.isInteger(options.minimum) && options.minimum >= 2 && options.minimum <= 512);
 }
 
 function validatePixelLayerGroups(doc: SerializedDoc): void {

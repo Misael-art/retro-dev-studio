@@ -19,7 +19,7 @@ export const WORKSPACE_ITEMS: {
   minPersona: ShellPersona;
 }[] = SURFACE_REGISTRY.map((surface) => ({
   id: surface.id,
-  label: surface.label,
+  label: surface.id === "scene" ? "Construir" : surface.label,
   icon: surface.icon,
   description: surface.description,
   group: surface.domain,

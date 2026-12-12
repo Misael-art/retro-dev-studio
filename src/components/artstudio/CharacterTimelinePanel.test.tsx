@@ -217,6 +217,31 @@ describe("CharacterTimelinePanel", () => {
     expect(anim("ken").occurrence_phases).toEqual(["active", "", ""]);
   });
 
+  it("fits the preview to a low dock and keeps the native scale available", async () => {
+    let measure: ResizeObserverCallback | undefined;
+    const Observer = globalThis.ResizeObserver;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) { measure = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    try {
+      const entity = useEditorStore.getState().activeScene!.entities[0];
+      await act(async () => root!.render(<CharacterTimelinePanel key="fit-preview" entity={entity} />));
+      expect(measure).toBeDefined();
+      await act(async () => measure!(
+        [{ contentRect: { width: 296, height: 126 } }] as ResizeObserverEntry[],
+        {} as ResizeObserver,
+      ));
+      expect(parseFloat(q("character-preview").style.height)).toBeLessThanOrEqual(126);
+      await act(async () => q("character-scale-1x").click());
+      expect(q("character-scale-1x").getAttribute("aria-pressed")).toBe("true");
+      expect(parseFloat(q("character-preview").style.height)).toBeGreaterThan(126);
+    } finally {
+      vi.stubGlobal("ResizeObserver", Observer);
+    }
+  });
+
   it("keeps the overlay poses on the stage and the telemetry outside it", async () => {
     await act(async () => q("character-occurrence-o2").click());
     await act(async () => q("character-onion").click());

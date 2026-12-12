@@ -11577,8 +11577,9 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
   // collision floor touches the map edge, so moving the global map must refuse
   // clipping before changing any entity.
   await clickByTestId(sessionId, "workspace-rail-scene");
-  await clickButtonByText(sessionId, "Camadas");
+  await clickButtonByTestIdNativeWhenReady(sessionId, "workspace-project-tab-layers");
   await clickByTestId(sessionId, "layer-row-layer_gameplay");
+  await closeTemporaryProjectPane(sessionId);
   await clickButtonByTestIdNative(sessionId, "viewport-move-layer", "mover camada de gameplay");
   const compositionBefore = await readAutomationState(sessionId);
   const compositionPositions = Object.fromEntries(compositionBefore.activeScene.entities.map((entity) => [entity.id, { x: entity.x, y: entity.y }]));
@@ -11953,8 +11954,6 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
     changedEntities: 4, undoEntries: 1, undoRedo: "native", sourceAndResolvedAgree: true,
     collisionMap: "preserved", preparationDragEvents: await executeScript(sessionId, `return window.__rdsTemplateDragEvents ?? [];`),
   });
-  await clickButtonByText(sessionId, "Cena");
-
   await clickByTestId(sessionId, "workspace-rail-game");
   await waitFor(
     async () => executeScript(sessionId, "return Boolean(document.querySelector('[data-testid=\"viewport-game-canvas\"]'));"),
@@ -18109,6 +18108,7 @@ async function verifyPointAndOcclusion(sessionId, projectDir, report, prefix, ti
   await click("workspace-project-tab-scene");
   await clickElement(sessionId, await findElement(sessionId, '[data-testid="hierarchy-entity-pilastra"]'));
   await waitFor(async () => (await state())?.selectedEntityId === "pilastra", 10000, "A pilastra não foi selecionada na árvore.", 100);
+  await closeTemporaryProjectPane(sessionId);
   if (regional) {
     await click("viewport-tool-composition");
     await clickElement(sessionId, await findElement(sessionId, '[data-testid="canvas-composition-context"] [data-testid="tile-priority-regions"] summary'));
@@ -18700,6 +18700,7 @@ async function verifyIndexedEffect(sessionId, projectDir, report, prefix, timeou
       await fillInputBySelector(sessionId, 'input[name="angle"]', "90");
       await click("pixel-preview-rotation");
     } else {
+      await clickElement(sessionId, await findElement(sessionId, '[data-testid="pixel-color-adjustments"] > summary'));
       await click("pixel-preview-ghost");
     }
   }
@@ -20353,6 +20354,7 @@ async function verifyWorkspaceCommandAccess(sessionId, report, prefix) {
   await capture("03-arte", "Inspecionar a repetição do tile", ["pixel-canvas", "pixel-seam-canvas"]);
   await selectOptionByTestIdNative(sessionId, "pixel-doc-target", "sprite");
   await click("pixel-task-colors");
+  await clickElement(sessionId, await findElement(sessionId, '[data-testid="pixel-color-adjustments"] > summary'));
   await click("pixel-preview-ghost");
   await capture("12-efeitos-sprite", "Abrir a prévia Fantasma no editor de pixels", ["pixel-canvas", "pixel-preview-ghost"]);
   await rail("explorer");
@@ -20632,10 +20634,105 @@ async function verifyCanvasLayout(sessionId, report, prefix, timeoutMs) {
 
 }
 
+async function verifyDockProfiles(sessionId, report, prefix) {
+  const click = (id) => clickButtonByTestIdNativeWhenReady(sessionId, id);
+  const openDockMenu = async () => {
+    const summary = await findElement(sessionId, 'summary[data-testid="dock-workspace-menu"]');
+    await clickElement(sessionId, summary);
+  };
+  const select = (panel, destination) => selectOptionByTestIdNative(sessionId, `dock-destination-${panel}`, destination);
+  const panel = (edge, name) => `#rds-scene-dock-${edge}-panel-${name}`;
+  const visible = (selector) => executeScript(sessionId, `
+    const element = document.querySelector(arguments[0]);
+    return Boolean(element && element.getBoundingClientRect().width > 0 && element.getBoundingClientRect().height > 0);
+  `, [selector]);
+  const waitVisible = (selector) => waitFor(() => visible(selector), 10000, `Painel indisponível: ${selector}`);
+  const saveProfile = async (name) => {
+    await click("dock-profile-save");
+    await waitVisible('[data-testid="workspace-layout-name"]');
+    await fillInputBySelector(sessionId, '[data-testid="workspace-layout-name"]', name);
+    await click("workspace-layout-name-save");
+  };
+  const loadProfile = async (name, selector) => {
+    await openDockMenu();
+    await selectOptionByTestIdNative(sessionId, "dock-profile-select", name, { afterSelect: () => visible(selector) });
+  };
+
+  await setSessionWindowRect(sessionId, 2560, 1080);
+  await selectPoseActorsOnCanvas(sessionId);
+  await click("unified-topbar-menu-trigger");
+  await click("workspace-reset-layout");
+  await click("unified-topbar-menu-trigger");
+  await click("workspace-preset-animate");
+  await click("workspace-customize-docks");
+  await click("character-occurrence-o2");
+  await openDockMenu();
+  await select("canvas-tools", "left");
+  await select("tools", "hidden");
+  await saveProfile("Cena e poses");
+
+  const toolRail = `${panel("left", "canvas-tools")} [data-testid="viewport-tool-select"]`;
+  await waitVisible(toolRail);
+  await openDockMenu();
+  await select("canvas-tools", "inline");
+  await select("tools", "right");
+  await select("properties", "floating");
+  await saveProfile("Inspeção");
+  const floatingProperties = '[role="dialog"][data-floating-panel="properties"]';
+  await waitVisible(floatingProperties);
+  await waitVisible(panel("right", "tools"));
+  await loadProfile("Cena e poses", toolRail);
+
+  let measuredGeometry;
+  const geometry = await waitFor(async () => {
+    const result = await executeScript(sessionId, `
+      const timeline = document.querySelector(arguments[0]);
+      const inspector = document.querySelector(arguments[1]);
+      const properties = inspector?.getBoundingClientRect();
+      const selectedObject = inspector?.querySelector('[data-testid="inspector-entity-id"]');
+      const selectedObjectBounds = selectedObject?.getBoundingClientRect();
+      const strip = timeline?.querySelector(".character-filmstrip")?.getBoundingClientRect();
+      const stage = timeline?.querySelector(".character-stage-scroll")?.getBoundingClientRect();
+      const preview = timeline?.querySelector('[data-testid="character-preview"]')?.getBoundingClientRect();
+      const frameWidths = Array.from(timeline?.querySelectorAll(".character-frame-card") ?? [],
+        node => node.getBoundingClientRect().width);
+      if (!(preview?.height > 0 && stage?.height > 0 && strip?.height > 0 && properties?.width > 0)) return null;
+      return {
+        window: [outerWidth, outerHeight], viewport: [innerWidth, innerHeight],
+        previewSize: [preview.width, preview.height], selectedObject: selectedObject?.getAttribute("title"),
+        previewFits: preview.top >= stage.top - 1 && preview.bottom <= stage.bottom + 1
+          && preview.left >= stage.left - 1 && preview.right <= stage.right + 1,
+        propertiesAccessible: properties.right <= innerWidth + 1 && properties.bottom <= innerHeight + 1
+          && selectedObject?.getAttribute("title") === "raposa" && selectedObjectBounds?.height > 0
+          && selectedObjectBounds.top >= properties.top && selectedObjectBounds.bottom <= properties.bottom,
+        stripAccessible: strip.bottom <= innerHeight + 1,
+        frameWidths,
+      };
+    `, [panel("bottom", "timeline"), panel("right", "properties")]);
+    measuredGeometry = result;
+    // Wayland can report the WebView area in outerWidth/outerHeight. The
+    // physical output and frame dimensions are recorded by the desktop QA.
+    return result?.viewport[0] >= 2500 && result.viewport[1] >= 980
+      && result.previewFits && result.propertiesAccessible && result.stripAccessible
+      && result.frameWidths.length > 0 && result.frameWidths.every((width) => width > 0 && width <= 65) && result;
+  }, 10000, "A timeline não manteve os quadros compactos, a prévia inteira e as propriedades acessíveis.")
+    .catch((error) => fail(`${error.message} Medição: ${JSON.stringify(measuredGeometry)}`));
+  const current = await readAutomationState(sessionId);
+  if (current.selectedEntityId !== "raposa" || current.studio?.focus?.occurrenceId !== "o2") {
+    fail("Trocar o perfil alterou a seleção no projeto.");
+  }
+  addReportArtifact(report, await captureScreenshot(sessionId, prefix + "-dock-profiles.png"), "Perfil de cena com prévia e propriedades simultâneas");
+  await loadProfile("Inspeção", floatingProperties);
+  await waitVisible(panel("right", "tools"));
+  await waitVisible(`${floatingProperties} [data-testid="inspector-entity-id"]`);
+  addReportArtifact(report, await captureScreenshot(sessionId, prefix + "-dock-inspection.png"), "Perfil de inspeção com Propriedades flutuante");
+  addReportStep(report, "named_dock_profiles_and_compact_timeline", "passed", geometry);
+}
+
 async function runPoseCadenceScenario(sessionId, projectDir, app, timeoutMs) {
   const revision = process.env.RDS_POSE_PROOF || "baseline";
   const occlusionModes = ["occlusion", "occlusion-region", "occlusion-motion"];
-  if (!["baseline", "aligned-4", "journey", "events", "boxes", "playback", "workspace", "canvas-layout", "linked-atlas", "asset-replace", "terrain", "seam", "wave", "hud", "guides", "lighting", "advanced", "advanced-flash", "floating", "ring", "water-tile", "ice-path", ...occlusionModes, ...indexedEffectModes].includes(revision)) {
+  if (!["baseline", "aligned-4", "journey", "events", "boxes", "playback", "workspace", "canvas-layout", "dock-profiles", "linked-atlas", "asset-replace", "terrain", "seam", "wave", "hud", "guides", "lighting", "advanced", "advanced-flash", "floating", "ring", "water-tile", "ice-path", ...occlusionModes, ...indexedEffectModes].includes(revision)) {
     fail(`RDS_POSE_PROOF desconhecido: ${revision}.`);
   }
   const prefix = `pose-cadence-${artifactTimestamp()}`;
@@ -20661,10 +20758,11 @@ async function runPoseCadenceScenario(sessionId, projectDir, app, timeoutMs) {
       report.status = "passed";
       return;
     }
-    if (revision === "canvas-layout") {
+    if (revision === "canvas-layout" || revision === "dock-profiles") {
       await openSavedProjectWizard(sessionId, projectDir);
       await waitFor(async () => (await readAutomationState(sessionId))?.activeProjectDir === projectDir, 60000, "A sala de poses não abriu.");
-      await verifyCanvasLayout(sessionId, report, prefix, timeoutMs);
+      if (revision === "dock-profiles") await verifyDockProfiles(sessionId, report, prefix);
+      else await verifyCanvasLayout(sessionId, report, prefix, timeoutMs);
       report.status = "passed";
       return;
     }
@@ -22806,6 +22904,15 @@ async function revealProjectControl(sessionId, testId) {
     `return document.querySelector(arguments[0])?.getAttribute("aria-selected") === "false";`, [projectTab])) {
     await clickElement(sessionId, await findElement(sessionId, projectTab));
   }
+}
+
+async function closeTemporaryProjectPane(sessionId) {
+  const temporary = await executeScript(sessionId, `
+    const toggle = document.querySelector('[data-testid="workspace-project-toggle"]');
+    const pin = document.querySelector('[data-testid="workspace-project-pin"]');
+    return toggle?.getAttribute("aria-expanded") === "true" && pin?.getAttribute("aria-pressed") === "false";
+  `);
+  if (temporary) await clickButtonByTestIdNativeWhenReady(sessionId, "workspace-project-toggle");
 }
 
 async function findElement(sessionId, selector) {
@@ -32661,20 +32768,8 @@ async function main() {
         fail('Ferramentas primárias ou canvas obstruídos: '+JSON.stringify(editorLayout));
       }
 
-      const sceneTabVisible = await executeScript(
-        sessionId,
-        `
-          return Array.from(document.querySelectorAll("button")).some((button) => {
-            const text = button.textContent?.replace(/\\s+/g, " ").trim() ?? "";
-            return text === "Cena";
-          });
-        `
-      );
-      if (!sceneTabVisible) {
-        fail("Aba 'Cena' nao ficou visivel apos criar o projeto pelo wizard.");
-      }
-
-      await clickButtonByText(sessionId, "Camadas");
+      await clickButtonByTestIdNativeWhenReady(sessionId, "workspace-project-tab-scene");
+      await clickButtonByTestIdNativeWhenReady(sessionId, "workspace-project-tab-layers");
       await waitFor(
         async () =>
           executeScript(
@@ -33620,7 +33715,7 @@ async function main() {
         );
         registerArtifact(manualQaReport, editorScreenshot, "A - editor");
 
-        await clickButtonByText(sessionId, "Cena");
+        await clickButtonByTestIdNativeWhenReady(sessionId, "workspace-project-tab-scene");
         await waitFor(
           async () => {
             const state = await readAutomationState(sessionId);
@@ -33631,7 +33726,7 @@ async function main() {
           250
         );
 
-        await clickButtonByText(sessionId, "Camadas");
+        await clickButtonByTestIdNativeWhenReady(sessionId, "workspace-project-tab-layers");
         await waitFor(
           async () => {
             const bodyText = await executeScript(
@@ -33699,7 +33794,7 @@ async function main() {
           100
         );
 
-        await clickButtonByText(sessionId, "Cena");
+        await clickButtonByTestIdNativeWhenReady(sessionId, "workspace-project-tab-scene");
         const hierarchyState = await waitFor(
           async () => {
             const state = await readAutomationState(sessionId);
@@ -33723,7 +33818,7 @@ async function main() {
           100
         );
 
-        await clickButtonByText(sessionId, "Camadas");
+        await clickButtonByTestIdNativeWhenReady(sessionId, "workspace-project-tab-layers");
         await selectLayerByName(sessionId, "Fundo");
         await clickButtonByText(sessionId, "Atribuir à camada ativa");
         await waitFor(
