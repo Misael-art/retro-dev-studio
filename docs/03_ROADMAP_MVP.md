@@ -510,6 +510,73 @@ O [estudo e a matriz da versão atual](studio_grafico/ESTUDO_NAVEGACAO_E_FERRAME
 
 **Prova no Deck, 11/12/2026.** As etapas 2 a 4 passaram no roteiro Tauri da sala de poses em 949 × 593 e 1366 × 768, com troca de bancada, abas independentes e redimensionamento por teclado. O teste maior compilou a ROM Mega Drive e conferiu o painel ao lado da imagem em execução. A prova por receita de SMS e SNES e o teste com iniciantes continuam abertos.
 
+**Densidade da timeline e disposição das bancadas.** O cartão usa largura limitada pela disposição e exibe a duração em ticks. A alça permanece disponível para ajustar a duração. A prévia usa o espaço medido no palco e oferece enquadramento automático e zoom explícito. Quando a timeline está baixa e larga, mantém lista, palco e propriedades lado a lado, com os quadros abaixo. Em Pixels, a coluna de opções vai para baixo em painéis estreitos. O aceite nativo deve repetir a cena do operador em 2560 × 1080 e conferir a bancada em 1366 × 768 e 949 × 593.
+
+**Painéis encaixáveis e perfis nomeados.** Na Cena, **Espaço de trabalho** organiza Ferramentas da Cena, Ferramentas, Projeto, Camadas, Cores, Propriedades e Timeline. Arrastar uma aba permite agrupá-la, encaixá-la nas bordas ou fazê-la flutuar. O menu também oferece destinos selecionáveis por teclado. Cada perfil local guarda destinos, abas ativas, recolhimento, tamanhos e posições. Salvar com outro nome cria um perfil e repetir o nome atualiza o existente. O aceite Experimental cobre troca de dois perfis mantendo ator e ocorrência, redimensionamento, e prévia, quadros e propriedades acessíveis na mesma janela. A extensão do encaixe a outras bancadas deve manter seus editores e controles próprios.
+
+**Aceite em 2560 × 1080, 11/12/2026.** O atalho abriu o novo build no Deck. A prova Tauri confirmou quatro quadros de 64 px, prévia inteira e propriedades acessíveis na sala de poses, além da alternância entre **Cena e poses** e **Inspeção** com a mesma seleção. As verificações da timeline adaptável em janelas menores seguem abertas. [Registro no Memory Bank](06_AI_MEMORY_BANK.md).
+
+<a id="continuidade-de-trabalho"></a>
+
+### Continuidade de trabalho entre bancadas — proposta para aprovação visual
+
+O [inventário de funções e propriedades](studio_grafico/INVENTARIO_CONTEXTO_2026-12-11.md) e a [tabela rastreável de controles](studio_grafico/INVENTARIO_CONTROLES_2026-12-11.tsv) registram superfícies atuais, destinos, atalhos e contexto. As capturas reais de Cena, Pixels e Arquivos fundamentam os três mockups. Aprovar a disposição e a regra de contexto com o operador antes da primeira alteração de interface. As etapas abaixo são propostas.
+
+A revisão visual de Cena, Pixels e Arquivos foi aprovada. Em Pixels, manter as 14 ferramentas na mesma coluna imediatamente abaixo de Cena, Pixels e Animar. A barra nativa do KDE concentra os controles de janela também em Pixels e Arquivos. Conferir separadamente a Paleta de elementos da Cena, a biblioteca de cores do projeto e o catálogo de filtros de Pixels. [Conferência de contexto](studio_grafico/INVENTARIO_CONTEXTO_2026-12-11.md#conferência-de-contexto-dos-mockups-revisados).
+
+A [auditoria de acesso](studio_grafico/AUDITORIA_ACESSO_2026-12-11.md) identificou perdas de descoberta no desenho, entre elas o catálogo de filtros recolhido. A revisão visual de Pixels deve apresentar uma entrada direta **Efeitos e paletas prontas**, o catálogo aberto com seus 13 filtros e a paleta do documento identificada. O [anexo de auditoria](studio_grafico/AUDITORIA_ACESSO_CONTROLES_2026-12-11.tsv) registra as condições da fonte e os itens que dependem de validação manual. Antes de implementar, confrontar cada rota existente com o destino proposto e conferir que funções válidas continuam alcançáveis com painéis recolhidos. Manter os limites de suporte visíveis no contexto.
+
+**Pixels e Arquivos — desenho aprovado em 11/12/2026.** Os mockups aprovados mostram a coluna Cena, Pixels e Animar seguida das 14 ferramentas e o catálogo aberto com os 13 efeitos. Em Arquivos, a galeria, o enquadramento Auto e as propriedades do recurso fazem parte da mesma bancada. A apresentação reaproveita importação, histórico de Pixels, resolução de ativos e rotas de edição existentes. O aceite desktop é registrado no Memory Bank.
+
+**Abertura pelo atalho KDE, 12/12/2026.** O launcher preserva o XWayland na abertura normal e tenta Wayland uma vez se a primeira pintura ficar bloqueada. Pixels e Arquivos passaram nas duas rotas pelo atalho no monitor físico de 2560 × 1080 do Deck. O ensaio da recuperação usou um bloqueio controlado da primeira navegação. [Evidências](06_AI_MEMORY_BANK.md).
+
+| Etapa | Entrega | Critério de aceite |
+| --- | --- | --- |
+| 0. Aprovação | Validar a matriz de acesso e os mockups de Cena, Pixels e Arquivos. Confirmar o rótulo **Construir** e o gesto do menu de objeto. | **Cena**, **Pixels** e **Animar** ficam empilhados acima das ferramentas, com uma entrada Cena. **Arte e animação** e **Lógica (nodes)** ficam à direita. O mockup de Pixels mostra acesso direto ao catálogo de efeitos, ao recurso e às 14 ferramentas. Em Arquivos o tipo de recurso determina o contexto e as ações. |
+| 1. Estrutura e foco | Tirar a duplicação de janela no KDE validado e a faixa antiga de navegação. Encaixar uma faixa acima do Canvas. Ativar Auto proporcional, reunir Timeline e Propriedades recolhidas no rail e retomar o foco ao reabrir. | No Deck, abrir pelo atalho na tela interna e em 2560 × 1080, verificar os botões nativos, alterar painel e conferir redimensionamento do Canvas, zoom manual e reabertura com retorno ao encaixe e foco. |
+| 2. Cena e tilemaps | Reunir Sprites, planos por console, Cor de fundo, Configurar câmera, Áudio, Input, Colisão, Paleta e Novo mapa de tiles. Acessar formulário e configuração no mesmo ponto. Transferir as opções de criação/edição/posicionamento para o contexto existente sem gerar linha horizontal extra ou ferramenta duplicada. | Abrir o formulário e criar com tileset novo e compartilhado sem reduzir o palco. Conferir Sync e escopo local/compartilhado, Undo, tooltips e limites de suporte por alvo. |
+| 3. Seleção e saltos | Paleta automática ao clicar em Cor de fundo isolada. Destacar destinos do objeto e menu flutuante ao clicar sem arraste, com entrada por teclado. Reusar os editores da câmera, sprite, mapa, áudio, lógica, colisão e paleta. | Alternar visibilidade preserva a cena gravada. Arrastar mantém seu gesto. Testar com sprite, fundo, câmera, tilemap, objeto incompatível e cena vazia. Retornar à mesma seleção e vista. |
+| 4. Pixels e Art Studio | Resolver sprite ou fundo pelo vínculo, com seleção explícita e biblioteca. Guardar rascunho por documento. Coluna de ferramentas sob Cena/Pixels/Animar, opções em cima e informações no rodapé. Compactar a timeline do Art Studio e usar rolagem local para quadros adicionais. | Comparar sem seleção, sprite e fundo, origem sem documento, rascunho ativo, retorno e camada/quadro anterior. Em 2560 × 1080 e na janela compacta, alcançar prévia, propriedades e transporte com o palco visível. |
+| 5. Arquivos | Miniaturas de tamanho útil e prévia central em Auto. Metadados e ações do recurso selecionado. Encaminhar para Cena, Pixels, Animar, Lógica ou Áudio segundo tipo e capacidade. | Identificar sem depender do nome. Zoom preserva proporção. Encaminhar e voltar ao mesmo arquivo. Conferir referências, estados sem prévia e arquivos incompatíveis. |
+| 6. Validação integrada | Rodar a jornada Construir → Arquivos → Pixels → Animar → Teste em Tauri, por alvo e receita suportada. | Comparar capturas, recuperação do foco, ações disponíveis e revisão compilada. Validar alterações autorais na ROM e preservar histórico e exportação. |
+
+#### Tratamentos indexados e estágios de profundidade
+
+| Contexto | Funções e contrato |
+| --- | --- |
+| Pixels → Efeitos e paletas prontas | Manter acesso direto aos 13 presets. A prévia oferece marcação magenta dos pixels efetivamente aproximados. Bayer 2×2 e 4×4 usa a coordenada no quadro, tem intensidade ajustável e conserva o banco existente. A tabela de troca aplica índices simultaneamente no banco escolhido e guarda presets no recurso. |
+| Pixels → Colagem e texto | A seção Acabamentos de borda e superfície reúne contorno, sombra e os estilos indexados. Contorno externo e seletivo continuam em camada editável. |
+| Pixels → Ferramentas / Paleta do recurso | Traço pixel-perfect para Lápis de 1 px. Clarear e Escurecer percorrem uma rampa de índices configurável por banco. Seleção tem laço, ilha contígua e todas as ocorrências do índice. A grade exibe bancos, repetições e espelhos. Fundo pode pintar através das bordas e conserva a prévia de emenda em Otimizar tiles. |
+| Pixels → Pseudo-zoom e tabela de profundidade | Experimental para sprites de tiles 8×8. O quadro mantém seu tamanho, a base respeita o Y de apoio de cada pose e os pixels mantêm seus índices. Um plano monotônico de cortes por camada atende prévia, edição de um ou todos os quadros e exportação. O original por quadro e o nível aplicado são persistidos. O plano para por piso configurado ou proteção de traços finos. |
+| Animar → Editar pixels do atlas | Abrir a ocorrência no editor existente para acessar tratamentos e estágios. A opção de aplicar em todos os quadros usa as mesmas coordenadas de corte e o resultado pode ser inspecionado na prévia animada. |
+| Exportação do pseudo-zoom | Folha PNG indexada em ordem de estágio e quadro. JSON e C descrevem tiles ocupados com posição, banco e padrão, com deduplicação opcional H/V. O JSON também registra o mapa de tiles vazios e as coordenadas de corte. O uso dos estágios na ROM permanece sob controle do projeto. |
+
+**Aceite.** Testar escopo, Undo, salvamento e reabertura usando um atlas de cinco quadros. Com interior de 32×32, esperar 29/26/23 px para quatro faixas ou 27/22/17 px para seis. A prévia de cada nível deve corresponder à folha exportada e os tiles vazios devem ficar ausentes da tabela de padrões. Revalidar em Tauri no Deck e comprovar separadamente a integração dos dados de profundidade com o código e o orçamento de sprites do alvo.
+
+#### Sequências clássicas indexadas
+
+Em **Pixels → Efeitos e paletas prontas → Sequências clássicas**, os geradores ficam em uma sublista filtrável e usam a mesma comparação lado a lado. O contrato Experimental cobre sprite 32×32, grade 4×4 de tiles 8×8, camada visível e desbloqueada e um único PAL0, com índice 0 transparente. A opção **Editar esta camada em todos os quadros** gera as fases para cada pose; o seletor e o transporte mostram as fases da pose ativa.
+
+| Filtro | Efeitos e saída |
+| --- | --- |
+| Paleta | Ciclagem circular ou ida e volta e silhueta com contra-luz opcional. Saída `palette-ramp` temporizada, com zero padrões novos. Para iluminar uma borda direcional, a arte precisa reservar nela um índice exclusivo. |
+| Dano / Status | Hit-flash, inversão e pulso acelerado em `palette-ramp`; petrificação/congelamento com rampa direcional, espículas e rachadura opcional e corte de espada com deslizamento e filete em `baked-frames`. |
+| Movimento / Transição | Ondulação por scanline, teleporte reversível por feixe, squash & stretch com âncora, respiração com a metade inferior fixa, interferência com semente e varredura de brilho. Saída `baked-frames`. |
+
+As rampas exportam JSON com cores RGB de 3 bits por canal e C com palavras CRAM do Mega Drive. O índice 0 é preservado. Cada passo inclui somente a faixa escrita, com seu índice inicial explícito. A lógica do projeto define gatilhos, prioridade de uso do banco e restauração fora do ciclo. Os quadros rasterizados exportam PNG, JSON e C. A contagem tem como base os padrões das poses de origem, reutiliza espelhos H/V e omite tiles vazios do mapa esparso. O PNG conserva a área fixa e o caminho padrão do atlas continua sendo usado pelo compilador. Economia de sprites por scanline depende de o consumidor usar o mapa esparso.
+
+**Adicionar clipe ao atlas** cria uma animação `fx_…` separada, com Undo e durações próprias. Ao salvar um atlas vinculado, o publicador existente registra os quadros na instância em edição e conserva `idle` e os clipes já existentes. Acompanhar o fluxo no Deck pelo acesso **Animar → Editar pixels do atlas**. O aceite em ROM deve medir os padrões da sequência no alvo e comprovar a aplicação no runtime do projeto.
+
+#### Acabamentos indexados de borda e superfície
+
+| Contexto | Ferramentas e alcance |
+| --- | --- |
+| **Pixels → Colagem e texto → Acabamentos de borda e superfície** | Contorno externo, interno e seletivo com 4 ou 8 vizinhos. Bisel direcional, sombra interna, aura de até três anéis, sombra deslocada ou achatada no chão, padrão 4×4/8×8 e dilatação/erosão com proteção opcional de traços finos. As trocas usam índices do banco ativo, com mapas explícitos ou a rampa existente. |
+| **Pixels → Efeitos e paletas prontas → Sequências clássicas** | Varredura de brilho em 4–6 quadros, com ângulo, largura, índices-alvo e mapa de brilho. Usa `baked-frames`, mantém a silhueta e compartilha prévia, duração, atlas e exportação com os demais clipes. |
+| **Pixels → Otimizar tiles → Limpeza de pixels e furos** | Remover componentes abaixo de um tamanho por opacidade ou por índice, preencher furos de 1 px cercados pelos quatro lados e conferir os padrões na prévia antes de aplicar. |
+
+A borda externa avisa quantos pixels serão recortados. **Recuar** move o conteúdo da camada, mantendo as dimensões, quando o resultado cabe. **Ampliar** preserva os pixels e realinha o canvas por tiles em todos os quadros e camadas. O documento indexado, o histórico e a publicação de variantes do atlas continuam sendo os mesmos. Nos sprites entrelaçados, contorno e sombra seguem no fluxo existente do modo 2. Ganhos em VRAM e deduplicação dependem dos padrões resultantes.
+
 ### Cels e camadas no editor de pixels — 08/12/2026, Experimental
 
 **Estudo de cels.** Cada cruzamento entre quadro e camada já guarda um desenho indexado no documento de pixels. Hoje o editor tem uma tira de quadros, uma lista de camadas e onion skin da imagem composta. Duplicar um quadro copia os desenhos. Na animação da cena, deformar uma ocorrência autoral pode criar uma variante do atlas e direcionar só as ocorrências escolhidas para a nova célula. O Pixelorama acrescenta seleção na matriz, desenhos vinculados entre quadros da mesma camada e ordem de composição por cel. [Referência Cel](https://pixelorama.org/concepts/cel/).
