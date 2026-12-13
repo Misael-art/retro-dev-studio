@@ -1,6 +1,12 @@
 # Prompt integral de implementação — UX R2/R3, autoria R5, Jogar R6 e ferramentas R7
 
-**Retomada de 13/12/2026 · autoria 2D.** Consultar o [diagnóstico atual e a fila UX01–13](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#tarefas) antes dos itens históricos. Base `003ff092d9e80f78815e5fa46fe70cc617e5403e`, Tauri `e16e9930…9ba7`, Deck READY, 29 capturas em KDE virtual. [Método e limites](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#prova), incluindo falhas do ambiente de captura, sem nova ROM nem teste humano. Em lote de implementação autorizado, começar por UX01. Após conferir o host e a revisão, gerar cópias com `bash scripts/new-host.sh --run node scripts/qa/create-pose-authoring-demo.mjs`. Em Arquivos, escolher uma de duas instâncias do atlas, abrir Pixels, voltar e conferir destino, instância, paleta, foco e ações habilitadas. A seleção do arquivo por si só não basta. Preservar a volta da duração no C para a ocorrência certa. Continuar com os critérios do roadmap para cada alvo.
+**Retomada de 13/12/2026 · autoria 2D.** Para a fila do [diagnóstico atual](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#tarefas), encaminhe somente o [prompt de implementação UX01 a UX13](PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md). Comece pela UX01, com o teste de retorno de Pixels à instância escolhida em Arquivos. A base inspecionada foi `003ff092`, Tauri `e16e9930…9ba7`, em 29 capturas no Deck. O diagnóstico publicado em `d35f8fb1` registra o [método e os limites](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#prova). A preparação do prompt foi documental, sem alteração do produto ou nova prova de ROM.
+
+---
+
+## Histórico de implementação R2 a R7
+
+As instruções abaixo preservam os requisitos e roteiros anteriores. Para UX01–UX13 prevalecem a fila atual e o escopo vigente do roadmap.
 
 Use este documento como instrução integral de execução. Ele reúne o pedido, os ajustes aceitos, os owners a integrar, as retenções técnicas e os critérios de entrega. Sua preparação foi documental; quando encaminhado ao agente implementador, a missão é executar a implementação completa e sua comprovação, não produzir outro plano ou somente documentação.
 
