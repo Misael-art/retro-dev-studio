@@ -12,6 +12,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   isTauri: vi.fn(() => false),
+  isWindowDecorated: vi.fn(async () => true),
   minimizeWindow: vi.fn(),
   toggleWindowMaximize: vi.fn(),
   closeWindow: vi.fn(),
@@ -554,7 +555,12 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({ minimize: mocks.minimizeWindow, toggleMaximize: mocks.toggleWindowMaximize, close: mocks.closeWindow }),
+  getCurrentWindow: () => ({
+    isDecorated: mocks.isWindowDecorated,
+    minimize: mocks.minimizeWindow,
+    toggleMaximize: mocks.toggleWindowMaximize,
+    close: mocks.closeWindow,
+  }),
 }));
 
 vi.mock("./core/ipc/buildService", () => ({
@@ -2770,9 +2776,10 @@ describe("App build flow", () => {
     expect(state.consoleEntries[state.consoleEntries.length - 1]?.message).toContain("Importar Asset");
   });
 
-  it("routes the Janela menu and toolbar to native window controls without closing the project in the editor", async () => {
+  it.each([true, false])("routes native window actions when decorated is %s without duplicating the title bar", async (decorated) => {
     const projectDir = useEditorStore.getState().activeProjectDir;
     mocks.isTauri.mockReturnValue(true);
+    mocks.isWindowDecorated.mockResolvedValue(decorated);
     try {
       await act(async () => {
         root.render(<App />);
@@ -2785,16 +2792,19 @@ describe("App build flow", () => {
         });
         await act(async () => {
           container.querySelector<HTMLButtonElement>(`[data-testid="menu-action-window-${action}"]`)!.click();
-          container.querySelector<HTMLButtonElement>(`[data-testid="toolbar-window-${action}"]`)!.click();
+          const inline = container.querySelector<HTMLButtonElement>(`[data-testid="toolbar-window-${action}"]`);
+          if (decorated) expect(inline).toBeNull();
+          else inline!.click();
           await flush();
         });
       }
-      expect(mocks.minimizeWindow).toHaveBeenCalledTimes(2);
-      expect(mocks.toggleWindowMaximize).toHaveBeenCalledTimes(2);
-      expect(mocks.closeWindow).toHaveBeenCalledTimes(2);
+      expect(mocks.minimizeWindow).toHaveBeenCalledTimes(decorated ? 1 : 2);
+      expect(mocks.toggleWindowMaximize).toHaveBeenCalledTimes(decorated ? 1 : 2);
+      expect(mocks.closeWindow).toHaveBeenCalledTimes(decorated ? 1 : 2);
       expect(useEditorStore.getState().activeProjectDir).toBe(projectDir);
     } finally {
       mocks.isTauri.mockReturnValue(false);
+      mocks.isWindowDecorated.mockResolvedValue(true);
     }
   });
 

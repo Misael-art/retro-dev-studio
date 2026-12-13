@@ -1641,6 +1641,18 @@ declare global {
 }
 
 export default function App() {
+  const isDesktopWindow = isTauri();
+  const [needsInlineWindowControls, setNeedsInlineWindowControls] = useState(false);
+  useEffect(() => {
+    if (!isDesktopWindow) return;
+    let active = true;
+    void getCurrentWindow().isDecorated().then((decorated) => {
+      if (active) setNeedsInlineWindowControls(!decorated);
+    }).catch(() => {
+      // The Window menu remains available if the compositor state cannot be read.
+    });
+    return () => { active = false; };
+  }, [isDesktopWindow]);
   const [smsMode, openSms] = useState<SmsMode | null>(null);
   const {
     logMessage,
@@ -2936,7 +2948,6 @@ export default function App() {
     }
   }
 
-  const isDesktopWindow = isTauri();
   const desktopWindowMenu: UnifiedTopBarSection = {
     title: "Janela",
     actions: DESKTOP_WINDOW_ACTIONS.map((action) => ({
@@ -6359,7 +6370,7 @@ export default function App() {
               onClick={toggleConsole}
               title={getShortcutTitle("console.open", "Abrir Console", shortcuts)}
             />
-            {isDesktopWindow && !(/linux/i.test(navigator.userAgent) && ["artstudio", "explorer"].includes(activeWorkspace)) && (
+            {isDesktopWindow && needsInlineWindowControls && (
               <div role="group" aria-label="Controles da janela" className="flex shrink-0 items-center gap-1 border-s border-[var(--rds-border-subtle)] ps-2">
                 {DESKTOP_WINDOW_ACTIONS.map((action) => (
                   <ToolbarButton key={action.id} iconOnly icon={action.icon} label={action.label}
