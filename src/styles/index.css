@@ -43,8 +43,16 @@
 
 .character-library { grid-area: library; overflow: auto; padding: .6rem; }
 .character-properties { grid-area: properties; overflow: auto; padding: .6rem; }
-.character-properties [data-animation-section] { scroll-margin-top: 5rem; }
-.character-properties > * + * { margin-block-start: .65rem; }
+.character-properties-with-nav {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  padding: 0;
+}
+.character-properties-body { min-height: 0; overflow: auto; padding: .6rem; }
+.character-properties-body [data-animation-section] { scroll-margin-block-start: .6rem; }
+.character-properties:not(.character-properties-with-nav) > * + *,
+.character-properties-body > * + * { margin-block-start: .65rem; }
 .character-stage { grid-area: stage; display: flex; flex-direction: column; overflow: auto; }
 .character-filmstrip { grid-area: strip; overflow-x: auto; padding: .3rem; }
 .character-frame-card {
@@ -118,7 +126,7 @@
 
 .character-combat-summary li { border-inline-start: .2rem solid; padding-inline-start: .4rem; }
 .character-control-group { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; }
-.character-inspector-nav { position: sticky; top: -.6rem; z-index: 1; padding-block: .35rem; background: var(--rds-surface-panel); }
+.character-inspector-nav { padding: .35rem .6rem; border-block-end: 1px solid var(--rds-border-default); }
 .character-control-group input { width: 4rem; margin-inline-start: .25rem; }
 .character-control-group button,
 .character-disclosure button,
@@ -163,6 +171,8 @@
     align-content: start;
     overflow: auto;
   }
+  .character-properties-with-nav { grid-template-rows: auto auto; }
+  .character-properties-body { overflow: visible; }
 }
 
 .rds-authoring-button {

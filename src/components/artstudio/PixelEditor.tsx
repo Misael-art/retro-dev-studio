@@ -124,6 +124,7 @@ const HISTORY_LIMIT = 80;
 export interface PixelEditorSource {
   url: string;
   sourcePath: string;
+  projectAsset?: string;
   name: string;
   frameWidth: number;
   frameHeight: number;
@@ -1026,10 +1027,10 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
         </div>
 
       <div className="rds-pixel-main">
-      <div data-testid="pixel-edit-context" className="flex min-w-0 items-center gap-2 rounded border border-[var(--rds-border-default)] px-2 py-1 text-xs text-[var(--rds-text-primary)]">
+      <div data-testid="pixel-edit-context" data-source-asset={source?.projectAsset} className="flex min-w-0 items-center gap-2 rounded border border-[var(--rds-border-default)] px-2 py-1 text-xs text-[var(--rds-text-primary)]">
         {source?.url && <img src={source.url} alt="Imagem de origem" className="h-8 w-8 shrink-0 object-contain [image-rendering:pixelated]" />}
         <div className="min-w-0"><strong>{documentLabel}: {doc.name}</strong>
-          {source && <p className="truncate" title={source.name}>Origem selecionada: {source.name}{!source.autoOpen ? ` · ${source.frames.length} quadros disponíveis para criar cópia` : ""}</p>}</div>
+          {source && <p className="truncate" title={source.projectAsset ?? source.name}>Origem selecionada: {source.name}{!source.autoOpen ? ` · ${source.frames.length} quadros disponíveis para criar cópia` : ""}</p>}</div>
       </div>
       {/* Barra do documento */}
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#313244] bg-[#111827] px-3 py-2 text-[10px] text-[#cdd6f4]">

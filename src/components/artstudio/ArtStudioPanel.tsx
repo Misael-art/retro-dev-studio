@@ -2836,6 +2836,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
   const sourceFrameHeight = selectedEntitySprite?.frame_height ?? state.frameHeight;
   const pixelSource: PixelEditorSource | null = importedPixelPath ? {
     url: "", sourcePath: `${activeProjectDir}/${importedPixelPath}`, name: importedPixelPath,
+    projectAsset: importedPixelPath,
     frameWidth: sourceFrameWidth, frameHeight: sourceFrameHeight,
     frames: selectedEntitySprite?.animations?.idle?.frames ?? [0], autoOpen: true,
     sessionKey: `${activeScenePath ?? ""}:${selectedEntityId ?? importedPixelPath}`,
@@ -2843,6 +2844,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
     originalPath: imageOriginalRelative && /^\.rds\/art-sources\/[a-f0-9]{64}\.[a-z0-9]+$/.test(imageOriginalRelative) ? `${activeProjectDir}/${imageOriginalRelative}` : undefined,
   } : state.spriteSheetUrl && (!explicitPixelSource || sheetMatchesAsset) ? {
     url: state.spriteSheetUrl, sourcePath: normalizeFsPath(state.spriteSheetSourcePath),
+    projectAsset: state.spriteSourceAssetPath || undefined,
     name: gameSprite?.name ?? (state.spriteName || state.spriteSheetDisplayName || "sprite"),
     frameWidth: paintPlane && state.spriteSheetSize ? state.spriteSheetSize.width : gameSprite?.frame_width ?? sourceFrameWidth,
     frameHeight: paintPlane && state.spriteSheetSize ? state.spriteSheetSize.height : gameSprite?.frame_height ?? sourceFrameHeight,

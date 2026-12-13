@@ -102,7 +102,12 @@ describe("PixelEditor", () => {
     const existing = createPixelDoc(16, 16, { name: "library_image", frames: 4 });
     existing.frames[2].durationMs = 170;
     loadMock.mockResolvedValue(serializePixelDoc(existing));
-    await act(async () => root.render(<PixelEditor projectDir="/proj" source={{ url: "", sourcePath: "/proj/assets/sprites/pixel/library_image.png", name: "library_image", frameWidth: 16, frameHeight: 16, frames: [0, 1, 2, 3] }} log={vi.fn()} onSaved={vi.fn()} />));
+    const asset = "assets/sprites/pixel/library_image.png";
+    await act(async () => root.render(<PixelEditor projectDir="/proj"
+      source={{ url: "", sourcePath: `/proj/${asset}`, projectAsset: asset, name: "library_image", frameWidth: 16, frameHeight: 16, frames: [0, 1, 2, 3] }}
+      log={vi.fn()} onSaved={vi.fn()} />));
+    expect(q("pixel-edit-context").dataset.sourceAsset).toBe(asset);
+    expect(q("pixel-edit-context").querySelector("p")?.title).toBe(asset);
     expect(q("pixel-import-art").textContent).toBe("Recuperar imagem salva");
     await act(async () => q("pixel-import-art").click());
     expect(q("pixel-edit-context").textContent).toContain("Editando recurso compartilhado: library_image");

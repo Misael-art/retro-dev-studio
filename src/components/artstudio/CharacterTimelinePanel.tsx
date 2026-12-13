@@ -1134,13 +1134,14 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
         </div>
       </section>
 
-      <aside aria-label="Propriedades da ocorrência" className="character-properties">
+      <aside aria-label="Propriedades da ocorrência" className="character-properties character-properties-with-nav">
         <nav aria-label="Ferramentas de animação" className="character-inspector-nav character-control-group">
           <button type="button" onClick={() => openInspectorSection("frame")}>Quadro</button>
           <button type="button" onClick={() => openInspectorSection("boxes")}>Caixas</button>
           <button type="button" onClick={() => openInspectorSection("candidates")}>Candidatos</button>
           <button type="button" onClick={() => openInspectorSection("diagnostics")}>Diagnóstico{diagnostics.length > 0 ? ` (${diagnostics.length})` : ""}</button>
         </nav>
+        <div className="character-properties-body">
         <div
           data-testid="character-scope"
           className="rounded border border-[color:var(--rds-border-default)] bg-[color:var(--rds-surface-active)] px-2 py-1 text-[10px] font-medium text-[color:var(--rds-text-primary)]"
@@ -1626,7 +1627,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
         <p data-testid="character-shortcuts" className="character-shortcuts">
           Espaço reproduz. Setas ou , . andam 1 quadro. Cima/baixo mudam a velocidade. G grade, O onion, 1/2/3 fase.
         </p>
-
+        </div>
       </aside>
 
       <TimelineStrip>

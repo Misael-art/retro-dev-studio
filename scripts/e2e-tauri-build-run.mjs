@@ -11539,9 +11539,13 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
     return state.activeWorkspace === "artstudio" && state.selectedEntityId === "player" ? state : false;
   }, 10000, "Arte não abriu o usuário correto do arquivo.", 100);
   const artResource = await waitFor(async () => {
-    const text = await executeScript(sessionId, `return document.querySelector('[data-testid="artstudio-scene-context-bridge"]')?.textContent ?? '';`);
-    return text.includes("assets/sprites/reference_player.png") ? text : false;
-  }, 10000, "Arte não exibiu o recurso do Player após abrir o workspace.", 100);
+    return executeScript(sessionId, `
+      const context = document.querySelector('[data-testid="pixel-edit-context"]');
+      const source = context?.querySelector('img');
+      return context?.dataset.sourceAsset === 'assets/sprites/reference_player.png'
+        && source?.complete && source.naturalWidth > 0 ? context.dataset.sourceAsset : false;
+    `);
+  }, 10000, "Pixels não carregou a imagem de origem do Player a partir de Arquivos.", 100);
   await clickButtonByTestIdNative(sessionId, "studio-return-origin", "voltar ao arquivo a partir da Arte");
   await waitFor(async () => {
     const state = await readAutomationState(sessionId);
@@ -11571,7 +11575,7 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
   await clickButtonByTestIdNative(sessionId, "studio-return-origin", "retornar ao arquivo após a Lógica");
   await waitFor(async () => (await readAutomationState(sessionId)).activeWorkspace === "explorer",
     10000, "Voltar da Lógica não restaurou Arquivos.", 100);
-  addReportStep(report, "file_art_scene_logic_round_trip", "passed", { asset: "reference_player.png", entity: "player", returned: true });
+  addReportStep(report, "file_art_scene_logic_round_trip", "passed", { asset: artResource, entity: "player", returned: true });
 
   // PLAT12: explicit layer movement must be one reversible edit. The template's
   // collision floor touches the map edge, so moving the global map must refuse
