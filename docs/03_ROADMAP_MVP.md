@@ -448,7 +448,39 @@ Executar conforme prioridade da frente sequencial e o [handoff](handoffs/PROMPT_
 
 Prioridade sugerida, sujeita à frente sequencial e à decisão do operador: PROD23, PROD13, PROD06, PROD15, PROD01 com PROD09, PROD12, PROD08 com a animação de paleta da VIS07, e PROD28.
 
+<a id="prod19-ferramenta-texto"></a>
+#### PROD19 — Ferramenta Texto para jogos, proposta de 12/12/2026
+
+Na **Cena**, colocar **T · Texto** na barra vertical, abaixo de Cena, Pixels e Animar. Clicar no canvas define a posição do texto. Arrastar delimita a caixa. A seleção reabre o mesmo inspetor **Interface** e preserva edição, posicionamento e histórico no modelo existente. HUD, títulos de menus e caixas de diálogo ficam vinculados à tela e à composição da cena. Placas do cenário e inscrições de sprites entram como arte em **Pixels**, com acesso à mesma bancada pelo contexto do recurso.
+
+Em **Pixels**, o **T** usa a mesma lógica de posição e edição para criar texto em camada. A camada conserva conteúdo, fonte, tamanho em pixels, estilo e cor até a conversão explícita em pixels. Em **Animar**, os clipes controlam posição, visibilidade e tempo de uma camada ou caixa já existente. **Arquivos** reúne fontes do projeto, prévia de caracteres e usos. **Lógica** dispara diálogos e fornece valores ao HUD. **Teste** permite verificar o resultado no console. A letra `T` já alterna o seletor de tiles no Canvas. O novo botão pode usar a letra como ícone com o nome acessível **Texto** e preservar esse atalho.
+
+As opções frequentes são fonte, tamanho, negrito, itálico, cor da paleta e alinhamento. Propriedades conserva quebra de linha, espaçamento, âncora, vínculo a valores e layout por idioma. Fontes bitmap do projeto dão resultado previsível por destino. Uma fonte vetorial pode entrar como fonte de autoria se houver conversão reproduzível em glifos indexados. Provar o uso de variantes de peso e estilo, alertar sobre glifos ausentes e antecipar cortes e consumo de tiles/VRAM/ROM, inclusive com o maior valor do HUD e o texto mais longo.
+
+**Base atual.** O HUD Experimental de Mega Drive chega ao emissor SGDK com fonte padrão ASCII e posição em tiles de 8 px. O componente de HUD é recusado nos emissores de Master System e SNES. A chamada de console para texto simples do SNES cobre outro caminho. Pixels já rasteriza texto em uma camada com fonte monoespaçada em negrito, cor e tamanho, a partir de Colagem e texto.
+
+**Aceite por etapa.** Primeiro comprovar texto fixo e um valor ligado no HUD, com edição e estilos de uma fonte do projeto, salvar/reabrir e a mesma cena observada em ROM nos três alvos. Validar separadamente arte textual em sprite/tiles e, em seguida, caixas de diálogo com quebra de linha, avanço por controle e PT/EN. A prévia e o jogo devem exibir acentos, estilos, valores e enquadramento de acordo com o alvo, com custos medidos e indisponibilidades explícitas. A proposta conserva o status existente do PROD19.
+
 A bancada de animação pedida em 2026-12-05 está em [FRAME01–FRAME06](#bancada-frame-data). PROD01 e PROD09 continuam os aceites de onion skin e de caixa por quadro. PROD18 continua o aceite de dano, knockback e invencibilidade, fora das fatias FRAME.
+
+<a id="importacao-folhas-de-sprites"></a>
+### Importação assistida de folhas de sprites · Experimental
+
+Colar, arrastar ou escolher uma imagem abre a entrada de arte existente. **Detectar folha de sprites** analisa uma fonte estática nas coordenadas originais e propõe clipes com recortes, ordem, exclusões recuperáveis e ritmo editável. A revisão mostra a sobreposição na folha e a reprodução antes de confirmar. O original por SHA continua disponível no projeto. A importação usa o mesmo plano de paletas e histórico da entrada rápida. Pixels, Animar e Arquivos compartilham o atlas e os clipes nomeados. O aceite de publicação começa no Mega Drive. A geometria é independente de hardware, com conversão e prova de ROM próprias para SMS e SNES.
+
+| Anexo de referência | Tratamento esperado e critério de aceite |
+| --- | --- |
+| 1. Mega Man com alfa | Preservar o alfa e a ordem de leitura. Sugerir nomes Sequência 1, 2… e permitir separar grupos, projéteis ou variantes numa mesma linha. |
+| 2. Projéteis e explosões | Fundo branco em máscara revisável. Preservar centros claros, anéis, partículas e rastros agrupados com seu quadro. |
+| 3. Personagem com rótulos laterais | Quatro clipes de 5, 5, 5 e 4 quadros. Rótulos sugerem nomes. Texto e selo ficam fora da arte publicada. |
+| 4. Personagem com duas colunas de rótulos | Grupos independentes na mesma altura e rótulo em duas linhas. Preservar flash branco e partículas de morte e poeira. |
+| 5. Esqueleto numerado | Separar a pose estática; juntar e ordenar as caixas de 1 a 8. Números e linhas tracejadas ficam fora dos quadros. |
+| 6. Sonic com amostras e créditos | Excluir separadores, títulos e bloco de assinatura. Exibir faixa de cores como referência recuperável para a Paleta; preservar variantes válidas. |
+| 7. Folha longa de 2048 × 12.602 | Inspeção com memória limitada, recortes sob demanda e seleção de clipes para importar por lotes. Revisar continuidade entre linhas e limite de 255 quadros por recurso nesta entrada. |
+| 8. Células cinza e corredores brancos | Detectar os dois níveis de fundo, separar grupos pelo vão largo e oferecer inclusão de célula vazia como pausa. |
+| 9. Quatro poses com fundo xadrez | Identificar cores, tamanho e fase do padrão. Preservar sombra e contorno; permitir usar as poses como clipe ou avulsas. |
+
+A confirmação oferece dividir, juntar, reordenar, excluir e corrigir recortes. Casos ambíguos conservam o original e permanecem disponíveis para revisão. As folhas estáticas recebem FPS e repetição editáveis; uma sequência animada de arquivo conserva os tempos do decodificador. Uma escala proporcional comum e o preenchimento transparente evitam oscilações de tamanho. Grade, base ou centro orientam o encaixe e a comparação permite detectar deslocamentos antes da gravação. O aceite em desktop percorre colar/soltar/abrir → prévia → Pixels → Animar → Arquivos → reabrir e compara ordem, duração, nomes, contorno e alinhamento. A prova de ROM deve exercitar os clipes no alvo com arte sintética ou autorizada.
 
 <a id="bancada-frame-data"></a>
 ### Bancada de frame data — no editor em 2026-12-05 (FRAME01–FRAME06, Experimental)
