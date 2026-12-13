@@ -7530,6 +7530,8 @@ pub fn run() {
             tools::photo2sgdk::art_process_palette,
             tools::photo2sgdk::import_art_asset,
             tools::photo2sgdk::ingress::art_ingest_input,
+            tools::photo2sgdk::ingress::art_detect_sheet,
+            tools::photo2sgdk::ingress::art_convert_sheet,
             tools::photo2sgdk::ingress::art_ingest_clipboard,
         ])
         .run(tauri::generate_context!())

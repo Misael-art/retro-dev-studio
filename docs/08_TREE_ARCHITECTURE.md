@@ -90,6 +90,7 @@ RetroDevStudio/
 |   |   |-- artstudio/
 |   |   |   |-- ArtStudioPanel.tsx
 |   |   |   |-- ImageIngress.tsx (entrada única de imagens/GIF por colar, soltar e seletor; fluxo Experimental MD)
+|   |   |   |-- SpriteSheetReview.tsx (revisão dos fundos, recortes e clipes no mesmo diálogo de entrada)
 |   |   |   |-- PixelEditor.tsx (editor indexado MD: desenho, contexto, histórico/salvar, CRAM, frames/layers)
 |   |   |   |-- PixelImagePanel.tsx (controles por tarefa/prévias de imagem, filtros, composição e diagnóstico de tiles)
 |   |   |   |-- PixelFinishPanel.tsx (acabamentos de borda e superfície e controles de limpeza)
@@ -160,6 +161,7 @@ RetroDevStudio/
 |       |   |-- patch_studio.rs
 |       |   |-- photo2sgdk.rs
 |       |   |-- photo2sgdk_ingress.rs (adaptador de entrada: originais por SHA, animações completas, limites e HTTPS; reutiliza Photo2SGDK)
+|       |   |-- photo2sgdk_sheet.rs (propostas de geometria em folhas estáticas e recortes proporcionais para a entrada indexada)
 |       |   |-- reverse_explorer.rs
 |       |   `-- reverse/
 |       |       |-- annotations.rs

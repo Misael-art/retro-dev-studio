@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const invokeMock=vi.hoisted(()=>vi.fn());
 vi.mock("@tauri-apps/api/core",()=>({invoke:invokeMock}));
-import { applyImageEdits, atlasUses, captureClipboardImage, editableImageTarget, imageFileInput, imageTransferSources, insertImageEntity, MAX_IMAGE_BYTES, pixelDocAnimation, replaceImageBank, replaceLinkedAtlas, validateImageBinding, type ImageCandidate } from "./imageIngress";
+import { applyImageEdits, atlasUses, captureClipboardImage, editableImageTarget, imageAnimations, imageFileInput, imageTransferSources, insertImageEntity, MAX_IMAGE_BYTES, pixelDocAnimation, replaceImageBank, replaceLinkedAtlas, validateImageBinding, type ImageCandidate } from "./imageIngress";
 import { createSpriteEntityFromAsset, createTilemapEntityFromAsset } from "./editorEntityFactory";
-import { createPixelDoc } from "./pixelEditor";
+import { createPixelDoc, deserializePixelDoc, moveFrame, serializePixelDoc } from "./pixelEditor";
 import type { Scene } from "./ipc/sceneService";
 import type { PalettePlan } from "./palettePlan";
 
@@ -12,6 +12,24 @@ const sprite = (name: string) => createSpriteEntityFromAsset({ assetPath: `${nam
 
 describe("image ingress", () => {
   beforeEach(()=>invokeMock.mockReset());
+  it("reopens authored sheet clips by frame identity and keeps their cadence after atlas reordering", () => {
+    const doc = createPixelDoc(16, 16, { frames: 3 });
+    doc.frames[1].durationMs = 150;
+    doc.spriteSheetClips = [
+      { name: "Correr", frameIds: [doc.frames[1].id, doc.frames[0].id], fps: 8, loop: true },
+      { name: "Salto", frameIds: [doc.frames[2].id], fps: 10, loop: false },
+    ];
+    const source = deserializePixelDoc(serializePixelDoc(doc));
+    const definitions = imageAnimations(undefined, source);
+    expect(definitions).toEqual({
+      Correr: { frames: [1, 0], fps: 8, loop: true, frame_durations: [9, 6], occurrence_ids: ["o1", "o2"] },
+      Salto: { frames: [2], fps: 10, loop: false, frame_durations: [6], occurrence_ids: ["o1"] },
+    });
+    const reordered = moveFrame(source, 2, 0);
+    const reopened = imageAnimations(undefined, deserializePixelDoc(serializePixelDoc(reordered)));
+    expect(reopened).toEqual(imageAnimations(definitions, reordered, source));
+    expect(reopened.Correr.frames).toEqual([2, 1]);
+  });
   it("recovers the original animation from native HTML rather than silently flattening its raster snapshot", async () => {
     const original={frame_count:6}, flattened={frame_count:1};
     invokeMock.mockResolvedValueOnce({image:flattened,html:'<img src="https://example.org/ball.gif">'}).mockResolvedValueOnce(original);

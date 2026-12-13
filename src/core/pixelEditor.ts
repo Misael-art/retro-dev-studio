@@ -60,6 +60,8 @@ export interface PixelDoc {
   spriteFields?: true;
   name: string;
   originalSource?: string;
+  /** Named clips from a reviewed sheet, keyed to stable atlas frame identities. */
+  spriteSheetClips?: { name: string; frameIds: string[]; fps: number; loop: boolean }[];
   conversionMethod?: PixelConversion;
   width: number;
   height: number;
@@ -308,7 +310,10 @@ export function addFrame(doc: PixelDoc, afterIndex: number, duplicate: boolean):
 
 export function removeFrame(doc: PixelDoc, index: number): PixelDoc {
   if (doc.frames.length <= 1 || doc.layers.some((_, layer) => isPixelLayerLocked(doc, layer))) return doc;
-  return { ...doc, frames: doc.frames.filter((_, i) => i !== index) };
+  const removedId = doc.frames[index]?.id;
+  const clips = doc.spriteSheetClips?.map(clip => ({ ...clip, frameIds: clip.frameIds.filter(id => id !== removedId) }))
+    .filter(clip => clip.frameIds.length > 0);
+  return { ...doc, frames: doc.frames.filter((_, i) => i !== index), ...(clips ? { spriteSheetClips: clips } : {}) };
 }
 
 export function moveFrame(doc: PixelDoc, from: number, to: number): PixelDoc {
@@ -1262,6 +1267,17 @@ export function deserializePixelDoc(json: string): PixelDoc {
   if (data.frames.some(({ generatedClip }) => generatedClip !== undefined && (!generatedClip
     || typeof generatedClip.name !== "string" || !/^fx_[a-z0-9_]{1,52}$/.test(generatedClip.name)
     || typeof generatedClip.loop !== "boolean"))) throw new Error("A sequência gerada do atlas tem metadados inválidos.");
+  if (data.spriteSheetClips !== undefined) {
+    const frameIds = new Set(data.frames.map(frame => frame.id));
+    if (data.target !== "sprite" || !Array.isArray(data.spriteSheetClips) || data.spriteSheetClips.length > 255
+      || data.spriteSheetClips.some(clip => !clip || typeof clip.name !== "string" || !clip.name.trim()
+        || clip.name.length > 128 || clip.name in Object.prototype || !Number.isInteger(clip.fps) || clip.fps < 1 || clip.fps > 60
+        || typeof clip.loop !== "boolean" || !Array.isArray(clip.frameIds) || !clip.frameIds.length
+        || clip.frameIds.length > 255 || clip.frameIds.some(id => !frameIds.has(id)))
+      || new Set(data.spriteSheetClips.map(clip => clip.name)).size !== data.spriteSheetClips.length) {
+      throw new Error("A folha de sprites contém vínculos de clipes inválidos.");
+    }
+  }
   if (data.schema === "retrodev.pixel/v2") validatePixelLayerGroups(data);
   if (data.tilePatternHeight !== undefined && (data.tilePatternHeight !== 16 || data.target !== "plane" || data.height % 16 !== 0)) {
     throw new Error("A biblioteca de tiles 8 × 16 precisa de um plano com altura múltipla de 16 pixels.");
@@ -1283,6 +1299,7 @@ export function deserializePixelDoc(json: string): PixelDoc {
   return {
     name: data.name,
     originalSource: data.originalSource,
+    spriteSheetClips: data.spriteSheetClips,
     conversionMethod: ["balanced", "dominant", "floyd"].includes(data.conversionMethod ?? "") ? data.conversionMethod : undefined,
     width: data.width,
     height: data.height,

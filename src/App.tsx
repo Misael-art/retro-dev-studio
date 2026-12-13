@@ -6371,7 +6371,7 @@ export default function App() {
         }
       />
 
-      <ImageIngress onWorkspaceSelect={handleWorkspaceSelect} />
+      <ImageIngress onWorkspaceSelect={handleWorkspaceSelect} onAnimate={() => changeSceneDesk("animate")} />
       <RomDropDecompile />
 
       {!liveBuildBlocked && buildWarningSummary ? (

@@ -13,8 +13,26 @@ export interface PreparedImage {
   source_relative: string; name: string; source_width: number; source_height: number; frame_count: number;
   preview_base64: string; suggested_role: ImageRole; background_mode: string; warnings: string[]; doc_json: string | null;
   preview_url?: string;
+  sheet_hint?: boolean;
 }
 export interface ImageCandidate { entity: Entity; doc: PixelDoc; assetPath: string; prepared: PreparedImage }
+export type SheetBackground = "auto" | "keep" | "uniform" | "checker" | "cells";
+export interface SheetRect { x: number; y: number; width: number; height: number }
+export interface SheetClip { name: string; frames: SheetRect[]; fps: number; loop: boolean; anchor: "base" | "center" | "layout" }
+export interface SheetAnnotation { rect: SheetRect; text: string; ignore: boolean }
+export interface PreparedSheet {
+  clips: SheetClip[]; annotations: SheetAnnotation[]; empty: SheetRect[]; background: string;
+  warnings: string[]; original_base64: string; preview_base64: string;
+}
+export interface SheetSelection { clips: SheetClip[]; background: SheetBackground; ignore: SheetRect[] }
+
+export function detectSpriteSheet(projectRoot: string, source: string, background: SheetBackground): Promise<PreparedSheet> {
+  return invoke("art_detect_sheet", { projectRoot, source, background });
+}
+
+export function convertSpriteSheet(projectRoot: string, image: PreparedImage, selection: SheetSelection, conversion: PixelConversion): Promise<PreparedImage> {
+  return invoke("art_convert_sheet", { projectRoot, source: image.source_relative, name: image.name, selection, conversion });
+}
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export const IMAGE_CONVERSIONS: { id: PixelConversion; name: string; description: string }[] = [
   { id: "balanced", name: "Agrupamento de cores", description: "Inspirado no agrupamento k-means do SGDKForge, adaptado com frequência e inicialização determinística. Equilibra áreas grandes e detalhes no RGB333 do Mega Drive." },
@@ -114,10 +132,19 @@ export function pixelDocAnimation(doc: PixelDoc, indices = doc.frames.flatMap((f
   return { frames, frame_durations, fps: Math.max(1, Math.min(60, Math.round(1000 / doc.frames[poses[0]].durationMs))), loop };
 }
 
+function importedSheetAnimations(doc: PixelDoc): Record<string, AnimationDef> | undefined {
+  if (!doc.spriteSheetClips?.length) return undefined;
+  const indices = new Map(doc.frames.map((frame, index) => [frame.id, index]));
+  return Object.fromEntries(doc.spriteSheetClips.map(clip => {
+    const definition = pixelDocAnimation(doc, clip.frameIds.map(id => indices.get(id)!), clip.loop);
+    return [clip.name, { ...definition, fps: clip.fps, occurrence_ids: occurrenceIds(definition) }];
+  }));
+}
+
 export async function publishImage(projectDir: string, prepared: PreparedImage, role: ImageRole, scene: Scene, position?: { x: number; y: number }): Promise<ImageCandidate> {
   if (!prepared.doc_json) throw new Error("A conversão da imagem não foi concluída.");
   const doc = deserializePixelDoc(prepared.doc_json);
-  const animation = role === "sprite" ? pixelDocAnimation(doc) : undefined;
+  const animations = role === "sprite" ? importedSheetAnimations(doc) ?? { idle: pixelDocAnimation(doc) } : undefined;
   doc.name = `${prepared.name}_${crypto.randomUUID().replace(/-/g, "")}`;
   const exported = await exportPixelAsset(doc);
   const saved = await savePixelArtAsset(projectDir, doc.name, exported.png, exported.document);
@@ -127,14 +154,14 @@ export async function publishImage(projectDir: string, prepared: PreparedImage, 
   if (entity.components.tilemap) entity.components.tilemap.cells = Array.from({length: doc.width * doc.height / 64}, (_, i) => i + 1);
   if (entity.components.sprite) entity.components.sprite = {
     ...entity.components.sprite, frame_width: doc.width, frame_height: pixelFrameHeight(doc), meta_sprite: doc.width > 32 || pixelFrameHeight(doc) > 32,
-    animations: { idle: animation! },
+    animations,
   };
   entity.components.logic = { ...entity.components.logic, logic_hints: [...(entity.components.logic?.logic_hints ?? []), `pixel_art:document=${saved.doc_relative}`, ...(prepared.source_relative ? [`art_ingress:original=${prepared.source_relative}`] : [])] };
   return { entity, doc, assetPath: saved.png_relative, prepared };
 }
 
 export function imageAnimations(definitions: Record<string, AnimationDef> | undefined, doc: PixelDoc, previous?: PixelDoc) {
-  const animations = { ...definitions };
+  const animations = { ...(definitions && Object.keys(definitions).length ? definitions : importedSheetAnimations(previous ?? doc)) };
   const previousFrames = previous?.frames ?? doc.frames;
   const nextIndices = new Map(doc.frames.map((frame, index) => [frame.id, index]));
   const ambiguous = previous && (nextIndices.size !== doc.frames.length || new Set(previousFrames.map((frame) => frame.id)).size !== previousFrames.length);
