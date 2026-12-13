@@ -26,6 +26,14 @@ case $mode in
   ""|--prepare|--last-built) ;;
   *) printf 'Uso: %s [--prepare|--last-built|--build-ram-mib]\n' "$0" >&2; exit 2 ;;
 esac
+# A dedicated KDE scope tracks the whole launch, even if its coordinator exits
+# before the editor. Headless preparation continues to use its build scope.
+if [[ $mode != --prepare && ${RDS_DEV_DESKTOP_SCOPED:-} != 1 && :${XDG_CURRENT_DESKTOP:-}: == *:KDE:* &&
+      ( -n ${DISPLAY:-} || -n ${WAYLAND_DISPLAY:-} ) ]] && command -v systemd-run >/dev/null &&
+    timeout 2s systemctl --user show app.slice >/dev/null 2>&1; then
+  exec systemd-run --user --scope --quiet --unit="rds-dev-desktop-$$-$(date +%s%N)" \
+    env RDS_DEV_DESKTOP_SCOPED=1 bash "$PWD/scripts/open-development.sh" "$@"
+fi
 mkdir -p "$state" "$work/tmp"
 # KDE launches desktop files without the development shell's managed Bison path.
 bison_root="$host_cache/bootstrap/bison-3.8.2-8/usr"
