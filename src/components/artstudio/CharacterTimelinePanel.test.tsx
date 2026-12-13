@@ -111,6 +111,28 @@ describe("CharacterTimelinePanel", () => {
     expect(q("character-occurrence-o2").getAttribute("aria-label")).toContain("imagem 2");
   });
 
+  it("opens the selected occurrence in C from the animation toolbar", async () => {
+    const current = scene();
+    const entity = current.entities[0];
+    entity.components.sprite!.animations = {
+      passo: { frames: [0, 1], fps: 15, loop: true, occurrence_ids: ["o1", "o2"] },
+    };
+    await act(async () => {
+      useEditorStore.getState().setActiveScene(current);
+      root!.render(<CharacterTimelinePanel entity={entity} authored />);
+    });
+    await act(async () => q("character-occurrence-o2").click());
+    const code = q("character-open-duration-code");
+    expect(code.parentElement).toBe(q("character-step").parentElement);
+    await act(async () => code.click());
+    expect(useEditorStore.getState().studio.focus).toMatchObject({
+      task: "actions",
+      entityId: entity.entity_id,
+      animation: "passo",
+      occurrenceId: "o2",
+    });
+  });
+
   it("shares occurrence focus in an atlas inspection without creating duration edits", async () => {
     const state = useEditorStore.getState();
     const entity = state.activeScene!.entities[0];

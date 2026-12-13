@@ -881,6 +881,18 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             <Icon name="next-frame" size={15} />
             <span className="sr-only">Próximo quadro</span>
           </button>
+          {authored && selected ? (
+            <button type="button" data-testid="character-open-duration-code"
+              className="shrink-0 rounded border border-[#45475a] px-2 py-0.5"
+              title="Abrir a duração da ocorrência selecionada no editor C"
+              onClick={() => {
+                refineStudioFocus({ entityId: entity.entity_id, animation: animationName, occurrenceId: selected.id });
+                useCodeFocusStore.getState().setLogicView("code");
+                openStudioEditor({ focus: { task: "actions", entityId: entity.entity_id, animation: animationName, occurrenceId: selected.id } });
+              }}>
+              Ver duração no C
+            </button>
+          ) : null}
           <label className="flex items-center gap-1">
             <span>Velocidade</span>
             <select data-testid="character-speed" value={playbackSpeed}
@@ -1355,15 +1367,6 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             </details>
             {authored ? (
               <div className="space-y-1">
-                <button type="button" data-testid="character-open-duration-code"
-                  className="mr-1 rounded border border-[#45475a] px-2 py-1"
-                  onClick={() => {
-                    refineStudioFocus({ entityId: entity.entity_id, animation: animationName, occurrenceId: selected.id });
-                    useCodeFocusStore.getState().setLogicView("code");
-                    openStudioEditor({ focus: { task: "actions", entityId: entity.entity_id, animation: animationName, occurrenceId: selected.id } });
-                  }}>
-                  Ver duração no C
-                </button>
                 <button type="button" data-testid="character-align-poses" aria-expanded={aligning}
                   className="rounded border border-[#45475a] px-2 py-1"
                   onClick={() => { setAligning(!aligning); setPlaying(false); setPausedPreviewTick(null); }}>
