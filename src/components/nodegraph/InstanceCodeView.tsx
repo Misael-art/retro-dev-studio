@@ -203,8 +203,17 @@ export function InstanceCodeView() {
         {poseBinding && document && entity ? (
           <>
           <button type="button" data-testid="code-return-pose" className="rds-button rds-button--secondary rds-button--sm"
-            onClick={() => useEditorStore.getState().openStudioEditor({ focus: { task: "character", entityId: entity.entity_id,
-              animation: poseBinding.pose.animation, occurrenceId: poseBinding.pose.occurrence_id } })}>
+            onClick={() => {
+              const store = useEditorStore.getState();
+              const origin = store.studio.returnStack[store.studio.returnStack.length - 1]?.focus;
+              const { animation, occurrence_id: occurrenceId } = poseBinding.pose;
+              if ((origin?.task === "character" || origin?.task === "scene") && origin.entityId === entity.entity_id
+                && origin.animation === animation && origin.occurrenceId === occurrenceId) {
+                store.returnToStudioOrigin();
+              } else {
+                store.openStudioEditor({ mode: "replace", focus: { task: "character", entityId: entity.entity_id, animation, occurrenceId } });
+              }
+            }}>
             Voltar à pose · {poseBinding.pose.animation} / {poseBinding.pose.occurrence_id}
           </button>
           <RegionEditor key={JSON.stringify([poseBinding.instance_id, poseBinding.pose])}

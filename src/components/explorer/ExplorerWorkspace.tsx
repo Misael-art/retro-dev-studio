@@ -17,7 +17,7 @@ import {
 } from "../../core/ipc/toolsService";
 import { listenToProjectAssetChanges } from "../../core/ipc/projectWatcherService";
 import { hydrateSceneResult, persistActiveScene } from "../../core/scenePersistence";
-import { useEditorStore } from "../../core/store/editorStore";
+import { type AssetCategory, useEditorStore } from "../../core/store/editorStore";
 import { buildTilemapAuthoringBrush } from "../../core/entityAuthoring";
 import { nativeAnimationNames } from "../../core/characterTimeline";
 import { useSceneAttentionStore } from "../../core/sceneAttentionStore";
@@ -206,7 +206,7 @@ function AssetTreeBranch({
   );
 }
 
-type AssetCategory = "Todos" | "Sprites" | "Fundos" | "Tilesets" | "Áudio" | "Outros";
+
 const ASSET_CATEGORIES: AssetCategory[] = ["Todos", "Sprites", "Fundos", "Tilesets", "Áudio", "Outros"];
 const GALLERY_PAGE = 36;
 
@@ -235,13 +235,17 @@ function AssetGalleryThumbnail({ asset, projectDir, sprite }: {
   </div>;
 }
 
-function AssetImageStage({ asset, projectDir }: { asset: ProjectAssetEntry; projectDir: string }) {
+function AssetImageStage({ asset, projectDir, manual, setManual }: {
+  asset: ProjectAssetEntry;
+  projectDir: string;
+  manual: number | null;
+  setManual: (zoom: number | null) => void;
+}) {
   const frame = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<[number, number] | null>(
     asset.image_width && asset.image_height ? [asset.image_width, asset.image_height] : null
   );
   const [area, setArea] = useState<[number, number]>([0, 0]);
-  const [manual, setManual] = useState<number | null>(null);
   useEffect(() => {
     const stage = frame.current;
     if (!stage) return;
@@ -275,7 +279,14 @@ function AssetImageStage({ asset, projectDir }: { asset: ProjectAssetEntry; proj
   </>;
 }
 
-export default function ExplorerWorkspace({
+const scrollAreas = [".rds-explorer-library", ".rds-explorer-content", ".rds-explorer-file-properties", ".rds-explorer-image-stage"];
+
+export default function ExplorerWorkspace(props: ExplorerWorkspaceProps) {
+  const project = useEditorStore(state => state.activeProjectDir);
+  return <ProjectExplorer key={project} {...props} />;
+}
+
+function ProjectExplorer({
   adapterDocument,
   onSelectionChange,
   onOpenSceneEditor,
@@ -295,6 +306,8 @@ export default function ExplorerWorkspace({
     openStudioEditor,
     setArtStudioAssetPath,
     explorerAssetPath,
+    explorerSession,
+    rememberExplorerSession,
     setExplorerAssetPath,
     setEditorMode,
     setActiveTilemapId,
@@ -304,21 +317,32 @@ export default function ExplorerWorkspace({
 
   const [scenes, setScenes] = useState<SceneInfo[]>([]);
   const [assets, setAssets] = useState<ProjectAssetEntry[]>([]);
+  const assetRequest = useRef(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selection, setSelection] = useState<ExplorerSelection>(null);
-  const [selectedUseIndex, setSelectedUseIndex] = useState(-1);
-  const [showUses, setShowUses] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const saved = explorerSession?.projectDir === activeProjectDir && explorerSession.assetPath === explorerAssetPath
+    ? explorerSession : null;
+  const pendingRestore = useRef(saved);
+  const [otherSelection, setSelection] = useState<ExplorerSelection>(null);
+  const selectedAsset = assets.find(asset => asset.relative_path === explorerAssetPath);
+  const selection = useMemo<ExplorerSelection>(() => {
+    if (!explorerAssetPath) return otherSelection;
+    return selectedAsset ? { kind: "asset", asset: selectedAsset } : null;
+  }, [explorerAssetPath, otherSelection, selectedAsset]);
+  const [useKey, setUseKey] = useState(saved?.useKey ?? null);
+  const [showUses, setShowUses] = useState(saved?.showUses ?? false);
+  const [zoom, setZoom] = useState<number | null>(saved?.zoom ?? null);
   const [legacyPreview, setLegacyPreview] = useState<LegacyProjectFilePreview | null>(null);
   const [legacyBusy, setLegacyBusy] = useState(false);
   const [legacyError, setLegacyError] = useState<string | null>(null);
   const [switchingScene, setSwitchingScene] = useState(false);
-  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(saved?.collapsedFolders ?? new Set());
 
-  const [view, setView] = useState<"gallery" | "list">("gallery");
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<AssetCategory>("Todos");
-  const [galleryLimit, setGalleryLimit] = useState(GALLERY_PAGE);
+  const [view, setView] = useState<"gallery" | "list">(saved?.view ?? "gallery");
+  const [query, setQuery] = useState(saved?.query ?? "");
+  const [category, setCategory] = useState<AssetCategory>(saved?.category ?? "Todos");
+  const [galleryLimit, setGalleryLimit] = useState(saved?.galleryLimit ?? GALLERY_PAGE);
   const visibleAssets = useMemo(() => {
     const match = query.trim().toLocaleLowerCase();
     return assets.filter(asset => (category === "Todos" || category === assetCategory(asset))
@@ -336,19 +360,56 @@ export default function ExplorerWorkspace({
   }, [activeScene]);
   const selectedAssetUses = selection?.kind === "asset" ? assetReferences.get(selection.asset.relative_path) ?? [] : [];
   const selectableUses = selectedAssetUses.filter((use) => activeScene?.entities.some((entity) => entity.entity_id === use.entityId));
-  const chosenUse = selectableUses.length === 1 ? selectableUses[0] : selectableUses[selectedUseIndex] ?? null;
+  // Index is only the current HTML option. The binding survives sorting and remounts.
+  const keyFor = (use: typeof selectableUses[number]) => JSON.stringify([
+    activeProjectDir, activeScenePath, activeScene?.scene_id, explorerAssetPath, use.entityId, use.binding,
+  ]);
+  const chosenUse = useKey ? selectableUses.find(use => keyFor(use) === useKey) ?? null
+    : selectableUses.length === 1 ? selectableUses[0] : null;
+  const expired = !!useKey && !chosenUse;
+  const needsChoice = expired || (selectableUses.length > 1 && !chosenUse);
+  const reason = expired
+    ? "O vínculo anterior não está disponível nesta cena. Escolha novamente uma instância ou reabra o arquivo sem vínculo."
+    : "Escolha uma instância em Propriedades do arquivo.";
   const linkedEntity = activeScene?.entities.find(entity => entity.entity_id === chosenUse?.entityId);
-  const linkedSprite = linkedEntity?.components.sprite;
+  const linkedSprite = chosenUse?.binding === "sprite.asset" ? linkedEntity?.components.sprite : undefined;
   const linkedAnimations = nativeAnimationNames(linkedSprite, activeTarget, projectSourceKind);
   const firstAnimation = linkedAnimations[0] ?? Object.entries(linkedSprite?.animations ?? {})
     .find(([, animation]) => Array.isArray(animation.mugen_frames) && animation.frames.length > 0)?.[0];
   const linkedPalette = linkedSprite ? activeScene?.palettes?.find(palette => palette.slot === linkedSprite.palette_slot) : undefined;
   const isLegacyOverlayProject = projectSourceKind === "external_sgdk" && Boolean(projectLegacyIndex);
+  const resolvedKey = chosenUse ? keyFor(chosenUse) : null;
   useEffect(() => {
+    if (!useKey && resolvedKey) setUseKey(resolvedKey);
+  }, [resolvedKey, useKey]);
+
+  useEffect(() => {
+    const session = pendingRestore.current;
+    if (!session || session !== saved || !selectedAsset || !root.current || (session.useKey && !activeScene)) return;
+    pendingRestore.current = null;
+    scrollAreas.forEach((selector, i) => {
+      const area = root.current?.querySelector<HTMLElement>(selector);
+      if (area) [area.scrollLeft, area.scrollTop] = session.scroll[i];
+    });
+    const trigger = root.current.querySelector<HTMLButtonElement>(`[data-testid="${session.trigger}"]`);
+    const target = needsChoice || !trigger || trigger.disabled
+      ? root.current.querySelector<HTMLElement>("#explorer-asset-use") ?? root.current.querySelector<HTMLElement>("#explorer-use-reason") : trigger;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [saved, selectedAsset, activeScene, needsChoice]);
+
+  function rememberOrigin(trigger: string) {
     if (!explorerAssetPath) return;
-    const asset = assets.find((candidate) => candidate.relative_path === explorerAssetPath);
-    if (asset) setSelection((current) => current?.kind === "asset" && current.asset.relative_path === asset.relative_path ? current : { kind: "asset", asset });
-  }, [assets, explorerAssetPath]);
+    rememberExplorerSession({
+      projectDir: activeProjectDir, assetPath: explorerAssetPath, useKey: resolvedKey,
+      trigger, view, query, category, galleryLimit, collapsedFolders, showUses, zoom,
+      scroll: scrollAreas.map(selector => {
+        const area = root.current?.querySelector<HTMLElement>(selector);
+        return [area?.scrollLeft ?? 0, area?.scrollTop ?? 0];
+      }),
+    });
+  }
+
   const legacyIndexedFileCount = useMemo(
     () => countLegacyIndexedFiles(projectLegacyIndex),
     [projectLegacyIndex]
@@ -382,16 +443,6 @@ export default function ExplorerWorkspace({
   }, [onSelectionChange, selection]);
 
   useEffect(() => {
-    setSelection(null);
-    setSelectedUseIndex(-1);
-    setShowUses(false);
-  }, [activeProjectDir]);
-
-  useEffect(() => {
-    setSelectedUseIndex(-1);
-  }, [activeScenePath]);
-
-  useEffect(() => {
     if (!activeProjectDir) {
       setScenes([]);
       setAssets([]);
@@ -403,6 +454,7 @@ export default function ExplorerWorkspace({
     let cancelled = false;
 
     async function loadExplorerData() {
+      const request = ++assetRequest.current;
       setBusy(true);
       try {
         const [sceneList, assetList] = await Promise.all([
@@ -415,8 +467,10 @@ export default function ExplorerWorkspace({
         }
 
         setScenes(sceneList);
-        setAssets(assetList);
-        setError(null);
+        if (request === assetRequest.current) {
+          setAssets(assetList);
+          setError(null);
+        }
       } catch (loadError) {
         if (!cancelled) {
           setError(describeError(loadError));
@@ -448,14 +502,16 @@ export default function ExplorerWorkspace({
         return;
       }
 
+      const request = ++assetRequest.current;
       void listProjectAssets(activeProjectDir)
         .then((result) => {
-          if (!cancelled) {
+          if (!cancelled && request === assetRequest.current) {
             setAssets(result);
+            setError(null);
           }
         })
         .catch((loadError) => {
-          if (!cancelled) {
+          if (!cancelled && request === assetRequest.current) {
             setError(describeError(loadError));
           }
         });
@@ -567,12 +623,15 @@ export default function ExplorerWorkspace({
       return;
     }
 
+    const request = ++assetRequest.current;
     setBusy(true);
     Promise.all([listScenes(activeProjectDir), listProjectAssets(activeProjectDir)])
       .then(([sceneList, assetList]) => {
         setScenes(sceneList);
-        setAssets(assetList);
-        setError(null);
+        if (request === assetRequest.current) {
+          setAssets(assetList);
+          setError(null);
+        }
       })
       .catch((refreshError) => {
         setError(describeError(refreshError));
@@ -596,9 +655,10 @@ export default function ExplorerWorkspace({
 
   function openSelectedAssetInArt() {
     if (selection?.kind !== "asset" || selection.asset.kind !== "image") return;
-    if (selectableUses.length > 1 && !chosenUse) return;
+    if (needsChoice) return;
+    rememberOrigin("explorer-edit-asset");
     const entity = activeScene?.entities.find((candidate) => candidate.entity_id === chosenUse?.entityId);
-    if (entity?.components.tilemap) {
+    if (chosenUse?.binding === "tilemap.tileset" && entity?.components.tilemap) {
       openStudioEditor({ focus: { task: "scene", entityId: entity.entity_id } });
       setEditorMode("paint");
       setActiveTilemapId(entity.entity_id);
@@ -607,21 +667,23 @@ export default function ExplorerWorkspace({
       return;
     }
     setArtStudioAssetPath(selection.asset.relative_path);
-    openStudioEditor({ focus: { task: "pixels", entityId: entity?.components.sprite ? entity.entity_id : null } });
+    openStudioEditor({ focus: { task: "pixels", entityId: linkedSprite && entity ? entity.entity_id : null } });
   }
 
-  function openSelectedAssetUse(task: "scene" | "actions") {
+  function openSelectedAssetUse(task: "scene" | "actions", trigger = task === "scene" ? "explorer-view-in-scene" : "explorer-open-logic") {
     if (!chosenUse) return;
     const entity = activeScene?.entities.find((candidate) => candidate.entity_id === chosenUse.entityId);
     if (!entity || (task === "actions" && !entity.components.logic)) return;
+    rememberOrigin(trigger);
     openStudioEditor({ focus: { task, entityId: entity.entity_id } });
     if (task === "scene") setEditorMode("select");
   }
 
   function selectAsset(asset: ProjectAssetEntry) {
-    setSelection({ kind: "asset", asset });
+    setSelection(null);
     setExplorerAssetPath(asset.relative_path);
-    setSelectedUseIndex(-1);
+    setUseKey(null);
+    setZoom(null);
     setShowUses(false);
   }
 
@@ -630,7 +692,7 @@ export default function ExplorerWorkspace({
   const selectedAssetPath = selection?.kind === "asset" ? selection.asset.relative_path : null;
 
   return (
-    <div className="rds-explorer flex h-full min-h-0 flex-col bg-[var(--rds-surface-panel)]" data-testid="explorer-workspace">
+    <div ref={root} className="rds-explorer flex h-full min-h-0 flex-col bg-[var(--rds-surface-panel)]" data-testid="explorer-workspace">
       <div role="group" aria-label="Catálogo do projeto" className="flex items-center justify-between gap-2 border-b border-[#27272a] px-3 py-1">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2">
@@ -926,15 +988,18 @@ export default function ExplorerWorkspace({
                     <div className="mt-2 flex flex-wrap gap-1">
                       {selection.asset.kind === "image" && (
                         <button type="button" data-testid="explorer-edit-asset" onClick={openSelectedAssetInArt}
-                          disabled={selectableUses.length > 1 && !chosenUse} className="rds-authoring-button"
-                          title={selectableUses.length > 1 && !chosenUse ? "Escolha uma instância em Propriedades do arquivo." : undefined}>
-                          <Icon name="brush" size={15} /> {linkedEntity?.components.tilemap ? "Editar tilemap" : "Editar em Pixels"}
+                          disabled={needsChoice} aria-describedby={needsChoice ? "explorer-use-reason" : undefined} className="rds-authoring-button"
+                          title={needsChoice ? reason : undefined}>
+                          <Icon name="brush" size={15} /> {chosenUse?.binding === "tilemap.tileset" ? "Editar tilemap" : "Editar em Pixels"}
                         </button>
                       )}
-                      {linkedSprite && (
+                      {linkedEntity && linkedSprite && (
                         <button type="button" data-testid="explorer-open-animate" className="rds-authoring-button"
                           disabled={!firstAnimation} title={!firstAnimation ? "Este sprite ainda não tem animações disponíveis." : undefined}
-                          onClick={() => openStudioEditor({ focus: { task: "character", entityId: linkedEntity.entity_id, animation: firstAnimation } })}>
+                          onClick={() => {
+                            rememberOrigin("explorer-open-animate");
+                            openStudioEditor({ focus: { task: "character", entityId: linkedEntity.entity_id, animation: firstAnimation } });
+                          }}>
                           <Icon name="play" size={15} /> Animar
                         </button>
                       )}
@@ -947,7 +1012,7 @@ export default function ExplorerWorkspace({
                     </div>
                   </div>
                   {selection.asset.kind === "image" && activeProjectDir ? (
-                    <AssetImageStage key={selection.asset.relative_path} asset={selection.asset} projectDir={activeProjectDir} />
+                    <AssetImageStage key={selection.asset.relative_path} asset={selection.asset} projectDir={activeProjectDir} manual={zoom} setManual={setZoom} />
                   ) : (
                     <div className="grid min-h-48 place-items-center rounded border border-[var(--rds-border-default)]">
                       {selection.asset.kind === "audio" && activeProjectDir && /\.(?:wav|ogg|mp3|flac|m4a)$/i.test(selection.asset.relative_path)
@@ -978,17 +1043,22 @@ export default function ExplorerWorkspace({
                       {linkedPalette.colors.map((color, index) => <span key={index} className="size-4 rounded border border-[var(--rds-border-default)]"
                         style={{ backgroundColor: color }} title={color} />)}
                     </div>}
-                    <button type="button" className="rds-authoring-button mt-2" onClick={() => {
-                      openSelectedAssetUse("scene");
+                    <button type="button" data-testid="explorer-open-palette" className="rds-authoring-button mt-2" onClick={() => {
+                      openSelectedAssetUse("scene", "explorer-open-palette");
                       useSceneAttentionStore.getState().requestPalettes();
                     }}><Icon name="palette" size={14} /> Abrir paleta</button>
                   </>}
-                  {selectableUses.length > 1 && (
+                  {needsChoice && <p role="status" tabIndex={-1} id="explorer-use-reason">{reason}</p>}
+                  {(selectableUses.length > 1 || (expired && selectableUses.length > 0)) && (
                     <label className="mt-4 grid gap-1 text-xs" htmlFor="explorer-asset-use">Instância usada nas ações
-                      <select id="explorer-asset-use" data-testid="explorer-asset-use" value={selectedUseIndex}
-                        onChange={event => setSelectedUseIndex(Number(event.target.value))} className="w-full rounded border border-[var(--rds-border-default)] p-2">
+                      <select id="explorer-asset-use" data-testid="explorer-asset-use" value={chosenUse ? selectableUses.indexOf(chosenUse) : -1}
+                        aria-describedby={needsChoice ? "explorer-use-reason" : undefined}
+                        onChange={event => {
+                          const use = selectableUses[Number(event.target.value)];
+                          setUseKey(use ? keyFor(use) : null);
+                        }} className="w-full rounded border border-[var(--rds-border-default)] p-2">
                         <option value={-1}>Escolha uma instância</option>
-                        {selectableUses.map((use, index) => <option key={`${use.entityId}-${index}`} value={index}>{use.label}</option>)}
+                        {selectableUses.map((use, index) => <option key={keyFor(use)} data-entity-id={use.entityId} value={index}>{use.label}</option>)}
                       </select>
                     </label>
                   )}

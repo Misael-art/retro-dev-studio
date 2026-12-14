@@ -17602,6 +17602,9 @@ async function editPoseThroughDesktop(initialSessionId, projectDir, app, report,
   await input("code-pose-duration-text", incomplete);
   await click("code-return-pose");
   await ticks(6);
+  if (await executeScript(sessionId, `return document.querySelector('[data-testid="studio-return-origin"]')?.textContent.includes("Voltar a Lógica");`)) {
+    fail("A volta à pose empilhou uma nova ida à Lógica.");
+  }
   await click("character-open-duration-code");
   await waitFor(async () => await readCode() === incomplete, 10000, "O retorno a o2 perdeu a edição pendente.");
   await sendCodeKeys("\uE00C"); // Escape
@@ -17798,6 +17801,51 @@ async function authorPosePlaybackThroughDesktop(sessionId, prefix, report) {
 
 // Mede pixels no core, depois do Build & Run pelo desktop. O cenário recebe
 // uma das salas de create-pose-authoring-demo.mjs (ou sua revisão editada).
+async function verifySharedAtlasReturn(sessionId, report, keyboard) {
+  const asset = "assets/sprites/fox-five-frame-32-runtime.png";
+  const activate = async (id) => {
+    await waitFor(() => executeScript(sessionId, `
+      const button = document.querySelector('[data-testid="' + arguments[0] + '"]');
+      return !!button && !button.disabled && button.getAttribute('aria-disabled') !== 'true';
+    `, [id]), 10000, `Ação indisponível em Arquivos → Pixels → Arquivos: ${id}`);
+    if (keyboard) await activateByTestIdWithEnter(sessionId, id);
+    else await clickButtonByTestIdNativeWhenReady(sessionId, id);
+  };
+  const before = await readAutomationState(sessionId);
+  await activate("workspace-rail-explorer");
+  await activate(`explorer-asset-${asset}`);
+  for (const actor of ["raposa", "testemunha"]) {
+    const value = await waitFor(() => executeScript(sessionId, `
+      return document.querySelector('#explorer-asset-use option[data-entity-id="' + arguments[0] + '"]')?.value;
+    `, [actor]), 10000, `Instância ausente: ${actor}`);
+    await selectOptionByTestIdNative(sessionId, "explorer-asset-use", value);
+    for (let cycle = 0; cycle < 3; cycle++) {
+      await activate("explorer-edit-asset");
+      await waitFor(() => executeScript(sessionId, `
+        const context = document.querySelector('[data-testid="pixel-edit-context"]');
+        return context?.dataset.sourceAsset === arguments[0] && context.querySelector('img')?.naturalWidth > 0
+          && window.__RDS_E2E__.getState().selectedEntityId === arguments[1]
+          && document.querySelector('[data-testid="studio-return-origin"]')?.textContent.includes('Voltar a Arquivos');
+      `, [asset, actor]), 15000, `Origem de Pixels incorreta para ${actor}`);
+      await activate("pixel-task-colors");
+      await activate("studio-return-origin");
+      await waitFor(() => executeScript(sessionId, `
+        const action = id => document.querySelector('[data-testid="explorer-" + id + '"]');
+        return document.querySelector('#explorer-asset-use')?.selectedOptions[0]?.dataset.entityId === arguments[0]
+          && document.activeElement === action('edit-asset')
+          && action('file-properties')?.textContent.includes('Paleta vinculada · PAL 1')
+          && ['edit-asset', 'open-animate', 'view-in-scene'].every(id => action(id) && !action(id).disabled && action(id).getAttribute('aria-disabled') !== 'true');
+      `, [actor]), 10000, `O retorno perdeu a instância, foco ou ações de ${actor}`);
+    }
+  }
+  await activate("explorer-view-in-scene");
+  await waitFor(async () => {
+    const after = await readAutomationState(sessionId);
+    return after.activeWorkspace === "scene" && after.selectedEntityId === "testemunha" && after.undoDepth === before.undoDepth;
+  }, 10000, "Ver na cena perdeu a testemunha ou navegar alterou o histórico.");
+  addReportStep(report, "shared_atlas_return", "passed", { keyboard, cyclesPerActor: 3 });
+}
+
 async function verifyAuthoringDesk(sessionId, report, prefix) {
   const narrow = process.env.RDS_POSE_VIEWPORT === "949x593";
   const width = narrow ? 949 : 1366;
@@ -17826,6 +17874,7 @@ async function verifyAuthoringDesk(sessionId, report, prefix) {
   await menu("workspace-reset-layout");
   await check(`return document.querySelector('[data-testid="studio-workspace-shell"]')?.dataset.propertiesSide === 'right'
     && !document.getElementById('workspace-timeline');`, "A configuração inicial da mesa não foi restaurada.");
+  await verifySharedAtlasReturn(sessionId, report, narrow);
   await selectPoseActorsOnCanvas(sessionId);
   await click("viewport-zoom-in");
   await menu("workspace-preset-animate");

@@ -24,6 +24,19 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
+it.each([["retrofx", "Efeitos"], ["debug", "Depurar"]] as const)("identifies %s on the rail and on return", (workspace, label) => {
+  const store = useEditorStore.getState();
+  store.setSelectedEntityId("player");
+  store.setActiveWorkspace(workspace);
+  act(() => root.render(<StudioContextBar />));
+  expect(container.querySelector('[data-testid="studio-context-crumbs"]')?.textContent).toContain(label);
+  act(() => store.openStudioEditor({ focus: { task: "scene" } }));
+  const back = container.querySelector<HTMLButtonElement>('[data-testid="studio-return-origin"]')!;
+  expect(back.textContent).toContain(`Voltar a ${label}`);
+  act(() => back.click());
+  expect(useEditorStore.getState().activeWorkspace).toBe(workspace);
+});
+
 it("shows the build evidence supplied by the current project adapter", () => {
   useEditorStore.getState().setSelectedEntityId("player");
   act(() => root.render(<StudioContextBar buildFreshness={{ kind: "built-not-running", label: "ROM atual compilada" }} />));

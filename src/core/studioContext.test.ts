@@ -27,6 +27,10 @@ function scene(ids: string[]): Scene {
 }
 
 describe("studioContext (pure)", () => {
+  it("labels the actual origin even after a direct workspace change", () => {
+    const next = navigateStudio(initialStudioContext(), { workspace: "explorer", camera: null }, { focus: { task: "pixels" } });
+    expect(next.returnStack[0]).toMatchObject({ workspace: "explorer", label: "Voltar a Arquivos", focus: { task: "files" } });
+  });
   it("switches Scene, Pixels and Animar without losing the current occurrence or filling the return stack", () => {
     const source = refineStudioFocus(initialStudioContext(), { entityId: "fox", animation: "walk", occurrenceId: "o2" });
     const camera = { zoom: 2, panX: 40, panY: -8, scenePath: "scenes/main.json" };

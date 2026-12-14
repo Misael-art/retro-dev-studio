@@ -3,7 +3,7 @@ import { revertLastFileOperation } from "../../core/projectFileOps";
 import { getEntityDisplayName } from "../../core/entityDisplay";
 import { describeBuildFreshness, type BuildFreshness } from "../../core/buildFreshness";
 import { requestCameraConfiguration } from "../../core/cameraWorkflow";
-import { STUDIO_TASK_LABEL, STUDIO_TASK_WORKSPACE, type StudioTask, workspaceToStudioTask } from "../../core/studioContext";
+import { STUDIO_TASK_LABEL, effectiveStudioTask, type StudioTask } from "../../core/studioContext";
 import Icon from "./Icon";
 
 type FlowEntity = { components: { sprite?: unknown; hud?: unknown; camera?: unknown } };
@@ -54,8 +54,7 @@ export function StudioContextBar({ compact = false, buildFreshness, fileBreadcru
   const freshness = buildFreshness ?? workspaceBuild;
 
   const origin = studio.returnStack[studio.returnStack.length - 1] ?? null;
-  const task = STUDIO_TASK_WORKSPACE[studio.focus.task] === activeWorkspace
-    ? studio.focus.task : workspaceToStudioTask(activeWorkspace);
+  const task = effectiveStudioTask(activeWorkspace, studio.focus.task);
   const focus = studio.focus;
   const entity = selectedEntityId
     ? activeScene?.entities.find((candidate) => candidate.entity_id === selectedEntityId) ?? null
@@ -182,7 +181,7 @@ export function StudioContextBar({ compact = false, buildFreshness, fileBreadcru
           data-testid="studio-return-origin"
           title={`${origin.label}: restaura a seleção e a câmera de onde você saiu`}
           onClick={handleReturn}
-          className="rounded border border-[#334155] px-2 py-0.5 text-[11px] text-[#93c5fd] hover:bg-[#1e293b] focus:outline focus:outline-2 focus:outline-[#60a5fa]"
+          className="min-h-6 rounded border border-[#334155] px-2 py-0.5 text-[11px] text-[#93c5fd] hover:bg-[#1e293b] focus:outline focus:outline-2 focus:outline-[#60a5fa]"
         >
           ← {origin.label}
         </button>

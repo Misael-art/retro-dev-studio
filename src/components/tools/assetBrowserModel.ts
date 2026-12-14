@@ -45,6 +45,7 @@ export interface AssetBudgetSummary {
 }
 
 export interface AssetReference {
+  binding?: string;
   entityId: string;
   label: string;
   roleLabel: string | null;
@@ -325,6 +326,7 @@ export function collectAssetReferences(
 
   const pushReference = (
     assetPath: string | undefined,
+    binding: string,
     entityId: string,
     label: string,
     roleLabel: string | null = null,
@@ -343,6 +345,7 @@ export function collectAssetReferences(
     }
     const bucket = references.get(normalized) ?? [];
     bucket.push({
+      binding,
       entityId,
       label,
       roleLabel,
@@ -372,6 +375,7 @@ export function collectAssetReferences(
     const graphRef = entity.components.logic?.graph_ref ?? entity.components.logic?.graph ?? null;
     pushReference(
       entity.components.sprite?.asset,
+      "sprite.asset",
       entity.entity_id,
       `Sprite · ${getEntityDisplayName(entity)}`,
       roleLabel,
@@ -386,6 +390,7 @@ export function collectAssetReferences(
     );
     pushReference(
       entity.components.tilemap?.tileset,
+      "tilemap.tileset",
       entity.entity_id,
       `Tilemap · ${getEntityDisplayName(entity)}`,
       roleLabel,
@@ -403,6 +408,7 @@ export function collectAssetReferences(
     if (audio?.bgm) {
       pushReference(
         audio.bgm,
+        "audio.bgm",
         entity.entity_id,
         `BGM · ${getEntityDisplayName(entity)}`,
         roleLabel,
@@ -419,6 +425,7 @@ export function collectAssetReferences(
     for (const [action, assetPath] of Object.entries(audio?.sfx ?? {})) {
       pushReference(
         assetPath,
+        `audio.sfx.${action}`,
         entity.entity_id,
         `SFX ${action} · ${getEntityDisplayName(entity)}`,
         roleLabel,
@@ -437,11 +444,13 @@ export function collectAssetReferences(
   for (const layer of scene.background_layers) {
     pushReference(
       layer.tileset,
+      "layer.tileset",
       `layer::${layer.layer_id}`,
       `Tileset · ${layer.layer_id}`
     );
     pushReference(
       layer.tilemap,
+      "layer.tilemap",
       `layer::${layer.layer_id}`,
       `Layer map · ${layer.layer_id}`
     );

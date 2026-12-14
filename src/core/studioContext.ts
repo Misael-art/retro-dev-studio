@@ -8,7 +8,7 @@
 import type { Scene } from "./ipc/sceneService";
 import type { EditorWorkspace } from "./store/editorStore";
 
-export type StudioTask = "scene" | "files" | "character" | "pixels" | "actions" | "interface" | "test" | "delivery";
+export type StudioTask = "scene" | "files" | "character" | "pixels" | "actions" | "interface" | "test" | "effects" | "debug" | "delivery";
 
 /** Tarefa → workspace canônico existente. */
 export const STUDIO_TASK_WORKSPACE: Record<StudioTask, EditorWorkspace> = {
@@ -19,6 +19,8 @@ export const STUDIO_TASK_WORKSPACE: Record<StudioTask, EditorWorkspace> = {
   actions: "logic",
   interface: "scene",
   test: "game",
+  effects: "retrofx",
+  debug: "debug",
   delivery: "debug",
 };
 
@@ -30,6 +32,8 @@ export const STUDIO_TASK_LABEL: Record<StudioTask, string> = {
   actions: "Lógica",
   interface: "Interface",
   test: "Teste",
+  effects: "Efeitos",
+  debug: "Depurar",
   delivery: "Entrega",
 };
 
@@ -91,11 +95,17 @@ export function workspaceToStudioTask(workspace: EditorWorkspace): StudioTask {
       return "actions";
     case "game":
       return "test";
+    case "retrofx":
+      return "effects";
     case "debug":
-      return "delivery";
+      return "debug";
     default:
       return "scene";
   }
+}
+
+export function effectiveStudioTask(workspace: EditorWorkspace, task: StudioTask): StudioTask {
+  return STUDIO_TASK_WORKSPACE[task] === workspace && task !== "delivery" ? task : workspaceToStudioTask(workspace);
 }
 
 export function returnLabelFor(task: StudioTask): string {
@@ -105,7 +115,7 @@ export function returnLabelFor(task: StudioTask): string {
 export interface StudioNavigation {
   /** Destino; campos omitidos herdam da origem só quando são da mesma entidade. */
   focus: Partial<StudioFocus> & { task: StudioTask };
-  mode?: "switch";
+  mode?: "switch" | "replace";
 }
 
 /**
@@ -117,11 +127,12 @@ export function navigateStudio(
   from: { workspace: EditorWorkspace; camera: WorkspaceCamera | null },
   nav: StudioNavigation
 ): StudioContextState {
+  const task = effectiveStudioTask(from.workspace, state.focus.task);
   const origin: StudioReturnEntry = {
-    focus: { ...state.focus },
+    focus: { ...state.focus, task },
     workspace: from.workspace,
     camera: from.camera ? { ...from.camera } : null,
-    label: returnLabelFor(state.focus.task),
+    label: returnLabelFor(task),
   };
   const sameEntity = nav.focus.entityId === undefined || nav.focus.entityId === state.focus.entityId;
   const base = sameEntity ? { ...state.focus } : emptyStudioFocus(nav.focus.task);
@@ -129,6 +140,7 @@ export function navigateStudio(
   const cameras = from.camera ? { ...state.cameras, [from.workspace]: { ...from.camera } } : state.cameras;
   let returnStack = [...state.returnStack, origin].slice(-STUDIO_RETURN_STACK_LIMIT);
   const workspace = STUDIO_TASK_WORKSPACE[nextFocus.task];
+  if (nav.mode === "replace") returnStack = state.returnStack;
   if (nav.mode === "switch") {
     const previous = state.returnStack[state.returnStack.length - 1];
     if (workspace === from.workspace) returnStack = state.returnStack;

@@ -42,7 +42,7 @@ import {
   type StudioNavigation,
   type StudioReturnResult,
   type WorkspaceCamera,
-  workspaceToStudioTask,
+  effectiveStudioTask,
 } from "../studioContext";
 
 export const UNDO_STACK_LIMIT = 50;
@@ -184,6 +184,24 @@ export type EditorWorkspace =
   | "retrofx"
   | "artstudio"
   | "debug";
+
+export type AssetCategory = "Todos" | "Sprites" | "Fundos" | "Tilesets" | "Áudio" | "Outros";
+
+/** Transient navigation only. Never part of scene history or the project on disk. */
+export interface ExplorerSession {
+  projectDir: string;
+  assetPath: string;
+  useKey: string | null;
+  view: "gallery" | "list";
+  query: string;
+  category: AssetCategory;
+  galleryLimit: number;
+  collapsedFolders: Set<string>;
+  showUses: boolean;
+  zoom: number | null;
+  scroll: [number, number][];
+  trigger: string;
+}
 
 export interface ActiveBrush {
   kind: "prefab" | "tile";
@@ -343,6 +361,7 @@ export interface StoreState {
   activeViewportTab: string;
   artStudioAssetPath: string | null;
   explorerAssetPath: string | null;
+  explorerSession: ExplorerSession | null;
   pixelEditorSessions: Record<string, PixelEditorSession>;
   consoleEntries: ConsoleEntry[];
   consoleVisible: boolean;
@@ -439,6 +458,7 @@ export interface StoreActions {
   setActiveViewportTab: (id: string) => void;
   setArtStudioAssetPath: (path: string | null) => void;
   setExplorerAssetPath: (path: string | null) => void;
+  rememberExplorerSession: (session: ExplorerSession) => void;
   setPixelEditorSession: (projectKey: string, session: PixelEditorSession) => void;
   logMessage: (level: ConsoleEntry["level"], message: string) => void;
   logDiagnostic: (diagnostic: ActionableDiagnostic) => void;
@@ -746,7 +766,7 @@ function resolveSceneSelection(scene: Scene | null, previousSelection: string | 
 }
 
 function viewportTabForWorkspace(workspace: EditorWorkspace, current: string): string {
-  return workspace === "scene" || workspace === "logic" || workspace === "artstudio" || workspace === "game"
+  return workspace === "retrofx" || workspace === "scene" || workspace === "logic" || workspace === "artstudio" || workspace === "game"
     ? workspace
     : current;
 }
@@ -815,6 +835,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       studio: loadStudioContext(dir),
       artStudioAssetPath: null,
       explorerAssetPath: null,
+      explorerSession: null,
     })),
   setActiveTarget: (target) => set((state) => state.activeTarget === target ? state : ({
     activeTarget: target,
@@ -912,7 +933,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           ? state.studio
           : refineStudioFocusState(state.studio, {
               entityId: state.selectedEntityId,
-              task: workspaceToStudioTask(state.activeWorkspace),
+              task: effectiveStudioTask(state.activeWorkspace, state.studio.focus.task),
             });
       const studio = navigateStudio(
         origin,
@@ -969,13 +990,22 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
 
   activeWorkspace: "scene",
-  setActiveWorkspace: (workspace) => set({ activeWorkspace: workspace }),
+  setActiveWorkspace: (workspace) => set((state) => {
+    if (workspace === state.activeWorkspace) return state;
+    const task = effectiveStudioTask(workspace, state.studio.focus.task);
+    const studio = refineStudioFocusState(state.studio, { task });
+    // A direct visit to the pending destination must not offer a return to itself.
+    if (studio.returnStack[studio.returnStack.length - 1]?.workspace === workspace) studio.returnStack = studio.returnStack.slice(0, -1);
+    return { activeWorkspace: workspace, studio };
+  }),
   activeViewportTab: "scene",
   setActiveViewportTab: (id) => set({ activeViewportTab: id }),
   artStudioAssetPath: null,
   setArtStudioAssetPath: (path) => set({ artStudioAssetPath: path }),
   explorerAssetPath: null,
-  setExplorerAssetPath: (path) => set({ explorerAssetPath: path }),
+  explorerSession: null,
+  setExplorerAssetPath: (path) => set({ explorerAssetPath: path, explorerSession: null }),
+  rememberExplorerSession: (session) => set({ explorerSession: session }),
   pixelEditorSessions: {},
   setPixelEditorSession: (projectKey, session) => set((state) => ({
     pixelEditorSessions: { ...state.pixelEditorSessions, [projectKey]: session },

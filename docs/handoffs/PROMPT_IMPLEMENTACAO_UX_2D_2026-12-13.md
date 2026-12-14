@@ -119,3 +119,20 @@ Registre **UX e prioridade | causa e arquivos | antes/depois | funções preserv
 Revise o diff, atualize a continuidade no handoff e no Memory Bank sem alterar decisões consolidadas. Faça commits pequenos com arquivos explícitos, siga as regras do repositório para publicar na branch autorizada, reutilize o PR correspondente e confirme o SHA remoto. Preserve caminhos privados, capturas brutas, SDKs e ROMs fora do Git público. Não faça merge, release ou deploy por este pedido.
 
 Prossiga da UX01 às demais tarefas elegíveis sem pedir confirmação entre correções rotineiras. Se faltar uma condição real, indique a ação exata para retomada e o que ainda pode ser feito independentemente. Ao encerrar, apresente uma linha por UX01–UX13 com estado, evidência e pendência. **Critérios inegociáveis — zero edição da instância errada, zero perda silenciosa de dados ou funções e zero ROM antiga apresentada como atual.**
+
+## Registro da execução iniciada em 13/12/2026
+
+### UX01 · P0 · Experimental
+
+Base `1ec04658`, sem alteração de produto desde `003ff092`. No BigLinux do Deck, Full READY, KDE virtual 1366 × 768 (1366 × 740 úteis), o launcher abriu o executável de referência `e16e99301b97cc44ffc6b0e94acd9db6ac9e261741aea276bfcbebf578289ba7`. A primeira tentativa clicou antes da listagem. A repetição aguardou o atlas e registrou F04–07 em cópia simples. A imagem permaneceu, a instância desapareceu, Editar e Ver na cena ficaram desabilitados e Animar e a paleta sumiram. A comparação dos diretórios não encontrou alterações. A série terminou as capturas, com desconexão de XWayland no encerramento do display.
+
+O índice local era perdido na desmontagem e permitia eleger a única instância restante se a escolhida fosse removida. O editor agora guarda a origem em memória no projeto. Arquivos resolve o vínculo atual por diretório, caminho e ID de cena, arquivo, entidade e campo do componente. Uma mudança de vínculo exige nova escolha. A tarefa efetiva da bancada define legenda e destino na pilha existente.
+
+| Comando e rota preservada | Condição, teclado e alcance | Prova |
+| --- | --- | --- |
+| `explorer-asset-use` → `explorer-edit-asset` → `pixel-task-colors` → `studio-return-origin` | Seleção nativa, Tab e Enter. Voltar a Arquivos recupera a escolha após listar arquivos, com foco no acionador ou pedido de nova escolha. Navegação sem edição de cena, sem passo de desfazer e sem gravação do projeto. | Falha no desktop de referência e no teste antes da correção. Roteiro `workspace` ampliado para três ciclos por uso e conferência da próxima ação. |
+| `explorer-open-animate`, `explorer-view-in-scene`, `explorer-open-logic`, Abrir paleta, Ver usos, substituição de atlas | Mesma bancada e teclado. Componente, clipe e paleta da instância válida. Prévia e substituição mantêm confirmação e escopo próprios. | Conferir novamente persistência, desfazer/refazer e controle intacto em `asset-replace` e `journey`. |
+| `character-open-duration-code` → `code-return-pose` | Botões de transporte e código preservados. Retorno à ocorrência consome a origem correspondente. O editor C mantém o rascunho e seu histórico. | Repetir `journey`, inclusive entradas inválidas, Esc, 3 → 6 → 4 ticks em o2 e o4 intacta. |
+| `workspace-rail-retrofx`, `workspace-rail-debug` | Efeitos e Depurar usam a bancada efetiva na trilha e no retorno por clique e teclado. | Testes da barra. Conferir F12 e F18 no novo binário. |
+
+Recorte inicial do inventário de acesso nos quatro caminhos listados na tabela de 11/12 com mudanças nesta fatia, 69 registros (23 de Arquivos, 10 de Código, 28 de contexto e 8 da barra). A contagem não certifica conservação. Os quatro testes que falharam antes da correção passaram no primeiro lote de 37, incluindo a Timeline. O monitor físico, Windows, a avaliação humana e uma ROM nova não foram verificados nesta etapa.
