@@ -1,3 +1,5 @@
+import { useEditorStore } from "../../core/store/editorStore";
+import { studioVideoModes } from "../../core/studioVideoMode";
 import { createPortal } from "react-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { chooseImagePath } from "../../core/sceneryImport";
@@ -70,7 +72,10 @@ const input = "min-w-0 rounded border border-[#313244] bg-[#0b0f19] px-2 py-1";
 export default function PixelImagePanel(p: Props) {
   const { doc, scope, task } = p;
   const layerLocked = isPixelLayerLocked(doc, scope.layer);
-  const [proposal, setProposal] = useState<{ base: PixelDoc; next: PixelDoc; label: string; clearsSelection: boolean; separateResource: boolean; overlay?: PixelPreviewOverlay; sequence?: ClassicSequence } | null>(null);
+  const activeTarget = useEditorStore(s => s.activeTarget);
+  const ghostBlock = activeTarget === "megadrive" ? undefined
+    : `${studioVideoModes[activeTarget].label} · O vínculo de uma variante do Fantasma ao jogo ainda não foi integrado. A prévia está disponível.`;
+  const [proposal, setProposal] = useState<{ base: PixelDoc; next: PixelDoc; label: string; clearsSelection: boolean; separateResource: boolean; ghost?: boolean; overlay?: PixelPreviewOverlay; sequence?: ClassicSequence } | null>(null);
   const [message, setMessage] = useState("");
   const [brightness, setBrightness] = useState(0), [contrast, setContrast] = useState(0);
   const [width, setWidth] = useState(doc.width), [height, setHeight] = useState(doc.height);
@@ -94,9 +99,9 @@ export default function PixelImagePanel(p: Props) {
     setConversion(doc.conversionMethod ?? "balanced");
   }, [doc, task, scope.frame, scope.layer, scope.allFrames, scope.rect, scope.color, scope.mask, p.tolerance]);
 
-  const show = (next: PixelDoc, label: string, clearsSelection = false, separateResource = clearsSelection, overlay?: PixelPreviewOverlay, sequence?: ClassicSequence) => {
+  const show = (next: PixelDoc, label: string, clearsSelection = false, separateResource = clearsSelection, overlay?: PixelPreviewOverlay, sequence?: ClassicSequence, ghost = false) => {
     if (next === doc) { setProposal(null); p.onPreview(null); setMessage(label.startsWith("Remover fundo") ? "Não foi identificado um fundo uniforme seguro nesta região. Ajuste a tolerância ou use Apagar uma região." : "Nenhum pixel foi alterado nesta região/camada."); return; }
-    setMessage(""); setProposal({ base: doc, next, label, clearsSelection, separateResource, overlay, sequence });
+    setMessage(""); setProposal({ base: doc, next, label, clearsSelection, separateResource, overlay, sequence, ghost });
     p.onPreview(next, overlay && { ...overlay, mask: highlight ? overlay.mask : undefined });
   };
   const run = (fn: () => PixelDoc, label: string, clearsSelection = false) => {
@@ -158,6 +163,7 @@ export default function PixelImagePanel(p: Props) {
 
   function renderProposal() {
     if (!proposal) return null;
+    const blocked = proposal.ghost ? ghostBlock : undefined;
     return (
       <div data-testid="pixel-image-proposal" className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--rds-action-primary)] bg-[var(--rds-surface-panel)] p-2 text-xs">
         <div>
@@ -175,7 +181,8 @@ export default function PixelImagePanel(p: Props) {
           <button type="button" data-testid="pixel-cancel-image" className="rds-authoring-button" onClick={() => {
             setProposal(null); p.onPreview(null); setMessage("Prévia cancelada; pixels preservados.");
           }}>Cancelar</button>
-          {proposal.sequence?.output !== "palette-ramp" && <button type="button" data-testid="pixel-apply-image" className="rds-authoring-button" aria-pressed="true" onClick={() => {
+          {proposal.sequence?.output !== "palette-ramp" && <button type="button" data-testid="pixel-apply-image" aria-disabled={!!blocked} data-tool-hint={blocked} title={blocked} className="rds-authoring-button" aria-pressed="true" onClick={() => {
+            if (blocked) return;
             if (proposal.base !== doc) { setMessage("A imagem mudou. Gere outra prévia."); return; }
             if (proposal.sequence?.output === "baked-frames") {
               try {
@@ -294,11 +301,11 @@ export default function PixelImagePanel(p: Props) {
               <option value="0">Par</option><option value="1">Ímpar</option>
             </select>
           </label>
-          <button type="button" data-testid="pixel-preview-ghost" disabled={layerLocked} className={button}
-            onClick={() => show(ditherTransparency(doc, scope, ghostPhase), "Fantasma por pixels alternados", false, true)}>
+          <button type="button" data-studio-command="ghost" title={layerLocked ? "Desbloqueie a camada para simular o Fantasma." : undefined} data-testid="pixel-preview-ghost" disabled={layerLocked} className={button}
+            onClick={() => show(ditherTransparency(doc, scope, ghostPhase), "Fantasma por pixels alternados", false, true, undefined, undefined, true)}>
             Prévia do Fantasma
           </button>
-          <p className="text-[#a6adc8]">Alterna pixels opacos e transparentes na área escolhida. Salve a variante para ver o fundo através da malha no jogo.</p>
+          <p className="text-[#a6adc8]">Alterna pixels opacos e transparentes na área escolhida. {ghostBlock ?? "Use a prévia e salve uma variante antes de vinculá-la ao jogo."}</p>
         </div>
       ) : null}
       <div className="grid grid-cols-2 gap-2"><button type="button" className={button} data-testid="pixel-isolate-color" onClick={() => p.onIsolation(p.primary)}>Isolar cor escolhida</button><button type="button" className={button} onClick={() => p.onIsolation(null)}>Mostrar todas</button></div>

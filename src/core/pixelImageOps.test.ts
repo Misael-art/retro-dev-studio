@@ -302,3 +302,23 @@ describe("authoring effects for indexed sprites", () => {
     expect(preview.frames[1]).toBe(doc.frames[1]);
   });
 });
+
+it("opens complementary holes in 16 × 16 sprites without touching the original or another frame", () => {
+  const doc = addFrame(createPixelDoc(16, 16), 0, true);
+  const source = doc.frames[0].cels[0];
+  source.fill(3);
+  const scope = { frame: 0, layer: 0, allFrames: false };
+  const [even, odd] = ([0, 1] as const).map(phase => ditherTransparency(doc, scope, phase));
+  for (const variant of [even, odd]) {
+    expect(variant.frames[0].cels[0].filter(index => index === 0)).toHaveLength(128);
+    expect(variant.frames[1]).toBe(doc.frames[1]);
+    expect(variant.palettes).toBe(doc.palettes);
+  }
+  expect(source.every((pixel, i) => pixel === 3 && even.frames[0].cels[0][i] + odd.frames[0].cels[0][i] === 3)).toBe(true);
+  const mask = new Uint8Array(256);
+  for (const i of [0, 2, 16, 17, 34]) mask[i] = 1;
+  const partial = ditherTransparency(doc, { ...scope, mask, rect: { x: 0, y: 0, w: 2, h: 2 } }, 0);
+  expect([...partial.frames[0].cels[0]].flatMap((pixel, i) => pixel ? [] : [i])).toEqual([0, 17]);
+  doc.layers[0].locked = true;
+  expect(ditherTransparency(doc, scope, 1)).toBe(doc);
+});
