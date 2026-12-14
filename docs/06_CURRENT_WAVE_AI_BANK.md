@@ -1,3 +1,7 @@
+### Autoria 2D · 14/12/2026 · Experimental
+
+[Checkpoint de UX01–13](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#checkpoint-de-14122026--experimental), código até `b96f5723`, roteiro corrigido em `8b8685f9`. Reproduzido o retorno incorreto do atlas compartilhado no Tauri de referência. Há correções e regressões automatizadas por incremento. O ponto de retomada visual é UX01 no novo binário, com o mesmo atlas e os dois usos. A prova de hardware, a avaliação humana e as capacidades condicionadas ao roadmap permanecem abertas.
+
 ### Abertura do atalho KDE — 2026-12-09
 
 O atalho de desenvolvimento ganhou uma tela nativa com a etapa da abertura. Os casos de atualização, reaproveitamento, recusa e ocultação estão no [registro do Deck](06_AI_MEMORY_BANK.md#abertura-kde-deck).
