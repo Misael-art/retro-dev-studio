@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { pixelFrameTicks } from "../../core/pixelEditor";
 import type { PreparedSheet, SheetAnnotation, SheetBackground, SheetClip, SheetRect, SheetSelection } from "../../core/imageIngress";
 
 const field = "rds-surface-panel rds-border-subtle rounded border px-2 py-1";
@@ -9,6 +10,7 @@ const backgroundNames: Record<string, string> = {
 
 interface Props {
   sheet: PreparedSheet;
+  projectFps?: number;
   width: number;
   height: number;
   background: SheetBackground;
@@ -27,7 +29,7 @@ function rectangle(a: Point, b: Point): SheetRect {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
 }
 
-export default function SpriteSheetReview({ sheet, width, height, background, disabled, onAnalyze, onConvert }: Props) {
+export default function SpriteSheetReview({ sheet, projectFps = 60, width, height, background, disabled, onAnalyze, onConvert }: Props) {
   const [clips, setClips] = useState<ReviewedClip[]>(() => sheet.clips.map(clip => ({ ...clip, selected: true })));
   const [annotations, setAnnotations] = useState(sheet.annotations);
   const [clipIndex, setClipIndex] = useState(0);
@@ -53,6 +55,9 @@ export default function SpriteSheetReview({ sheet, width, height, background, di
     }, 1000 / Math.max(1, active.fps));
     return () => window.clearTimeout(timer);
   }, [active, frameIndex, playing]);
+
+  const frameMs = active ? Math.round(1000 / active.fps) : 0;
+  const frameTicks = pixelFrameTicks(frameMs, projectFps);
 
   // Draw from the bounded preview. The original-size rectangle remains the
   // authority for conversion, including when an empty frame has no pixels.
@@ -238,6 +243,9 @@ export default function SpriteSheetReview({ sheet, width, height, background, di
               onChange={event => updateClip({ fps: Math.max(1, Math.min(60, Math.round(Number(event.target.value)))) })} /></label>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <p data-testid="sheet-clip-time" className="w-full">
+              Prévia a {active.fps} FPS · {frameMs} ms na folha · {frameTicks} {frameTicks === 1 ? "tick" : "ticks"} por ocorrência no projeto de {projectFps} Hz ({Math.round(frameTicks * 1000 / projectFps)} ms)
+            </p>
             <label className="inline-flex items-center gap-1"><input type="checkbox" checked={active.selected} onChange={event => updateClip({ selected: event.target.checked })} /> Importar</label>
             <label className="inline-flex items-center gap-1"><input type="checkbox" checked={active.loop} onChange={event => updateClip({ loop: event.target.checked })} /> Repetir</label>
             <label className="inline-flex items-center gap-1">Encaixe

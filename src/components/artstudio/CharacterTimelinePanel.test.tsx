@@ -111,6 +111,32 @@ describe("CharacterTimelinePanel", () => {
     expect(q("character-occurrence-o2").getAttribute("aria-label")).toContain("imagem 2");
   });
 
+  it("keeps separate occurrence ticks and scene history when slowing the preview at 50 Hz", async () => {
+    const current = scene();
+    const actor = current.entities[0];
+    actor.components.sprite!.animations = {
+      passo: { frames: [1, 1], fps: 10, loop: true, frame_durations: [3, 2], occurrence_ids: ["o2", "o4"] },
+    };
+    const oldRate = useEditorStore.getState().projectFps;
+    try {
+      await act(async () => {
+        useEditorStore.setState({ projectFps: 50 });
+        useEditorStore.getState().setActiveScene(current);
+        root!.render(<CharacterTimelinePanel entity={actor} authored />);
+      });
+      const speed = q("character-speed") as HTMLSelectElement;
+      act(() => { speed.value = "0.5"; speed.dispatchEvent(new Event("change", { bubbles: true })); });
+      expect(q("character-game-time").textContent).toContain("3 ticks a 50 Hz (60 ms)");
+      expect(q("character-game-time").dataset.preview).toBe("0.5");
+      act(() => q("character-occurrence-o4").click());
+      expect(q("character-game-time").textContent).toContain("2 ticks a 50 Hz (40 ms)");
+      expect(useEditorStore.getState().undoStack).toHaveLength(0);
+      expect(useEditorStore.getState().activeScene).toBe(current);
+    } finally {
+      act(() => useEditorStore.setState({ projectFps: oldRate }));
+    }
+  });
+
   it("opens the selected occurrence in C from the animation toolbar", async () => {
     const current = scene();
     const entity = current.entities[0];

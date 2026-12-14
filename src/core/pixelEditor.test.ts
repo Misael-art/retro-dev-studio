@@ -293,6 +293,7 @@ describe("pixelEditor", () => {
     expect(mdColorToCram([0, 0, 7])).toBe(0x0e00);
     expect(paletteToC("pal_x", doc.palettes[0])).toContain("const u16 pal_x[16]");
     expect(resLine(doc, "pixel/ken_soco.png")).toBe('SPRITE spr_ken_soco "pixel/ken_soco.png" 1 1 FAST 6');
+    expect(resLine(doc, "pixel/ken_soco.png", 50)).toContain("FAST 5");
     const raw = packIndexedScanlines(sheet.indices, sheet.width, sheet.height);
     expect(raw.length).toBe((8 + 1) * 8);
     expect(raw[1 + 4]).toBe(0x90);

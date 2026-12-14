@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { AnimationDef, Entity, PaletteEntry, Scene } from "./ipc/sceneService";
 import { createSpriteEntityFromAsset, createTilemapEntityFromAsset } from "./editorEntityFactory";
 import { fetchPalettePlan, newErrors, type PalettePlan } from "./palettePlan";
-import { buildSheetIndices, deserializePixelDoc, exportPixelAsset, mdColorToCss, pixelFrameHeight, type PixelDoc, type PixelConversion } from "./pixelEditor";
+import { buildSheetIndices, deserializePixelDoc, exportPixelAsset, mdColorToCss, pixelFrameHeight, pixelFrameTicks, type PixelDoc, type PixelConversion } from "./pixelEditor";
 import { savePixelArtAsset } from "./ipc/artStudioService";
 
 export type ImageRole = "sprite" | "background";
@@ -118,33 +118,33 @@ export async function captureClipboardImage(projectRoot:string):Promise<Prepared
 
 /** SGDK timers are bytes. Split long holds into occurrences of the same source
  * frame instead of wrapping their delay or duplicating the source PNG pixels. */
-export function pixelDocAnimation(doc: PixelDoc, indices = doc.frames.flatMap((frame, index) => frame.generatedClip ? [] : [index]), loop = true): AnimationDef {
+export function pixelDocAnimation(doc: PixelDoc, indices = doc.frames.flatMap((frame, index) => frame.generatedClip ? [] : [index]), loop = true, projectFps = 60): AnimationDef {
   const frames: number[] = [], frame_durations: number[] = [];
   const poses = indices.length ? indices : [0];
   poses.forEach(index => {
     const frame = doc.frames[index];
-    let ticks = Math.max(1, Math.round(frame.durationMs * 60 / 1000));
+    let ticks = pixelFrameTicks(frame.durationMs, projectFps);
     while (ticks > 0) {
       frames.push(index); frame_durations.push(Math.min(ticks, 255)); ticks -= 255;
       if (frames.length > 255) throw new Error("A animação excede 255 ocorrências no Mega Drive. O original foi preservado; use uma versão com menos quadros ou menor duração.");
     }
   });
-  return { frames, frame_durations, fps: Math.max(1, Math.min(60, Math.round(1000 / doc.frames[poses[0]].durationMs))), loop };
+  return { frames, frame_durations, fps: Math.max(1, Math.min(projectFps, Math.round(1000 / doc.frames[poses[0]].durationMs))), loop };
 }
 
-function importedSheetAnimations(doc: PixelDoc): Record<string, AnimationDef> | undefined {
+function importedSheetAnimations(doc: PixelDoc, projectFps: number): Record<string, AnimationDef> | undefined {
   if (!doc.spriteSheetClips?.length) return undefined;
   const indices = new Map(doc.frames.map((frame, index) => [frame.id, index]));
   return Object.fromEntries(doc.spriteSheetClips.map(clip => {
-    const definition = pixelDocAnimation(doc, clip.frameIds.map(id => indices.get(id)!), clip.loop);
+    const definition = pixelDocAnimation(doc, clip.frameIds.map(id => indices.get(id)!), clip.loop, projectFps);
     return [clip.name, { ...definition, fps: clip.fps, occurrence_ids: occurrenceIds(definition) }];
   }));
 }
 
-export async function publishImage(projectDir: string, prepared: PreparedImage, role: ImageRole, scene: Scene, position?: { x: number; y: number }): Promise<ImageCandidate> {
+export async function publishImage(projectDir: string, prepared: PreparedImage, role: ImageRole, scene: Scene, position?: { x: number; y: number }, projectFps = 60): Promise<ImageCandidate> {
   if (!prepared.doc_json) throw new Error("A conversão da imagem não foi concluída.");
   const doc = deserializePixelDoc(prepared.doc_json);
-  const animations = role === "sprite" ? importedSheetAnimations(doc) ?? { idle: pixelDocAnimation(doc) } : undefined;
+  const animations = role === "sprite" ? importedSheetAnimations(doc, projectFps) ?? { idle: pixelDocAnimation(doc, undefined, true, projectFps) } : undefined;
   doc.name = `${prepared.name}_${crypto.randomUUID().replace(/-/g, "")}`;
   const exported = await exportPixelAsset(doc);
   const saved = await savePixelArtAsset(projectDir, doc.name, exported.png, exported.document);
@@ -160,8 +160,8 @@ export async function publishImage(projectDir: string, prepared: PreparedImage, 
   return { entity, doc, assetPath: saved.png_relative, prepared };
 }
 
-export function imageAnimations(definitions: Record<string, AnimationDef> | undefined, doc: PixelDoc, previous?: PixelDoc) {
-  const animations = { ...(definitions && Object.keys(definitions).length ? definitions : importedSheetAnimations(previous ?? doc)) };
+export function imageAnimations(definitions: Record<string, AnimationDef> | undefined, doc: PixelDoc, previous?: PixelDoc, projectFps = 60) {
+  const animations = { ...(definitions && Object.keys(definitions).length ? definitions : importedSheetAnimations(previous ?? doc, projectFps)) };
   const previousFrames = previous?.frames ?? doc.frames;
   const nextIndices = new Map(doc.frames.map((frame, index) => [frame.id, index]));
   const ambiguous = previous && (nextIndices.size !== doc.frames.length || new Set(previousFrames.map((frame) => frame.id)).size !== previousFrames.length);
@@ -218,7 +218,7 @@ export function imageAnimations(definitions: Record<string, AnimationDef> | unde
   if (variants.some(frame => !animations[frame.variant!.animation])) throw new Error("A animação da variante deixou de existir.");
   const previousIdle = animations.idle;
   if (previousIdle ? !scopedAtlas && !isAuthoredIdle(previousIdle) : Object.keys(animations).length === 0) {
-    animations.idle = { ...pixelDocAnimation(doc), loop: previousIdle?.loop ?? true };
+    animations.idle = pixelDocAnimation(doc, undefined, previousIdle?.loop ?? true, projectFps);
   }
   const clips = new Map<string, { indices: number[]; loop: boolean }>();
   doc.frames.forEach(({ generatedClip }, index) => {
@@ -227,7 +227,7 @@ export function imageAnimations(definitions: Record<string, AnimationDef> | unde
     clip.indices.push(index);
     clips.set(generatedClip.name, clip);
   });
-  for (const [name, clip] of clips) animations[name] = pixelDocAnimation(doc, clip.indices, clip.loop);
+  for (const [name, clip] of clips) animations[name] = pixelDocAnimation(doc, clip.indices, clip.loop, projectFps);
   return animations;
 }
 
@@ -288,12 +288,12 @@ function isAuthoredIdle(definition: AnimationDef) {
 }
 
 /** Checks linked, authored occurrences before the pixel writer changes any project file. */
-export function validateImageBinding(scene: Scene, id: string, doc: PixelDoc, previous?: PixelDoc): void {
+export function validateImageBinding(scene: Scene, id: string, doc: PixelDoc, previous?: PixelDoc, projectFps = 60): void {
   const entity = scene.entities.find((item) => item.entity_id === id);
-  if (entity?.components.sprite) imageAnimations(entity.components.sprite?.animations, doc, previous);
+  if (entity?.components.sprite) imageAnimations(entity.components.sprite?.animations, doc, previous, projectFps);
 }
 
-export function applyImageEdits(scene: Scene, id: string, asset: string, doc: PixelDoc, previous?: PixelDoc, document?: string): Scene {
+export function applyImageEdits(scene: Scene, id: string, asset: string, doc: PixelDoc, previous?: PixelDoc, document?: string, projectFps = 60): Scene {
   const oldEntity = scene.entities.find(e => e.entity_id === id);
   if (!oldEntity) return scene;
   const assetOf = (e: Entity) => e.components.sprite?.asset ?? e.components.tilemap?.tileset;
@@ -315,7 +315,7 @@ export function applyImageEdits(scene: Scene, id: string, asset: string, doc: Pi
       const mounted = tilemap && tilemap.cells?.every((cell,i) => cell === i + 1);
       return { ...entity, components: { ...entity.components,
         ...(sprite ? { sprite: { ...sprite, asset, frame_width: doc.width, frame_height: pixelFrameHeight(doc), meta_sprite: doc.width > 32 || pixelFrameHeight(doc) > 32,
-          animations: imageAnimations(entity.components.sprite?.animations, doc, previous) } } : {}),
+          animations: imageAnimations(entity.components.sprite?.animations, doc, previous, projectFps) } } : {}),
         ...(tilemap ? { tilemap: { ...tilemap, tileset: asset, ...(mounted ? { map_width: doc.width / 8, map_height: doc.height / 8, cells: Array.from({length: doc.width * doc.height / 64}, (_,i) => i+1) } : {}) } } : {}),
         ...(document ? { logic: { ...logic, logic_hints: [
           ...(logic?.logic_hints ?? []).filter((hint) => !hint.startsWith("pixel_art:document=")),

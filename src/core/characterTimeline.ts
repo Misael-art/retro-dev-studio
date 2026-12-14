@@ -466,13 +466,15 @@ export function setAnimationBaseFps(def: AnimationDef, raw: string, projectFps: 
   if (!Number.isInteger(fps) || fps < 1 || fps > projectFps) {
     return { ok: false, message: `Use um FPS inteiro de 1 a ${projectFps}.` };
   }
-  if (!uniform) return { ok: true, def: { ...def, fps } };
+  // Once edited in Animar, even a legacy idle must survive a subsequent atlas save.
+  const updated = { ...withOccurrenceIds(def), fps };
+  if (!uniform && def.frame_durations) return { ok: true, def: updated };
   const base = occurrenceDurations({ ...def, fps, frame_durations: undefined }, projectFps)[0];
   const conflicts = (def.frame_events ?? []).filter((event) => event.tick >= base);
   if (conflicts.length > 0) {
-    return { ok: false, message: "Reposicione os eventos que ficariam fora do novo tempo antes de uniformizar o FPS." };
+    return { ok: false, message: "Reposicione os eventos que ficariam fora do novo tempo antes de alterar o FPS." };
   }
-  return { ok: true, def: { ...def, fps, frame_durations: def.frames.map(() => base) } };
+  return { ok: true, def: uniform ? { ...updated, frame_durations: def.frames.map(() => base) } : updated };
 }
 
 /** `Nq · fps` a partir da soma dos ticks. Quadro parado (-1) mostra "parado". */

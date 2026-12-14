@@ -17574,6 +17574,21 @@ async function editPoseThroughDesktop(initialSessionId, projectDir, app, report,
   await input("character-anchor-y", 27);
   await click("character-anchor-reference");
   await click("character-occurrence-o2");
+  const previewBefore = await state();
+  for (const speed of ["0.5", "1"]) {
+    await selectOptionByTestIdNative(sessionId, "character-speed", speed);
+    await waitFor(async () => await read("character-game-time", "data-preview") === speed,
+      5000, "A velocidade da prévia não foi aplicada.", 100);
+    const after = await state();
+    if (after.undoDepth !== previewBefore.undoDepth || after.sceneRevision !== previewBefore.sceneRevision ||
+        await read("character-game-time", "data-occurrence") !== "o2" ||
+        await read("character-game-time", "data-rate") !== "60" ||
+        await read("character-game-time", "data-ticks") !== "3" ||
+        await read("character-occurrence-o4", "data-ticks") !== "2") {
+      fail("A prévia alterou a cena, o histórico ou o tempo das ocorrências da mesma imagem.");
+    }
+  }
+  addReportStep(report, "pose_preview_keeps_occurrence_timing", "passed", { speeds: [0.5, 1], rate: 60, o2: 3, o4: 2 });
   await input("character-anchor-x", 13);
   await input("character-anchor-y", 26);
   const beforeAlign = await state();

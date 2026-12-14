@@ -128,6 +128,30 @@ describe("PixelEditor", () => {
     expect(useEditorStore.getState().pixelEditorSessions["/proj"].manualZoom).toBeUndefined();
   });
 
+  it("only writes preview FPS on explicit apply and undoes all document frame times together", async () => {
+    const original = createPixelDoc(16, 16, { name: "tempo", frames: 2 });
+    original.frames[1].durationMs = 150;
+    loadMock.mockResolvedValue(serializePixelDoc(original));
+    await act(async () => root.render(<PixelEditor projectDir="/proj" source={{ url: "", name: "tempo",
+      sourcePath: "/proj/assets/sprites/pixel/tempo.png", frameWidth: 16, frameHeight: 16, frames: [0, 1],
+      autoOpen: true }} log={vi.fn()} onSaved={vi.fn()} />));
+    const session = () => useEditorStore.getState().pixelEditorSessions["/proj"];
+    const before = session();
+    const speed = q("pixel-preview-fps") as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(speed, "20");
+      speed.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(session().doc).toBe(before.doc);
+    expect(session().past).toHaveLength(before.past.length);
+    act(() => q("pixel-apply-fps").click());
+    expect(session().doc.frames.map(frame => frame.durationMs)).toEqual([50, 50]);
+    expect(session().past).toHaveLength(before.past.length + 1);
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Desfazer"]')!.click());
+    expect(session().doc.frames).toEqual(before.doc.frames);
+    expect(saveMock).not.toHaveBeenCalled();
+  });
+
   it("distinguishes the shared resource from a resized copy and preserves animation", async () => {
     const original = createPixelDoc(16, 16, { name: "shared", frames: 3 });
     original.frames.forEach((frame, i) => { frame.durationMs = 70 + i * 20; frame.cels[0][0] = 1; });

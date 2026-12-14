@@ -18,8 +18,8 @@ import type { PixelConversion } from "../../core/pixelEditor";
 import { IMAGE_CONVERSIONS } from "../../core/imageIngress";
 
 type Request = { source: File | ImageInput; position?: { x: number; y: number }; nativeDocument?: string; assetPath?: string; clipboard?:Promise<{prepared:PreparedImage|null;error?:unknown}> };
-type Context = { project: string; session: number; scene: string; target: string };
-const context = (): Context => { const s = useEditorStore.getState();return { project: s.activeProjectDir, session: s.projectSessionId, scene: s.activeScenePath, target: s.activeTarget }; };
+type Context = { project: string; session: number; scene: string; target: string; projectFps: number };
+const context = (): Context => { const s = useEditorStore.getState();return { project: s.activeProjectDir, session: s.projectSessionId, scene: s.activeScenePath, target: s.activeTarget, projectFps: s.projectFps }; };
 const contextKey = () => JSON.stringify(context());
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 
@@ -29,6 +29,7 @@ export default function ImageIngress({ onWorkspaceSelect, onAnimate }: { onWorks
   const session = useEditorStore(s => s.projectSessionId);
   const scenePath = useEditorStore(s => s.activeScenePath);
   const target = useEditorStore(s => s.activeTarget);
+  const projectFps = useEditorStore(s => s.projectFps);
   const workspace = useEditorStore(s => s.activeWorkspace);
   const [prepared, setPrepared] = useState<PreparedImage | null>(null);
   const [busy, setBusy] = useState("");
@@ -84,7 +85,7 @@ export default function ImageIngress({ onWorkspaceSelect, onAnimate }: { onWorks
     finally { if (current()) setBusy(""); }
   }, []);
 
-  useEffect(() => { cancel();setNotice("");setInserted(null); }, [project, session, scenePath, target, cancel]);
+  useEffect(() => { cancel();setNotice("");setInserted(null); }, [project, session, scenePath, target, projectFps, cancel]);
   useEffect(() => { if (inserted && workspace !== "scene") setNotice(""); }, [workspace, inserted]);
   useEffect(() => () => { ++generation.current;active.current = null; }, []);
 
@@ -186,7 +187,7 @@ export default function ImageIngress({ onWorkspaceSelect, onAnimate }: { onWorks
       const result=op.request.nativeDocument ? prepared : await prepareImage(s.activeProjectDir,{ path:`${s.activeProjectDir}/${prepared.source_relative}`,name:prepared.name },role,background,conversion);
       if (active.current!==op || op.key!==contextKey()) return;
       const scene=useEditorStore.getState().activeScene;if (!scene) return;
-      const item=await publishImage(s.activeProjectDir,result,role,scene,op.request.position);
+      const item=await publishImage(s.activeProjectDir,result,role,scene,op.request.position,s.projectFps);
       if (active.current!==op || op.key!==contextKey()) return;
       setPrepared(result);await finish(item);
     } catch(e) { if (active.current===op) setError(message(e)); }
@@ -235,7 +236,7 @@ export default function ImageIngress({ onWorkspaceSelect, onAnimate }: { onWorks
     setBusy("Salvando os clipes no projeto…");
     setError("");
     try {
-      const item = await publishImage(state.activeProjectDir, convertedSheet, "sprite", state.activeScene, operation.request.position);
+      const item = await publishImage(state.activeProjectDir, convertedSheet, "sprite", state.activeScene, operation.request.position, state.projectFps);
       if (current()) await finish(item);
     } catch (e) { if (current()) setError(message(e)); }
     finally { if (current()) setBusy(""); }
@@ -259,7 +260,7 @@ export default function ImageIngress({ onWorkspaceSelect, onAnimate }: { onWorks
       {error && <p role="alert" className="my-3 rounded border border-red-500 p-3 text-sm">{error}</p>}
       {error && !prepared && !busy && <button type="button" className="rounded border px-3 py-2" onClick={()=>{const request=active.current?.request;if(request){active.current=null;void begin(request);}}}>Tentar novamente</button>}
       {sheet && prepared && <div hidden={Boolean(plan || convertedSheet)}>
-        <SpriteSheetReview key={sheetVersion} sheet={sheet} width={prepared.source_width} height={prepared.source_height}
+        <SpriteSheetReview projectFps={projectFps} key={sheetVersion} sheet={sheet} width={prepared.source_width} height={prepared.source_height}
           background={sheetBackground} disabled={Boolean(busy)} onAnalyze={analyzeSheet} onConvert={previewSheet} />
         <button type="button" disabled={Boolean(busy)} className="mt-2 rounded border px-2 py-1 text-xs" onClick={() => { setSheet(null); setError(""); }}>Usar como imagem inteira</button>
       </div>}

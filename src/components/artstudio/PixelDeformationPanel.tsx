@@ -49,9 +49,9 @@ export default function PixelDeformationPanel({ doc, scope, binding, previous, h
   const preview = useRef(onPreview); preview.current = onPreview;
   const definitions = binding?.animations;
   const animations = useMemo(() => {
-    try { return definitions && previous ? imageAnimations(definitions, doc, previous) : {}; }
+    try { return definitions && previous ? imageAnimations(definitions, doc, previous, binding?.projectFps) : {}; }
     catch { return {}; }
-  }, [definitions, doc, previous]);
+  }, [definitions, doc, previous, binding?.projectFps]);
   const names = Object.keys(animations).filter(name => animations[name].frames.length && !animations[name].mugen_frames);
   const name = chosen && names.includes(chosen) ? chosen : names[0];
   const animation = animations[name], ids = animation ? occurrenceIds(animation) : [];

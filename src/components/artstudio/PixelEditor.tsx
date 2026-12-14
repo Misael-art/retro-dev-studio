@@ -30,6 +30,7 @@ import {
   paletteToC,
   pixelCss,
   pixelFrameHeight,
+  pixelFrameTicks,
   pixelIndex,
   pixelLine,
   pixelMaskBounds,
@@ -205,6 +206,7 @@ export async function importFramesFromSheet(source: PixelEditorSource, line: num
 }
 
 export default function PixelEditor({ projectDir, source, pendingSource, binding, log, beforeSave, onSaved, workspaceSwitcher, linkedArtPicker, onOpenLibrary, onOpenPalettes, onOpenPrepare, onOpenLogic }: PixelEditorProps) {
+  const projectFps = useEditorStore(state => state.projectFps);
   const mode2 = useEditorStore(state => state.activeTarget === "megadrive" && state.megadriveVideoInterlace === 2);
   const managedSource = Boolean(source?.autoOpen || source?.openAsCopy);
   const resourceIdentity = source?.sessionKey ?? (source?.openAsCopy ? source.sourcePath : null);
@@ -1331,7 +1333,7 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
             {doc.target === "plane" && doc.frames.length === 1 ? <p className="mt-2 text-[#a6adc8]">Fundo estático · um quadro</p> : <>
             <div className="mt-1 flex items-center gap-2">
               <button type="button" onClick={() => setPlaying((p) => !p)} aria-label={playing ? "Pausar prévia" : "Reproduzir prévia"} className="inline-flex items-center justify-center rounded border border-[#313244] px-2 py-1"><Icon name={playing ? "pause" : "play"} size={13} /></button>
-              <input type="range" aria-label="FPS da prévia" min={1} max={24} value={fps} onChange={(e) => setFps(Number(e.target.value))} className="flex-1" />
+              <input type="range" data-testid="pixel-preview-fps" aria-label="FPS da prévia" min={1} max={24} value={fps} onChange={(e) => setFps(Number(e.target.value))} className="flex-1" />
               <span className="shrink-0 text-right">{fps} FPS · prévia</span>
             </div>
             <label className="mt-2 flex items-center justify-between gap-2">Duração no documento (ms)
@@ -1343,12 +1345,14 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
             <button
               type="button"
               className="mt-1 w-full rounded border border-[#313244] px-2 py-0.5 hover:bg-[#1f2937]"
-              title="Grava a duração de todos os frames a partir do FPS"
+              data-testid="pixel-apply-fps" title="Grava a duração de todos os quadros a partir do FPS"
               onClick={() => commit({ ...doc, frames: doc.frames.map((f) => ({ ...f, durationMs: Math.round(1000 / fps) })) })}
             >
               Aplicar {fps} FPS ao documento ({Math.round(1000 / fps)} ms por quadro)
             </button>
-            <p>O controle de FPS só muda a prévia. Em Animar, confira a duração de cada ocorrência em ticks do jogo.</p>
+            <p data-testid="pixel-time-scope">O controle de FPS só muda a prévia. Ao criar um clipe a {projectFps} Hz,
+              este quadro equivale a {pixelFrameTicks(doc.frames[frame].durationMs, projectFps)} ticks.
+              Em Animar, as durações editadas por ocorrência têm prioridade.</p>
             </>}
           </Section>
 
@@ -1519,10 +1523,11 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
               <button type="button" onClick={() => copyText(paletteToC(`pal_${sanitizeSymbol(doc.name)}`, doc.palettes[exportLine]), "Paleta CRAM em C")} className="rounded border border-[#313244] px-2 py-0.5">
                 Copiar paleta (C)
               </button>
-              <button type="button" onClick={() => copyText(resLine(doc, savedPath ? savedPath.replace(/^assets\//, "") : `sprites/${sanitizeSymbol(doc.name)}.png`), "Linha do .res")} className="rounded border border-[#313244] px-2 py-0.5">
+              <button type="button" onClick={() => copyText(resLine(doc, savedPath ? savedPath.replace(/^assets\//, "") : `sprites/${sanitizeSymbol(doc.name)}.png`, projectFps), "Linha do .res")} className="rounded border border-[#313244] px-2 py-0.5">
                 Copiar linha .res
               </button>
             </div>
+            <p>A linha .res usa o primeiro quadro como tempo fixo a {projectFps} Hz. O C da cena usa os tempos de Animar.</p>
             {savedPath ? <p className="mt-1 break-all text-[#a6e3a1]">{savedPath}</p> : null}
           </Section>
         </div>

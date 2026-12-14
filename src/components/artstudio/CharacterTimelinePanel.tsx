@@ -899,10 +899,10 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
             </button>
           ) : null}
           <label className="flex items-center gap-1">
-            <span>Velocidade</span>
+            <span>Prévia</span>
             <select data-testid="character-speed" value={playbackSpeed}
               onChange={(event) => setPlaybackSpeed(Number(event.target.value))}
-              title="Velocidade da prévia">
+              aria-label="Velocidade da prévia" title="Altera apenas a reprodução no editor">
               {[0.25, 0.5, 1, 2, 4].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
             </select>
           </label>
@@ -1215,7 +1215,14 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
               <button type="button" disabled={fpsDraft === null || fpsDraft === String(def.fps)} onClick={() => applyBaseFps()}>
                 Aplicar FPS
               </button>
-              {def.frame_durations && <><p>Durações por quadro têm prioridade.</p><button type="button" onClick={() => applyBaseFps(true)}>
+              <p data-testid="character-game-time" className="w-full text-[11px]" data-ticks={selected.ticks}
+                data-rate={tickRate} data-occurrence={selected.id} data-preview={playbackSpeed}>
+                {nativeAnimationNames(sprite, activeTarget, projectSourceKind).includes(animationName) ? "Tempo para o C" : "Tempo da cena"}
+                {" · "}{selected.ticks} ticks a {tickRate} Hz ({Math.round(selected.ticks * 1000 / tickRate)} ms).
+                {" "}{def.frame_durations ? "Os tempos por ocorrência têm prioridade sobre o FPS base." : "O FPS base define a duração de todas as ocorrências."}
+                {" "}Prévia a {playbackSpeed}× só no editor.
+              </p>
+              {def.frame_durations && <><button type="button" onClick={() => applyBaseFps(true)}>
                 Usar FPS base em todos
               </button></>}
             </div>}

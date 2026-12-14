@@ -1084,10 +1084,16 @@ export function paletteToC(name: string, palette: MdColor[]): string {
   return `const u16 ${name}[16] = {\n    ${words.slice(0, 8).join(", ")},\n    ${words.slice(8).join(", ")}\n};\n`;
 }
 
-export function resLine(doc: PixelDoc, relativePng: string): string {
+/** Convert a document frame to whole game ticks, before splitting long holds for SGDK. */
+export function pixelFrameTicks(ms: number, projectFps: number): number {
+  if (!Number.isFinite(projectFps) || projectFps <= 0) throw new Error("Confira a frequência do projeto.");
+  return Math.max(1, Math.round(ms * projectFps / 1000));
+}
+
+export function resLine(doc: PixelDoc, relativePng: string, projectFps = 60): string {
   const symbol = sanitizeSymbol(doc.name);
   const ms = doc.frames[0]?.durationMs ?? 100;
-  const ticks = Math.max(1, Math.round((ms * 60) / 1000));
+  const ticks = pixelFrameTicks(ms, projectFps);
   return `SPRITE spr_${symbol} "${relativePng}" ${doc.width / TILE} ${pixelFrameHeight(doc) / TILE} FAST ${ticks}`;
 }
 

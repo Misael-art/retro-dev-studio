@@ -2759,6 +2759,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
     activeScene,
     activeProjectDir,
     projectSessionId,
+    projectFps,
     activeScenePath,
     activeTarget,
     hwStatus,
@@ -4487,7 +4488,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
             onOpenPalettes={() => setArtMode("palettes")}
             onOpenPrepare={() => setArtMode("prepare")}
             onOpenLogic={selectedEntity ? () => useEditorStore.getState().openStudioEditor({ focus: { task: "actions", entityId: selectedEntity.entity_id } }) : undefined}
-            binding={importedPixelPath && selectedEntitySprite ? { animations: selectedEntitySprite.animations ?? {},
+            binding={importedPixelPath && selectedEntitySprite ? { projectFps, animations: selectedEntitySprite.animations ?? {},
               animation: focusedPixelAnimation ? studio.focus.animation ?? undefined : undefined,
               occurrence: focusedPixelAnimation ? studio.focus.occurrenceId ?? undefined : undefined } : undefined}
             key={JSON.stringify([activeProjectDir, pixelSource?.sessionKey ?? (pixelSource?.openAsCopy ? pixelSource.sourcePath : null)])}
@@ -4501,7 +4502,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
                   || resolveLinkedPixelAsset(current.activeScene.entities.find(actor => actor.entity_id === selectedEntityId)) !== importedPixelPath) {
                 throw new Error("A seleção mudou. Volte à instância para salvar a arte.");
               }
-              validateImageBinding(current.activeScene, selectedEntityId, doc, previous);
+              validateImageBinding(current.activeScene, selectedEntityId, doc, previous, current.projectFps);
             } : undefined}
             onSaved={async (pngAbsolute, doc, previous, saved) => {
               if (importedPixelPath && doc && selectedEntityId && activeProjectDir) {
@@ -4514,8 +4515,8 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
                 const document = saved?.doc_relative;
                 if (!asset || !document) throw new Error("O gravador não retornou os caminhos relativos da arte.");
                 s.replaceScenesWithHistory(
-                  applyImageEdits(s.activeScene, selectedEntityId, asset, doc, previous, document),
-                  applyImageEdits(s.activeSceneSource, selectedEntityId, asset, doc, previous, document),
+                  applyImageEdits(s.activeScene, selectedEntityId, asset, doc, previous, document, s.projectFps),
+                  applyImageEdits(s.activeSceneSource, selectedEntityId, asset, doc, previous, document, s.projectFps),
                 );
                 if (!await persistActiveScene(activeProjectDir, "Imagem")) {
                   throw new Error("A arte foi gravada. Salve a cena para confirmar o vínculo.");

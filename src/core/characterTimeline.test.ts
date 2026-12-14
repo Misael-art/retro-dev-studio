@@ -318,3 +318,11 @@ it("keeps the audio of existing occurrences when an imported action id collides"
   expect(sfxActionFromPath("assets/audio/s_1.wav", registry)).toBe("s_1");
   expect(registry).toEqual(before);
 });
+
+it("recusa FPS base que expulsaria um evento mesmo sem durações explícitas", () => {
+  const def: AnimationDef = { frames: [1, 1], fps: 10, loop: true,
+    frame_events: [{ id: "som", occurrence: "o2", tick: 4, kind: "sound", sound: "passo" }] };
+  expect(setAnimationBaseFps(def, "12", 50)).toMatchObject({ ok: false, message: expect.stringContaining("eventos") });
+  expect(setAnimationBaseFps(def, "10", 50)).toMatchObject({ ok: true, def: { fps: 10 } });
+  expect(def.frame_events?.[0].tick).toBe(4);
+});

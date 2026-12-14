@@ -4,6 +4,7 @@ import type { AnimationDef } from "./ipc/sceneService";
 import { isPixelLayerLocked, newPixelId, type PixelDoc, type PixelEditScope } from "./pixelEditor";
 
 export interface SpriteSequenceBinding {
+  projectFps?: number;
   animations: Record<string, AnimationDef>;
   animation?: string;
   occurrence?: string;
@@ -30,7 +31,7 @@ export function deformSpriteArea(doc: PixelDoc, scope: PixelEditScope, size: Def
   const protectedFrames = new Set<number>();
   if (binding) {
     if (!previous) throw new Error("Aguarde a abertura da arte vinculada.");
-    const animations = imageAnimations(binding.animations, doc, previous);
+    const animations = imageAnimations(binding.animations, doc, previous, binding.projectFps);
     const name = binding.animation;
     const selected = name && animations[name];
     if (!selected || selected.mugen_frames) throw new Error("Abra uma ocorrência de animação autoral na timeline para deformar o sprite.");

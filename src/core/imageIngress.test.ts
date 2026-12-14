@@ -177,3 +177,24 @@ describe("image ingress", () => {
     expect(changed[2]).toMatchObject({ bank: 1, uses: [a.entity_id, fresh.entity_id] });
   });
 });
+
+describe("tempo da arte no projeto", () => {
+  it("converte GIF, clipes e cópia vinculada em 50 Hz sem alterar as ocorrências autorais", () => {
+    const doc = createPixelDoc(16, 16, { frames: 3 });
+    doc.frames[0].durationMs = 100;
+    doc.frames[1].durationMs = 40;
+    doc.frames[2].durationMs = 5200;
+    expect(pixelDocAnimation(doc, undefined, false, 50)).toMatchObject({
+      frames: [0, 1, 2, 2], frame_durations: [5, 2, 255, 5], loop: false,
+    });
+    const actor = sprite("ator");
+    const scene = { entities: [actor] } as Scene;
+    const linked = applyImageEdits(scene, actor.entity_id, "novo.png", doc, undefined, "novo.json", 50);
+    expect(linked.entities[0].components.sprite?.animations?.idle.frame_durations).toEqual([5, 2, 255, 5]);
+    doc.spriteSheetClips = [{ name: "passo", frameIds: [doc.frames[1].id, doc.frames[0].id], fps: 25, loop: true }];
+    const clips = imageAnimations(undefined, doc, undefined, 50);
+    expect(clips.passo.frame_durations).toEqual([2, 5]);
+    clips.passo.frame_durations = [3, 7];
+    expect(imageAnimations(clips, doc, doc, 50).passo.frame_durations).toEqual([3, 7]);
+  });
+});
