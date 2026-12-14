@@ -3161,6 +3161,11 @@ describe("App build flow", () => {
     const before = useEditorStore.getState();
     await choose();
     expect(document.querySelector('[data-testid="port-comparison"]')?.textContent).toContain("Master System");
+    const snapshot = JSON.stringify(before.activeScene);
+    expect(mocks.validateSceneDraft).toHaveBeenCalledWith(before.activeProjectDir, snapshot, "megadrive");
+    expect(mocks.validateSceneDraft).toHaveBeenCalledWith(before.activeProjectDir, snapshot, "sms");
+    expect(document.querySelector('[data-testid="port-budget"]')?.textContent).toContain("VRAM");
+    expect(useEditorStore.getState().activeScene).toBe(before.activeScene);
     expect(mocks.setProjectTarget).not.toHaveBeenCalled();
     const cancel = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="port-dialog"] button'))
       .find(button => button.textContent === "Cancelar")!;

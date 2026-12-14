@@ -128,6 +128,8 @@ it("remembers the chosen port destination per game and keeps the SMS build avail
     expect(select.querySelector("option[value=sms]")).toBeNull();
     await act(async () => { select.value = "md"; select.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(find("port-comparison").textContent).toContain("Mega Drive");
+    expect(find("port-comparison").textContent).toContain("permanece no Master System");
+    expect(document.querySelector('[data-testid="port-budget"]')).toBeNull();
     expect(localStorage.getItem("rds.port-target.v1:/games/port")).toBeNull();
     await act(async () => find("port-save").click());
     expect((find("smsforge-build") as HTMLButtonElement).disabled).toBe(false);

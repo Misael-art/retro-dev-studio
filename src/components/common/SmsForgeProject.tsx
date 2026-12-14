@@ -257,7 +257,7 @@ export function useSmsProject({ mode, setArea, onOpened, onCancel, runInStudio }
         <dl className="grid gap-1 break-all"><dt>Cartucho</dt><dd>{cartridge.rom}</dd><dt>SHA-256</dt><dd>{cartridge.sha256}</dd><dt>Log</dt><dd>{cartridge.log}</dd><dt>Hardware de destino</dt><dd>Sega Master System{cartridge.sms_header_verified ? " · cabeçalho do cartucho conferido" : ""}</dd></dl>
         <pre className="max-h-48 overflow-auto whitespace-pre-wrap">{cartridge.log_excerpt}</pre>
       </details>}
-      {showPort && project && <PlatformPortDialog key={project.directory} projectDir={project.directory} projectName={project.name} source="sms" onClose={() => setShowPort(false)} />}
+      {showPort && project && <PlatformPortDialog key={project.directory} projectDir={project.directory} projectName={project.name} source="sms" fixedRecipe onClose={() => setShowPort(false)} />}
     </div>;
   const feedback = <>{status && <p role="status" data-testid="smsforge-status">{status}</p>}
     {error && <p role="alert" className="rds-start-error">{error}</p>}</>;

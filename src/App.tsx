@@ -5691,7 +5691,7 @@ export default function App() {
         <PlatformPortDialog key={projectSessionId} projectDir={activeProjectDir} projectName={projectName || activeProjectDir}
           source={activeTarget} change={{ target: targetReview.target, apply: () => void handleSwitchTarget(targetReview.target) }}
           onClose={() => setTargetReview(null)} />}
-      {showPort && projectDirectory && <PlatformPortDialog key={projectDirectory} projectDir={projectDirectory} projectName={projectName || projectDirectory} source={sms.project ? "sms" : activeTarget} onClose={() => setShowPort(false)} />}
+      {showPort && projectDirectory && <PlatformPortDialog key={projectDirectory} projectDir={projectDirectory} projectName={projectName || projectDirectory} source={sms.project ? "sms" : activeTarget} fixedRecipe={!!sms.project} onClose={() => setShowPort(false)} />}
       {showProjectWizard && !smsMode && <ProjectStartWizard
         onNewSmsFighter={() => { setShowProjectWizard(false); setSmsMode("create"); }}
         onOpenSmsForge={() => { setShowProjectWizard(false); setSmsMode("open"); }}
@@ -6086,6 +6086,7 @@ export default function App() {
                 size={18}
               />
               <select
+                data-testid="studio-build-target"
                 aria-label="Console de compilação"
                 title={sms.project ? "Receita de luta exclusiva do Master System. Use Portar para comparar destinos." : "Comparar antes de trocar o console de compilação"}
                 value={sms.project ? "sms" : activeTarget}
