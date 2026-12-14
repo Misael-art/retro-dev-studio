@@ -393,7 +393,7 @@ function RetroFXBuildPlanCard({
     : example ? "Use o exemplo como rascunho ou cancele."
     : failed ? "Tente salvar novamente ou desfaça a alteração na cena."
     : target === "sms" ? "Simulação e edição da configuração. O emissor autoral não traduz estes efeitos."
-    : hasUnsavedChanges
+    : hasUnsavedChanges || !saved
       ? "Salve o RetroFX para levar estas alteracoes ao scene JSON antes do build."
       : enabledParallaxCount === 0 && enabledRasterCount === 0
         ? "Ative ao menos uma camada ou scanline antes de validar no build."
@@ -436,7 +436,7 @@ function EffectHeader({ children }: { children: ReactNode }) {
 
 export default function RetroFXDesigner({ round }: { round?: { impact: ReactNode; openMotion: () => void } } = {}) {
   const sceneKey = useEditorStore(state => JSON.stringify([state.activeProjectDir, state.activeScenePath, state.activeScene?.scene_id]));
-  if (!round) return <SceneRetroFXDesigner key={sceneKey} />;
+  if (!round) return <SceneRetroFXDesigner key={sceneKey} sceneKey={sceneKey} />;
   const rasterReason = "A receita usa faixas de raster fixas para respeitar o orçamento do VDP.";
   const waveReason = "O emissor de Ondular usa a tabela de rolagem por linha do Mega Drive.";
   return <div className="flex h-full w-full flex-col overflow-auto bg-[var(--rds-surface-panel)]">
@@ -445,9 +445,9 @@ export default function RetroFXDesigner({ round }: { round?: { impact: ReactNode
       <button type="button" data-testid="retrofx-tab-parallax" className="rounded-full border px-3 py-1.5 text-xs"
         onClick={round.openMotion}>Paralaxe no Canvas</button>
       <button type="button" data-testid="retrofx-tab-raster" className="rounded-full border px-3 py-1.5 text-xs disabled:opacity-55"
-        disabled title={rasterReason}>Raster livre</button>
+        aria-disabled="true" data-tool-hint={rasterReason} title={rasterReason}>Raster livre</button>
       <button type="button" data-studio-command="wave" data-testid="retrofx-tab-wave" className="rounded-full border px-3 py-1.5 text-xs disabled:opacity-55"
-        disabled title={waveReason}>Ondular</button>
+        aria-disabled="true" data-tool-hint={waveReason} title={waveReason}>Ondular</button>
     </EffectHeader>
     {round.impact}
     <details className="px-3 pb-3 text-xs">
@@ -460,7 +460,7 @@ export default function RetroFXDesigner({ round }: { round?: { impact: ReactNode
   </div>;
 }
 
-function SceneRetroFXDesigner() {
+function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
   const activeProjectDir = useEditorStore((state) => state.activeProjectDir);
   const activeScene = useEditorStore((state) => state.activeScene);
   const activeScenePath = useEditorStore((state) => state.activeScenePath);
@@ -501,14 +501,36 @@ function SceneRetroFXDesigner() {
     serializeRetroFXConfig(currentRetroFX) !== serializeRetroFXConfig(persistedRetroFX);
 
   const sceneSettings = serializeRetroFXConfig(persistedRetroFX);
+  const [loaded, setLoaded] = useState<{ scene: string; base: string } | null>(null);
+  const conflict = !!loaded && loaded.base !== sceneSettings && hasUnsavedChanges;
+  const draftSettings = serializeRetroFXConfig(currentRetroFX);
   useEffect(() => {
-    const config = JSON.parse(sceneSettings) as RetroFXConfig;
+    const local = useEditorStore.getState().retroFXDrafts[sceneKey];
+    const config = JSON.parse(local?.draft ?? sceneSettings) as RetroFXConfig;
+    setLoaded({ scene: sceneSettings, base: local && local.draft !== sceneSettings ? local.base : sceneSettings });
     setExample(false);
     setParallax(config.parallax_layers);
     setRaster(config.raster_lines);
-  }, [sceneSettings]);
+  }, [sceneKey, sceneSettings]);
+  useEffect(() => {
+    if (loaded?.scene !== sceneSettings || !activeProjectDir || !activeScenePath || example) return;
+    useEditorStore.setState(state => {
+      const drafts = { ...state.retroFXDrafts };
+      if (draftSettings === sceneSettings) {
+        if (!drafts[sceneKey]) return state;
+        delete drafts[sceneKey];
+      } else {
+        drafts[sceneKey] = { base: loaded.base, draft: draftSettings };
+      }
+      return { retroFXDrafts: drafts };
+    });
+  }, [activeProjectDir, activeScenePath, draftSettings, example, loaded, sceneKey, sceneSettings]);
+  useEffect(() => {
+    if (sceneSaved) setFailed(false);
+  }, [sceneSaved]);
 
   function cancelDraft() {
+    setLoaded({ scene: sceneSettings, base: sceneSettings });
     setExample(false);
     setParallax(persistedRetroFX.parallax_layers);
     setRaster(persistedRetroFX.raster_lines);
@@ -598,7 +620,7 @@ function SceneRetroFXDesigner() {
 
   async function applyFX() {
     const state = useEditorStore.getState();
-    if (saving || example || !activeScene || !activeProjectDir || state.pendingHistorySnapshot
+    if (saving || example || conflict || !activeScene || !activeProjectDir || state.pendingHistorySnapshot
         || state.activeScene !== activeScene || state.activeProjectDir !== activeProjectDir
         || state.activeScenePath !== activeScenePath) return;
     setSaving(true);
@@ -606,6 +628,12 @@ function SceneRetroFXDesigner() {
       if (hasUnsavedChanges) {
         const source = state.activeSceneSource ?? activeScene;
         const next = { ...source.retrofx, ...structuredClone(currentRetroFX) };
+        // Far/Mid/Near are display aliases. Editing speed must preserve the authored layer name.
+        for (const layer of next.parallax_layers) {
+          const original = source.retrofx?.parallax_layers.find(entry => entry.id === layer.id);
+          const shown = persistedRetroFX.parallax_layers.find(entry => entry.id === layer.id);
+          if (original && layer.name === shown?.name) layer.name = original.name;
+        }
         state.beginHistoryCapture();
         useEditorStore.setState({
           activeScene: { ...activeScene, retrofx: next },
@@ -652,6 +680,7 @@ function SceneRetroFXDesigner() {
             ))}
       </EffectHeader>
       <div className="flex flex-wrap items-center gap-2 px-3 py-1 text-xs text-[var(--rds-text-primary)]">
+        {conflict && <span role="alert">A configuração da cena mudou. O rascunho foi preservado. Cancele o rascunho para usar a versão da cena.</span>}
         {waveReason && <span id="retrofx-wave-reason">{waveReason}</span>}
         {activeTab !== "wave" && <>
           <span role="status">{example ? "Simulação · exemplo" : hasUnsavedChanges ? "Simulação · rascunho" : "Simulação"}
@@ -995,7 +1024,7 @@ function SceneRetroFXDesigner() {
                     ? "cursor-not-allowed bg-[#45475a] text-[#6c7086]"
                     : "bg-[#cba6f7] text-[#111827] hover:bg-[#b4a0e0]"
                 }`}
-                disabled={saving || example || !activeScene || !activeProjectDir || (!activeScene.retrofx && !hasUnsavedChanges)}
+                disabled={saving || example || conflict || !activeScene || !activeProjectDir || (!activeScene.retrofx && !hasUnsavedChanges)}
                 onClick={() => void applyFX()}
               >
                 {saving ? "Salvando..." : "Salvar RetroFX"}
@@ -1103,7 +1132,7 @@ function SceneRetroFXDesigner() {
                   ? "cursor-not-allowed bg-[#45475a] text-[#6c7086]"
                   : "bg-[#cba6f7] text-[#111827] hover:bg-[#b4a0e0]"
               }`}
-              disabled={saving || example || !activeScene || !activeProjectDir || (!activeScene.retrofx && !hasUnsavedChanges)}
+              disabled={saving || example || conflict || !activeScene || !activeProjectDir || (!activeScene.retrofx && !hasUnsavedChanges)}
               onClick={() => void applyFX()}
             >
               {saving ? "Salvando..." : "Salvar RetroFX"}

@@ -77,6 +77,7 @@ describe("RetroFXDesigner", () => {
     useEditorStore.setState({
       activeProjectDir: "F:/Projects/RetroDevStudio/demo",
       activeProjectName: "Demo",
+      retroFXDrafts: {},
       activeScenePath: "scenes/main.json",
       activeViewportTab: "retrofx",
       activeTarget: "megadrive",
@@ -199,6 +200,22 @@ describe("RetroFXDesigner", () => {
     expect(mocks.persistActiveScene).not.toHaveBeenCalled();
   });
 
+  it("recovers a local draft on return and refuses to overwrite an externally changed configuration", async () => {
+    const input = () => container.querySelector<HTMLInputElement>('[data-testid="retrofx-speed-x-number"]')!;
+    await act(async () => setInputValue(input(), "8"));
+    await act(async () => root.render(null));
+    await act(async () => root.render(<RetroFXDesigner />));
+    expect(input().value).toBe("8");
+    const scene = structuredClone(useEditorStore.getState().activeScene!);
+    scene.retrofx!.parallax_layers[0].speed_x = 3;
+    await act(async () => useEditorStore.setState({ activeScene: scene, activeSceneSource: scene }));
+    expect(input().value).toBe("8");
+    expect(findButton(container, "Salvar RetroFX").disabled).toBe(true);
+    await act(async () => findButton(container, "Cancelar").click());
+    expect(input().value).toBe("3");
+    expect(mocks.persistActiveScene).not.toHaveBeenCalled();
+  });
+
   it("preserves the change for retry on failed persistence without claiming sync", async () => {
     mocks.persistActiveScene.mockResolvedValueOnce(false);
     await act(async () => setInputValue(container.querySelector<HTMLInputElement>('[data-testid="retrofx-speed-x-number"]')!, "6"));
@@ -275,6 +292,7 @@ describe("RetroFXDesigner", () => {
       await flush();
     });
 
+    expect(useEditorStore.getState().activeSceneSource?.retrofx?.parallax_layers[0].name).toBe("BG1");
     expect(mocks.persistActiveScene).toHaveBeenCalledWith(
       "F:/Projects/RetroDevStudio/demo",
       "RetroFX",

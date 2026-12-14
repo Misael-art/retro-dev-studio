@@ -362,6 +362,7 @@ export interface StoreState {
   artStudioAssetPath: string | null;
   explorerAssetPath: string | null;
   explorerSession: ExplorerSession | null;
+  retroFXDrafts: Record<string, { base: string; draft: string }>;
   pixelEditorSessions: Record<string, PixelEditorSession>;
   consoleEntries: ConsoleEntry[];
   consoleVisible: boolean;
@@ -1006,6 +1007,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   explorerSession: null,
   setExplorerAssetPath: (path) => set({ explorerAssetPath: path, explorerSession: null }),
   rememberExplorerSession: (session) => set({ explorerSession: session }),
+  retroFXDrafts: {},
   pixelEditorSessions: {},
   setPixelEditorSession: (projectKey, session) => set((state) => ({
     pixelEditorSessions: { ...state.pixelEditorSessions, [projectKey]: session },
