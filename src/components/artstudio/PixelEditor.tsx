@@ -139,6 +139,7 @@ export interface PixelEditorSource {
 }
 
 interface PixelEditorProps {
+  pendingSource?: string;
   workspaceSwitcher?: ReactNode;
   linkedArtPicker?: ReactNode;
   onOpenLibrary?: () => void;
@@ -203,13 +204,14 @@ export async function importFramesFromSheet(source: PixelEditorSource, line: num
   return { doc, warnings: result.warnings };
 }
 
-export default function PixelEditor({ projectDir, source, binding, log, beforeSave, onSaved, workspaceSwitcher, linkedArtPicker, onOpenLibrary, onOpenPalettes, onOpenPrepare, onOpenLogic }: PixelEditorProps) {
+export default function PixelEditor({ projectDir, source, pendingSource, binding, log, beforeSave, onSaved, workspaceSwitcher, linkedArtPicker, onOpenLibrary, onOpenPalettes, onOpenPrepare, onOpenLogic }: PixelEditorProps) {
   const mode2 = useEditorStore(state => state.activeTarget === "megadrive" && state.megadriveVideoInterlace === 2);
   const managedSource = Boolean(source?.autoOpen || source?.openAsCopy);
   const resourceIdentity = source?.sessionKey ?? (source?.openAsCopy ? source.sourcePath : null);
   const projectKey = resourceIdentity ? JSON.stringify([projectDir, resourceIdentity]) : projectDir ?? "";
   const initial = useRef(useEditorStore.getState().pixelEditorSessions[projectKey]).current;
-  const [sourceReady, setSourceReady] = useState(!managedSource || Boolean(initial));
+  const [loaded, setLoaded] = useState(!managedSource || Boolean(initial));
+  const sourceReady = !pendingSource && loaded;
   const [doc, setDocState] = useState<PixelDoc>(() => initial?.doc ?? createPixelDoc(32, 32));
   const [past, setPast] = useState<PixelDoc[]>(initial?.past ?? []);
   const [future, setFuture] = useState<PixelDoc[]>(initial?.future ?? []);
@@ -275,6 +277,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const mounted = useRef(true);
+  const autoOpenedSource = useRef("");
   const importRequest = useRef(0);
   const sourceIdentity = JSON.stringify(source);
   const sourceIdentityRef = useRef(sourceIdentity);
@@ -303,7 +306,12 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   }, [sourceReady, projectKey, doc, past, future, frameIndex, layerIndex, savedPath, savedSource, manualZoom]);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; importRequest.current += 1; };
+    return () => {
+      mounted.current = false;
+      importRequest.current += 1;
+      // A remount in StrictMode must retry the request cancelled above.
+      autoOpenedSource.current = "";
+    };
   }, []);
 
   const frame = Math.min(frameIndex, doc.frames.length - 1);
@@ -804,6 +812,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       void save();
       return;
     }
+    if (!sourceReady) return;
     if (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA") return;
     if ((event.ctrlKey || event.metaKey) && key === "z") {
       event.preventDefault();
@@ -857,7 +866,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
           const opened = deserializePixelDoc(json);
           if (source.autoOpen) boundDocumentRef.current = { source: autoSourceIdentity, doc: opened };
           if (restoreDraft) return;
-          setSourceReady(true);
+          setLoaded(true);
           if (serializePixelDoc(opened) !== serializePixelDoc(docRef.current)) {
             commit(opened);
             setLayerIndex(0);
@@ -872,7 +881,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       if (restoreDraft) return;
       const { doc: imported, warnings } = await importFramesFromSheet(source, activeLine, doc);
       if (!stillCurrent()) return;
-      setSourceReady(true);
+      setLoaded(true);
       commit(imported);
       setFrameIndex(Math.max(0, Math.min(source.initialFrame ?? 0, imported.frames.length - 1)));
       setLayerIndex(0);
@@ -886,7 +895,6 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
     }
   };
 
-  const autoOpenedSource = useRef("");
   const autoSourceIdentity = `${projectDir ?? ""}|${source?.sourcePath ?? ""}`;
   const openSourceRef = useRef(importFromArt);
   openSourceRef.current = importFromArt;
@@ -914,6 +922,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   };
 
   const save = async () => {
+    if (!sourceReady) return;
     if (imagePreview) { setStatus("Aplique ou cancele a prévia antes de salvar."); return; }
     if (savingRef.current) return;
     if (!projectDir) {
@@ -998,7 +1007,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       tabIndex={0}
       onKeyDown={onKeyDown}
       data-testid="pixel-editor"
-      data-dirty={String(!isSaved)}
+      data-dirty={String(sourceReady && !isSaved)}
       className="rds-pixel-workspace h-full min-h-0 outline-none"
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -1040,7 +1049,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
         {linkedArtPicker}
       </div>
       {/* Barra do documento */}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#313244] bg-[#111827] px-3 py-2 text-[10px] text-[#cdd6f4]">
+      <fieldset disabled={!sourceReady} className="flex min-w-0 disabled:opacity-60 flex-wrap items-center gap-2 rounded-xl border border-[#313244] bg-[#111827] px-3 py-2 text-[10px] text-[#cdd6f4]">
         <input
           data-testid="pixel-doc-name"
           aria-label="Nome da imagem"
@@ -1052,7 +1061,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
         <select
           data-testid="pixel-doc-target"
           aria-label="Uso da imagem"
-          disabled={source?.autoOpen || doc.spriteFields}
+          disabled={!sourceReady || source?.autoOpen || doc.spriteFields}
           value={doc.target}
           onChange={(e) => commit({ ...doc, target: e.target.value as PixelTarget })}
           className="rounded border border-[#313244] bg-[#0b0f19] px-1 py-1"
@@ -1130,7 +1139,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
             {imagePreview ? "Prévia em aberto" : saving ? "Salvando…" : isSaved ? <><Icon name="check-circle" size={13} /> Salvo</> : sharedResource ? "Salvar recurso" : "Salvar no projeto"}
           </button>
         </span>
-      </div>
+      </fieldset>
       <nav aria-label="Tarefas de edição de imagem" className="rds-pixel-taskbar flex shrink-0 flex-wrap items-center gap-1 rounded border border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)] p-1 text-xs">
         {onOpenPrepare && <button type="button" onClick={onOpenPrepare} className="rds-authoring-button">Arte e animação</button>}
         {onOpenLogic && <button type="button" onClick={onOpenLogic} className="rds-authoring-button">Lógica (nodes)</button>}
@@ -1142,13 +1151,13 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
         <button type="button" data-testid="pixel-toggle-options" aria-expanded={optionsOpen} onClick={() => setOptionsOpen(v => !v)} className="rds-authoring-button">Opções da tarefa</button>
         {PIXEL_TASKS.filter(t => t.id !== "colors").map(t => (
           <button type="button" key={t.id} data-testid={`pixel-task-${t.id}`} aria-pressed={task === t.id && optionsOpen}
-            disabled={t.id === "deform" && doc.target !== "sprite"} title={t.id === "deform" && doc.target !== "sprite" ? "A deformação de poses usa um documento de sprite." : undefined}
+            disabled={!sourceReady || (t.id === "deform" && doc.target !== "sprite")} title={t.id === "deform" && doc.target !== "sprite" ? "A deformação de poses usa um documento de sprite." : undefined}
             className="rds-authoring-button" onClick={() => activateTask(t.id)}>{t.label}</button>
         ))}
       </nav>
       {(mode2 || doc.spriteFields) && doc.target === "sprite" && <div className="flex shrink-0 flex-wrap items-center gap-2 rounded border border-[#313244] bg-[#111827] px-2 py-1 text-xs">
         <span>Campos do sprite · Modo 2 · Experimental</span>
-        {!doc.spriteFields ? <button type="button" data-testid="pixel-enable-sprite-fields" disabled={Boolean(imagePreview)}
+        {!doc.spriteFields ? <button type="button" data-testid="pixel-enable-sprite-fields" disabled={!sourceReady || Boolean(imagePreview)}
           className="rounded border border-[#7dd3fc]/50 px-2 py-1 disabled:opacity-40" onClick={() => {
             try { commit(enableSpriteFields(doc)); switchField(0); setTask("draw"); setTool("pencil"); setStatus(null); }
             catch (error) { setStatus(error instanceof Error ? error.message : String(error)); }
@@ -1172,7 +1181,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
         </>}
       </div>}
 
-      <div className="rds-pixel-layout" data-options-open={optionsOpen}>
+      <div inert={!sourceReady} className="rds-pixel-layout" data-options-open={optionsOpen}>
         {/* Canvas + frames */}
         <div className="rds-pixel-document flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto">
           <p className="px-1 text-xs text-[#a6adc8]" data-testid="pixel-tool-help"><strong className="text-[#cdd6f4]">{tileMap ? "Mapa de tiles" : PIXEL_TOOLS.find(t => t.id === tool)?.label}</strong> · {tileMap ? "Clique num tile para ver padrão, repetições e espelhos." : PIXEL_TOOLS.find(t => t.id === tool)?.hint}{isolation !== null ? " · Outras cores estão protegidas." : ""}</p>
@@ -1519,7 +1528,9 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
         </div>
       </div>
       <p data-testid="pixel-save-state" role="status" className="shrink-0 px-1 text-[10px] text-[#a6adc8]">
-        {imagePreview ? "Prévia não aplicada · use Aplicar ou Cancelar no painel da imagem antes de salvar." : isSaved ? `PNG e documento salvos: ${savedPath}.` : "Pixels pendentes · mantidos nesta sessão ao trocar de ferramenta. Salve antes de fechar o aplicativo."}
+        {!sourceReady ? pendingSource ?? (status
+          ? <>{status} <button type="button" className="underline" onClick={() => { setStatus(null); void importFromArt(); }}>Tentar novamente</button></>
+          : `Carregando ${source?.name ?? "imagem"}…`) : imagePreview ? "Prévia não aplicada · use Aplicar ou Cancelar no painel da imagem antes de salvar." : isSaved ? `PNG e documento salvos: ${savedPath}.` : "Pixels pendentes · mantidos nesta sessão ao trocar de ferramenta. Salve antes de fechar o aplicativo."}
         {" "}{source?.autoOpen ? "Salvar recurso atualiza os usos compartilhados. Salvar cópia e alterações na estrutura do atlas usam outro recurso para esta instância. Ctrl+Z recupera edições desta sessão." : sourceDocument ? "Salvar atualiza este documento no projeto. Outros objetos podem usar o mesmo recurso. Renomeie para gravar outra cópia." : "Salvar grava este documento no projeto. A imagem de origem permanece preservada. Aplique a cópia à cena quando desejar."}
       </p>
 

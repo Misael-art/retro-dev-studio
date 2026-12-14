@@ -4462,10 +4462,10 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
 
       {artMode === "pixel" ? (
         <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
-          {explicitPixelSource && pixelAsset && !pixelSource && <p role="status" className="px-2 text-xs">
-            {state.spriteSheetLoadStatus === "error" ? state.spriteSheetLoadMessage : `Carregando ${pixelAsset}…`}
-          </p>}
           <PixelEditor
+            pendingSource={explicitPixelSource && pixelAsset && !pixelSource
+              ? state.spriteSheetLoadStatus === "error" ? state.spriteSheetLoadMessage || "Falha ao carregar a imagem." : `Carregando ${pixelAsset}…`
+              : undefined}
             linkedArtPicker={selectedEntity && !importedPixelPath && linkedArt.length > 0 && (
               <select aria-label="Abrir arte vinculada da cena" data-testid="pixel-linked-art"
                 className="ml-auto min-w-0 max-w-[42%] rounded border border-[var(--rds-border-default)] p-1"

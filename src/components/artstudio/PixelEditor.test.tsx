@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -71,6 +71,49 @@ function render(projectDir: string | null = "/proj") {
 }
 
 describe("PixelEditor", () => {
+  it("keeps navigation available before the asset arrives and can retry a failed load in StrictMode", async () => {
+    const props = { projectDir: "/proj", log: vi.fn(), onSaved: vi.fn(), workspaceSwitcher: <button>Animar</button> };
+    await act(async () => root.render(<PixelEditor {...props} pendingSource="Carregando fox.png…" source={null} />));
+    expect(q("pixel-tools").textContent).toContain("Animar");
+    expect(q("pixel-save-state").textContent).toContain("fox.png");
+    expect(useEditorStore.getState().pixelEditorSessions).toEqual({});
+    loadMock.mockRejectedValue(new Error("Imagem indisponível"));
+    await act(async () => root.render(<StrictMode><PixelEditor {...props}
+      source={{ url: "", sourcePath: "/proj/assets/sprites/pixel/fox.png", name: "fox", frameWidth: 16,
+        frameHeight: 16, frames: [0], autoOpen: true, sessionKey: "fox" }} /></StrictMode>));
+    expect(q("pixel-save-state").textContent).toContain("Imagem indisponível");
+    expect(useEditorStore.getState().pixelEditorSessions).toEqual({});
+    loadMock.mockResolvedValue(serializePixelDoc(createPixelDoc(16, 16, { name: "fox" })));
+    await act(async () => q("pixel-save-state").querySelector("button")!.click());
+    expect((q("pixel-doc-name") as HTMLInputElement).value).toBe("fox");
+    expect((q("pixel-save") as HTMLButtonElement).disabled).toBe(false);
+    expect((q("pixel-doc-target") as HTMLSelectElement).disabled).toBe(true);
+  });
+
+  it("does not edit or save a temporary document while opening the selected sheet", async () => {
+    const original = createPixelDoc(16, 16, { name: "fox", frames: 5 });
+    let finish!: (value: string) => void;
+    loadMock.mockReturnValue(new Promise<string>(resolve => { finish = resolve; }));
+    await act(async () => root.render(<PixelEditor projectDir="/proj"
+      source={{ url: "fox.png", sourcePath: "/proj/assets/sprites/pixel/fox.png", name: "fox",
+        frameWidth: 16, frameHeight: 16, frames: [0, 1, 2, 3, 4], initialFrame: 1, openAsCopy: true }}
+      log={vi.fn()} onSaved={vi.fn()} />));
+    const target = q("pixel-doc-target") as HTMLSelectElement;
+    await act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true })); });
+    expect(saveMock).not.toHaveBeenCalled();
+    expect(target.disabled).toBe(true);
+    expect(q("pixel-save-state").textContent).toContain("Carregando");
+    expect(useEditorStore.getState().pixelEditorSessions).toEqual({});
+    await act(async () => finish(serializePixelDoc(original)));
+    expect(target.disabled).toBe(false);
+    act(() => { target.value = "plane"; target.dispatchEvent(new Event("change", { bubbles: true })); });
+    const [session] = Object.values(useEditorStore.getState().pixelEditorSessions);
+    expect(session.doc.frames).toHaveLength(5);
+    expect(session.frameIndex).toBe(1);
+    expect(session.doc.target).toBe("plane");
+    expect(session.past.at(-1)?.target).toBe("sprite");
+  });
+
   it("restores manual zoom when returning to the same project and lets the user fit again", () => {
     render();
     const initialZoom = Number.parseInt(q("pixel-zoom").textContent ?? "", 10);
