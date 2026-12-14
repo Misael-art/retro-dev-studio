@@ -768,3 +768,33 @@ export function resetShortcutCustomizations(
   return defaults.map((shortcut) => ({ ...shortcut, keys: [...shortcut.keys] }));
 }
 
+
+/** Commands owned by the active workbench. Reuse its exact action and restrictions. */
+const contextualTools = [
+  ["ghost", "Fantasma · prévia", "Abra um sprite em Pixels → Efeitos e paletas prontas."],
+  ["camera", "Câmera · configurar", "Selecione uma câmera na Cena."],
+  ["collision", "Colisão · pintar", "Abra a Cena para editar colisões."],
+  ["map", "Novo mapa de tiles", "Abra a Cena para criar um mapa."],
+  ["wave", "Onda · Ondular", "Abra Efeitos para consultar a receita do console."],
+  ["hud", "Texto · editar HUD", "Selecione um texto de HUD na Cena."],
+] as const;
+
+export function contextualToolCommands(root: Document): ShortcutCommand[] {
+  return contextualTools.map(([name, label, missing]) => {
+    const id = `tool.${name}`;
+    const { reason, control } = resolveToolControl(root, id);
+    return { id, label, group: "Ferramentas", keys: [], description: reason ?? (control ? "Usar na bancada atual" : missing) };
+  });
+}
+
+export function resolveToolControl(root: Document, id: string) {
+  const tool = contextualTools.find(([name]) => id === `tool.${name}`);
+  if (!tool) return { control: null, reason: null };
+  const controls = root.querySelectorAll<HTMLButtonElement>(`button[data-studio-command="${tool[0]}"]`);
+  const control = controls.length === 1 ? controls[0] : null;
+  if (!control || control.closest('[hidden],[aria-hidden="true"]')) return { control: null, reason: tool[2] };
+  if (control.matches(":disabled") || control.getAttribute("aria-disabled") === "true") {
+    return { control: null, reason: control.title || control.dataset.toolHint || "A ferramenta está indisponível." };
+  }
+  return { control, reason: null };
+}

@@ -5251,7 +5251,7 @@ export default function ViewportPanel({
           <button
             key={tool.id}
             type="button"
-            data-testid={`viewport-tool-${tool.id}`}
+            data-studio-command={tool.id === "collision" ? "collision" : undefined} data-testid={`viewport-tool-${tool.id}`}
             disabled={!!smsArt && tool.id !== "select"}
             aria-label={tool.label}
             aria-pressed={editorMode === tool.id}

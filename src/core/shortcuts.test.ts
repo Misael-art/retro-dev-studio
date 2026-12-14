@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  contextualToolCommands,
+  resolveToolControl,
   DEFAULT_SHORTCUTS,
   getPaletteCommands,
   eventMatchesShortcut,
@@ -249,3 +251,19 @@ describe("shortcut registry", () => {
   });
 });
 
+
+it.each(["Fantasma", "câmera", "colisão", "novo mapa", "onda", "texto"])("routes %s to its mounted control or explains the restriction", query => {
+  const root = document.implementation.createHTMLDocument();
+  const command = searchCommands(query, contextualToolCommands(root))[0].command;
+  expect(resolveToolControl(root, command.id).reason).toBeTruthy();
+  const control = root.createElement("button");
+  control.dataset.studioCommand = command.id.slice(5);
+  root.body.append(control);
+  expect(resolveToolControl(root, command.id).control).toBe(control);
+  control.setAttribute("aria-disabled", "true");
+  control.dataset.toolHint = "Sem tradução para este console";
+  expect(resolveToolControl(root, command.id)).toEqual({ control: null, reason: control.dataset.toolHint });
+  control.disabled = true;
+  control.removeAttribute("aria-disabled");
+  expect(resolveToolControl(root, command.id).control).toBeNull();
+});

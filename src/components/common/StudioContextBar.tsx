@@ -119,10 +119,10 @@ export function StudioContextBar({ compact = false, buildFreshness, fileBreadcru
               <button
                 key={step.task}
                 type="button"
-                data-testid={`studio-open-${step.testId}`}
+                data-studio-command={step.task === "interface" ? "hud" : undefined} data-testid={`studio-open-${step.testId}`}
                 aria-current={current ? "page" : undefined}
                 disabled={current}
-                title={step.hint}
+                title={current ? "Esta área já está aberta." : step.hint}
                 onClick={() => openStudioEditor({ focus: { task: step.task, entityId: entity.entity_id } })}
                 className={`border-l border-[#334155] px-2 py-1 first:border-l-0 ${
                   current ? "bg-[#1e3a5f] font-semibold text-white" : "text-[#93c5fd] hover:bg-[#1e293b]"
@@ -135,7 +135,7 @@ export function StudioContextBar({ compact = false, buildFreshness, fileBreadcru
           {entity.components.camera ? (
             <button
               type="button"
-              data-testid="studio-open-camera"
+              data-studio-command="camera" data-testid="studio-open-camera"
               title="Editar padrão, alvo, enquadramento, limites e suavidade desta câmera"
               onClick={() => {
                 if (task !== "scene") openStudioEditor({ focus: { task: "scene", entityId: entity.entity_id } });

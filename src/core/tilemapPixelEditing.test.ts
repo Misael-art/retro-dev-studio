@@ -3,9 +3,14 @@ import type { TilemapComponent } from "./ipc/sceneService";
 import { createPixelDoc, deserializePixelDoc, packPixel, serializePixelDoc } from "./pixelEditor";
 import { stampTilemapCells, tileStampFromAtlas, TILEMAP_CELL_EMPTY } from "./tilemapCells";
 import {
-  countTilemapPatterns, countTilemapReferences, createEmptyTilemap, createTilemapPixelDraft, drawTilemapPixels, flipTilemapPixels,
+  cameraTileGrid, countTilemapPatterns, countTilemapReferences, createEmptyTilemap, createTilemapPixelDraft, drawTilemapPixels, flipTilemapPixels,
   optimizeTilemapDraft, packSharedTilemapDraft, packTilemapDraft, tilemapDraftPixel, tilemapDraftRgba,
 } from "./tilemapPixelEditing";
+
+it.each([[320,224,40,28], [256,240,32,30], [256,192,32,24], [321,225,41,29]])(
+  "covers a %i × %i camera in logical cells", (width, height, columns, rows) => {
+    expect(cameraTileGrid({ width, height })).toEqual({ columns, rows });
+  });
 
 const fixture: TilemapComponent = {
   tileset: "assets/tilesets/pixel/chao.png", map_width: 3, map_height: 1, cells: [1, 1, TILEMAP_CELL_EMPTY],

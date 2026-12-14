@@ -3046,7 +3046,7 @@ describe("App build flow", () => {
     expect(button("workspace-project-tab-layers").getAttribute("aria-selected")).toBe("true");
   });
 
-  it("renders the persona selector with pro default and gates the rail per persona", async () => {
+  it("keeps seven areas accessible in every persona and preserves the optional filtered rail", async () => {
     const selector = container.querySelector("[data-testid='shell-persona-selector']");
     expect(selector).toBeInstanceOf(HTMLElement);
     expect(
@@ -3077,6 +3077,15 @@ describe("App build flow", () => {
     expect(container.querySelector("[data-testid='workspace-rail-game']")).toBeInstanceOf(
       HTMLButtonElement
     );
+    for (const profile of ["criador", "hacker", "pro", "guiado"]) {
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(`[data-testid="shell-persona-${profile}"]`)!.click();
+        await flush();
+      });
+      expect(container.querySelectorAll("button[data-workspace]")).toHaveLength(7);
+      expect(container.querySelectorAll('button[data-workspace][aria-current="page"]')).toHaveLength(1);
+    }
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="workspace-show-all-areas"]')!.click());
     expect(container.querySelector("[data-testid='workspace-rail-logic']")).toBeNull();
     expect(container.querySelector("[data-testid='workspace-rail-artstudio']")).toBeNull();
     expect(container.querySelector("[data-testid='workspace-rail-retrofx']")).toBeNull();

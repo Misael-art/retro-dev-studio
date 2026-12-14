@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Icon, { type IconName } from "./Icon";
 import { SURFACE_REGISTRY, getSurfaceBadge, type ShellPersona } from "../../core/surfaceRegistry";
 import type { EditorWorkspace } from "../../core/store/editorStore";
@@ -83,7 +83,7 @@ function WorkspaceRailButton({
       ) : null}
     </button>
   );
-  return disabled ? <span tabIndex={0} title={title} aria-label={label + ". " + title}>{control}</span> : control;
+  return disabled ? <span tabIndex={0} data-tool-hint={title} title={title} aria-label={label + ". " + title}>{control}</span> : control;
 }
 
 export default function WorkspaceActivityBar({ activeWorkspace, handleWorkspaceSelect, visible = () => true, unavailable, projectControls, children }: {
@@ -94,6 +94,28 @@ export default function WorkspaceActivityBar({ activeWorkspace, handleWorkspaceS
   projectControls?: ReactNode;
   children?: ReactNode;
 }) {
+  const rail = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ top: false, bottom: false });
+  const visibleIds = WORKSPACE_ITEMS.filter(visible).map(item => item.id).join(",");
+  useLayoutEffect(() => {
+    const element = rail.current;
+    if (!element) return;
+    const refresh = () => {
+      const top = element.scrollTop > 1;
+      const bottom = element.scrollHeight - element.clientHeight - element.scrollTop > 1;
+      setEdges(previous => previous.top === top && previous.bottom === bottom ? previous : { top, bottom });
+    };
+    element.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" });
+    refresh();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(refresh);
+    observer?.observe(element);
+    for (const group of Array.from(element.children)) observer?.observe(group);
+    element.addEventListener("scroll", refresh);
+    return () => {
+      element.removeEventListener("scroll", refresh);
+      observer?.disconnect();
+    };
+  }, [activeWorkspace, visibleIds]);
   return (
         <aside
           data-testid="workspace-activity-bar"
@@ -101,7 +123,9 @@ export default function WorkspaceActivityBar({ activeWorkspace, handleWorkspaceS
           className="flex w-[88px] shrink-0 flex-col border-r border-[var(--rds-border-subtle)] bg-[var(--rds-surface-base)]"
         >
           {projectControls}
-          <div className="flex flex-1 flex-col gap-3.5 overflow-x-hidden overflow-y-auto px-1.5 py-3">
+          <div className="relative flex min-h-0 flex-1">
+          {edges.top && <span aria-hidden="true" className="absolute inset-x-0 top-0 z-10 pointer-events-none text-center bg-[var(--rds-surface-base)]">↑</span>}
+          <div ref={rail} className="flex min-w-0 flex-1 flex-col gap-3.5 overflow-x-hidden overflow-y-auto px-1.5 py-5 scroll-py-5">
             {WORKSPACE_GROUPS.map((group) => {
               const groupItems = WORKSPACE_ITEMS.filter(
                 (workspace) =>
@@ -142,6 +166,8 @@ export default function WorkspaceActivityBar({ activeWorkspace, handleWorkspaceS
                 </div>
               );
             })}
+          </div>
+          {edges.bottom && <span aria-hidden="true" className="absolute inset-x-0 bottom-0 z-10 pointer-events-none text-center bg-[var(--rds-surface-base)]">↓ Mais</span>}
           </div>
           {children}
         </aside>

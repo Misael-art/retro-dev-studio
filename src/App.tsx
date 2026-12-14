@@ -155,6 +155,8 @@ import { resolveSceneWorldMetrics } from "./core/sceneWorldModel";
 import {
   DEFAULT_SHORTCUTS,
   assetPathFromCommand,
+  contextualToolCommands,
+  resolveToolControl,
   getPaletteCommands,
   findShortcutConflicts,
   formatShortcutKeys,
@@ -194,7 +196,6 @@ import {
 import {
   SHELL_PERSONAS,
   getShellPersonaLabel,
-  getWorkspaceSurface,
   isSurfaceVisibleForPersona,
   loadShellPersona,
   saveShellPersona,
@@ -1352,7 +1353,7 @@ export function CommandPaletteDialog({
                         <span className="block truncate text-xs font-semibold text-[#e2e8f0]">
                           {command.label}
                         </span>
-                        <span className="block truncate text-[10px] text-[#64748b]">
+                        <span className="block text-[11px] text-[#bac7de]">
                           {command.group}
                           {command.description ? ` · ${command.description}` : ""}
                         </span>
@@ -1790,7 +1791,7 @@ export default function App() {
       : 1440
   );
   const [shellPersona, setShellPersona] = useState<ShellPersona>(() => loadShellPersona());
-  const [showAllAreas, setShowAllAreas] = useState(false);
+  const [showAllAreas, setShowAllAreas] = useState(true);
   const [personaSuggestion, setPersonaSuggestion] = useState<ShellPersona | null>(null);
   const [pendingSceneDraft, setPendingSceneDraft] = useState<SceneDraftRecord | null>(null);
   const dismissedDraftRef = useRef<{ session: number; raw?: string } | null>(null);
@@ -1869,9 +1870,7 @@ export default function App() {
     setShellPersona(nextPersona);
     saveShellPersona(nextPersona);
     setPersonaSuggestion(getPersonaSuggestion(getProductMetricsSnapshot(), nextPersona));
-    if (!isSurfaceVisibleForPersona(getWorkspaceSurface(activeWorkspace), nextPersona)) {
-      handleWorkspaceSelect("scene");
-    }
+    setShowAllAreas(true);
   }
 
   async function handleRestoreSceneDraft(acceptDiskChange = false) {
@@ -1978,6 +1977,7 @@ export default function App() {
   const [projectSettingsMessage, setProjectSettingsMessage] = useState("");
   const [projectSettingsError, setProjectSettingsError] = useState("");
   const [showCommandPalette, setShowCommandPalette] = useState(false);
+  const [toolCommands, setToolCommands] = useState<ShortcutCommand[]>([]);
   const [commandPaletteQuery, setCommandPaletteQuery] = useState("");
   const [commandAssets, setCommandAssets] = useState<{ project: string; entries: ShortcutCommand[]; failed?: boolean } | null>(null);
   const commandPaletteOrigin = useRef<HTMLElement | null>(null);
@@ -2131,11 +2131,11 @@ export default function App() {
   }, [activeProjectDir, commandAssets?.project, searchProjectAssets]);
   const files = searchProjectAssets && commandAssets?.project === activeProjectDir ? commandAssets : null;
   const commandPaletteResults = useMemo(() => {
-    const commands = searchCommands(commandPaletteQuery, paletteCommands);
+    const commands = searchCommands(commandPaletteQuery, [...paletteCommands, ...toolCommands]);
     if (!files?.entries.length) return commands;
     const matchingFiles = searchCommands(commandPaletteQuery, files.entries).slice(0, 12);
     return [...commands, ...matchingFiles].sort((a, b) => b.score - a.score);
-  }, [commandPaletteQuery, files, paletteCommands]);
+  }, [commandPaletteQuery, files, paletteCommands, toolCommands]);
 
   useLiveValidationController();
 
@@ -2213,6 +2213,7 @@ export default function App() {
   function openCommandPalette() {
     if (showCommandPalette) return;
     commandPaletteOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setToolCommands(contextualToolCommands(document));
     setCommandPaletteQuery("");
     setCommandAssets(null);
     setShowCommandPalette(true);
@@ -2226,6 +2227,19 @@ export default function App() {
 
   function executeCommandPaletteEntry(commandId: string) {
     setShowCommandPalette(false);
+    if (commandId.startsWith("tool.")) {
+      const { control, reason } = resolveToolControl(document, commandId);
+      if (!control) {
+        if (reason) logMessage("warn", reason);
+        return;
+      }
+      for (let parent = control.parentElement; parent; parent = parent.parentElement) {
+        if (parent instanceof HTMLDetailsElement) parent.open = true;
+      }
+      control.focus();
+      if (control.getAttribute("aria-expanded") !== "true") control.click();
+      return;
+    }
     const path = assetPathFromCommand(commandId);
     if (path === null) {
       executeAppCommand(commandId);
@@ -2262,6 +2276,7 @@ export default function App() {
   }
 
   function isCommandDisabled(commandId: string) {
+    if (commandId.startsWith("tool.")) return !resolveToolControl(document, commandId).control;
     if (sms.project) {
       if (commandId === "build.run") return !sms.canBuild;
       if (commandId === "scene.save") return sms.busy || !sms.dirty;
@@ -2269,12 +2284,6 @@ export default function App() {
       if (commandId === "edit.redo") return sms.busy || !sms.canRedo;
       if (commandId.startsWith("workspace.")) return !!sms.unavailable(commandId.slice(10) as EditorWorkspace);
       if (!["project.open", "project.new", "layout.focus", "layout.save", "layout.restore", "commandPalette.open", "shortcuts.edit", "console.open"].includes(commandId)) return true;
-    }
-    if (commandId === "workspace.logic" || commandId === "workspace.artstudio") {
-      const workspaceId = commandId === "workspace.logic" ? "logic" : "artstudio";
-      if (!isSurfaceVisibleForPersona(getWorkspaceSurface(workspaceId), shellPersona)) {
-        return true;
-      }
     }
     if (commandId === "build.run") return building || !activeProjectDir || liveBuildBlocked;
     if (
@@ -6473,7 +6482,7 @@ export default function App() {
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <WorkspaceActivityBar activeWorkspace={activeWorkspace} handleWorkspaceSelect={handleWorkspaceSelect}
           unavailable={sms.project ? sms.unavailable : undefined}
-          visible={workspace => Boolean(sms.project) || showAllAreas || isSurfaceVisibleForPersona(workspace, shellPersona)}
+          visible={workspace => workspace.id === activeWorkspace || Boolean(sms.project) || showAllAreas || isSurfaceVisibleForPersona(workspace, shellPersona)}
           projectControls={projectPaneAvailable ? (
             <div data-project-pane className="rds-project-pane-controls">
               <button type="button" ref={projectPaneTrigger} data-testid="workspace-project-toggle"

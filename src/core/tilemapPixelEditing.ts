@@ -7,6 +7,11 @@ import {
 import { cellsOnLine, tilemapPatternHeight, TILEMAP_CELL_EMPTY } from "./tilemapCells";
 
 const tileSize = 8;
+
+/** Scene coordinates use 8 logical pixels per cell, including double-density fields. */
+export function cameraTileGrid(frame: { width: number; height: number }) {
+  return { columns: Math.ceil(frame.width / tileSize), rows: Math.ceil(frame.height / tileSize) };
+}
 export const tilemapPixelAssetPath = /^assets\/tilesets\/pixel\/[^/]+\.png$/;
 
 export const TILEMAP_AUTHORING_LIMIT = 64;

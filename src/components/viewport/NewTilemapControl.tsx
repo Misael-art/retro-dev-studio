@@ -7,7 +7,8 @@ import { deserializePixelDoc, exportSheetPng, serializePixelDoc } from "../../co
 import { persistActiveScene } from "../../core/scenePersistence";
 import { useEditorStore } from "../../core/store/editorStore";
 import { isAuthoredTilemapAtlas } from "../../core/tilemapCells";
-import { createEmptyTilemap, createTilemapPixelDraft, emptyTilemapCells, newTilemapAtlasName, TILEMAP_AUTHORING_LIMIT } from "../../core/tilemapPixelEditing";
+import { studioFrame } from "../../core/studioVideoMode";
+import { cameraTileGrid, createEmptyTilemap, createTilemapPixelDraft, emptyTilemapCells, newTilemapAtlasName, TILEMAP_AUTHORING_LIMIT } from "../../core/tilemapPixelEditing";
 import Icon from "../common/Icon";
 
 const button = "inline-flex min-h-7 items-center gap-1 rounded border border-[var(--rds-border-default)] px-2 text-[11px] disabled:opacity-40";
@@ -16,6 +17,12 @@ const input = "rounded border border-[var(--rds-border-default)] bg-[var(--rds-s
 export default function NewTilemapControl({ blocked, onCreated }: { blocked?: string; onCreated: (id: string, reusedTileset?: string) => void }) {
   const projectDir = useEditorStore(state => state.activeProjectDir);
   const videoInterlace = useEditorStore(state => state.megadriveVideoInterlace);
+  const target = useEditorStore(state => state.activeTarget);
+  const width = useEditorStore(state => state.megadriveVideoWidth);
+  const height = useEditorStore(state => state.megadriveVideoHeight);
+  const grid = cameraTileGrid(studioFrame(target, width, height));
+  const [size, setSize] = useState({ columns: "32", rows: "24" });
+  const covers = Number(size.columns) >= grid.columns && Number(size.rows) >= grid.rows;
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -108,12 +115,17 @@ export default function NewTilemapControl({ blocked, onCreated }: { blocked?: st
   }
 
   return <div className={`shrink-0 border-b border-[var(--rds-border-subtle)] bg-[var(--rds-surface-panel)] px-2 py-1 ${expanded ? "basis-full" : ""}`}>
-    <button type="button" data-testid="tilemap-new-toggle" className={button} aria-expanded={expanded} disabled={Boolean(blocked) || busy}
-      title={blocked} onClick={() => { setExpanded(!expanded); setStatus(""); }}><Icon name="tilemap" size={14} /> Novo mapa de tiles</button>
+    <button type="button" data-studio-command="map" data-testid="tilemap-new-toggle" className={button} aria-expanded={expanded} disabled={Boolean(blocked) || busy}
+      title={busy ? "Aguarde a criação do mapa." : blocked} onClick={() => { setExpanded(!expanded); setSize({ columns: "32", rows: "24" }); setStatus(""); }}><Icon name="tilemap" size={14} /> Novo mapa de tiles</button>
     {expanded && <form onSubmit={event => void create(event)} className="mt-1 flex flex-wrap items-end gap-2 text-[11px]" aria-label="Criar mapa de tiles">
       <label className="grid gap-0.5">Nome<input autoFocus className={input} name="name" maxLength={80} defaultValue="Novo mapa" required disabled={busy} /></label>
-      <label className="grid gap-0.5">Colunas<input className={`${input} w-16`} name="columns" type="number" min={1} max={TILEMAP_AUTHORING_LIMIT} defaultValue={32} required disabled={busy} /></label>
-      <label className="grid gap-0.5">Linhas<input className={`${input} w-16`} name="rows" type="number" min={1} max={TILEMAP_AUTHORING_LIMIT} defaultValue={24} required disabled={busy} /></label>
+      <label className="grid gap-0.5">Colunas<input className={`${input} w-16`} name="columns" type="number" min={1} max={TILEMAP_AUTHORING_LIMIT} value={size.columns} onChange={e => setSize({ ...size, columns: e.target.value })} required disabled={busy} /></label>
+      <label className="grid gap-0.5">Linhas<input className={`${input} w-16`} name="rows" type="number" min={1} max={TILEMAP_AUTHORING_LIMIT} value={size.rows} onChange={e => setSize({ ...size, rows: e.target.value })} required disabled={busy} /></label>
+      <button type="button" className={button} disabled={busy} data-testid="tilemap-cover-camera"
+        onClick={() => setSize({ columns: String(Math.max(grid.columns, Number(size.columns))), rows: String(Math.max(grid.rows, Number(size.rows))) })}>
+        Cobrir câmera · {grid.columns} × {grid.rows}
+      </button>
+      <output>{covers ? "Cobre uma tela na origem." : "Mapa menor que a tela. É possível criar assim."}</output>
       <label className="grid min-w-0 gap-0.5">Tileset<select name="tileset" className={`${input} max-w-60`} disabled={busy || libraries === null}>
         <option value="">Criar biblioteca vazia</option>
         {libraries?.map(({ relative_path: path }) => {
