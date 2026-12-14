@@ -42,6 +42,23 @@ pub struct LogicSupportIssue {
     pub reason: String,
 }
 
+/// Same ordering and diagnostics for the resolved draft and the build.
+pub fn scene_support_issues(target: &str, scene: &Scene) -> Vec<LogicSupportIssue> {
+    let mut issues = logic_support_issues(target, scene);
+    issues.extend(behavior_reference_issues(scene));
+    issues.extend(path_support_issues(target, scene));
+    issues.extend(pose_attachment_issues(target, scene));
+    issues.extend(surface_material_issue(target, scene));
+    issues.extend(path_trigger_issues(target, scene));
+    issues.extend(tilemap_plane_issues(target, scene));
+    issues.extend(crushed_condition_issues(target, scene));
+    issues.extend(sprite_priority_issues(target, scene));
+    if let Err(issue) = compile_wave_band(target, scene) {
+        issues.push(issue);
+    }
+    issues
+}
+
 pub fn pose_attachment_issues(target: &str, scene: &Scene) -> Vec<LogicSupportIssue> {
     let find = |id: &str| scene.entities.iter().find(|entity| entity.entity_id == id);
     let mut issues = Vec::new();

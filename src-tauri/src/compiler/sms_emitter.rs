@@ -372,7 +372,7 @@ fn emit_c(project_dir: &Path, ast: &AstOutput, scene: &Scene) -> Result<String, 
     )
 }
 
-fn flat_floor(scene: &Scene) -> Result<Option<i32>, Vec<String>> {
+pub(crate) fn flat_floor(scene: &Scene) -> Result<Option<i32>, Vec<String>> {
     let Some(map) = &scene.collision_map else {
         return Ok(None);
     };
@@ -387,7 +387,7 @@ fn flat_floor(scene: &Scene) -> Result<Option<i32>, Vec<String>> {
     let floor = (0..24).find(|&index| row(index).iter().any(|&cell| cell != 0));
     if floor.is_some_and(|index| (index..24).any(|y| row(y).iter().any(|&cell| cell != 1))) {
         return Err(vec![
-            "Master System: o chão desta cena precisa de linhas sólidas contínuas até a base."
+            "Master System: o chão desta cena precisa de linhas sólidas contínuas até a base. O emissor plano não preserva vãos."
                 .into(),
         ]);
     }
@@ -490,33 +490,7 @@ fn error_source(errors: &[String]) -> String {
 }
 
 fn support_issues(scene: &Scene) -> Vec<String> {
-    let mut issues = crate::compiler::platform_support::logic_support_issues("sms", scene);
-    issues.extend(crate::compiler::platform_support::behavior_reference_issues(scene));
-    issues.extend(crate::compiler::platform_support::path_support_issues(
-        "sms", scene,
-    ));
-    issues.extend(crate::compiler::platform_support::pose_attachment_issues(
-        "sms", scene,
-    ));
-    issues.extend(crate::compiler::platform_support::surface_material_issue(
-        "sms", scene,
-    ));
-    issues.extend(crate::compiler::platform_support::path_trigger_issues(
-        "sms", scene,
-    ));
-    issues.extend(crate::compiler::platform_support::tilemap_plane_issues(
-        "sms", scene,
-    ));
-    issues.extend(crate::compiler::platform_support::crushed_condition_issues(
-        "sms", scene,
-    ));
-    issues.extend(crate::compiler::platform_support::sprite_priority_issues(
-        "sms", scene,
-    ));
-    if let Err(issue) = crate::compiler::platform_support::compile_wave_band("sms", scene) {
-        issues.push(issue);
-    }
-    issues
+    crate::compiler::platform_support::scene_support_issues("sms", scene)
         .into_iter()
         .map(|issue| {
             format!(
@@ -1232,6 +1206,29 @@ mod tests {
 
     fn emit(scene: &Scene) -> Result<String, Vec<String>> {
         emit_c(Path::new("."), &generate_ast(&project(), scene), scene)
+    }
+
+    #[test]
+    fn refuses_to_fill_a_gap_in_the_authored_floor() {
+        let mut room = scene(-6);
+        let mut data = vec![0; 32 * 24];
+        data[20 * 32..].fill(1);
+        room.collision_map = Some(crate::ugdm::entities::CollisionMap {
+            tile_width: 8,
+            tile_height: 8,
+            width: 32,
+            height: 24,
+            data,
+            materials: vec![],
+        });
+        assert_eq!(flat_floor(&room), Ok(Some(160)));
+        emit(&room).expect("continuous floor");
+        for row in 20..24 {
+            room.collision_map.as_mut().unwrap().data[row * 32 + 12] = 0;
+        }
+        let errors = emit(&room).expect_err("a gap must stay open");
+        assert_eq!(errors, flat_floor(&room).unwrap_err());
+        assert!(errors[0].contains("vãos"));
     }
 
     #[test]

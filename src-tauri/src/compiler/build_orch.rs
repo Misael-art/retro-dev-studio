@@ -915,43 +915,8 @@ where
 
     // Contrato de suporte por plataforma: recusa antes de gerar codigo, com diagnostico
     // estruturado, e remove ROMs antigas para nenhum artefato velho parecer o resultado.
-    let mut support_issues =
-        crate::compiler::platform_support::logic_support_issues(target.target, &resolved_scene);
-    support_issues
-        .extend(crate::compiler::platform_support::behavior_reference_issues(&resolved_scene));
-    support_issues.extend(crate::compiler::platform_support::path_support_issues(
-        target.target,
-        &resolved_scene,
-    ));
-    support_issues.extend(crate::compiler::platform_support::pose_attachment_issues(
-        target.target,
-        &resolved_scene,
-    ));
-    support_issues.extend(crate::compiler::platform_support::surface_material_issue(
-        target.target,
-        &resolved_scene,
-    ));
-    support_issues.extend(crate::compiler::platform_support::path_trigger_issues(
-        target.target,
-        &resolved_scene,
-    ));
-    support_issues.extend(crate::compiler::platform_support::tilemap_plane_issues(
-        target.target,
-        &resolved_scene,
-    ));
-    support_issues.extend(crate::compiler::platform_support::crushed_condition_issues(
-        target.target,
-        &resolved_scene,
-    ));
-    support_issues.extend(crate::compiler::platform_support::sprite_priority_issues(
-        target.target,
-        &resolved_scene,
-    ));
-    if let Err(issue) =
-        crate::compiler::platform_support::compile_wave_band(target.target, &resolved_scene)
-    {
-        support_issues.push(issue);
-    }
+    let support_issues =
+        crate::compiler::platform_support::scene_support_issues(target.target, &resolved_scene);
     if !support_issues.is_empty() {
         for issue in &support_issues {
             emit!(

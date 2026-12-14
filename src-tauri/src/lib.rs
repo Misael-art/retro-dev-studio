@@ -472,11 +472,22 @@ fn generate_c_code(project_dir: String) -> GenerateResult {
 }
 
 #[tauri::command]
-fn validate_scene_draft(project_dir: String, scene_json: String) -> DraftValidationResult {
+fn validate_scene_draft(
+    project_dir: String,
+    scene_json: String,
+    preview_target: Option<String>,
+) -> DraftValidationResult {
     if project_dir.trim().is_empty() {
         return DraftValidationResult::failure("Nenhum projeto aberto.");
     }
 
+    if let Some(target) = preview_target.as_deref() {
+        return crate::core::editor_validation::validate_for_target(
+            Path::new(&project_dir),
+            &scene_json,
+            Some(target),
+        );
+    }
     validate_scene_draft_impl(Path::new(&project_dir), &scene_json)
 }
 

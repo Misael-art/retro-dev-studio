@@ -16186,7 +16186,7 @@ pub fn save_scene(project_dir: &Path, scene_path: &str, scene: &Scene) -> Result
     super::scene_save::commit(project_dir, scene_path, &scene, &BTreeMap::new(), &guard)
 }
 
-pub fn update_project_target(project_dir: &Path, target: &str) -> Result<Project, LoadError> {
+pub(super) fn project_for_target(project_dir: &Path, target: &str) -> Result<Project, LoadError> {
     let mut project = load_project(project_dir)?;
     let spec = target_spec(target)?;
 
@@ -16204,6 +16204,11 @@ pub fn update_project_target(project_dir: &Path, target: &str) -> Result<Project
     }
     project.palette_mode = spec.palette_mode.to_string();
 
+    Ok(project)
+}
+
+pub fn update_project_target(project_dir: &Path, target: &str) -> Result<Project, LoadError> {
+    let project = project_for_target(project_dir, target)?;
     save_project(project_dir, &project)?;
     Ok(project)
 }
