@@ -17830,7 +17830,7 @@ async function verifySharedAtlasReturn(sessionId, report, keyboard) {
       await activate("pixel-task-colors");
       await activate("studio-return-origin");
       await waitFor(() => executeScript(sessionId, `
-        const action = id => document.querySelector('[data-testid="explorer-" + id + '"]');
+        const action = id => document.querySelector('[data-testid="explorer-' + id + '"]');
         return document.querySelector('#explorer-asset-use')?.selectedOptions[0]?.dataset.entityId === arguments[0]
           && document.activeElement === action('edit-asset')
           && action('file-properties')?.textContent.includes('Paleta vinculada · PAL 1')
