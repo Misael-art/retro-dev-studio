@@ -1691,9 +1691,9 @@ function RuntimeSetup() {
       <div className="flex flex-col gap-3 rounded border border-[#313244] bg-[#11111b] p-3">
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
-            <span className="text-xs font-semibold text-[#cdd6f4]">Multi-Target Build</span>
+            <span className="text-xs font-semibold text-[#cdd6f4]">Compilação múltipla</span>
             <p className="text-[10px] leading-tight text-[#7f849c]">
-              Compila Mega Drive e SNES em sequencia sem alterar o target salvo do projeto.
+              Compila em sequência sem trocar o console salvo. Master System fica fora deste lote.
             </p>
           </div>
           <button
@@ -1705,7 +1705,7 @@ function RuntimeSetup() {
                 : "bg-[#89b4fa] text-[#1e1e2e] hover:bg-[#74a8f0]"
             }`}
           >
-            {multiBuildBusy ? "Compilando..." : "Build All Targets"}
+            {multiBuildBusy ? "Compilando..." : "Compilar MD e SNES"}
           </button>
         </div>
 

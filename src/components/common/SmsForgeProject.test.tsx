@@ -127,6 +127,8 @@ it("remembers the chosen port destination per game and keeps the SMS build avail
     expect([...select.options].map(o => o.value)).toEqual(expect.arrayContaining(["md","snes","nes","pcengine","gg"]));
     expect(select.querySelector("option[value=sms]")).toBeNull();
     await act(async () => { select.value = "md"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(find("port-comparison").textContent).toContain("Mega Drive");
+    expect(localStorage.getItem("rds.port-target.v1:/games/port")).toBeNull();
     await act(async () => find("port-save").click());
     expect((find("smsforge-build") as HTMLButtonElement).disabled).toBe(false);
     await act(async () => find("smsforge-port").click());

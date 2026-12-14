@@ -1945,6 +1945,8 @@ export default function App() {
   // Automacao E2E: substitui SO o dialogo nativo de pasta (que o WebDriver nao dirige).
   const pendingExternalImportPathRef = useRef<string | null>(null);
   const pendingProjectOpenFileRef = useRef<{ path: string | null } | null>(null);
+  const [targetReview, setTargetReview] = useState<{ target: StudioVideoTarget; session: number } | null>(null);
+  const [switchingTarget, setSwitchingTarget] = useState(false);
   const [showPort, setShowPort] = useState(false);
   const [showProjectWizard, setShowProjectWizard] = useState(false);
   const sms = useSmsProject({
@@ -3465,19 +3467,30 @@ export default function App() {
   }
 
   async function handleSwitchTarget(target: StudioVideoTarget) {
-    if (!activeProjectDir || sms.project || target === activeTarget) return;
+    if (!activeProjectDir || sms.project || target === activeTarget || switchingTarget || building) return;
+    setSwitchingTarget(true);
+    const sameSession = () => useEditorStore.getState().projectSessionId === projectSessionId;
     try {
       const result = await setProjectTarget(activeProjectDir, target);
+      if (!sameSession()) return;
       if (!result.ok) {
         logMessage("error", `[Target] ${result.message}`);
         return;
       }
-      await resetEmulatorSession(true);
+      const state = useEditorStore.getState();
+      await resetEmulatorSession(state.activeWorkspace === "game");
+      if (!sameSession()) return;
+      if (state.activeViewportTab === "game") setActiveViewportTab("scene");
       setActiveTarget(target);
-      setHwStatus(await getHwStatus(activeProjectDir));
-      logMessage("info", `Target alterado para ${getTargetLabel(target)}.`);
+      const switched = useEditorStore.getState().projectSessionId;
+      const hardware = await getHwStatus(activeProjectDir);
+      if (useEditorStore.getState().projectSessionId !== switched) return;
+      setHwStatus(hardware);
+      logMessage("info", `[Console] Compilação alterada para ${getTargetLabel(target)}.`);
     } catch (error) {
-      logMessage("error", `[Target] Falha ao alterar target: ${describeError(error)}`);
+      logMessage("error", `[Console] Falha ao atualizar o console ou seu orçamento: ${describeError(error)}`);
+    } finally {
+      setSwitchingTarget(false);
     }
   }
 
@@ -5674,6 +5687,10 @@ export default function App() {
         </form>
       </Dialog>
       {sms.chooser}
+      {targetReview && targetReview.session === projectSessionId && activeProjectDir && !sms.project &&
+        <PlatformPortDialog key={projectSessionId} projectDir={activeProjectDir} projectName={projectName || activeProjectDir}
+          source={activeTarget} change={{ target: targetReview.target, apply: () => void handleSwitchTarget(targetReview.target) }}
+          onClose={() => setTargetReview(null)} />}
       {showPort && projectDirectory && <PlatformPortDialog key={projectDirectory} projectDir={projectDirectory} projectName={projectName || projectDirectory} source={sms.project ? "sms" : activeTarget} onClose={() => setShowPort(false)} />}
       {showProjectWizard && !smsMode && <ProjectStartWizard
         onNewSmsFighter={() => { setShowProjectWizard(false); setSmsMode("create"); }}
@@ -6069,14 +6086,14 @@ export default function App() {
                 size={18}
               />
               <select
-                aria-label="Target de build"
-                title={`Target atual: ${sms.project ? "Master System · SDCC" : getTargetLabel(activeTarget)}`}
+                aria-label="Console de compilação"
+                title={sms.project ? "Receita de luta exclusiva do Master System. Use Portar para comparar destinos." : "Comparar antes de trocar o console de compilação"}
                 value={sms.project ? "sms" : activeTarget}
-                disabled={!activeProjectDir}
+                disabled={!activeProjectDir || !!sms.project || building || switchingTarget}
                 onChange={(event) => {
                   const value = event.target.value;
                   if (value !== "megadrive" && value !== "snes" && value !== "sms") return;
-                  void handleSwitchTarget(value);
+                  if (value !== activeTarget) setTargetReview({ target: value, session: projectSessionId });
                 }}
                 className={`h-7 shrink-0 rounded-full border px-2 text-[10px] font-bold uppercase transition-colors ${
                   activeTarget === "megadrive"
@@ -6084,7 +6101,7 @@ export default function App() {
                     : "border-[#89b4fa]/40 bg-[#89b4fa] text-[#1e1e2e]"
                 } disabled:cursor-not-allowed disabled:opacity-40`}
               >
-                <option value="sms">SMS</option>
+                <option value="sms">{sms.project ? "SMS · receita fixa" : "SMS"}</option>
                 <option value="megadrive">MD</option>
                 <option value="snes">SNES</option>
               </select>

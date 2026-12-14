@@ -3145,6 +3145,42 @@ describe("App build flow", () => {
     expect(container.querySelector("[data-testid='build-disabled-reason']")).toBeNull();
   });
 
+  it("compares without saving, then changes the console explicitly and retains the workbench", async () => {
+    const choose = async () => {
+      const select = container.querySelector<HTMLSelectElement>('select[aria-label="Console de compilação"]')!;
+      await act(async () => {
+        select.value = "sms";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        await flush();
+      });
+    };
+    await act(async () => {
+      useEditorStore.getState().setActiveWorkspace("explorer");
+      await flush();
+    });
+    const before = useEditorStore.getState();
+    await choose();
+    expect(document.querySelector('[data-testid="port-comparison"]')?.textContent).toContain("Master System");
+    expect(mocks.setProjectTarget).not.toHaveBeenCalled();
+    const cancel = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="port-dialog"] button'))
+      .find(button => button.textContent === "Cancelar")!;
+    await act(async () => cancel.click());
+    expect(mocks.setProjectTarget).not.toHaveBeenCalled();
+    expect(useEditorStore.getState().activeTarget).toBe("megadrive");
+    await choose();
+    mocks.setProjectTarget.mockResolvedValueOnce({ ok: true });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="port-save"]')!.click();
+      await flush();
+    });
+    expect(mocks.setProjectTarget).toHaveBeenCalledWith(before.activeProjectDir, "sms");
+    const after = useEditorStore.getState();
+    expect(after.activeTarget).toBe("sms");
+    expect(after.activeWorkspace).toBe("explorer");
+    expect(after.selectedEntityId).toBe(before.selectedEntityId);
+    expect(after.lastBuildArtifact).toBeNull();
+  });
+
   it("keeps the production shell compact and opens warning details on demand", async () => {
     const warning =
       "[SGDK Gerenciado] VRAM Analysis: mode=sgdk_managed asset_total=4KB resident=2KB.";
