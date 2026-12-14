@@ -1,6 +1,6 @@
 ### Autoria 2D · 14/12/2026 · Experimental
 
-[Checkpoint de UX01–13](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#checkpoint-de-14122026--experimental), código até `b96f5723`, roteiro corrigido em `8b8685f9`. Reproduzido o retorno incorreto do atlas compartilhado no Tauri de referência. Há correções e regressões automatizadas por incremento. O ponto de retomada visual é UX01 no novo binário, com o mesmo atlas e os dois usos. A prova de hardware, a avaliação humana e as capacidades condicionadas ao roadmap permanecem abertas.
+[Checkpoint de UX01–13](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#checkpoint-de-14122026--experimental), código até `8b3de37c`, roteiro corrigido em `8b8685f9` e ampliado em `dee54a55`. O diálogo compara o orçamento do mesmo rascunho em dois perfis sem gravar o destino e informa a recusa do vão no SMS. Reproduzido o retorno incorreto do atlas compartilhado no Tauri de referência. Há correções e regressões automatizadas por incremento. Em `1f0bcc34` o retorno passou nas quatro combinações de sala e janela no Tauri Windows. Conferir a pintura do mapa (`663da845`), a comparação de consoles, a troca de bancada e o novo binário no Deck. A prova de hardware, a avaliação humana e as capacidades condicionadas ao roadmap permanecem abertas.
 
 ### Abertura do atalho KDE — 2026-12-09
 
