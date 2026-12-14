@@ -51,7 +51,7 @@ import {
 } from "../../core/assetVisualState";
 import { createSpriteEntityFromAsset } from "../../core/editorEntityFactory";
 import { getEntityDisplayName } from "../../core/entityDisplay";
-import { nativeAnimationNames, occurrenceIds, occurrenceSocket } from "../../core/characterTimeline";
+import { nativeAnimationNames, unavailableAnimationReason, occurrenceIds, occurrenceSocket } from "../../core/characterTimeline";
 import { resolveImportedEntityContext } from "../../core/importedEntityContext";
 import { resolveProjectAssetPath } from "../../core/pathUtils";
 import { summarizeSceneAssetHealth } from "../../core/sceneAssetHealth";
@@ -731,7 +731,7 @@ export default function ViewportPanel({
   const pixelBlock = !activeProjectDir ? "Abra um projeto para editar pixels."
     : adapterPalettes ? "A arte deste round é editada no painel de recursos do Master System." : null;
   const animationBlock = !selectedSprite ? "Selecione um sprite na Cena."
-    : animationNames.length === 0 && !adapterAnimation ? "Crie uma animação para este sprite na área Arte."
+    : animationNames.length === 0 && !adapterAnimation ? unavailableAnimationReason(selectedSprite, projectVideoMode.label)
     : null;
   function switchCanvasWorkspace(task: "scene" | "pixels" | "character") {
     if (activeViewportTab === "scene") {
@@ -5229,6 +5229,7 @@ export default function ViewportPanel({
       ] as const).map(([task, label, id, blocked]) => (
         <button key={task} type="button" data-testid={id} aria-current={canvasWorkspace === task ? "page" : undefined}
           aria-disabled={canvasWorkspace !== task && Boolean(blocked) || undefined}
+          data-tool-hint={canvasWorkspace !== task && blocked ? blocked : undefined}
           title={canvasWorkspace === task ? label : blocked ?? label}
           onClick={() => { if (canvasWorkspace !== task && !blocked) switchCanvasWorkspace(task); }}>
           {label}

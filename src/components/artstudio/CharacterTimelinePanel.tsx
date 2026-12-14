@@ -457,10 +457,15 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
       if (!imported) return;
       const editor = useEditorStore.getState();
       if (editor.projectSessionId !== started.projectSessionId || editor.activeScenePath !== started.activeScenePath
-        || editor.selectedEntityId !== entity.entity_id) return;
+        || editor.selectedEntityId !== entity.entity_id || editor.studio.focus.animation !== started.studio.focus.animation
+        || editor.studio.focus.occurrenceId !== started.studio.focus.occurrenceId) {
+        editor.logMessage("warn", "O foco mudou durante a importação. O arquivo ficou na biblioteca original, sem vínculo novo.");
+        return;
+      }
       const current = editor.activeScene?.entities.find((candidate) => candidate.entity_id === entity.entity_id);
       if (!current) return;
-      const action = sfxActionFromPath(imported.relative_path);
+      const action = sfxActionFromPath(imported.relative_path,
+        editor.activeScene?.entities.map(actor => actor.components.audio?.sfx ?? {}));
       const audio = current.components.audio ?? { sfx: {} };
       updateEntity(entity.entity_id, { components: { audio: { ...audio, sfx: { ...audio.sfx, [action]: imported.relative_path } } } });
       setEventSound(action);

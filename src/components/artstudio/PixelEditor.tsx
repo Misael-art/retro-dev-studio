@@ -1314,10 +1314,10 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
             {doc.target === "plane" && doc.frames.length === 1 ? <p className="mt-2 text-[#a6adc8]">Fundo estático · um quadro</p> : <>
             <div className="mt-1 flex items-center gap-2">
               <button type="button" onClick={() => setPlaying((p) => !p)} aria-label={playing ? "Pausar prévia" : "Reproduzir prévia"} className="inline-flex items-center justify-center rounded border border-[#313244] px-2 py-1"><Icon name={playing ? "pause" : "play"} size={13} /></button>
-              <input type="range" min={1} max={24} value={fps} onChange={(e) => setFps(Number(e.target.value))} className="flex-1" />
-              <span className="w-12 text-right">{fps} FPS</span>
+              <input type="range" aria-label="FPS da prévia" min={1} max={24} value={fps} onChange={(e) => setFps(Number(e.target.value))} className="flex-1" />
+              <span className="shrink-0 text-right">{fps} FPS · prévia</span>
             </div>
-            <label className="mt-2 flex items-center justify-between gap-2">Duração do quadro (ms)
+            <label className="mt-2 flex items-center justify-between gap-2">Duração no documento (ms)
               <input type="number" data-testid="pixel-frame-duration" min={1} max={600000} value={doc.frames[frame].durationMs} onChange={e => {
                 const ms = Math.max(1, Math.min(600000, Number(e.target.value) || 1));
                 commit({ ...doc, frames: doc.frames.map((f,i) => i === frame ? { ...f, durationMs: ms } : f) });
@@ -1329,8 +1329,9 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
               title="Grava a duração de todos os frames a partir do FPS"
               onClick={() => commit({ ...doc, frames: doc.frames.map((f) => ({ ...f, durationMs: Math.round(1000 / fps) })) })}
             >
-              Aplicar {fps} FPS aos frames ({Math.max(1, Math.round(60 / fps))} ticks a 60 Hz)
+              Aplicar {fps} FPS ao documento ({Math.round(1000 / fps)} ms por quadro)
             </button>
+            <p>O controle de FPS só muda a prévia. Em Animar, confira a duração de cada ocorrência em ticks do jogo.</p>
             </>}
           </Section>
 

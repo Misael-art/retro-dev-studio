@@ -19,7 +19,8 @@ import { listenToProjectAssetChanges } from "../../core/ipc/projectWatcherServic
 import { hydrateSceneResult, persistActiveScene } from "../../core/scenePersistence";
 import { type AssetCategory, useEditorStore } from "../../core/store/editorStore";
 import { buildTilemapAuthoringBrush } from "../../core/entityAuthoring";
-import { nativeAnimationNames } from "../../core/characterTimeline";
+import { studioVideoModes } from "../../core/studioVideoMode";
+import { nativeAnimationNames, unavailableAnimationReason } from "../../core/characterTimeline";
 import { useSceneAttentionStore } from "../../core/sceneAttentionStore";
 import { resolveProjectAssetPreviewSrc } from "../../core/pathUtils";
 import { collectAssetReferences } from "../tools/assetBrowserModel";
@@ -376,6 +377,7 @@ function ProjectExplorer({
   const linkedAnimations = nativeAnimationNames(linkedSprite, activeTarget, projectSourceKind);
   const firstAnimation = linkedAnimations[0] ?? Object.entries(linkedSprite?.animations ?? {})
     .find(([, animation]) => Array.isArray(animation.mugen_frames) && animation.frames.length > 0)?.[0];
+  const animationReason = linkedSprite && !firstAnimation ? unavailableAnimationReason(linkedSprite, studioVideoModes[activeTarget].label) : undefined;
   const linkedPalette = linkedSprite ? activeScene?.palettes?.find(palette => palette.slot === linkedSprite.palette_slot) : undefined;
   const isLegacyOverlayProject = projectSourceKind === "external_sgdk" && Boolean(projectLegacyIndex);
   const resolvedKey = chosenUse ? keyFor(chosenUse) : null;
@@ -995,8 +997,9 @@ function ProjectExplorer({
                       )}
                       {linkedEntity && linkedSprite && (
                         <button type="button" data-testid="explorer-open-animate" className="rds-authoring-button"
-                          disabled={!firstAnimation} title={!firstAnimation ? "Este sprite ainda não tem animações disponíveis." : undefined}
+                          aria-disabled={!firstAnimation} title={animationReason} data-tool-hint={animationReason}
                           onClick={() => {
+                            if (!firstAnimation) return;
                             rememberOrigin("explorer-open-animate");
                             openStudioEditor({ focus: { task: "character", entityId: linkedEntity.entity_id, animation: firstAnimation } });
                           }}>
@@ -1005,7 +1008,7 @@ function ProjectExplorer({
                       )}
                       {selectableUses.length > 0 && (
                         <button type="button" data-testid="explorer-view-in-scene" className="rds-authoring-button"
-                          onClick={() => openSelectedAssetUse("scene")} disabled={!chosenUse}>Ver na cena</button>
+                          onClick={() => openSelectedAssetUse("scene")} disabled={!chosenUse} title={needsChoice ? reason : undefined} aria-describedby={needsChoice ? "explorer-use-reason" : undefined}>Ver na cena</button>
                       )}
                       <button type="button" data-testid="explorer-view-uses" className="rds-authoring-button" aria-expanded={showUses}
                         onClick={() => setShowUses(value => !value)}>Ver usos ({selectedAssetUses.length})</button>

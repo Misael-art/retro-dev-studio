@@ -40,6 +40,12 @@ export function nativeAnimationNames(sprite: SpriteComponent | null | undefined,
   return animations.filter(([, definition]) => definition.frames.length > 0).map(([name]) => name).sort();
 }
 
+export function unavailableAnimationReason(sprite: SpriteComponent, consoleName: string) {
+  return Object.values(sprite.animations ?? {}).some(clip => clip.frames.length > 0)
+    ? `${consoleName} · A animação existe. A reprodução por ocorrência ainda não está integrada nesta receita.`
+    : "Crie uma animação para este sprite na área Arte.";
+}
+
 /** Mesmo arredondamento do compilador SGDK para animações antigas com FPS fixo. */
 export function occurrenceDurations(def: AnimationDef, projectFps = 60): number[] {
   if (def.frame_durations || isMugenAnimation(def)) return effectiveDurations(def);

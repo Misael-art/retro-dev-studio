@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { sfxActionFromPath } from "./audioImport";
 import type { AnimationDef } from "./ipc/sceneService";
 import {
+  unavailableAnimationReason,
   addSoundEvent,
   addOccurrenceBox,
   alignPoseSupport,
@@ -301,4 +303,18 @@ describe("occurrence boxes", () => {
     expect(setOccurrenceBox(kenLike(), "o2", "clsn1", 3, { x1: 0, y1: 0, x2: 9, y2: 9 }).ok).toBe(false);
     expect(setOccurrenceBox(kenLike(), "zz", "clsn1", 0, { x1: 0, y1: 0, x2: 9, y2: 9 }).ok).toBe(false);
   });
+});
+
+it.each(["Master System", "SNES"])("distinguishes unavailable playback from a missing clip on %s", label => {
+  const sprite = { asset: "a.png", frame_width: 16, frame_height: 16, animations: { walk: { frames: [1], loop: true, fps: 5 } } };
+  expect(unavailableAnimationReason(sprite, label)).toContain(label + " · A animação existe");
+  expect(unavailableAnimationReason({ ...sprite, animations: {} }, label)).toContain("Crie uma animação");
+});
+
+it("keeps the audio of existing occurrences when an imported action id collides", () => {
+  const registry = [{ s_1: "assets/audio/s_1.wav", s_1_2: "assets/audio/bell.wav" }];
+  const before = structuredClone(registry);
+  expect(sfxActionFromPath("assets/audio/1.wav", registry)).toBe("s_1_3");
+  expect(sfxActionFromPath("assets/audio/s_1.wav", registry)).toBe("s_1");
+  expect(registry).toEqual(before);
 });
