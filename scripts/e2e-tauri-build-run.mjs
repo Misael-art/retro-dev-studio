@@ -17757,8 +17757,19 @@ async function authorPoseStrikeThroughDesktop(sessionId, prefix, report) {
   await click("studio-return-origin");
   await click("inspector-open-actions");
   await click("logic-view-nodes");
-  const railHidden = await executeScript(sessionId, `return document.querySelector('[data-testid="nodegraph-context-rail"]')?.hidden;`);
-  if (railHidden) await click("nodegraph-toggle-context");
+  const contextState = () => executeScript(sessionId, `
+    const toggle = document.querySelector('[data-testid="nodegraph-toggle-context"]');
+    const rail = document.querySelector('[data-testid="nodegraph-context-rail"]');
+    if (!toggle || !rail || toggle.disabled) return null;
+    const expanded = toggle.getAttribute("aria-expanded") === "true";
+    return expanded === !rail.hidden ? { expanded, width: rail.getBoundingClientRect().width } : null;
+  `);
+  const context = await waitFor(contextState, 10000, "A bancada de Nós não montou Comportamentos.", 100);
+  if (!context.expanded) await click("nodegraph-toggle-context");
+  await waitFor(async () => {
+    const state = await contextState();
+    return state?.expanded && state.width > 0;
+  }, 10000, "Comportamentos não abriu para a testemunha.", 100);
   await click("behavior-add-strike");
   await selectOptionByTestIdNative(sessionId, "behavior-param-attacker", "raposa");
   await selectOptionByTestIdNative(sessionId, "behavior-param-target", "testemunha");
@@ -17925,7 +17936,16 @@ async function verifyAuthoringDesk(sessionId, report, prefix) {
     && document.getElementById('workspace-timeline').getBoundingClientRect().height >= 110;`, "O Canvas e a timeline não têm altura suficiente para editar.");
   if (!await focus("workspace-timeline-divider")) fail("O divisor da timeline não recebe foco.");
   await key("\uE007");
-  const initialTimeline = await panelSize("workspace-timeline", "height");
+  // Enter resets the split asynchronously. Measure the arrow from that preset.
+  const initialTimeline = await waitFor(() => dom(`
+    const height = id => document.getElementById(id).getBoundingClientRect().height;
+    const timeline = height("workspace-timeline");
+    const total = height("workspace-primary") + timeline;
+    const zoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+    const preset = innerWidth / zoom < 960 ? 0.34 : 0.42;
+    return document.activeElement?.id === "workspace-timeline-divider"
+      && Math.abs(timeline - total * preset) < 2 ? timeline : null;
+  `), 10000, "Enter não restaurou a proporção automática da timeline com foco no divisor.", 100);
   await key("\uE013");
   const timeline = await waitFor(async () => {
     const next = await panelSize("workspace-timeline", "height");
@@ -20446,17 +20466,33 @@ async function verifyWorkspaceCommandAccess(sessionId, report, prefix) {
   await click("character-open-pixels");
   // On this fixture the sprite has no linked pixel document. Change the role
   // of the unsaved document for the seam check, then return to sprite tools.
-  await selectOptionByTestIdNative(sessionId, "pixel-doc-target", "plane");
+  const selectImageRole = (role) => selectOptionByTestIdNative(sessionId, "pixel-doc-target", role, {
+    afterSelect: () => js(`
+      const target = document.querySelector('[data-testid="pixel-doc-target"]');
+      return target?.value === arguments[0] && !target.matches(':disabled')
+        && document.querySelector('[data-testid="pixel-frame-1"]')?.dataset.active === 'true';
+    `, [role]),
+  });
+  await waitFor(() => js(`
+    const context = document.querySelector('[data-testid="pixel-edit-context"]');
+    const target = document.querySelector('[data-testid="pixel-doc-target"]');
+    return context?.dataset.sourceAsset === 'assets/sprites/fox-five-frame-32-runtime.png'
+      && context.querySelector('img')?.naturalWidth > 0 && window.__RDS_E2E__.getState().selectedEntityId === 'raposa'
+      && document.querySelectorAll('[data-testid^="pixel-frame-"][data-active]').length === 5
+      && document.querySelector('[data-testid="pixel-frame-1"]')?.dataset.active === 'true'
+      && target?.value === 'sprite' && !target.matches(':disabled');
+  `), 15000, "A cópia dos cinco quadros da raposa não abriu na segunda pose.", 100);
+  await selectImageRole("plane");
   await click("pixel-task-tiles");
   if (!await visible("pixel-seam-canvas")) {
     await clickElement(sessionId, await findElement(sessionId, 'summary[data-testid="pixel-open-seam-preview"]'));
   }
   await capture("03-arte", "Inspecionar a repetição do tile", ["pixel-canvas", "pixel-seam-canvas"]);
-  await selectOptionByTestIdNative(sessionId, "pixel-doc-target", "sprite");
+  await selectImageRole("sprite");
   await click("pixel-task-colors");
   await clickElement(sessionId, await findElement(sessionId, '[data-testid="pixel-color-adjustments"] > summary'));
   await click("pixel-preview-ghost");
-  await capture("12-efeitos-sprite", "Abrir a prévia Fantasma no editor de pixels", ["pixel-canvas", "pixel-preview-ghost"]);
+  await capture("12-efeitos-sprite", "Abrir a prévia Fantasma no editor de pixels", ["pixel-canvas", "pixel-preview-ghost", "pixel-compare-solid"]);
   await rail("explorer");
   await waitFor(() => js("return !!document.querySelector('[aria-label=\"Catálogo do projeto\"] button[aria-label=\"Atualizar arquivos\"]')?.offsetWidth;"),
     10000, "Catálogo ou atualização de arquivos indisponível.", 100);
