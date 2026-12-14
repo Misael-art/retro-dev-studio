@@ -57,7 +57,7 @@ import {
 import { constrainSpriteFrameSize } from "../../core/sceneConstraints";
 import { useSpriteAnimator } from "./useSpriteAnimator";
 import { getEntityDisplayName } from "../../core/entityDisplay";
-import { buildTilemapAuthoringBrush, resolveLinkedPixelAsset, resolvePrimaryAuthoringSurface } from "../../core/entityAuthoring";
+import { buildTilemapAuthoringBrush, pixelUseKey, resolveLinkedPixelAsset, resolvePrimaryAuthoringSurface } from "../../core/entityAuthoring";
 import { describeAnimationRate, frameDataDiagnostics, occurrenceDurations, occurrenceIds, setOccurrenceDuration } from "../../core/characterTimeline";
 
 const ARTSTUDIO_SUPPORTED_FORMATS_LABEL = "PNG, BMP, JPG/JPEG, GIF, WebP e PPM";
@@ -2839,7 +2839,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
     projectAsset: importedPixelPath,
     frameWidth: sourceFrameWidth, frameHeight: sourceFrameHeight,
     frames: selectedEntitySprite?.animations?.idle?.frames ?? [0], autoOpen: true,
-    sessionKey: `${activeScenePath ?? ""}:${selectedEntityId ?? importedPixelPath}`,
+    sessionKey: pixelUseKey(activeScenePath ?? "", activeScene?.scene_id, selectedEntity, importedPixelPath),
     initialFrame: focusedImage,
     originalPath: imageOriginalRelative && /^\.rds\/art-sources\/[a-f0-9]{64}\.[a-z0-9]+$/.test(imageOriginalRelative) ? `${activeProjectDir}/${imageOriginalRelative}` : undefined,
   } : state.spriteSheetUrl && (!explicitPixelSource || sheetMatchesAsset) ? {
@@ -2853,6 +2853,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
       : explicitPixelSource && selectedEntitySprite && state.spriteSheetSize
         ? Array.from({ length: Math.max(1, Math.floor(state.spriteSheetSize.width / sourceFrameWidth) * Math.floor(state.spriteSheetSize.height / sourceFrameHeight)) }, (_, index) => index)
         : activeSequence?.frames ?? [0],
+    sessionKey: explicitPixelSource && pixelAsset ? pixelUseKey(activeScenePath ?? "", activeScene?.scene_id, selectedEntity, pixelAsset) : undefined,
     openAsCopy: explicitPixelSource && Boolean(pixelAsset), target: paintPlane ? "plane" : "sprite",
     initialFrame: focusedImage,
   } : null;
@@ -4479,7 +4480,8 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
             beforeSave={importedPixelPath && selectedEntityId ? (doc, previous) => {
               const current = useEditorStore.getState();
               if (!current.activeScene || current.activeProjectDir !== activeProjectDir || current.projectSessionId !== projectSessionId
-                  || current.activeScenePath !== activeScenePath || current.selectedEntityId !== selectedEntityId) {
+                  || current.activeScenePath !== activeScenePath || current.selectedEntityId !== selectedEntityId
+                  || resolveLinkedPixelAsset(current.activeScene.entities.find(actor => actor.entity_id === selectedEntityId)) !== importedPixelPath) {
                 throw new Error("A seleção mudou. Volte à instância para salvar a arte.");
               }
               validateImageBinding(current.activeScene, selectedEntityId, doc, previous);
@@ -4487,7 +4489,8 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
             onSaved={async (pngAbsolute, doc, previous, saved) => {
               if (importedPixelPath && doc && selectedEntityId && activeProjectDir) {
                 const s = useEditorStore.getState();
-                if (!s.activeScene || !s.activeSceneSource || s.activeProjectDir !== activeProjectDir || s.projectSessionId !== projectSessionId || s.activeScenePath !== activeScenePath || s.selectedEntityId !== selectedEntityId) {
+                if (!s.activeScene || !s.activeSceneSource || s.activeProjectDir !== activeProjectDir || s.projectSessionId !== projectSessionId || s.activeScenePath !== activeScenePath || s.selectedEntityId !== selectedEntityId
+                    || resolveLinkedPixelAsset(s.activeScene.entities.find(actor => actor.entity_id === selectedEntityId)) !== importedPixelPath) {
                   throw new Error("A arte foi gravada. Volte à instância para vinculá-la à cena.");
                 }
                 const asset = saved?.png_relative;

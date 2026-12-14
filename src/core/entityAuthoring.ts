@@ -31,6 +31,13 @@ export function resolveLinkedPixelAsset(entity: Entity | null | undefined): stri
   return components.sprite?.asset ?? components.tilemap?.tileset;
 }
 
+/** PixelEditor adds projectDir to this key. Do not share a draft just because two actors use one PNG. */
+export function pixelUseKey(scenePath: string, sceneId: string | undefined, entity: Entity | undefined, asset: string) {
+  const binding = entity?.components.sprite?.asset === asset ? "sprite.asset"
+    : entity?.components.tilemap?.tileset === asset ? "tilemap.tileset" : "file";
+  return JSON.stringify([scenePath, sceneId, binding === "file" ? null : entity?.entity_id, asset, binding]);
+}
+
 export function buildTilemapAuthoringBrush(entity: Entity | null | undefined): ActiveBrush | null {
   const tilemap = entity?.components.tilemap;
   if (!tilemap) {
