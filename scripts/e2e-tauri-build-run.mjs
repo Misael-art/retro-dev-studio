@@ -17875,6 +17875,33 @@ async function verifyAuthoringDesk(sessionId, report, prefix) {
   await check(`return document.querySelector('[data-testid="studio-workspace-shell"]')?.dataset.propertiesSide === 'right'
     && !document.getElementById('workspace-timeline');`, "A configuração inicial da mesa não foi restaurada.");
   await verifySharedAtlasReturn(sessionId, report, narrow);
+  const origin = await readAutomationState(sessionId);
+  for (const [area, task] of [["retrofx", "effects"], ["debug", "debug"], ["scene", "scene"]]) {
+    await click("workspace-rail-" + area);
+    await check(`
+      const bar = document.querySelector('[data-testid="studio-context-bar"]');
+      const active = document.querySelector('[data-workspace][aria-current="page"]');
+      return bar?.dataset.task === arguments[1] && bar.dataset.entityId === "testemunha"
+        && active?.dataset.workspace === arguments[0]
+        && (arguments[0] !== "retrofx" || !!document.querySelector('[data-testid="retrofx-tab-wave"]'));
+    `, "A barra de contexto ou a seleção não acompanhou " + area, [area, task]);
+  }
+  await selectOptionByTestIdNative(sessionId, "studio-build-target", "sms", {
+    afterSelect: () => dom(`return !!document.querySelector('[data-testid="port-dialog"]');`),
+  });
+  await check(`
+    const budget = document.querySelector('[data-testid="port-budget"]')?.textContent ?? "";
+    return budget.includes("Mega Drive") && budget.includes("Master System")
+      && budget.split("VRAM").length >= 3
+      && document.querySelector('[data-testid="studio-build-target"]').value === "megadrive";
+  `, "A comparação não estimou os dois consoles antes da troca.");
+  await key("\uE00C");
+  await check(`return !document.querySelector('[data-testid="port-dialog"]');`, "Esc não cancelou a troca de console.");
+  const restored = await readAutomationState(sessionId);
+  for (const field of ["activeTarget", "activeWorkspace", "activeScenePath", "selectedEntityId", "undoDepth", "sceneRevision"]) {
+    if (restored[field] !== origin[field]) fail("A navegação ou a comparação alterou " + field);
+  }
+  addReportStep(report, "workspace_context_and_target_preview", "passed", { narrow });
   await selectPoseActorsOnCanvas(sessionId);
   await click("viewport-zoom-in");
   await menu("workspace-preset-animate");
