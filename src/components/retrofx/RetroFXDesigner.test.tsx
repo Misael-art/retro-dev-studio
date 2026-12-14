@@ -68,7 +68,11 @@ describe("RetroFXDesigner", () => {
       value: vi.fn(),
     });
 
-    mocks.persistActiveScene.mockResolvedValue(true);
+    mocks.persistActiveScene.mockImplementation(async () => {
+      const state = useEditorStore.getState();
+      state.setSceneSaveState({ status: "saved", at: null, revision: state.sceneRevision, message: null });
+      return true;
+    });
 
     useEditorStore.setState({
       activeProjectDir: "F:/Projects/RetroDevStudio/demo",
@@ -77,6 +81,7 @@ describe("RetroFXDesigner", () => {
       activeViewportTab: "retrofx",
       activeTarget: "megadrive",
       sceneRevision: 1,
+      sceneSaveState: { status: "saved", at: null, revision: 1, message: null },
       emulatorLoaded: false,
       emulPaused: false,
       hwStatus: null,
@@ -175,6 +180,34 @@ describe("RetroFXDesigner", () => {
 
     expect(number?.value).toBe("7");
     expect(container.textContent).toContain("X 7");
+  });
+
+  it.each([null, { parallax_layers: [], raster_lines: [] }])("separates a simulation from empty SMS data %j", async retrofx => {
+    const scene = { ...useEditorStore.getState().activeScene!, retrofx };
+    await act(async () => useEditorStore.setState({ activeScene: scene, activeSceneSource: scene, activeTarget: "sms" }));
+    expect(container.querySelector('[data-testid="retrofx-build-plan"]')?.textContent).toContain("0 parallax / 0 raster");
+    expect(container.textContent).toContain("Master System");
+    expect(findButton(container, "Ondular").getAttribute("aria-disabled")).toBe("true");
+    await act(async () => findButton(container, "Ondular").click());
+    expect(container.querySelector('[data-testid="retrofx-build-plan"]')).toBeTruthy();
+    await act(async () => findButton(container, "Simular exemplo").click());
+    expect(container.textContent).toContain("Simulação · exemplo");
+    expect(findButton(container, "Salvar RetroFX").disabled).toBe(true);
+    await act(async () => findButton(container, "Cancelar").click());
+    expect(container.querySelector('[data-testid="retrofx-layer-p0"]')).toBeNull();
+    expect(useEditorStore.getState().activeScene?.retrofx).toEqual(retrofx);
+    expect(mocks.persistActiveScene).not.toHaveBeenCalled();
+  });
+
+  it("preserves the change for retry on failed persistence without claiming sync", async () => {
+    mocks.persistActiveScene.mockResolvedValueOnce(false);
+    await act(async () => setInputValue(container.querySelector<HTMLInputElement>('[data-testid="retrofx-speed-x-number"]')!, "6"));
+    await act(async () => findButton(container, "Salvar RetroFX").click());
+    expect(container.textContent).toContain("Falha ao salvar");
+    expect(container.textContent).not.toContain("Scene JSON sincronizado");
+    expect(useEditorStore.getState().activeSceneSource?.retrofx?.parallax_layers[0].speed_x).toBe(6);
+    await act(async () => findButton(container, "Salvar RetroFX").click());
+    expect(container.textContent).toContain("Scene JSON sincronizado");
   });
 
   it("keeps build-readiness honest while retrofx changes are only local", async () => {
