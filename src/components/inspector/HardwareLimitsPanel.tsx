@@ -1,4 +1,4 @@
-import { megadriveDmaBudget } from "../../core/studioVideoMode";
+import { megadriveDmaBudget, sceneHardwareSummary } from "../../core/studioVideoMode";
 import { resolveSceneWorldMetrics } from "../../core/sceneWorldModel";
 import {
   expandHardwareSpans,
@@ -165,7 +165,7 @@ function ScanlineFlickerMap({ prediction, spriteLimit, pixelLimit, camera, slice
         <ul className="mt-1 space-y-0.5">
           {shown.map((row) => (
             <li key={row.line} data-testid="scanline-flicker-row" data-line={row.line} className="font-mono text-[#f38ba8]">
-              Linha {row.line} · {row.sprites}/{spriteLimit} sprites · {row.pixels}/{pixelLimit} px · flicker previsto
+              Linha {row.line} · {row.sprites}/{spriteLimit} sprites {pixelLimit !== Number.MAX_SAFE_INTEGER && `· ${row.pixels}/${pixelLimit} px `}· flicker previsto
             </li>
           ))}
           {rest > 0 ? <li data-testid="scanline-flicker-more">e mais {rest} linhas</li> : null}
@@ -181,6 +181,7 @@ function ScanlineFlickerMap({ prediction, spriteLimit, pixelLimit, camera, slice
 export default function HardwareLimitsPanel({ compact = false }: { compact?: boolean }) {
   const {
     hwStatus,
+    projectSourceKind,
     hwValidationError,
     hwValidationState,
     hwValidatedRevision,
@@ -202,6 +203,11 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
     }
   }
   const status: HwStatus = hwStatus ?? fallback;
+  const budget = sceneHardwareSummary(activeTarget, activeScene, hwStatus,
+    hwValidationState === "fresh" && hwValidatedRevision === sceneRevision, projectSourceKind === "sms_fighter");
+  const summary = <p data-testid="scene-hardware-summary" className="px-3 py-1 text-xs text-[var(--rds-text-primary)]">
+    {budget.sprites} · {budget.peak}<br />{budget.layers} · {budget.planes}
+  </p>;
   const pixelLimit = scanlinePixelLimit(activeTarget, megadriveVideoWidth);
   const profile = activeTarget === "megadrive"
     ? `H${megadriveVideoWidth / 8} · ${megadriveVideoWidth} × ${megadriveVideoHeight} · ${projectFps} Hz de projeto${megadriveVideoInterlace ? ` · Entrelaçamento ${megadriveVideoInterlace}` : ""}`
@@ -275,6 +281,7 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
           <p className="px-3 py-1 text-[9px] text-[#6c7086]" title={liveMessage}>
             {liveMessage}
           </p>
+          {summary}
           {profile && <p className="px-3 pb-1 text-[10px]" data-testid="md-video-profile">{profile} · previsão da Cena</p>}
           {status.analysis_mode === "native_c" ? (
             <p data-testid="hardware-limits-native-c" className="px-3 pb-2 text-[9px] text-[#a6adc8]">
@@ -353,6 +360,7 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
         </span>
       </div>
 
+      {summary}
       <GaugeRow
         label="VRAM (residente)"
         used={status.vram_used}
@@ -377,12 +385,9 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
         slice={slice}
         visibleLines={visibleLines}
       />
-      <GaugeRow
-        label="DMA / frame"
-        used={status.dma_used}
-        limit={status.dma_limit}
-        unit="KB"
-      />
+      {status.dma_limit > 0
+        ? <GaugeRow label="DMA / frame" used={status.dma_used} limit={status.dma_limit} unit="KB" />
+        : <p className="px-3 text-xs">DMA por quadro · Não se aplica a esta medição.</p>}
       <div className="border-b border-[#313244] px-3 py-1 text-[10px] text-[#7f849c]">
         <span className="font-semibold text-[#bac2de]">
           {status.analysis_mode === "native_frame_upload" ? "Animações: quadros carregados quando usados" : `Modo: ${status.analysis_mode ?? "native_static"}`}
@@ -423,7 +428,7 @@ export default function HardwareLimitsPanel({ compact = false }: { compact?: boo
         limit={status.palette_banks_limit}
       />
       <GaugeRow
-        label="BG Layers"
+        label="Fundos do perfil geral"
         used={status.bg_layers}
         limit={status.bg_layers_limit}
       />

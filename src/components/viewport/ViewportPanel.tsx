@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { fighterPositions, smsApronScroll, smsFightArtwork, type ArenaArt } from "../../core/smsFightScene";
-import { megadriveDmaBudget, studioVideoMode } from "../../core/studioVideoMode";
+import { megadriveDmaBudget, sceneHardwareSummary, studioVideoMode } from "../../core/studioVideoMode";
 import MdRomHardwarePanel from "../inspector/MdRomHardwarePanel";
 import { CanvasAuthoringBar, type CanvasPathTool } from "./CanvasAuthoringBar";
 import { entityLockScopeKey } from "../../core/sceneComposition";
@@ -368,6 +368,7 @@ export default function ViewportPanel({
     activeProjectDir,
     projectSessionId,
     hwStatus,
+    hwValidationState, hwValidatedRevision, sceneRevision,
     emulatorLoaded,
     coreEpoch,
     setEmulatorLoaded,
@@ -5204,8 +5205,8 @@ export default function ViewportPanel({
   const mode = studioVideoMode(frameTarget, megadriveVideoWidth, megadriveVideoHeight);
   const targetLabel = mode.label;
   const resolution = `${mode.width}x${mode.height}`;
-  const spriteLimit = mode.spriteLimit;
-  const bgLayerLimit = smsArt ? 1 : 4;
+  const budget = sceneHardwareSummary(frameTarget, activeScene, hwStatus,
+    hwValidationState === "fresh" && hwValidatedRevision === sceneRevision, Boolean(smsArt));
   const overlayInteractionBusy =
     activeViewportTab === "scene" && (isDragging || isPanning || Boolean(paintDragRef.current) || Boolean(eraseDragRef.current) || Boolean(collisionDragRef.current));
   const overlayAuthoringMode =
@@ -6800,15 +6801,14 @@ export default function ViewportPanel({
       </div>
       </div>
 
-      <div className={compactTools ? "sr-only" : "flex h-6 shrink-0 items-center gap-4 border-t border-[#313244] bg-[#181825] px-3"}>
+      <div className={compactTools ? "sr-only" : "flex min-h-6 shrink-0 flex-wrap items-center gap-x-3 border-t border-[#313244] bg-[var(--rds-surface-panel)] px-3"}>
         <span className="select-none text-[10px] text-[#45475a]">{targetLabel}</span>
         <span className="select-none text-[10px] text-[#45475a]">{resolution}{!smsArt && ` / ${projectFps}fps`}</span>
-        <span data-testid="viewport-scene-sprites" title="Instâncias com componente sprite nesta cena. Metasprites e o jogo C original exigem seu próprio orçamento/captura." className="select-none text-[10px] text-[#45475a]">
-          {smsArt ? "Lutadores" : "Sprites"}: {activeScene?.entities.filter((entity) => entity.components.sprite).length ?? 0}{smsArt ? ` · VDP: até ${spriteLimit} sprites` : ` / ${spriteLimit}`}
+        <span data-testid="viewport-scene-sprites" title="Estimativa da cena pelo perfil. A câmera e a execução podem ter outros custos." className="shrink-0 text-[10px] text-[var(--rds-text-primary)]">
+          {budget.sprites}
         </span>
-        <span className="select-none text-[10px] text-[#45475a]">
-          BG Layers: {(smsArt ? activeScene?.entities.filter(entity => entity.components.tilemap).length : activeScene?.background_layers.length) ?? 0} / {bgLayerLimit}
-        </span>
+        <span className="shrink-0 text-[10px] text-[var(--rds-text-primary)]">{budget.peak}</span>
+        <span className="shrink-0 text-[10px] text-[var(--rds-text-primary)]">{budget.layers} · {budget.planes}</span>
         {selectedEntityId && !selectedEntityId.startsWith("layer::") && (
           <span className="ml-auto select-none text-[10px] text-[#cba6f7]">
             {(() => {

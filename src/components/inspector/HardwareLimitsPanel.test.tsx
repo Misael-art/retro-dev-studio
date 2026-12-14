@@ -51,8 +51,33 @@ describe("HardwareLimitsPanel", () => {
     expect(text).toContain("Sprites / scanline0 / 32");
     expect(text).toContain("DMA / frame0.0 KB / 8 KB");
     expect(text).toContain("Palette Banks0 / 8");
-    expect(text).toContain("BG Layers0 / 4");
+    expect(text).toContain("Fundos do perfil geral0 / 4");
     expect(container.querySelector("[data-testid='scanline-flicker-map']")?.textContent).toContain("Nenhum sprite na cena");
+  });
+
+  it("separates instances, hardware pieces, peak per line and editorial layers on SMS", async () => {
+    const scene = {
+      scene_id: "room", background_layers: [], layers: [],
+      entities: ["left", "right"].map((entity_id, i) => ({
+        entity_id, transform: { x: 32 + i * 64, y: 64 },
+        components: { sprite: { asset: "atlas", frame_width: 32, frame_height: 32 } },
+      })),
+    } as Scene;
+    useEditorStore.setState({ activeTarget: "sms", activeScene: scene, sceneRevision: 4 });
+    useEditorStore.getState().setHwValidationResult(4, {
+      sprite_count: 16, sprite_limit: 64, scanline_sprite_peak: 8, scanline_sprite_limit: 8,
+      vram_used: 1024, vram_limit: 16384, bg_layers: 0, bg_layers_limit: 1,
+      dma_used: 0, dma_limit: 0, errors: [], warnings: [], palette_banks_used: 2, palette_banks_limit: 2,
+    });
+    await act(async () => root.render(<HardwareLimitsPanel />));
+    const summary = () => container.querySelector('[data-testid="scene-hardware-summary"]')?.textContent;
+    expect(summary()).toContain("2 instâncias · 16/64 peças");
+    expect(summary()).toContain("Pico por linha 8/8");
+    expect(summary()).toContain("1 fundo");
+    expect(summary()).toContain("Camadas de edição 0");
+    expect(container.textContent).not.toContain("0.0 KB / 0 KB");
+    await act(async () => useEditorStore.getState().setHwValidationPending(5));
+    expect(summary()).not.toContain("16/64");
   });
 
   it("highlights the authored lines that would flicker on Mega Drive", async () => {

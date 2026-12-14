@@ -1,7 +1,7 @@
 import WorkspaceActivityBar, { WORKSPACE_ITEMS } from "./components/common/WorkspaceActivityBar";
 import PlatformPortDialog from "./components/common/PlatformPortDialog";
 import { useSmsProject, type SmsMode } from "./components/common/SmsForgeProject";
-import type { StudioVideoTarget } from "./core/studioVideoMode";
+import { sceneHardwareSummary, type StudioVideoTarget } from "./core/studioVideoMode";
 import { SmsPoseBrowser, SmsRoundFields } from "./components/common/SmsAuthoring";
 import type { SmsRoundProfile } from "./core/smsFightScene";
 import CommandHint from "./components/common/CommandHint";
@@ -1660,6 +1660,7 @@ export default function App() {
     hwStatus,
     hwValidationError,
     hwValidationState,
+    hwValidatedRevision,
     activeProjectDir,
     activeProjectName,
     activeScene,
@@ -2923,13 +2924,14 @@ export default function App() {
             : "idle";
   const importStatus = projectSourceKind || "builtin";
   const emulationStatus = emulatorLoaded ? (emulPaused ? "paused" : "loaded") : "idle";
+  const budget = sceneHardwareSummary(activeTarget, activeScene, hwStatus, hwValidationState === "fresh" && hwValidatedRevision === sceneRevision, Boolean(sms.project));
   const hardwareSummary = !hwStatus
     ? "hardware n/a"
     : hwStatus.analysis_mode === "native_c"
       ? measuredVram?.available
         ? `VRAM real ${Math.round(measuredVram.used_bytes / 1024)}/${Math.round(hwStatus.vram_limit / 1024)}KB (C nativo)`
         : `VRAM —/${Math.round(hwStatus.vram_limit / 1024)}KB (C nativo: medida ao rodar)`
-      : `VRAM ${Math.round(hwStatus.vram_used / 1024)}/${Math.round(hwStatus.vram_limit / 1024)}KB sprites ${hwStatus.sprite_count}/${hwStatus.sprite_limit}`;
+      : `VRAM ${Math.round(hwStatus.vram_used / 1024)}/${Math.round(hwStatus.vram_limit / 1024)}KB · ${budget.sprites} · ${budget.peak}`;
   const lastConsoleMessage =
     [...consoleEntries].reverse().find((entry) => entry.level === "error" || entry.level === "warn")
       ?.message ?? consoleEntries[consoleEntries.length - 1]?.message ?? "";

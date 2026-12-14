@@ -6714,7 +6714,7 @@ async function runSgdkSplitResourcesScenario(sessionId, timeoutMs, onProjectCrea
     }
     addReportStep(report, "all_manifest_resources_preserved", "passed", { manifests: ledger.manifests.length, resources: ledger.mappings.length, spriteResources, sceneSprites: sprites.length });
     const footer = await executeScript(sessionId, `return document.querySelector('[data-testid="viewport-scene-sprites"]')?.textContent ?? '';`);
-    if (!footer.includes(`Sprites: ${expectedSceneSprites} /`)) fail(`Viewport counts resources or non-sprite entities as sprites: ${footer}`);
+    if (!footer.startsWith(`${expectedSceneSprites} ${expectedSceneSprites === 1 ? "instância" : "instâncias"}`)) fail(`Viewport counts resources or non-sprite entities as sprites: ${footer}`);
     addReportStep(report, "viewport_counts_scene_sprites_not_catalog_or_other_entities", "passed", { footer, spriteResources, sceneSprites: sprites.length });
     addReportArtifact(report, await captureScreenshot(sessionId, `${prefix}-import.png`), "Imported resources in native UI");
     console.log(`[sgdk-split] all ${ledger.mappings.length} resources verified against source`);
