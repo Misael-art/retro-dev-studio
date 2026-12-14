@@ -10,6 +10,18 @@ function span(id: string, y: number, height = 8, width = 16, x = 0) {
 }
 
 describe("predictScanlineFlicker", () => {
+  it.each([
+    ["megadrive", 256, 16], ["megadrive", 320, 20], ["sms", 256, 8], ["snes", 256, 32],
+  ] as const)("compares a full line with one more piece on %s at %i px", (target, width, limit) => {
+    const profile = { visibleLines: target === "sms" ? 192 : 224, spriteLimit: limit, pixelLimit: scanlinePixelLimit(target, width) };
+    const pieces = Array.from({ length: limit }, (_, i) => span(String(i), 32, 8, 8, i * 8));
+    const atLimit = predictScanlineFlicker(pieces, profile);
+    const excess = predictScanlineFlicker([...pieces, span("extra", 32, 8, 8)], profile);
+    expect(atLimit.peakSprites).toBe(limit);
+    expect(atLimit.overflows).toHaveLength(0);
+    expect(excess.overflows[0]).toMatchObject({ line: 32, sprites: limit + 1, reason: "sprites" });
+  });
+
   it("flags lines with more sprites than the target and keeps the rest quiet", () => {
     const spans = Array.from({ length: 21 }, (_, index) => span(`s${index}`, 40, 8, 8));
     const map = predictScanlineFlicker(spans, budget);
