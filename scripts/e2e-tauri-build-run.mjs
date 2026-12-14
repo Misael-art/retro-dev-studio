@@ -12633,6 +12633,18 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
     "Paleta do tilemap não recolheu após o gesto nativo.",
     100
   );
+  // The library is closed. E must never arm the object eraser in the cell workbench.
+  for (const [key, tool] of [["e", "eraser"], ["b", "pencil"]]) {
+    const control = await findElement(sessionId, '[data-testid="viewport-tile-flow-toggle"]');
+    await webdriverRequest("POST", `/session/${sessionId}/element/${control}/value`, { text: key, value: [key] });
+    await waitFor(async () => {
+      const state = await readAutomationState(sessionId);
+      return state.editorMode === "paint" && state.activeTilemapId === "reference_tilemap" &&
+        state.sceneRevision === tilemapBefore.sceneRevision && state.activeBrush?.id === "tile:2" &&
+        await executeScript(sessionId, `return document.querySelector('[data-map-tool="' + arguments[0] + '"]')?.getAttribute('aria-pressed') === 'true';`, [tool]);
+    }, 5000, `O atalho ${key} saiu da edição de células ou perdeu a amostra.`, 100);
+  }
+  addReportStep(report, "tilemap_cell_shortcuts_keep_sample_and_scene", "passed", { keys: ["e", "b"], tile: 2 });
   const worldBounds = tilemapBefore?.activeScene?.worldBounds;
   const tilemapEntity = tilemapBefore?.activeScene?.entities?.find((entity) => entity.id === "reference_tilemap");
   const targetWorldX = Number(tilemapEntity?.x ?? 0) + tilemapCell.col * tilemapTileWidth + tilemapTileWidth / 2;

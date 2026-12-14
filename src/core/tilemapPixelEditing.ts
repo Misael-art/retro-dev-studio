@@ -56,20 +56,29 @@ export function tilemapPixelBlocked(map: TilemapComponent): string | undefined {
   }
 }
 
+// A legacy image repeats. A materialized map only draws its base once.
+function visibleTileIndex(map: TilemapComponent, index: number, columns: number, rows: number) {
+  const x = index % map.map_width;
+  const y = Math.floor(index / map.map_width);
+  if (map.cells?.length !== map.map_width * map.map_height) return (y % rows) * columns + x % columns + 1;
+  return map.cells[index] || (x < columns && y < rows ? y * columns + x + 1 : 0);
+}
+
+export function sampleTilemapCell(map: TilemapComponent, x: number, y: number, width: number, height: number) {
+  const columns = Math.floor(width / 8);
+  const rows = Math.floor(height / tilemapPatternHeight(map));
+  if (columns < 1 || rows < 1 || x < 0 || y < 0 || x >= map.map_width || y >= map.map_height) return null;
+  return { tileIndex: visibleTileIndex(map, y * map.map_width + x, columns, rows), tilesetTileCount: columns * rows };
+}
+
 export function countTilemapReferences(map: TilemapComponent, atlasColumns: number, atlasRows: number): Map<number, number> {
   const counts = new Map<number, number>();
   if (atlasColumns < 1 || atlasRows < 1) return counts;
   const slots = atlasColumns * atlasRows;
   const total = map.map_width * map.map_height;
   if (!Number.isSafeInteger(total) || total < 1 || total > 1_000_000) return counts;
-  // Legacy fallback repeats the image. A materialized map uses the single base image for 0.
-  const materialized = map.cells?.length === total;
   for (let index = 0; index < total; index++) {
-    const x = index % map.map_width;
-    const y = Math.floor(index / map.map_width);
-    const base = materialized ? (x < atlasColumns && y < atlasRows ? y * atlasColumns + x + 1 : 0)
-      : (y % atlasRows) * atlasColumns + x % atlasColumns + 1;
-    const id = (materialized ? map.cells?.[index] : 0) || base;
+    const id = visibleTileIndex(map, index, atlasColumns, atlasRows);
     if (id > 0 && id <= slots) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
   return counts;

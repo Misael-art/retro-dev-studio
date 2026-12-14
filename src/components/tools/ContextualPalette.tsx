@@ -131,6 +131,36 @@ const TILE_TOOL_META: Record<TilePaintTool, { label: string; icon: IconName; hin
 };
 
 const TILE_TOOL_ORDER: TilePaintTool[] = ["pencil", "eraser", "picker", "rect", "fill", "stamp", "terrain", "terrain-erase"];
+type CellTool = "pencil" | "eraser" | "picker" | "rect" | "fill";
+
+export function TilemapToolButtons({ pixels, packed, current, blocked, onChoose }: {
+  pixels: boolean;
+  packed: boolean;
+  current?: TilePaintTool;
+  blocked?: string;
+  onChoose: (tool: CellTool) => void;
+}) {
+  const tools: CellTool[] = pixels ? ["pencil", "eraser", "picker"] : ["pencil", "eraser", "picker", "rect", "fill"];
+  return <div className="rds-canvas-tool-buttons" role="group" aria-label={pixels ? "Pixels do mapa" : "Células do mapa"}>
+    <span className="px-1 text-[11px] font-semibold">{pixels ? "Pixels" : "Células"}</span>
+    {tools.map(tool => {
+      const meta = TILE_TOOL_META[tool];
+      const label = tool === "pencil" ? "Lápis (B)" : tool === "eraser"
+        ? pixels ? "Borracha (E)" : packed ? "Apagar tile (E)" : "Restaurar base (E)"
+        : tool === "picker" && pixels ? "Amostrar cor" : meta.label;
+      const hint = blocked ?? (pixels ? `${label} · pixels do mapa` : packed && tool === "eraser" ? "Deixar a célula vazia" : meta.hint);
+      const id = tool === "pencil" ? "paint" : tool === "eraser" ? "erase" : `tile-${tool}`;
+      return <button type="button" key={tool} data-testid={`viewport-tool-${id}`} data-map-tool={tool}
+        aria-pressed={current === tool} aria-disabled={blocked ? true : undefined}
+        title={hint} data-tool-hint={hint} className="inline-flex items-center gap-1 aria-disabled:opacity-60"
+        onClick={() => { if (!blocked) onChoose(tool); }}>
+        <Icon name={meta.icon} size={15} /><span>{label}</span>
+        {blocked && <span className="sr-only"> — {blocked}</span>}
+      </button>;
+    })}
+  </div>;
+}
+
 const pageSize = 96;
 
 function downloadTilemapFile(name: string, file: Blob) {
@@ -157,12 +187,11 @@ export function TilePalette({
   tilemapEntityId: string;
 }) {
   const activeBrush = useEditorStore((s) => s.activeBrush);
-  const setActiveBrush = useEditorStore((s) => s.setActiveBrush);
   const setEditorMode = useEditorStore((s) => s.setEditorMode);
   const editorMode = useEditorStore((s) => s.editorMode);
   const tilePaintTool = useEditorStore((s) => s.tilePaintTool);
   const setTilePaintTool = useEditorStore((s) => s.setTilePaintTool);
-  const setTilePaintSize = useEditorStore((s) => s.setTilePaintSize);
+  const activateTilemapTool = useEditorStore((s) => s.activateTilemapTool);
   const stamp = useEditorStore((s) => s.tileStampPattern);
   const setStamp = useEditorStore((s) => s.setTileStampPattern);
   const setActiveTilemapId = useEditorStore((s) => s.setActiveTilemapId);
@@ -312,16 +341,9 @@ export function TilePalette({
     : Array.from({ length: Math.min(pageSize, length - pageStart) }, (_, index) => pageStart + index + 1);
 
   function handlePickTile(tileIndex: number) {
-    setTilePaintSize(tileSize);
-    setActiveBrush({
-      kind: "tile",
-      id: `tile:${tileIndex}`,
-      assetPath: tilesetRelativePath,
-      tileIndex,
-      tilesetTileCount: grid ? grid.cols * grid.rows : undefined,
-    });
-    setEditorMode("paint");
-    setActiveTilemapId(tilemapEntityId);
+    activateTilemapTool(tilemapEntityId, useEditorStore.getState().tilePaintTool, {
+      tileIndex, tilesetTileCount: grid ? grid.cols * grid.rows : undefined,
+    }, tileSize);
   }
 
   const activeTileIndex =
@@ -370,9 +392,7 @@ export function TilePalette({
                   setTerrainMessage("Clique no primeiro tile. Use Shift+clique no canto oposto para selecionar o carimbo.");
                   return;
                 }
-                setTilePaintTool(tool);
-                setEditorMode("paint");
-                setActiveTilemapId(tilemapEntityId);
+                activateTilemapTool(tilemapEntityId, tool, undefined, tileSize);
               }}
               className={`inline-flex flex-1 items-center gap-1 whitespace-nowrap rounded border px-1.5 py-1 text-[10px] transition-colors ${
                 isActive && editorMode === "paint"

@@ -3,7 +3,7 @@ import type { TilemapComponent } from "./ipc/sceneService";
 import { createPixelDoc, deserializePixelDoc, packPixel, serializePixelDoc } from "./pixelEditor";
 import { stampTilemapCells, tileStampFromAtlas, TILEMAP_CELL_EMPTY } from "./tilemapCells";
 import {
-  cameraTileGrid, countTilemapPatterns, countTilemapReferences, createEmptyTilemap, createTilemapPixelDraft, drawTilemapPixels, flipTilemapPixels,
+  cameraTileGrid, sampleTilemapCell, countTilemapPatterns, countTilemapReferences, createEmptyTilemap, createTilemapPixelDraft, drawTilemapPixels, flipTilemapPixels,
   optimizeTilemapDraft, packSharedTilemapDraft, packTilemapDraft, tilemapDraftPixel, tilemapDraftRgba,
 } from "./tilemapPixelEditing";
 
@@ -118,5 +118,17 @@ describe("tilemap pixel authoring", () => {
     expect(stamp).toEqual({ width: 2, height: 2, cells: [2, 3, 5, 6] });
     expect(stampTilemapCells(fixture.cells, 3, 1, 2, 0, stamp)).toEqual([1, 1, 2]);
     expect(stampTilemapCells([1, 1, 2], 3, 1, 2, 0, stamp)).toBeUndefined();
+  });
+});
+
+describe("sampleTilemapCell", () => {
+  it("samples the visible base, explicit blanks and interlaced cells without inventing rows", () => {
+    const map = { tileset: "a.png", map_width: 3, map_height: 2, pattern_height: 16 as const };
+    expect(sampleTilemapCell(map, 2, 1, 16, 16)).toEqual({ tileIndex: 1, tilesetTileCount: 2 });
+    const materialized = { ...map, cells: [0, 0, 0, 0, 2, 0xffffffff] };
+    expect(sampleTilemapCell(materialized, 2, 1, 16, 16)?.tileIndex).toBe(0xffffffff);
+    expect(sampleTilemapCell(materialized, 1, 1, 16, 16)?.tileIndex).toBe(2);
+    expect(sampleTilemapCell(materialized, 0, 1, 16, 16)?.tileIndex).toBe(0);
+    expect(sampleTilemapCell(materialized, 0, 0, 0, 0)).toBeNull();
   });
 });

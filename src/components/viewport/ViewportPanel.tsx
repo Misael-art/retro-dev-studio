@@ -11,10 +11,10 @@ import Button from "../common/Button";
 import EmulatorSaveJourneyDialog from "./EmulatorSaveJourneyDialog";
 import CameraConfigurator from "../inspector/CameraConfigurator";
 import { hudBand, mdHudGrid } from "../../core/hudText";
-import { cellsOnLine, stampTilemapCells, terrainFromBrush, tilemapEraseCell, tilemapPatternHeight, TILESET_UPDATED_EVENT, type TerrainBrush, type TilesetUpdate } from "../../core/tilemapCells";
+import { cellsOnLine, isAuthoredTilemapAtlas, stampTilemapCells, terrainFromBrush, tilemapEraseCell, tilemapPatternHeight, TILESET_UPDATED_EVENT, type TerrainBrush, type TilesetUpdate } from "../../core/tilemapCells";
 import { defaultPath, dropOffset, ellipsePath, hitPathHandleOrControl, pathBlockedReason, pathIssue, pathWorldPoints, removePoint, sampleSegment, withPoint } from "../../core/objectPath";
 import { describeEntityEditLock, entityEditLock, escapeExitsIsolation, layerCompositionEntities, resolvedTilemapPlanes, restoreTemplateEntityPositions, translateCollisionMap, tilePriorityBands, priorityRegionBetween, type TemplatePositionChange } from "../../core/sceneComposition";
-import { type ReactNode, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, Suspense, lazy, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import Tabs from "../common/Tabs";
 import { useEditorStore } from "../../core/store/editorStore";
 import {
@@ -78,8 +78,8 @@ import {
 import SceneAssetHealthBadge from "./SceneAssetHealthBadge";
 import SceneAttentionPanel from "./SceneAttentionPanel";
 import { requestAppCommand, useSceneAttentionStore } from "../../core/sceneAttentionStore";
-import { TilePalette } from "../tools/ContextualPalette";
-import { countTilemapReferences, tilemapPixelBlocked } from "../../core/tilemapPixelEditing";
+import { TilePalette, TilemapToolButtons } from "../tools/ContextualPalette";
+import { countTilemapReferences, sampleTilemapCell, tilemapPixelBlocked } from "../../core/tilemapPixelEditing";
 import TilemapWorkbench from "./TilemapWorkbench";
 import NewTilemapControl from "./NewTilemapControl";
 import { useTilemapPixelEditing } from "./useTilemapPixelEditing";
@@ -405,7 +405,6 @@ export default function ViewportPanel({
     tilePaintTool,
     activeTilemapId,
     tilePaintSize,
-    setTilePaintSize,
     tilePaintRectPreview,
     setTilePaintRectPreview,
     setActiveTilemapId,
@@ -937,8 +936,40 @@ export default function ViewportPanel({
     setNewTilemapId(null);
     if (!tilePixelBlock) openTilePixelsAtEditingZoom();
   }, [newTilemapId, workbenchId, tilePixelBlock, openTilePixelsAtEditingZoom]);
+  const mapTools = workbenchVisible && (!!tileEditing.draft || activeBrush?.kind === "tile" ||
+    (!activeBrush && workbenchId === selectedEntityId));
+  const mapToolBlock = tileEditing.busy ? "Aguarde a operação no mapa."
+    : tilemapLocked ? "Desbloqueie o mapa para editar."
+    : tilemapHidden ? "Mostre a camada para editar o mapa." : undefined;
+  const chooseMapTool = (tool: "pencil" | "eraser" | "picker" | "rect" | "fill") => {
+    if (!workbenchId || mapToolBlock) return;
+    cancelPriorityDrawing();
+    setSceneProbeArmed(false);
+    setShowTilemaps(true);
+    if (tileEditing.draft) {
+      if (tool !== "rect" && tool !== "fill") tileEditing.setTool(tool);
+    } else {
+      useEditorStore.getState().activateTilemapTool(workbenchId, tool);
+    }
+  };
+  const mapShortcut = useEffectEvent((key: string) => {
+    if (workbenchVisible && tileEditing.busy && ["v", "c", "p", "b", "e", "escape"].includes(key)) return mapToolBlock;
+    if (!mapTools) return;
+    if (key === "b" || key === "e") {
+      chooseMapTool(key === "b" ? "pencil" : "eraser");
+      return mapToolBlock ?? (tileEditing.draft ? "Pixels do mapa" : "Células do mapa");
+    }
+    if (tileEditing.draft && ["v", "c", "p", "escape"].includes(key)) {
+      if (tileEditing.dirty || tileEditing.busy) return "Aplique ou cancele a prévia do mapa primeiro.";
+      tileEditing.close();
+      if (key === "escape") return "Edição de pixels fechada";
+    }
+  });
   const startTilePixelMode = () => {
-    if (tilePixelBlock || tileEditing.busy) return;
+    if (!workbenchId || tilePixelBlock || tileEditing.busy) return;
+    setActiveTilemapId(workbenchId);
+    cancelPriorityDrawing();
+    setSceneProbeArmed(false);
     setShowTilemaps(true);
     setEditorMode("select");
     openTilePixelsAtEditingZoom();
@@ -946,13 +977,8 @@ export default function ViewportPanel({
   const startTilePlacement = () => {
     if (!workbenchId || !workbenchMap || tileEditing.dirty || tileEditing.busy) return;
     tileEditing.close();
-    setActiveTilemapId(workbenchId);
-    setTilePaintSize(8);
-    setEditorMode("paint");
+    useEditorStore.getState().activateTilemapTool(workbenchId, "pencil");
     setTilePaletteOpen(true);
-    if (activeBrush?.kind !== "tile" || activeBrush.assetPath !== workbenchMap.tileset) {
-      setActiveBrush({ kind: "tile", id: "tile:1", assetPath: workbenchMap.tileset, tileIndex: 1 });
-    }
   };
   const worldToSceneCanvasX = useCallback(
     (worldX: number) => Math.round((worldX - sceneWorldMinX) * viewportZoom),
@@ -2501,6 +2527,12 @@ export default function ViewportPanel({
         !event.shiftKey
       ) {
         const key = event.key.toLowerCase();
+        const mapHint = mapShortcut(key);
+        if (mapHint) {
+          event.preventDefault();
+          showHint(key.toUpperCase(), mapHint);
+          return;
+        }
         if (key === "g") {
           event.preventDefault();
           setGridSnap((current) => !current);
@@ -4131,7 +4163,8 @@ export default function ViewportPanel({
     const candidates: Entity[] = [];
     if (activeTilemapId) {
       const locked = activeScene.entities.find((e) => e.entity_id === activeTilemapId);
-      if (locked && locked.components?.tilemap) candidates.push(locked);
+      if (!locked?.components.tilemap) return null;
+      candidates.push(locked);
     }
     if (candidates.length === 0) {
       for (let i = activeScene.entities.length - 1; i >= 0; i--) {
@@ -4225,6 +4258,7 @@ export default function ViewportPanel({
       }
       const tileIndex = activeBrush.tileIndex ?? 0;
       const targetMap = target.entity.components.tilemap!;
+      if (activeScene.layers?.some(layer => !layer.visible && layer.entity_ids.includes(target.entity.entity_id))) return;
       if (entityEditLock(target.entity.entity_id, activeScene.layers,
         useEditorStore.getState().lockedEntityIdsByScene[entityLockScopeKey(activeProjectDir, activeScenePath)] ?? []).locked) return;
       if (tilePaintTool !== "picker" && activeBrush.assetPath && activeBrush.assetPath !== targetMap.tileset) return;
@@ -4234,19 +4268,13 @@ export default function ViewportPanel({
 
       if (tilePaintTool === "picker") {
         const asset = getViewportAsset(targetMap.tileset);
-        const columns = Math.floor((asset?.width ?? 0) / 8);
-        const rows = Math.floor((asset?.height ?? 0) / 8);
-        const idx = target.row * targetMap.map_width + target.col;
-        const base = target.col < columns && target.row < rows ? target.row * columns + target.col + 1 : 0;
-        const picked = targetMap.cells?.[idx] || base;
-        setActiveBrush({
-          ...activeBrush,
-          id: `tile:${picked}`,
-          assetPath: targetMap.tileset,
-          tilesetTileCount: columns * rows,
-          tileIndex: picked,
-        });
-        logMessage("info", `[Tile] Picker: tile #${picked}.`);
+        const sample = sampleTilemapCell(targetMap, target.col, target.row, asset?.width ?? 0, asset?.height ?? 0);
+        if (!sample) {
+          logMessage("warn", "[Tile] Aguarde o carregamento do atlas para amostrar.");
+          return;
+        }
+        useEditorStore.getState().activateTilemapTool(target.entity.entity_id, "pencil", sample, tilePaintSize);
+        logMessage("info", `[Tile] Amostra da célula · ${sample.tileIndex}.`);
         return;
       }
 
@@ -5242,20 +5270,26 @@ export default function ViewportPanel({
   const sceneToolRail = (
     <aside className={canvasToolsDocked ? "rds-canvas-tool-rail rds-canvas-tool-rail-docked" : "rds-canvas-tool-rail"} aria-label="Ferramentas da Cena">
       {canvasWorkspaceSwitcher}
+      {mapTools && workbenchMap && <TilemapToolButtons pixels={!!tileEditing.draft}
+        packed={isAuthoredTilemapAtlas(workbenchMap.tileset)} blocked={mapToolBlock}
+        current={tileEditing.draft ? tileEditing.tool : tilemapPlacement ? tilePaintTool : undefined}
+        onChoose={chooseMapTool} />}
+      <fieldset disabled={!!tileEditing.draft || tileEditing.busy} className="min-w-0 disabled:opacity-60"
+        title={tileEditing.draft ? "Aplique ou feche a edição de pixels para usar as ferramentas da Cena." : undefined}>
       <div data-testid="viewport-scene-toolbar" role="group" aria-label="Editar no Canvas" className="rds-canvas-tool-buttons">
         {([
           { id: "select" as const, icon: "cursor" as IconName, label: "Selecionar (V)", activeColor: "bg-[#89b4fa]" },
           { id: "paint" as const, icon: "brush" as IconName, label: "Pintar (B)", activeColor: "bg-[#89b4fa]" },
           { id: "erase" as const, icon: "eraser" as IconName, label: "Apagar (E)", activeColor: "bg-[#89b4fa]" },
           { id: "collision" as const, icon: "collision" as IconName, label: "Colis\u00e3o (C)", activeColor: "bg-[#f38ba8]" },
-        ]).map((tool) => (
+        ]).filter(tool => !mapTools || (tool.id !== "paint" && tool.id !== "erase")).map((tool) => (
           <button
             key={tool.id}
             type="button"
             data-studio-command={tool.id === "collision" ? "collision" : undefined} data-testid={`viewport-tool-${tool.id}`}
             disabled={!!smsArt && tool.id !== "select"}
             aria-label={tool.label}
-            aria-pressed={editorMode === tool.id}
+            aria-pressed={!tileEditing.draft && editorMode === tool.id}
             onClick={() => setEditorMode(tool.id)}
             className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-[10px] font-semibold transition-all ${
               editorMode === tool.id
@@ -5332,6 +5366,7 @@ export default function ViewportPanel({
           if (sceneProbeArmed) setSceneProbeArmed(false);
           else inspectScenePoint(sceneMousePos ?? { x: sceneWorld.centerX, y: sceneWorld.centerY });
         } : undefined} />
+      </fieldset>
     </aside>
   );
 
@@ -5564,9 +5599,7 @@ export default function ViewportPanel({
                 setShowTilemaps(true);
                 setShowTilemapGrid(true);
                 if (tileset) {
-                  setTilePaintSize(8);
-                  setActiveBrush({ kind: "tile", id: "tile:1", assetPath: tileset, tileIndex: 1 });
-                  setEditorMode("paint");
+                  useEditorStore.getState().activateTilemapTool(id, "pencil", { tileIndex: 1 });
                   setTilePaletteOpen(true);
                 } else {
                   setEditorMode("select");
@@ -5966,7 +5999,7 @@ export default function ViewportPanel({
                   top: sceneChromeOffset,
                   width: sceneScaleWidth,
                   height: sceneScaleHeight,
-                  cursor: sceneProbeArmed ? "crosshair" : isPanning
+                  cursor: sceneProbeArmed || tileEditing.draft || (tilemapPlacement && tilePaintTool === "picker") ? "crosshair" : isPanning
                     ? "grabbing"
                     : isDragging
                       ? "grabbing"

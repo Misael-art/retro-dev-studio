@@ -543,6 +543,7 @@ export interface StoreActions {
   setEditorMode: (mode: EditorMode) => void;
   setActiveBrush: (brush: ActiveBrush | null) => void;
   setTilePaintTool: (tool: TilePaintTool) => void;
+  activateTilemapTool: (id: string, tool: TilePaintTool, sample?: { tileIndex: number; tilesetTileCount?: number }, size?: number) => void;
   setActiveTilemapId: (id: string | null) => void;
   setTilePaintSize: (size: number) => void;
   setTilePaintRectPreview: (
@@ -1587,6 +1588,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   tilePaintTool: "pencil",
   setTilePaintTool: (tool) => set({ tilePaintTool: tool }),
+  activateTilemapTool: (id, tool, sample, size = 8) => set(state => {
+    const map = state.activeScene?.entities.find(entity => entity.entity_id === id)?.components.tilemap;
+    if (!map || state.projectSourceKind === "sms_fighter" || state.pendingHistorySnapshot) return state;
+    const current = state.activeBrush;
+    const brush = sample ?? (current?.kind === "tile" && current.assetPath === map.tileset ? current : null);
+    const tileIndex = brush?.tileIndex ?? 1;
+    return {
+      activeTilemapId: id, editorMode: "paint", tilePaintTool: tool, tilePaintSize: size,
+      activeBrush: { kind: "tile", id: `tile:${tileIndex}`, assetPath: map.tileset, tileIndex,
+        tilesetTileCount: brush?.tilesetTileCount },
+    };
+  }),
 
   activeTilemapId: null,
   setActiveTilemapId: (id) => set({ activeTilemapId: id }),
