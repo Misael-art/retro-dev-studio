@@ -1,16 +1,25 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 
 /** A single top-layer hint also works for controls inside scrollable toolbars. */
 export default function CommandHint() {
+  const id = useId();
   const hintRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const hint = hintRef.current;
-    if (!hint || typeof hint.showPopover !== "function") return;
+    if (!hint) return;
     let owner: HTMLElement | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     function hide() {
       clearTimeout(timer);
-      hint?.hidePopover();
+      if (owner) {
+        const keep = (owner.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(token => token && token !== id);
+        if (keep.length) owner.setAttribute("aria-describedby", keep.join(" "));
+        else owner.removeAttribute("aria-describedby");
+      }
+      if (hint) {
+        hint.hidePopover?.();
+        hint.hidden = true;
+      }
       owner = null;
     }
     function enter(event: Event) {
@@ -22,8 +31,16 @@ export default function CommandHint() {
       const show = () => {
         if (!button.isConnected || !hint) return;
         const rect = button.getBoundingClientRect();
-        hint.textContent = button.dataset.toolHint || button.title;
-        hint.showPopover();
+        const blocked = button.matches(":disabled") || button.getAttribute("aria-disabled") === "true";
+        const text = blocked && button.title ? button.title : button.dataset.toolHint || button.title;
+        if (!text) return;
+        hint.textContent = text;
+        const references = (button.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+        if (!references.some(key => document.getElementById(key)?.textContent?.trim() === text)) {
+          button.setAttribute("aria-describedby", [...references, id].join(" "));
+        }
+        hint.hidden = false;
+        hint.showPopover?.();
         hint.style.left = Math.max(4, Math.min(rect.left, innerWidth - hint.offsetWidth - 4)) + "px";
         hint.style.top = (rect.bottom + hint.offsetHeight + 8 < innerHeight
           ? rect.bottom + 4 : Math.max(4, rect.top - hint.offsetHeight - 4)) + "px";
@@ -32,6 +49,7 @@ export default function CommandHint() {
       else timer = setTimeout(show, 380);
     }
     function leave(event: MouseEvent | FocusEvent) {
+      if (event.type === "mouseout" && owner === document.activeElement) return;
       if (owner && event.target instanceof Node && owner.contains(event.target)
         && !(event.relatedTarget instanceof Node && owner.contains(event.relatedTarget))) hide();
     }
@@ -55,6 +73,6 @@ export default function CommandHint() {
       document.removeEventListener("scroll", hide, true);
       window.removeEventListener("resize", hide);
     };
-  }, []);
-  return <div ref={hintRef} popover="manual" aria-hidden="true" className="rds-command-hint" />;
+  }, [id]);
+  return <div ref={hintRef} id={id} popover="manual" role="tooltip" hidden className="rds-command-hint" />;
 }
