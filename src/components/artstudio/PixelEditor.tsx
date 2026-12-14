@@ -140,6 +140,7 @@ export interface PixelEditorSource {
 
 interface PixelEditorProps {
   workspaceSwitcher?: ReactNode;
+  linkedArtPicker?: ReactNode;
   onOpenLibrary?: () => void;
   onOpenPrepare?: () => void;
   onOpenLogic?: () => void;
@@ -202,7 +203,7 @@ export async function importFramesFromSheet(source: PixelEditorSource, line: num
   return { doc, warnings: result.warnings };
 }
 
-export default function PixelEditor({ projectDir, source, binding, log, beforeSave, onSaved, workspaceSwitcher, onOpenLibrary, onOpenPalettes, onOpenPrepare, onOpenLogic }: PixelEditorProps) {
+export default function PixelEditor({ projectDir, source, binding, log, beforeSave, onSaved, workspaceSwitcher, linkedArtPicker, onOpenLibrary, onOpenPalettes, onOpenPrepare, onOpenLogic }: PixelEditorProps) {
   const mode2 = useEditorStore(state => state.activeTarget === "megadrive" && state.megadriveVideoInterlace === 2);
   const managedSource = Boolean(source?.autoOpen || source?.openAsCopy);
   const resourceIdentity = source?.sessionKey ?? (source?.openAsCopy ? source.sourcePath : null);
@@ -263,6 +264,8 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
   const [proposalHost, setProposalHost] = useState<HTMLDivElement | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(() => window.innerWidth >= 1280);
   const [lightComparison, setLightComparison] = useState(false);
+  const [solidComparison, setSolidComparison] = useState(false);
+  const comparisonColor = solidComparison ? (lightComparison ? "#eadfcf" : "#18202b") : undefined;
   const [previewFrame, setPreviewFrame] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
   const [preview, setPreview] = useState<Uint8Array | null>(null);
@@ -406,7 +409,10 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
     if (!ctx) return;
     ctx.imageSmoothingEnabled = false;
     const cell = Math.max(4, Math.round(zoom / 2));
-    if (!compareImage)
+    if (compareImage && comparisonColor) {
+      ctx.fillStyle = comparisonColor;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    } else if (!compareImage)
     for (let y = 0; y < canvas.height; y += cell)
       for (let x = 0; x < canvas.width; x += cell) {
         ctx.fillStyle = ((x + y) / cell) % 2 === 0 ? "#1e2433" : "#272e40";
@@ -533,7 +539,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
       });
       ctx.stroke();
     }
-  }, [doc, displayDoc, frame, composite, zoom, onion, hover, selection, selectionMask, lassoPath, tool, brushSize, imagePreview, compareImage, previewOverlay, showGrid, isolation, tileMap, tileBanks, tileView, tileReuse, field, canvasHeight, canvasTileHeight]);
+  }, [doc, displayDoc, frame, composite, zoom, onion, hover, selection, selectionMask, lassoPath, tool, brushSize, imagePreview, compareImage, comparisonColor, previewOverlay, showGrid, isolation, tileMap, tileBanks, tileView, tileReuse, field, canvasHeight, canvasTileHeight]);
 
   // ── Preview animado ──
   useEffect(() => {
@@ -1031,6 +1037,7 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
         {source?.url && <img src={source.url} alt="Imagem de origem" className="h-8 w-8 shrink-0 object-contain [image-rendering:pixelated]" />}
         <div className="min-w-0"><strong>{documentLabel}: {doc.name}</strong>
           {source && <p className="truncate" title={source.projectAsset ?? source.name}>Origem selecionada: {source.name}{!source.autoOpen ? ` · ${source.frames.length} quadros disponíveis para criar cópia` : ""}</p>}</div>
+        {linkedArtPicker}
       </div>
       {/* Barra do documento */}
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#313244] bg-[#111827] px-3 py-2 text-[10px] text-[#cdd6f4]">
@@ -1240,15 +1247,16 @@ export default function PixelEditor({ projectDir, source, binding, log, beforeSa
               }}>Cancelar</button>
             </div>
           ) : null}
-          {compareImage && <div className="flex shrink-0 items-center justify-between text-xs">
+          {compareImage && <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 text-xs">
             <span>Original e tratamento · quadro {frame + 1} · {zoom}×</span>
-            <label><input type="checkbox" checked={lightComparison} onChange={e => setLightComparison(e.target.checked)} /> Fundo claro</label>
+            <label><input type="checkbox" data-testid="pixel-compare-solid" checked={solidComparison} onChange={e => setSolidComparison(e.target.checked)} /> Fundo uniforme</label>
+            <label><input type="checkbox" data-testid="pixel-compare-light" checked={lightComparison} onChange={e => setLightComparison(e.target.checked)} /> Fundo claro</label>
           </div>}
-          <div ref={stageRef} data-testid="pixel-stage" className="min-h-24 flex-1 overflow-auto rounded-xl border border-[#313244] bg-[var(--rds-surface-panel-strong)] p-3"><div className={compareImage ? "rds-pixel-comparison" : "flex min-h-full min-w-full w-max items-center justify-center gap-2"} data-light={lightComparison}>
+          <div ref={stageRef} data-testid="pixel-stage" className="min-h-24 flex-1 overflow-auto rounded-xl border border-[#313244] bg-[var(--rds-surface-panel-strong)] p-3"><div className={compareImage ? "rds-pixel-comparison" : "flex min-h-full min-w-full w-max items-center justify-center gap-2"} data-light={lightComparison} data-solid={solidComparison}>
             {compareImage &&
-              <figure><figcaption>Original</figcaption><div className="rds-pixel-compare-canvas">
+              <figure style={{ backgroundColor: comparisonColor }}><figcaption>Original</figcaption><div className="rds-pixel-compare-canvas">
                 <PixelFrameCanvas doc={previewOverlay?.original ?? doc} index={frame} scale={zoom} label="Pose original" cutX={previewOverlay?.cutX} cutY={previewOverlay?.cutY} /></div></figure>}
-            <figure>
+            <figure style={{ backgroundColor: compareImage ? comparisonColor : undefined }}>
             {compareImage && <figcaption>Prévia do tratamento</figcaption>}
             <div className={compareImage ? "rds-pixel-compare-canvas" : undefined}>
             <canvas

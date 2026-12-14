@@ -1256,6 +1256,44 @@ describe("ArtStudioPanel import flow", () => {
     expect(findButton(container, /Aplicar/).disabled).toBe(true);
   });
 
+  it("opens linked scene art from a working copy by entity without changing the scene", async () => {
+    const previous = useEditorStore.getState();
+    const asset = "assets/tilesets/pixel/agua.png";
+    const scene = { scene_id: "main", background_layers: [], entities: [
+      { entity_id: "copy", transform: { x: 0, y: 0 }, components: {} },
+      { entity_id: "water", transform: { x: 0, y: 0 }, components: {
+        tilemap: { tileset: asset, map_width: 1, map_height: 1 },
+        logic: { logic_hints: ["pixel_art:document=assets/tilesets/pixel/agua.rdspixel.json"] },
+      } },
+    ] };
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const observer = globalThis.ResizeObserver;
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+    try {
+      await act(async () => {
+        useEditorStore.setState({ activeScene: scene, activeSceneSource: scene, selectedEntityId: "copy" });
+        previous.openStudioEditor({ focus: { task: "pixels", entityId: "copy" } });
+        await flush();
+      });
+      const select = container.querySelector<HTMLSelectElement>('select[aria-label="Abrir arte vinculada da cena"]')!;
+      expect(select).not.toBeNull();
+      expect(Array.from(select.options, option => option.value)).toEqual(["", "water"]);
+      await act(async () => {
+        select.value = "water";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        await flush();
+      });
+      expect(useEditorStore.getState().selectedEntityId).toBe("water");
+      expect(container.querySelector('[data-testid="pixel-edit-context"]')?.getAttribute("data-source-asset")).toBe(asset);
+      expect(useEditorStore.getState().activeScene).toBe(scene);
+      expect(useEditorStore.getState().undoStack).toBe(previous.undoStack);
+    } finally {
+      act(() => useEditorStore.setState(previous, true));
+      canvas.mockRestore();
+      globalThis.ResizeObserver = observer;
+    }
+  });
+
   it("returns from no-sprite context to Scene preserving tilemap authoring focus", async () => {
     await act(async () => {
       useEditorStore.setState({

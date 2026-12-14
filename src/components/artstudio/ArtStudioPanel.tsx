@@ -2823,6 +2823,7 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
   const selectedEntitySprite = selectedEntity?.components?.sprite;
   const sceneSpriteEntities = (activeScene?.entities ?? []).filter((entity) => entity.components.sprite);
   const importedPixelPath = resolveLinkedPixelAsset(selectedEntity);
+  const linkedArt = activeScene?.entities.filter(entity => resolveLinkedPixelAsset(entity)) ?? [];
   const focusedPixelAnimation = studio.focus.task === "pixels" && studio.focus.entityId === selectedEntityId && studio.focus.animation
     ? selectedEntitySprite?.animations?.[studio.focus.animation] : undefined;
   const focusedImage = focusedPixelAnimation
@@ -4465,6 +4466,22 @@ export default function ArtStudioPanel({ adapterPalettes, adapterAnimation, adap
             {state.spriteSheetLoadStatus === "error" ? state.spriteSheetLoadMessage : `Carregando ${pixelAsset}…`}
           </p>}
           <PixelEditor
+            linkedArtPicker={selectedEntity && !importedPixelPath && linkedArt.length > 0 && (
+              <select aria-label="Abrir arte vinculada da cena" data-testid="pixel-linked-art"
+                className="ml-auto min-w-0 max-w-[42%] rounded border border-[var(--rds-border-default)] p-1"
+                value="" onChange={event => {
+                  const id = event.currentTarget.value;
+                  const current = useEditorStore.getState();
+                  if (current.projectSessionId !== projectSessionId || current.activeScene !== activeScene
+                    || !linkedArt.some(entity => entity.entity_id === id)) return;
+                  current.openStudioEditor({ focus: { task: "pixels", entityId: id } });
+                }}>
+                <option value="" disabled>Arte vinculada da cena…</option>
+                {linkedArt.map(entity => <option key={entity.entity_id} value={entity.entity_id}>
+                  {getEntityDisplayName(entity)} · {entity.entity_id} · {resolveLinkedPixelAsset(entity)}
+                </option>)}
+              </select>
+            )}
             workspaceSwitcher={workspaceSwitcher}
             onOpenLibrary={() => useEditorStore.getState().openStudioEditor({ focus: { task: "files", entityId: selectedEntityId } })}
             onOpenPalettes={() => setArtMode("palettes")}

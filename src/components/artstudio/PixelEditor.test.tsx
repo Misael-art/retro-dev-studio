@@ -313,6 +313,15 @@ describe("PixelEditor", () => {
     act(() => q("pixel-task-colors").click());
     act(() => q("pixel-filter-invert").click());
     expect(q("pixel-image-proposal")).not.toBeNull();
+    const board = container.querySelector<HTMLElement>(".rds-pixel-comparison")!;
+    expect(board.dataset.solid).toBe("false");
+    act(() => q("pixel-compare-solid").click());
+    expect(board.dataset.solid).toBe("true");
+    expect(board.querySelector("figure")?.style.backgroundColor).toBe("rgb(24, 32, 43)");
+    act(() => q("pixel-compare-light").click());
+    expect(board.querySelector("figure")?.style.backgroundColor).toBe("rgb(234, 223, 207)");
+    act(() => q("pixel-compare-solid").click());
+    expect(board.querySelector("figure")?.style.backgroundColor).toBe("");
     expect((q("pixel-save") as HTMLButtonElement).disabled).toBe(true);
     expect(serializePixelDoc(useEditorStore.getState().pixelEditorSessions["/proj"].doc)).toBe(before);
     act(() => q("pixel-cancel-image").click());

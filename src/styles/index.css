@@ -254,6 +254,11 @@
 .rds-pixel-comparison[data-light="true"] .rds-pixel-compare-canvas {
   background: repeating-conic-gradient(#e8e5ed 0% 25%, #f4f1f7 0% 50%) 0 0 / 14px 14px;
 }
+.rds-pixel-comparison[data-solid="true"] .rds-pixel-compare-canvas { background: transparent; }
+.rds-pixel-comparison[data-solid="true"] figcaption {
+  color: var(--rds-text-primary);
+  background: var(--rds-surface-panel-strong);
+}
 .rds-pixel-compare-canvas canvas { max-width: none; }
 .rds-pixel-effect-thumb canvas { width: 100%; height: 2.1rem; object-fit: contain; image-rendering: pixelated; }
 @container pixel-workspace (max-width: 52rem) {
