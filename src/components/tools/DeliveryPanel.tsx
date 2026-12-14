@@ -4,11 +4,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Dialog from "../common/Dialog";
 import Icon from "../common/Icon";
 
-import { describeBuildFreshness } from "../../core/buildFreshness";
+import { buildScopeIssue, describeBuildFreshness } from "../../core/buildFreshness";
 import { mdHudGrid } from "../../core/hudText";
 import { inspectRomMastering } from "../../core/ipc/projectCapabilityService";
 import type { RomMasteringReport } from "../../core/projectCapability";
-import { reviewProject, type AuditedReference, type ReviewItem } from "../../core/projectReview";
+import { reviewHardwareBudget, reviewProject, type AuditedReference, type ReviewItem } from "../../core/projectReview";
 import { auditProjectPaths } from "../../core/projectFileOps";
 import { useEditorStore } from "../../core/store/editorStore";
 
@@ -18,7 +18,13 @@ type ExportResult = { path: string; sha256: string; report: RomMasteringReport }
  * Entrega (Experimental): revisa o projeto com problemas navegáveis, confere a ROM do último build
  * no destino (mastering) e exporta só quando não há erro real e a ROM é a da revisão atual.
  */
-export default function DeliveryPanel({ onClose }: { onClose: () => void }) {
+interface DeliveryProps {
+  onClose: () => void;
+  onBuild?: () => void;
+}
+
+export default function DeliveryPanel({ onClose, onBuild }: DeliveryProps) {
+  const scopeIssue = useEditorStore(buildScopeIssue);
   const project = useEditorStore((s) => s.activeProjectDir);
   const session = useEditorStore((s) => s.projectSessionId);
   const revision = useEditorStore((s) => s.sceneRevision);
@@ -27,11 +33,15 @@ export default function DeliveryPanel({ onClose }: { onClose: () => void }) {
   const builtArtifact = useEditorStore((s) => s.lastBuildArtifact);
   const codeRevision = useEditorStore((s) => s.nativeCodeRevision);
   // Remount synchronously: a new build/revision can never reuse an old verification.
-  const identity = JSON.stringify([project, session, revision, target, artifact?.path, artifact?.sha256, builtArtifact, codeRevision]);
-  return <DeliveryReview key={identity} onClose={onClose} />;
+  const identity = JSON.stringify([project, session, revision, target, scopeIssue, artifact?.path, artifact?.sha256, builtArtifact, codeRevision]);
+  return <DeliveryReview key={identity} onClose={onClose} onBuild={onBuild} />;
 }
 
-function DeliveryReview({ onClose }: { onClose: () => void }) {
+function DeliveryReview({ onClose, onBuild }: DeliveryProps) {
+  const scopeIssue = useEditorStore(buildScopeIssue);
+  const status = useEditorStore(state => state.hwStatus);
+  const current = useEditorStore(state => state.hwValidationState === "fresh" && state.hwValidatedRevision === state.sceneRevision);
+  const budget = reviewHardwareBudget(status, current);
   const activeScene = useEditorStore((state) => state.activeScene);
   const activeProjectDir = useEditorStore((state) => state.activeProjectDir);
   const sceneRevision = useEditorStore((state) => state.sceneRevision);
@@ -93,6 +103,7 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
   const romPath = builtArtifact?.path ?? sourceMap?.artifact.path ?? null;
   const romSha = builtArtifact?.sha256 ?? sourceMap?.artifact.sha256 ?? null;
   const freshness = describeBuildFreshness({
+    scopeIssue,
     sceneRevision,
     lastBuildSceneRevision,
     builtRomSha256: romSha,
@@ -101,12 +112,13 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
     nativeCode: nativeBuild ? { revision: codeRevision, builtRevision: builtArtifact.nativeCodeRevision! } : null,
   });
   // A ROM só representa o projeto se foi gerada a partir da revisão atual da cena.
-  const stale = nativeBuild ? codeRevision !== builtArtifact.nativeCodeRevision
-    : lastBuildSceneRevision === null || sceneRevision !== lastBuildSceneRevision;
+  const stale = !!scopeIssue || (nativeBuild ? codeRevision !== builtArtifact.nativeCodeRevision
+    : lastBuildSceneRevision === null || sceneRevision !== lastBuildSceneRevision);
   const exportBlockedReason =
     !activeProjectDir ? "Abra um projeto para exportar"
     : busy ? "Aguarde a operação atual"
     : auditStatus !== "ready" ? "Verifique os arquivos do projeto antes de exportar"
+    : scopeIssue ? scopeIssue
     : review.errors > 0
       ? `Resolva ${review.errors} erro(s) para exportar`
       : stale || !romPath || !romSha
@@ -134,7 +146,7 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
   }
 
   async function verifyRom() {
-    if (!romPath || !romSha || operationRef.current) return;
+    if (!romPath || !romSha || stale || operationRef.current) return;
     operationRef.current = true;
     setBusy("verify");
     setError(null);
@@ -182,11 +194,29 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
       className="!w-[min(768px,calc(100vw-24px))] text-[11px] text-[#cdd6f4]">
       <div className="flex flex-col">
         <header className="flex items-center gap-2 border-b border-[#313244] px-4 py-2">
+          <strong>ROM desta revisão</strong>
+          {onBuild && <button type="button" className="rds-authoring-button" data-testid="delivery-build"
+            disabled={!!busy} onClick={() => { onClose(); onBuild(); }}>Compilar e testar</button>}
           <span data-testid="delivery-freshness" data-kind={freshness.kind} data-tested-rom-sha={testedBuild?.romSha256 ?? ""}
             data-tested-revision={testedBuild?.sceneRevision ?? ""} className="ml-auto text-[10px] text-[#fbbf24]">
             {freshness.label}
           </span>
         </header>
+        {!nativeBuild && <section aria-label="Orçamento estimado" data-testid="delivery-budget" className="px-4 py-2">
+          <strong>Orçamento estimado · perfil de hardware</strong>
+          {budget ? <>
+            <p>{budget.dma}</p>
+            {budget.advice && <p className="text-[#fbbf24]">{budget.advice}</p>}
+            {(budget.errors.length + budget.warnings.length > 0) && <details>
+              <summary>{budget.errors.length} bloqueio(s) de compilação · {budget.warnings.length} aviso(s) de hardware</summary>
+              <ul className="max-h-24 overflow-auto">
+                {budget.errors.map((message, i) => <li key={i}>Bloqueio · {message}</li>)}
+                {budget.warnings.map((message, i) => <li key={i}>Aviso · {message}</li>)}
+              </ul>
+            </details>}
+          </> : <p>Sem estimativa atual para esta revisão.</p>}
+        </section>}
+        <h3 className="px-4 font-semibold">Arquivos e referências</h3>
         <p role="status" data-testid="delivery-audit-status" className="px-4 py-2 text-[#a6adc8]">
           {auditStatus === "pending" ? "Verificando arquivos do projeto…" : auditStatus === "failed" ? "Falha ao verificar arquivos. Use Verificar novamente para tentar de novo." : "Arquivos do projeto verificados."}
         </p>

@@ -1,7 +1,7 @@
 import { UNDO_STACK_LIMIT, useEditorStore } from "../../core/store/editorStore";
 import { revertLastFileOperation } from "../../core/projectFileOps";
 import { getEntityDisplayName } from "../../core/entityDisplay";
-import { describeBuildFreshness, type BuildFreshness } from "../../core/buildFreshness";
+import { buildScopeIssue, describeBuildFreshness, type BuildFreshness } from "../../core/buildFreshness";
 import { requestCameraConfiguration } from "../../core/cameraWorkflow";
 import { STUDIO_TASK_LABEL, effectiveStudioTask, type StudioTask } from "../../core/studioContext";
 import Icon from "./Icon";
@@ -44,6 +44,7 @@ export function StudioContextBar({ compact = false, buildFreshness, fileBreadcru
   const mappedRomSha = useEditorStore((state) => state.lastBuildSourceMap?.artifact.sha256 ?? null);
   const nativeCodeRevision = useEditorStore((state) => state.nativeCodeRevision);
   const workspaceBuild = describeBuildFreshness({
+    scopeIssue: useEditorStore(buildScopeIssue),
     sceneRevision: useEditorStore((state) => state.sceneRevision),
     lastBuildSceneRevision: useEditorStore((state) => state.lastBuildSceneRevision),
     builtRomSha256: artifact?.sha256 ?? mappedRomSha,

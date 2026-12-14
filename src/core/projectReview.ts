@@ -240,3 +240,14 @@ export function reviewProject(
   const warnings = items.length - errors;
   return { items, errors, warnings, passed: Math.max(0, checks - items.length) };
 }
+
+/** Separate validator findings from path/reference checks and measured runtime data. */
+export function reviewHardwareBudget(status: import("./store/editorStore").HwStatus | null, current: boolean) {
+  if (!current || !status || status.analysis_mode === "native_c") return null;
+  const dma = status.dma_limit > 0
+    ? `DMA estimado ${status.dma_used}/${status.dma_limit} bytes por quadro (${Math.floor(status.dma_used * 100 / status.dma_limit)}%)`
+    : "DMA por quadro · Não se aplica a esta medição.";
+  const advice = status.dma_limit > 0 && status.dma_used > status.dma_limit
+    ? "Revise as transferências de mapas e quadros de animação no painel de hardware." : null;
+  return { dma, advice, warnings: status.warnings, errors: status.errors };
+}

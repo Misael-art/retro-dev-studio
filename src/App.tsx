@@ -6468,7 +6468,7 @@ export default function App() {
         />
       ) : null}
       {!showProjectWizard ? <StudioContextBar compact={compactShell} fileBreadcrumb={activeWorkspace === "explorer" ? explorerBreadcrumb : null} buildFreshness={sms.project ? sms.buildFreshness : undefined} /> : null}
-      {showDelivery ? <DeliveryPanel onClose={() => setShowDelivery(false)} /> : null}
+      {showDelivery ? <DeliveryPanel onClose={() => setShowDelivery(false)} onBuild={() => void handleBuildAndRun()} /> : null}
       {showSceneHistory && activeProjectDir ? <SceneHistoryDialog onClose={() => setShowSceneHistory(false)} /> : null}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <WorkspaceActivityBar activeWorkspace={activeWorkspace} handleWorkspaceSelect={handleWorkspaceSelect}
