@@ -1,3 +1,5 @@
+import { currentProjectDiagnostics } from "./projectDiagnostics";
+
 // Estado verificável da última mudança (Experimental, REQ-21). Mudar o conteúdo não implica que a ROM
 // em execução já mudou: o rótulo só diz "Confirmado na ROM atual" quando o build da revisão atual
 // é exatamente a ROM carregada no core.
@@ -51,10 +53,8 @@ export function describeBuildFreshness(input: {
 
 /** Reject evidence from a different build context before considering SHA equality. */
 export function buildScopeIssue(state: import("./store/editorStore").StoreState): string | null {
-  const { lastBuildArtifact: artifact, lastBuildFailure: failure, lastBuildSourceMap: map } = state;
-  if (failure && failure.projectDir === state.activeProjectDir && failure.projectSessionId === state.projectSessionId
-    && failure.sceneRevision === state.sceneRevision && failure.target === state.activeTarget
-    && failure.scenePath === state.activeScenePath) return "Falha na compilação desta revisão · compile novamente";
+  const { lastBuildArtifact: artifact, lastBuildSourceMap: map } = state;
+  if (currentProjectDiagnostics(state).buildFailure) return "Falha na compilação desta revisão · compile novamente";
   const target = artifact ? artifact.target : map?.target;
   if (target && target !== state.activeTarget) return "ROM de outro console · compile para o console atual";
   if ((artifact?.projectDir && artifact.projectDir !== state.activeProjectDir)

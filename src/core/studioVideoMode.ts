@@ -50,7 +50,7 @@ export function sceneHardwareSummary(
   // MD currently counts sprite components. Do not relabel that figure as a SAT measurement.
   const dimensions = target === "sms" && actors.length && actors.every(({ components }) =>
     (components.sprite?.frame_height ?? 0) % 16 === 0) ? " de 8 × 16" : "";
-  const sprites = target === "megadrive" ? `${instances} · limite de ${status.sprite_limit} peças`
+  const sprites = target === "megadrive" ? `${instances} · limite de ${status.sprite_limit} peças · validador de sprites ${status.sprite_count}/${status.sprite_limit}`
     : `${instances} · ${status.sprite_count}/${status.sprite_limit} peças${dimensions}`;
   return { instances, sprites, peak: `Pico por linha ${status.scanline_sprite_peak}/${status.scanline_sprite_limit}`, planes, layers };
 }
