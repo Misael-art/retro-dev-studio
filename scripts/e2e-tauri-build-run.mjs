@@ -12643,8 +12643,17 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
     Math.max(1, Number(worldBounds?.maxY ?? 224) - Number(worldBounds?.minY ?? 0));
   const paintOverlay = "[data-testid='viewport-scene-overlay']";
   await clickButtonByTestIdNativeWhenReady(sessionId, "viewport-fit-scene", "enquadrar o tilemap da referência");
-  await waitFor(async () => (await nativeCanvasPoint(sessionId, paintOverlay, normalizedX, normalizedY))?.unobstructed,
-    5000, "A célula de referência ficou fora do Canvas após enquadrar a cena.", 100);
+  // Resizing the palette and fitting the view can trigger a second layout pass.
+  // Never retry the paint itself: even a single stray stroke must fail the journey.
+  let lastPaintRect = null;
+  let stablePaintSamples = 0;
+  await waitFor(async () => {
+    const point = await nativeCanvasPoint(sessionId, paintOverlay, normalizedX, normalizedY);
+    const rect = point?.unobstructed ? JSON.stringify(point.rect) : null;
+    stablePaintSamples = !rect ? 0 : rect === lastPaintRect ? stablePaintSamples + 1 : 1;
+    lastPaintRect = rect;
+    return stablePaintSamples >= 4;
+  }, 5000, "A célula de referência não estabilizou em uma área livre do Canvas após enquadrar a cena.", 100);
   const paintedClick = await clickCanvasPointNatively(
     sessionId,
     paintOverlay,
@@ -12667,6 +12676,7 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
     await writeFile(diagnosticPath, JSON.stringify({
       error: String(error),
       paintedClick: paintedClick.point,
+      afterPaint: await nativeCanvasPoint(sessionId, paintOverlay, normalizedX, normalizedY),
       editorMode: state?.editorMode,
       activeTilemapId: state?.activeTilemapId,
       tilemapValue: state?.activeScene?.entities?.find((entity) => entity.id === "reference_tilemap")?.tilemap?.cells?.[tilemapCellIndex] ?? null,
