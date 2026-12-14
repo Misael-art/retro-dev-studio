@@ -18736,6 +18736,7 @@ async function verifyIndexedEffect(sessionId, projectDir, report, prefix, timeou
   let apply = "pixel-apply-image";
   if (mode === "effect-transparent") {
     apply = "pixel-transparent-apply";
+    await clickElement(sessionId, await findElement(sessionId, '[data-testid="pixel-color-adjustments"] > summary'));
     await click("pixel-transparent-island");
     await showPoints();
     await clickCanvasPointNatively(sessionId, canvas, 4.5 / 16, 6.5 / 16, "Selecionar a ilha laranja");
@@ -18821,6 +18822,13 @@ async function verifyIndexedEffect(sessionId, projectDir, report, prefix, timeou
       originalBackground: getComputedStyle(original.closest('figure')).backgroundColor,
       treatedBackground: [...treated.getContext('2d').getImageData(0, 0, 1, 1).data] };
   `);
+  await waitFor(() => executeScript(sessionId, `
+    const stages = [...document.querySelectorAll('.rds-pixel-compare-canvas')];
+    const patterns = stages.map(stage => getComputedStyle(stage).backgroundImage);
+    return patterns.length === 2 && patterns[0] === patterns[1] && patterns[0].includes('repeating-conic-gradient')
+      && stages.every(stage => stage.querySelector('canvas')?.getContext('2d').getImageData(0, 0, 1, 1).data[3] === 0);
+  `), 5000, "A transparência original e a tratada não compartilham o mesmo quadriculado.");
+  await clickElement(sessionId, await findElement(sessionId, '[data-testid="pixel-compare-solid"]'));
   // Resizing the real window updates the fit through ResizeObserver and the bitmap in a React effect.
   let dark;
   await waitFor(async () => {
@@ -19874,6 +19882,7 @@ async function verifyIcePath(sessionId, projectDir, report, prefix, timeoutMs) {
   await click("unified-topbar-menu-trigger");
   await click("workspace-reset-layout");
   await click("hierarchy-select-elevador");
+  await closeTemporaryProjectPane(sessionId);
   await click("viewport-tool-path");
   await shot("gelo-trajeto");
   await click("viewport-tool-collision");
@@ -20421,6 +20430,7 @@ async function verifyWorkspaceCommandAccess(sessionId, report, prefix) {
   await revealProjectControl(sessionId, "workspace-project-tab-layers");
   await capture("01-cena", "Selecionar a raposa mantendo a hierarquia e as camadas acessíveis",
     ["viewport-tool-select", "workspace-project-tab-layers"]);
+  await closeTemporaryProjectPane(sessionId);
   await click("viewport-open-animation");
   await click("character-occurrence-o2");
   await capture("02-animacao", "Selecionar a segunda ocorrência e conferir a prévia",
