@@ -111,7 +111,7 @@ describe("PixelEditor", () => {
     expect(session.doc.frames).toHaveLength(5);
     expect(session.frameIndex).toBe(1);
     expect(session.doc.target).toBe("plane");
-    expect(session.past.at(-1)?.target).toBe("sprite");
+    expect(session.past[session.past.length - 1]?.target).toBe("sprite");
   });
 
   it("restores manual zoom when returning to the same project and lets the user fit again", () => {
