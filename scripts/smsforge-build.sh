@@ -9,9 +9,15 @@ run_on_host() {
   if [[ ! -x "$folego" && -z ${FOLEGO_BIN:-} ]]; then folego=$(command -v folego || true); fi
   if [[ -x "$folego" ]]; then
     local capacity=(--ram-mib "$ram" --disk-mib "$disk" --destination "$destination")
+    # Newer systemd-run expands dollar expressions even in --scope. Only
+    # Bash may expand the arrays in the plan runner passed to bash -c.
+    local literal=()
+    if [[ $(systemd-run --help) == *--expand-environment* ]]; then
+      literal=(--expand-environment=no)
+    fi
     "$folego" session capacity "${capacity[@]}"
     exec "$folego" session run --project RetroDevStudio --label "Master System $unit" "${capacity[@]}" -- \
-      systemd-run --user --scope --quiet --unit="$unit" -p CPUQuota="$cpu" -p CPUQuotaPeriodSec=10ms \
+      systemd-run --user --scope "${literal[@]}" --quiet --unit="$unit" -p CPUQuota="$cpu" -p CPUQuotaPeriodSec=10ms \
       -p MemoryMax="${ram}M" -p MemorySwapMax=0 "$@"
   elif [[ -n ${FOLEGO_BIN:-} || $(cat /sys/class/dmi/id/product_name 2>/dev/null) == Jupiter ]]; then
     echo 'Fôlego indisponível. Confira a instalação participante antes de continuar.' >&2
