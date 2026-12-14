@@ -1,3 +1,5 @@
+**Pixels e execução no core · 14/12/2026 · Experimental.** Em `e51e0acd`, o Tauri Windows do PR e a autoria passaram, incluindo Fantasma em movimento com controle de outra instância. Falharam partes da autoria avançada e da repetição na branch. A proteção de leitura e Ctrl+S entrou em `697b048d` e a prova ampliada em `83575d88`. [Resultados e pendências](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#ux01-e-ux0812--carga-de-pixels-e-provas-de-e51e0acd).
+
 **Atualização de autoria 2D · 14/12/2026 · Experimental.** [Provas e retomada](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#provas-de-ff83fe23-e-correção-de-acesso-à-arte-vinculada). Em `ff83fe23` passaram CI e Desktop padrão, inclusive a pintura, os dois usos do atlas e o cancelamento de comparação. As matrizes de autoria com comparação visual revelaram falhas adicionais em Pixels e na navegação. `f0edeee6` recupera o seletor de arte vinculada e permite comparar em fundo uniforme preservando o quadriculado. Roteiro em `6ae9b3ac`. Conferir os novos recibos de desktop e repetir no Deck quando o launcher admitir o build.
 
 ### Autoria 2D · 14/12/2026 · Experimental
