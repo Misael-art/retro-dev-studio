@@ -375,6 +375,20 @@ describe("validateNodeGraph sound references", () => {
     expect(ok.errors.filter((issue) => issue.code === "missing_sfx")).toEqual([]);
   });
 
+  it.each(["event_hblank", "effect_raster", "effect_parallax", "code_block"] as const)(
+    "retains imported %s for inspection and refuses its SMS translation", type => {
+      const graph = { nodes: [{ ...eventStartNode("imported"), type }], edges: [] };
+      const before = serializeNodeGraph(graph);
+      const result = validateNodeGraph(graph, { target: "sms" });
+      const error = result.errors.find(issue => issue.code === "unsupported_on_platform");
+      expect(error?.nodeId).toBe("imported");
+      expect(error?.message).toContain(type);
+      expect(error?.message).toContain("Master System");
+      expect(serializeNodeGraph(graph)).toBe(before);
+      expect(validateNodeGraph(graph, { target: "megadrive" }).errors.some(issue => issue.code === "unsupported_on_platform")).toBe(false);
+    }
+  );
+
   it("flags nodes unsupported on the project platform before the build", async () => {
     const { validateNodeGraph } = await import("./nodeEngine");
     const ground = {

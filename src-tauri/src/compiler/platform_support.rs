@@ -7,71 +7,31 @@
 use crate::core::diagnostics::{ActionableDiagnostic, DiagnosticArea};
 use crate::ugdm::entities::Scene;
 
-/// Nos sem traducao por plataforma. `condition_on_ground` tem estado no Mega Drive
-/// e no SNES. O esmagamento por plataforma continua so no Mega Drive.
-const UNSUPPORTED: &[(&str, &str, &str)] = &[
-    (
-        "snes",
-        "condition_crushed",
-        "o sinal de esmagamento por plataforma so existe na fisica do Mega Drive",
-    ),
-    (
-        "snes",
-        "condition_crushed",
-        "o sinal de esmagamento por plataforma so existe na fisica do Mega Drive",
-    ),
-    (
-        "megadrive",
-        "camera_bounds",
-        "o no legado nao tem runtime; remova-o e desenhe limites em Configurar camera",
-    ),
-    (
-        "snes",
-        "camera_bounds",
-        "o no legado nao tem runtime; remova-o e desenhe limites em Configurar camera",
-    ),
-    (
-        "sms",
-        "event_dma_done",
-        "este emissor nao espera fim de DMA",
-    ),
-    (
-        "sms",
-        "event_hblank",
-        "este emissor nao usa interrupcao horizontal",
-    ),
-    (
-        "sms",
-        "effect_raster",
-        "raster por linha nao entra neste emissor",
-    ),
-    (
-        "sms",
-        "effect_parallax",
-        "ha um plano; um segundo plano de parallax e recusado",
-    ),
-    (
-        "sms",
-        "code_block",
-        "codigo C solto nao entra no cartucho Master System",
-    ),
-    ("sms", "set_tile", "BG_A, BG_B e window sao do Mega Drive"),
-    (
-        "sms",
-        "scroll_tilemap",
-        "scroll de plano A/B/window nao existe no plano unico deste emissor",
-    ),
-    (
-        "sms",
-        "camera_bounds",
-        "o no legado nao tem runtime; remova-o e desenhe limites em Configurar camera",
-    ),
-    (
-        "sms",
-        "condition_crushed",
-        "o sinal de esmagamento por plataforma nao existe neste emissor",
-    ),
-];
+// The editor and the compiler consume the same translation restrictions. This
+// table never grants support: each emitter still validates the lowered program.
+#[derive(serde::Deserialize)]
+struct PlatformSupport {
+    nodes: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    path: PathReasons,
+}
+
+#[derive(serde::Deserialize)]
+struct PathReasons {
+    unsupported: String,
+    sprite: String,
+    conflict: String,
+}
+
+static SUPPORT: std::sync::LazyLock<PlatformSupport> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../data/nodegraph_authoring/platform_support.json"
+    ))
+    .expect("invalid embedded platform support contract")
+});
+
+pub(super) fn translation_refusal(target: &str, kind: &str) -> Option<&'static str> {
+    SUPPORT.nodes.get(target)?.get(kind).map(String::as_str)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LogicSupportIssue {
@@ -235,11 +195,11 @@ pub fn path_support_issues(target: &str, resolved_scene: &Scene) -> Vec<LogicSup
         let reason = if let Some(why) = crate::ugdm::components::path_issue(path) {
             Some(why)
         } else if target != "megadrive" {
-            Some("trajeto ainda sem runtime nesta plataforma".to_string())
+            Some(SUPPORT.path.unsupported.clone())
         } else if entity.components.sprite.is_none() {
-            Some("trajeto exige um sprite no objeto".to_string())
+            Some(SUPPORT.path.sprite.clone())
         } else if entity.components.physics.is_some() || entity.components.input.is_some() {
-            Some("fisica/entrada tambem movem este objeto; remova-as ou o trajeto".to_string())
+            Some(SUPPORT.path.conflict.clone())
         } else {
             None
         };
@@ -605,6 +565,16 @@ pub fn logic_support_issues(target: &str, resolved_scene: &Scene) -> Vec<LogicSu
                 }
                 continue;
             }
+            if let Some(reason) = translation_refusal(target, &node.node_type) {
+                issues.push(LogicSupportIssue {
+                    platform: target.to_string(),
+                    entity_id: entity.entity_id.clone(),
+                    node_id: node.id,
+                    node_type: node.node_type,
+                    reason: reason.to_string(),
+                });
+                continue;
+            }
             if resolved_scene
                 .retrofx
                 .as_ref()
@@ -626,19 +596,6 @@ pub fn logic_support_issues(target: &str, resolved_scene: &Scene) -> Vec<LogicSu
                     reason: "com Ondular, a câmera visual controla o scroll".to_string(),
                 });
                 continue;
-            }
-            if let Some((platform, node_type, reason)) =
-                UNSUPPORTED.iter().find(|(platform, node_type, _)| {
-                    *platform == target && *node_type == node.node_type
-                })
-            {
-                issues.push(LogicSupportIssue {
-                    platform: platform.to_string(),
-                    entity_id: entity.entity_id.clone(),
-                    node_id: node.id,
-                    node_type: node_type.to_string(),
-                    reason: reason.to_string(),
-                });
             }
         }
     }
@@ -814,6 +771,27 @@ mod tests {
     use crate::ugdm::components::{Components, LogicComponent};
     use crate::ugdm::entities::{Entity, Transform};
     use std::collections::HashMap;
+
+    #[test]
+    fn sms_rejects_unsupported_imports_by_node_and_binding() {
+        for kind in [
+            "event_hblank",
+            "effect_raster",
+            "effect_parallax",
+            "code_block",
+        ] {
+            let graph = serde_json::json!({
+                "nodes": [{"id": "imported", "type": kind, "params": {}}], "edges": []
+            });
+            let scene = scene_with(&graph.to_string());
+            let issues = logic_support_issues("sms", &scene);
+            assert_eq!(issues.len(), 1);
+            assert_eq!(issues[0].node_id, "imported");
+            assert_eq!(issues[0].reason, translation_refusal("sms", kind).unwrap());
+            assert!(issue_diagnostic(&issues[0]).blocking);
+            assert!(logic_support_issues("megadrive", &scene).is_empty());
+        }
+    }
 
     #[test]
     fn path_trigger_must_target_an_object_with_a_path() {
@@ -1003,7 +981,7 @@ mod tests {
         );
         let competing = path_support_issues("megadrive", &scene_with_path(&physics));
         assert_eq!(competing.len(), 1);
-        assert!(competing[0].reason.contains("fisica"));
+        assert!(competing[0].reason.contains("física/entrada"));
         let no_sprite =
             r#"{"path":{"mode":"once","points":[{"x":0,"y":0},{"x":64,"y":0,"frames":32}]}}"#;
         assert!(

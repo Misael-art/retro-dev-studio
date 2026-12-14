@@ -534,6 +534,13 @@ fn md_plane(name: &str) -> bool {
     )
 }
 
+fn translation_error(kind: &str) -> String {
+    match super::platform_support::translation_refusal("sms", kind) {
+        Some(reason) => format!("{kind}: {reason}"),
+        None => format!("{kind} não é emitido neste Master System"),
+    }
+}
+
 fn refusal(node: &AstNode) -> String {
     let kind = match node {
         AstNode::ConfigureCamera(_) => "camera",
@@ -553,7 +560,7 @@ fn refusal(node: &AstNode) -> String {
         AstNode::HudText { .. } => "hud",
         _ => "no",
     };
-    format!("{kind} não é emitido neste Master System")
+    translation_error(kind)
 }
 
 fn require_ident(state: &mut EmitState, name: &str) {
@@ -708,22 +715,15 @@ fn emit_op(
                 emit_ops(ops, indent, live, physics_vars, sprite_vars, state);
             }
             HardwareEventKind::HBlank => {
-                state
-                    .errors
-                    .push("event_hblank não existe neste emissor".into());
+                state.errors.push(translation_error("event_hblank"));
                 emit_ops(ops, indent, false, physics_vars, sprite_vars, state);
             }
             HardwareEventKind::DmaDone => {
-                state
-                    .errors
-                    .push("event_dma_done não existe neste emissor".into());
+                state.errors.push(translation_error("event_dma_done"));
                 emit_ops(ops, indent, false, physics_vars, sprite_vars, state);
             }
         },
-        other => state.errors.push(format!(
-            "{} não é emitido neste Master System",
-            op_name(other)
-        )),
+        other => state.errors.push(translation_error(op_name(other))),
     }
 }
 
@@ -812,10 +812,7 @@ fn bool_expr(expr: &LogicBoolExpr, state: &mut EmitState) -> Option<String> {
             None
         }
         other => {
-            state.errors.push(format!(
-                "{} não é emitido neste Master System",
-                bool_name(other)
-            ));
+            state.errors.push(translation_error(bool_name(other)));
             None
         }
     }

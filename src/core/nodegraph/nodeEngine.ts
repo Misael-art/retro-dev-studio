@@ -1,3 +1,5 @@
+import { nodes as translationRules } from "../../../data/nodegraph_authoring/platform_support.json";
+import { studioVideoModes, type StudioVideoTarget } from "../studioVideoMode";
 /**
  * nodeEngine.ts — Contrato minimo executavel do Node Engine (Experimental).
  *
@@ -65,13 +67,14 @@ export type NodeGraphValidationContext = {
   target?: string | null;
 };
 
-/** Mesmo contrato do backend (`compiler/platform_support.rs`). */
-export const PLATFORM_UNSUPPORTED_NODES: Record<string, Partial<Record<string, string>>> = {
-  snes: {
-    condition_crushed: "o sinal de esmagamento por plataforma so existe na fisica do Mega Drive",
-    authored_strike: "o teste de caixas por pose está disponível no Mega Drive",
-  },
-};
+export const PLATFORM_UNSUPPORTED_NODES: Record<string, Partial<Record<string, string>>> = translationRules;
+
+export function nodeTranslationReason(target: string | null | undefined, type: string): string | null {
+  if (!target) return null;
+  const reason = PLATFORM_UNSUPPORTED_NODES[target]?.[type];
+  if (typeof reason !== "string") return null;
+  return `${studioVideoModes[target as StudioVideoTarget]?.label ?? target} · ${type} · ${reason}.`;
+}
 
 export type NodeEngineErrorCode = "graph_empty" | NodeGraphValidationIssue["code"];
 
@@ -506,15 +509,14 @@ export function validateNodeGraph(
   const issues: NodeGraphValidationIssue[] = [];
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const connectedNodeIds = new Set<string>();
-  const unsupportedHere = context?.target ? PLATFORM_UNSUPPORTED_NODES[context.target] ?? {} : {};
   for (const node of graph.nodes) {
-    const reason = unsupportedHere[node.type];
+    const reason = nodeTranslationReason(context?.target, node.type);
     if (reason) {
       issues.push({
         severity: "error",
         code: "unsupported_on_platform",
         nodeId: node.id,
-        message: `No '${node.label}' (${node.type}) nao e suportado em ${context?.target}: ${reason}. O build sera recusado.`,
+        message: `${reason} O compilador recusará este nó.`,
       });
     }
   }

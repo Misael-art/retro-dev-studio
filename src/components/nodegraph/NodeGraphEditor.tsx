@@ -1,6 +1,6 @@
 import { isRecoveredRegionGraph } from "../../core/nodegraph/profileGraphBridge";
 import { smsRoundField, smsRoundFields } from "../../core/smsFightScene";
-import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, type CSSProperties } from "react";
+import { useId, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, type CSSProperties } from "react";
 import { persistActiveScene, registerPendingEditFlusher } from "../../core/scenePersistence";
 import { openProjectSourcePath } from "../../core/ipc/projectService";
 import { parseSceneJson, resolveScenePrefabs } from "../../core/ipc/sceneService";
@@ -26,6 +26,7 @@ import type { SpriteCommandBinding } from "../../core/ipc/sceneService";
 import {
   EVENT_NODE_TYPES,
   LOCAL_TRACE_EVIDENCE_LABEL,
+  nodeTranslationReason,
   normalizeGraphEntityKey,
   resolveRuntimeEvidenceForGraph,
   runNodeGraphLocally,
@@ -3122,7 +3123,13 @@ export default function NodeGraphEditor() {
   ]);
 
   // ── Add node from palette ──────────────────────────────────────────────────
+  const catalogId = useId();
+  const insertionBlock = useCallback((type: NodeType) => {
+    if (fixedRound) return "A inserção de nós depende de geração de código para a receita SMS. Edite os parâmetros já ligados ao round.";
+    return nodeTranslationReason(activeTarget, type) ?? (!selectedEntity ? "Selecione uma entidade para editar." : null);
+  }, [activeTarget, fixedRound, selectedEntity]);
   const addNode = useCallback((type: NodeType) => {
+    if (insertionBlock(type)) return;
     const current = currentGraphRef.current;
     const node = makeNode(type, 0, 0);
     const size = nodeSizeOf(node);
@@ -3133,7 +3140,7 @@ export default function NodeGraphEditor() {
     setSelectedIds(new Set([node.id]));
     setView(getNodeEditingView({ ...size, x: node.x, y: node.y }, canvasSize));
     logMessage("info", `No adicionado: ${getNodeDisplayName(type)}`);
-  }, [canvasSize, logMessage, nodeSizeOf, setGraph, view]);
+  }, [canvasSize, insertionBlock, logMessage, nodeSizeOf, setGraph, view]);
 
   const applyQuickActionTemplate = useCallback((template: QuickActionTemplate) => {
     const nextGraph = template.buildGraph(quickActionContext);
@@ -3878,21 +3885,32 @@ export default function NodeGraphEditor() {
                   <span>{group.label}</span>
                 </button>
                 {!isCollapsed &&
-                  group.types.map((type) => (
-                    <button
-                      key={type}
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-[#a6adc8] transition-colors hover:bg-[#313244] hover:text-[#cdd6f4] disabled:cursor-not-allowed disabled:opacity-40"
-                      onClick={() => addNode(type)}
-                      data-testid={`nodegraph-add-${type}`}
-                      disabled={fixedRound || !selectedEntity || type === "camera_bounds"}
-                      title={fixedRound ? "A inserção de nós depende de geração de código para a receita SMS. Edite os parâmetros já ligados ao round." : `${getNodeCategory(type).label}: ${getNodeCatalogEntry(type).description}`}
-                    >
-                      <span className="opacity-80" style={{ color: getNodeCategory(type).color }}>
-                        <Icon name={getNodeCatalogEntry(type).icon} size={13} />
-                      </span>
-                      <span className="min-w-0 truncate">{getNodeDisplayName(type)}</span>
-                    </button>
-                  ))}
+                  group.types.map((type) => {
+                    const reason = insertionBlock(type);
+                    const hint = reason ?? `${getNodeCategory(type).label}: ${getNodeCatalogEntry(type).description}`;
+                    const description = `${catalogId}-reason-${type}`;
+                    return (
+                      <button
+                        key={type}
+                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-[#a6adc8] transition-colors hover:bg-[#313244] hover:text-[#cdd6f4] aria-disabled:cursor-not-allowed"
+                        onClick={() => addNode(type)}
+                        data-testid={`nodegraph-add-${type}`}
+                        aria-disabled={!!reason}
+                        aria-describedby={reason ? description : undefined}
+                        title={hint}
+                        data-tool-hint={hint}
+                      >
+                        <span className="opacity-80" style={{ color: getNodeCategory(type).color }}>
+                          <Icon name={getNodeCatalogEntry(type).icon} size={13} />
+                        </span>
+                        <span className="min-w-0 truncate">{getNodeDisplayName(type)}</span>
+                        {reason && <>
+                          <Icon name="lock" size={12} />
+                          <span className="sr-only" id={description}>{reason}</span>
+                        </>}
+                      </button>
+                    );
+                  })}
               </div>
             );
           })}

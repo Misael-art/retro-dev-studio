@@ -1,0 +1,29 @@
+{
+  "nodes": {
+    "megadrive": {
+      "camera_bounds": "o nó legado não tem execução. Desenhe os limites em Configurar câmera"
+    },
+    "snes": {
+      "camera_bounds": "o nó legado não tem execução. Desenhe os limites em Configurar câmera",
+      "condition_crushed": "o sinal de esmagamento por plataforma só existe na física do Mega Drive",
+      "authored_strike": "o teste de caixas por pose está disponível no Mega Drive"
+    },
+    "sms": {
+      "event_dma_done": "este emissor não espera o fim de DMA",
+      "event_hblank": "este emissor não usa interrupção horizontal",
+      "effect_raster": "este emissor não gera efeitos raster por linha",
+      "effect_parallax": "há um único plano de fundo. Este emissor não gera um segundo plano de paralaxe",
+      "code_block": "este emissor não incorpora código C livre ao cartucho Master System",
+      "set_tile": "BG_A, BG_B e Window são do Mega Drive",
+      "scroll_tilemap": "o plano único deste emissor não aceita rolagem de A, B ou Window",
+      "camera_bounds": "o nó legado não tem execução. Desenhe os limites em Configurar câmera",
+      "condition_crushed": "este emissor não gera o sinal de esmagamento por plataforma",
+      "authored_strike": "o teste de caixas por pose está disponível no Mega Drive"
+    }
+  },
+  "path": {
+    "unsupported": "Trajetos ainda não têm execução nesta plataforma. Disponíveis no Mega Drive (Experimental).",
+    "sprite": "Selecione um objeto com sprite para desenhar seu trajeto.",
+    "conflict": "Este objeto tem física/entrada, que também movem a posição. Remova o conflito antes de editar o trajeto."
+  }
+}
