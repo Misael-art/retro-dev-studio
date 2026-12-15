@@ -1458,6 +1458,33 @@ describe("NodeGraphEditor", () => {
     expect(container.textContent).toContain("Origem do grafo: importado de arquivo");
   });
 
+  it("lets an empty external graph receive its first nodes but protects a broken reference", async () => {
+    const hero: Entity = {
+      entity_id: "hero", display_name: "Hero", prefab: null, transform: { x: 16, y: 24 },
+      components: { logic: { graph_ref: "hero.json", graph_origin: "user_edited_ref" } },
+    };
+    const openReference = async (graph: string) => {
+      const source = buildSceneWithGraph(EMPTY_GRAPH, [hero]);
+      const resolved = buildSceneWithGraph(EMPTY_GRAPH, [
+        { ...hero, components: { logic: { ...hero.components.logic, graph } } },
+      ]);
+      mocks.resolveScenePrefabs.mockResolvedValue({ ok: true, scene_json: JSON.stringify(resolved) });
+      await act(async () => {
+        useEditorStore.setState({ activeScene: source, activeSceneSource: source, selectedEntityId: "hero" });
+        await flush();
+      });
+      return container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-template-player_controller']")!;
+    };
+
+    expect((await openReference("{")).disabled).toBe(true);
+    expect((await openReference('{"nodes":[{}],"edges":[]}')).disabled).toBe(true);
+    const insert = await openReference(serializeNodeGraph(EMPTY_GRAPH));
+    expect(insert.disabled).toBe(false);
+    expect(container.querySelector("[data-testid='nodegraph-scope']")?.getAttribute("data-scope")).toBe("shared_file");
+    await act(async () => { insert.click(); await flush(); });
+    expect(container.querySelectorAll("[data-testid^='node-card-']")).toHaveLength(3);
+  });
+
   it("does not let a graph_ref re-hydration overwrite unsaved local edits", async () => {
     const heroSource: Entity = {
       entity_id: "hero",

@@ -636,19 +636,24 @@ function edgeConnectsValidPorts(
 
 /** Deserializacao v1: hidrata nodes com defaults canonicos e descarta arestas invalidas. */
 export function deserializeNodeGraph(serialized?: string | null): NodeGraph {
+  return tryDeserializeNodeGraph(serialized) ?? cloneGraph(EMPTY_GRAPH);
+}
+
+/** A valid file can be empty after the last node is removed. Never seed a broken reference. */
+export function tryDeserializeNodeGraph(serialized?: string | null): NodeGraph | null {
   if (!serialized) {
-    return cloneGraph(EMPTY_GRAPH);
+    return null;
   }
 
   try {
     const parsed = JSON.parse(serialized) as unknown;
     if (!isRecord(parsed)) {
-      return cloneGraph(EMPTY_GRAPH);
+      return null;
     }
 
     const { nodes, edges } = parsed;
     if (!Array.isArray(nodes) || !Array.isArray(edges)) {
-      return cloneGraph(EMPTY_GRAPH);
+      return null;
     }
 
     const rawEdges = edges.filter(isNodeEdge);
@@ -658,7 +663,7 @@ export function deserializeNodeGraph(serialized?: string | null): NodeGraph {
       .filter((node): node is GraphNode => node !== null);
 
     if (hydratedNodes.length === 0) {
-      return cloneGraph(EMPTY_GRAPH);
+      return nodes.length === 0 && edges.length === 0 ? cloneGraph(EMPTY_GRAPH) : null;
     }
 
     const nodeById = new Map(hydratedNodes.map((node) => [node.id, node]));
@@ -689,6 +694,6 @@ export function deserializeNodeGraph(serialized?: string | null): NodeGraph {
       ...(codeDrafts.length > 0 ? { codeDrafts } : {}),
     });
   } catch {
-    return cloneGraph(EMPTY_GRAPH);
+    return null;
   }
 }

@@ -60,7 +60,7 @@ import {
   type NodeGraph,
   type NodeType,
 } from "../../core/nodegraph/nodeTypes";
-import { NODE_DEFS, clonePorts, deserializeNodeGraph } from "../../core/nodegraph/nodeDefinitions";
+import { NODE_DEFS, clonePorts, deserializeNodeGraph, tryDeserializeNodeGraph } from "../../core/nodegraph/nodeDefinitions";
 import {
   INPUT_MODE_HELP,
   MEGADRIVE_INPUT_BUTTONS,
@@ -2432,6 +2432,9 @@ export default function NodeGraphEditor() {
     selectedEntityId && !selectedEntityId.startsWith("layer::")
       ? activeScene?.entities.find((entity) => entity.entity_id === selectedEntityId) ?? null
       : null;
+  const referenceKey = selectedEntity?.components.logic?.graph_ref
+    ? JSON.stringify([activeProjectDir, activeScene?.scene_id, selectedEntity.entity_id, selectedEntity.components.logic.graph_ref])
+    : null;
   const [loadedReference, setLoadedReference] = useState<string | null>(null);
   const [graph, setGraphState] = useState<NodeGraph>(() => cloneGraph(EMPTY_GRAPH));
   const currentGraphRef = useRef(graph);
@@ -2559,11 +2562,12 @@ export default function NodeGraphEditor() {
     if (hydratedEntityIdRef.current !== null && hydratedEntityIdRef.current !== entityId) {
       pendingCommitRef.current?.();
     }
-    const resetFromGraph = (nextGraph: NodeGraph) => {
+    const resetFromGraph = (parsed: NodeGraph | null) => {
       if (cancelled) {
         return;
       }
-      setLoadedReference(nextGraph.nodes.length ? entityId : null);
+      setLoadedReference(parsed ? referenceKey : null);
+      const nextGraph = parsed ?? cloneGraph(EMPTY_GRAPH);
       // A scene change (e.g. another panel's autosave) re-runs this hydration, possibly
       // asynchronously. It must not overwrite local edits of the same entity that the
       // debounced autosave has not persisted yet.
@@ -2618,8 +2622,8 @@ export default function NodeGraphEditor() {
       lastPersistedGraphRef.current = serializeNodeGraph(nextGraph);
     };
     const entityGraph = selectedEntity?.components.logic?.graph;
-    const parsedGraph = deserializeNodeGraph(entityGraph);
-    if (parsedGraph.nodes.length > 0 || !selectedEntity?.components.logic?.graph_ref) {
+    const parsedGraph = tryDeserializeNodeGraph(entityGraph);
+    if (parsedGraph || !selectedEntity?.components.logic?.graph_ref) {
       resetFromGraph(parsedGraph);
       return () => {
         cancelled = true;
@@ -2642,7 +2646,7 @@ export default function NodeGraphEditor() {
         const resolvedEntity = resolvedScene?.entities.find(
           (entity) => entity.entity_id === selectedEntity.entity_id
         );
-        const hydrated = deserializeNodeGraph(resolvedEntity?.components.logic?.graph);
+        const hydrated = tryDeserializeNodeGraph(resolvedEntity?.components.logic?.graph);
         resetFromGraph(hydrated);
       } catch {
         resetFromGraph(parsedGraph);
@@ -2651,7 +2655,7 @@ export default function NodeGraphEditor() {
     return () => {
       cancelled = true;
     };
-  }, [activeProjectDir, activeSceneSource, selectedEntity]);
+  }, [activeProjectDir, activeSceneSource, referenceKey, selectedEntity]);
 
   useEffect(() => {
     let previous = { width: 0, height: 0 };
@@ -3221,7 +3225,7 @@ export default function NodeGraphEditor() {
 
   // ── Add node from palette ──────────────────────────────────────────────────
   const catalogId = useId();
-  const referencePending = !!selectedEntity?.components.logic?.graph_ref && loadedReference !== selectedEntity.entity_id;
+  const referencePending = referenceKey !== null && loadedReference !== referenceKey;
   const composerBlock = fixedRound ? "O compilador usa a sequência de combate da receita SMS."
     : activeTarget !== "megadrive" ? "O Compositor de eventos está disponível no Mega Drive."
     : isRecoveredRegionGraph(graph) ? "O Compositor exige um comportamento autoral."
@@ -4094,7 +4098,7 @@ export default function NodeGraphEditor() {
             style={{ maxWidth: `calc(100% - ${selectedEntity && contextOpen ? 304 : 16}px)` }}
             onMouseDown={(event) => event.stopPropagation()}
           >
-            <GraphScopeChip entityId={selectedEntity.entity_id} hydrated={graph.nodes.length > 0 || !selectedEntity.components.logic?.graph_ref} />
+            <GraphScopeChip entityId={selectedEntity.entity_id} hydrated={!referencePending} />
             <button type="button" aria-expanded={paletteOpen} onClick={() => { setPaletteOpen((open) => !open); if (window.innerWidth < 1100) setContextOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Catálogo de nós</button>
             <button type="button" aria-expanded={contextOpen} data-testid="nodegraph-toggle-context" disabled={fixedRound} title={fixedRound ? "O round possui comportamento fixo." : undefined} onClick={() => { setContextOpen((open) => !open); if (window.innerWidth < 1100) setPaletteOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Comportamentos</button>
             <button type="button" data-testid="nodegraph-open-composer" aria-disabled={!!composerBlock}
