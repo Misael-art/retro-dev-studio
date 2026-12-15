@@ -2143,6 +2143,11 @@ export default function InspectorPanel({ round }: {
                         >
                           Editar tilemap no viewport
                         </button>
+                        {activeTarget === "megadrive" && <button type="button" className="rds-authoring-button"
+                          data-testid="tilemap-open-effects"
+                          onClick={() => useEditorStore.getState().openStudioEditor({
+                            focus: { task: "effects", entityId: entity.entity_id },
+                          })}>Abrir fundo em Efeitos</button>}
                       </div>
                       <div className="flex flex-col gap-2">
                         <button

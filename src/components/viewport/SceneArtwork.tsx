@@ -16,8 +16,12 @@ type ArtworkImage = {
 };
 
 /** Read-only artwork: the same decoder/cells as ViewportPanel, without editor gizmos. */
-export default function SceneArtwork({ scene, project, target, probe, camera }: {
+export default function SceneArtwork({ scene, project, target, probe, camera, scroll }: {
   scene: Scene; project: string; target: StudioVideoTarget; probe?: { id: string; x: number; y: number };
+  scroll?: {
+    entityId: string; width: number; planeWidth: number; planeHeight: number;
+    y: number; bands: { top: number; height: number; x: number }[];
+  };
   camera?: { x: number; y: number; ratios: { entity_id: string; ratio_x: number; ratio_y: number }[] };
 }) {
   const [assets, setAssets] = useState<Record<string, ViewportAssetCacheEntry>>({});
@@ -70,12 +74,38 @@ export default function SceneArtwork({ scene, project, target, probe, camera }: 
       const x = position.x + (camera && ratio ? camera.x * (100 - ratio.ratio_x) / 100 : 0);
       const y = position.y + (camera && ratio ? camera.y * (100 - ratio.ratio_y) / 100 : 0);
       const clip = `${artworkId}-${index}`;
-      return href ? <g key={`${entity.entity_id}:${rank ?? "default"}`} transform={`translate(${x} ${y})`}>
+      const image = href && <>
         {band ? <clipPath id={clip}>
           {band.map((area) => <rect key={`${area.x}:${area.y}`} x={area.x * 8} y={area.y * 8} width={area.width * 8} height={area.height * 8} />)}
         </clipPath> : null}
         <image href={href} width={width} height={height} preserveAspectRatio="none" clipPath={band ? `url(#${clip})` : undefined} style={{ imageRendering: "pixelated" }}><title>{getEntityDisplayName(entity)}</title></image>
-      </g>
+      </>;
+      const key = entity.entity_id + ":" + (rank ?? "default");
+      if (href && scroll?.entityId === entity.entity_id && entity.components.tilemap) {
+        // Repeat the painted map up to the VDP plane boundary, then wrap the plane.
+        // Each strip clips the same image, retaining its original priority pass.
+        const tile = clip + "-tile", plane = clip + "-plane";
+        const { planeWidth, planeHeight } = scroll;
+        return <g key={key} data-scroll-entity={entity.entity_id}>
+          <defs>
+            <pattern id={tile} patternUnits="userSpaceOnUse" width={width} height={height}>
+              {image}
+            </pattern>
+            <pattern id={plane} patternUnits="userSpaceOnUse" width={planeWidth} height={planeHeight}>
+              <rect width={x || y ? width : planeWidth} height={x || y ? height : planeHeight}
+                fill={"url(#" + tile + ")"} transform={`translate(${x} ${y})`} />
+            </pattern>
+          </defs>
+          {scroll.bands.map(band => (
+            <svg key={band.top} y={band.top} width={scroll.width} height={band.height} overflow="hidden">
+              <rect x={-planeWidth} y={-planeHeight} width={scroll.width + 2 * planeWidth}
+                height={band.height + 2 * planeHeight} fill={"url(#" + plane + ")"}
+                transform={"translate(" + (band.x % planeWidth) + " " + ((scroll.y - band.top) % planeHeight) + ")"} />
+            </svg>
+          ))}
+        </g>;
+      }
+      return href ? <g key={key} transform={`translate(${x} ${y})`}>{image}</g>
         : <g key={entity.entity_id}><rect x={x} y={y} width={width} height={height} fill="none" stroke="currentColor" strokeDasharray="2 2"/><text x={x + 2} y={y + 12} fontSize="10" fill="currentColor">{getEntityDisplayName(entity)} · {["loaded","error","missing"].includes(assets[entity.components.tilemap?.tileset ?? entity.components.sprite!.asset]?.status ?? "loading") ? "imagem indisponível nesta prévia; veja no editor" : "carregando arte"}</text></g>;
     })}
   </g>;

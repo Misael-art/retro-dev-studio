@@ -112,6 +112,9 @@ pub const RETROFX_WAVE_LINES: u16 = 224;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct RetroFXConfig {
+    /// Stable tilemap identity. Older projects use BG_A.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll_entity_id: Option<String>,
     #[serde(default)]
     pub parallax_layers: Vec<RetroFXParallaxLayer>,
     #[serde(default)]

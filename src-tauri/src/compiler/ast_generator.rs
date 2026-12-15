@@ -66,6 +66,9 @@ pub enum AstNode {
     SetupRasterEffect {
         lines: Vec<RasterLineConfig>,
     },
+    BindRetroFxPlane {
+        plane: &'static str,
+    },
     SetupWaveBand {
         wave: crate::ugdm::entities::RetroFXWaveBand,
         plane: &'static str,
@@ -1093,6 +1096,9 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
     );
     let logic_output = collect_logic_output(scene, &logic_runtime_entities);
     nodes.extend(logic_output.setup_nodes.iter().cloned());
+    if let Ok(Some(plane)) = super::platform_support::retrofx_scroll_plane(&project.target, scene) {
+        nodes.push(AstNode::BindRetroFxPlane { plane });
+    }
     if let Ok(Some(compiled)) = super::platform_support::compile_wave_band(&project.target, scene) {
         nodes.push(AstNode::SetupWaveBand {
             wave: compiled.settings.clone(),
@@ -5509,7 +5515,7 @@ mod tests {
             settings: Default::default(),
             template_metadata: None,
         };
-        let scene = Scene {
+        let mut scene = Scene {
             scene_id: "main".to_string(),
             schema_version: Some(crate::ugdm::entities::CURRENT_SCHEMA_VERSION.to_string()),
             display_name: Some("Main".to_string()),
@@ -5517,6 +5523,7 @@ mod tests {
             entities: Vec::new(),
             palettes: Vec::new(),
             retrofx: Some(crate::ugdm::entities::RetroFXConfig {
+                scroll_entity_id: None,
                 parallax_layers: vec![
                     crate::ugdm::entities::RetroFXParallaxLayer {
                         id: "p1".to_string(),
@@ -5591,6 +5598,32 @@ mod tests {
                     && lines[0].scanline == 128
                     && lines[1].scanline == 223
         )));
+
+        let emit = |scene: &Scene| {
+            crate::compiler::sgdk_emitter::emit_sgdk(&generate_ast(&project, scene), "FX").main_c
+        };
+        assert!(emit(&scene).contains("VDP_setHorizontalScrollLine(BG_A,"));
+        scene.entities.push(
+            serde_json::from_value(serde_json::json!({
+                "entity_id": "sky", "transform": {"x": 0, "y": 0},
+                "components": {"tilemap": {"tileset": "assets/sky.ppm", "map_width": 40,
+                    "map_height": 28, "scroll_x": 0, "scroll_y": 0}}
+            }))
+            .unwrap(),
+        );
+        scene.retrofx.as_mut().unwrap().scroll_entity_id = Some("sky".into());
+        let linked = emit(&scene);
+        assert!(linked.contains("VDP_setHorizontalScrollLine(BG_B,"));
+        assert!(linked.contains("VDP_setVerticalScroll(BG_B, retro_parallax_offset_0_y"));
+        assert!(linked.contains("VDP_getPlaneAddress(BG_B, 40, row)"));
+        scene.entities[0].components.tilemap.as_mut().unwrap().plane = Some("BG_A".into());
+        assert!(emit(&scene).contains("VDP_setHorizontalScrollLine(BG_A,"));
+        scene.entities[0].entity_id = "different".into();
+        assert!(
+            crate::compiler::platform_support::scene_support_issues("megadrive", &scene)
+                .iter()
+                .any(|issue| issue.node_type == "retrofx_scroll")
+        );
     }
 
     #[test]

@@ -53,6 +53,9 @@ pub fn scene_support_issues(target: &str, scene: &Scene) -> Vec<LogicSupportIssu
     issues.extend(tilemap_plane_issues(target, scene));
     issues.extend(crushed_condition_issues(target, scene));
     issues.extend(sprite_priority_issues(target, scene));
+    if let Err(issue) = retrofx_scroll_plane(target, scene) {
+        issues.push(issue);
+    }
     if let Err(issue) = compile_wave_band(target, scene) {
         issues.push(issue);
     }
@@ -243,7 +246,7 @@ pub fn effective_tilemap_plane(index: usize, plane: Option<&str>) -> &str {
     })
 }
 
-fn wave_plane(scene: &Scene, entity_id: &str) -> Option<&'static str> {
+fn scroll_plane(scene: &Scene, entity_id: &str) -> Option<&'static str> {
     let (index, tilemap) = scene
         .entities
         .iter()
@@ -257,6 +260,33 @@ fn wave_plane(scene: &Scene, entity_id: &str) -> Option<&'static str> {
         "BG_B" => Some("BG_B"),
         _ => None,
     }
+}
+
+pub(super) fn retrofx_scroll_plane(
+    target: &str,
+    scene: &Scene,
+) -> Result<Option<&'static str>, LogicSupportIssue> {
+    let Some(fx) = &scene.retrofx else {
+        return Ok(None);
+    };
+    let Some(id) = &fx.scroll_entity_id else {
+        return Ok(None);
+    };
+    if target != "megadrive"
+        || !(fx.parallax_layers.iter().any(|l| l.enabled)
+            || fx.raster_lines.iter().any(|l| l.enabled))
+    {
+        return Ok(None);
+    }
+    scroll_plane(scene, id)
+        .map(Some)
+        .ok_or_else(|| LogicSupportIssue {
+            platform: target.to_string(),
+            entity_id: id.clone(),
+            node_id: "retrofx-scroll".into(),
+            node_type: "retrofx_scroll".into(),
+            reason: "Fundo indisponível. Escolha um mapa do Plano A ou B em Efeitos.".into(),
+        })
 }
 
 pub struct CompiledWaveBand<'scene> {
@@ -284,7 +314,7 @@ pub fn compile_wave_band<'scene>(
     if target != "megadrive" {
         return Err(refuse("Ondular só usa o scroll por linha do Mega Drive"));
     }
-    let plane = wave_plane(scene, &wave.entity_id)
+    let plane = scroll_plane(scene, &wave.entity_id)
         .ok_or_else(|| refuse("escolha um tilemap residente no Plano A ou B"))?;
     if wave.first_line > wave.last_line
         || wave.last_line >= crate::ugdm::entities::RETROFX_WAVE_LINES

@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { sceneScroll } from "./sceneScroll";
 import RetroFXDesigner from "./RetroFXDesigner";
 import { useEditorStore } from "../../core/store/editorStore";
 
@@ -150,6 +151,51 @@ describe("RetroFXDesigner", () => {
       writable: true,
       value: originalCancelAnimationFrame,
     });
+  });
+
+  it("combina faixas, Y global e raster na linha exata emitida pelo Mega Drive", () => {
+    const scene = useEditorStore.getState().activeScene!;
+    const config = structuredClone(scene.retrofx!);
+    config.parallax_layers[0].speed_y = -2;
+    config.parallax_layers[1].enabled = false;
+    config.raster_lines.push({ id: "soma", enabled: true, scanline: 128, offset_x: 1 });
+    const scroll = sceneScroll(scene, config, "mapa", { width: 320, height: 224 }, 10);
+    expect(scroll.y).toBe(20);
+    expect(scroll.bands).toEqual([
+      { top: 0, height: 112, x: -10 },
+      { top: 112, height: 16, x: -50 },
+      { top: 128, height: 1, x: -45 },
+      { top: 129, height: 95, x: -50 },
+    ]);
+  });
+
+  it("vincula o fundo herdado do jogo de plataforma sem materializar o prefab", async () => {
+    const source = { ...useEditorStore.getState().activeSceneSource!, retrofx: null,
+      entities: [{ entity_id: "reference_tilemap", display_name: "Ground and Tilemap",
+        prefab: "reference_tilemap.json", transform: { x: 0, y: 0 }, components: {} }] };
+    const map = { ...source.entities[0], components: { tilemap: {
+      tileset: "assets/tilesets/reference_level.ppm", map_width: 40, map_height: 28,
+    } } };
+    await act(async () => {
+      useEditorStore.setState({ activeSceneSource: source, activeScene: { ...source, entities: [map] }, selectedEntityId: "player" });
+      await flush();
+    });
+    expect(container.textContent).toContain("Ground and Tilemap");
+    expect(container.textContent).toContain("Plano B");
+    expect(container.querySelector('[data-testid="configure-camera"]')).toBeTruthy();
+    expect(container.querySelector('svg[data-testid="retrofx-scene"]')).toBeTruthy();
+    await act(async () => findButton(container, "Animar o céu").click());
+    expect(useEditorStore.getState().activeSceneSource?.retrofx).toBeNull();
+    await act(async () => { findButton(container, "Salvar RetroFX").click(); await flush(); });
+    const saved = useEditorStore.getState().activeSceneSource!;
+    expect(saved.retrofx?.scroll_entity_id).toBe(map.entity_id);
+    expect(saved.retrofx?.parallax_layers.map(l => l.speed_x)).toEqual([1, 0]);
+    expect(saved.entities).toEqual(source.entities);
+    await act(async () => findButton(container, "Ver em Construir").click());
+    expect(useEditorStore.getState()).toMatchObject({ activeViewportTab: "scene", selectedEntityId: map.entity_id });
+    await act(async () => useEditorStore.setState({ activeScene: { ...saved, entities: [{ ...map, entity_id: "outro" }] } }));
+    expect(container.textContent).toContain("Fundo indisponível");
+    expect(findButton(container, "Salvar RetroFX").disabled).toBe(true);
   });
 
   it("renders the visual-first parallax workspace with pedagogical labels", () => {

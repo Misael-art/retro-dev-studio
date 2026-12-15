@@ -24510,6 +24510,7 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
             .expect("create canonical project");
         let mut scene = canonical_scene(DEFAULT_SCENE_ID, Some("Main Scene".to_string()));
         scene.retrofx = Some(RetroFXConfig {
+            scroll_entity_id: Some("plano".into()),
             parallax_layers: vec![RetroFXParallaxLayer {
                 id: "p0".to_string(),
                 name: "BG1".to_string(),

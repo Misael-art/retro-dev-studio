@@ -524,6 +524,7 @@ fn refusal(node: &AstNode) -> String {
         AstNode::SurfaceMaterials { .. } => "surface_materials",
         AstNode::SetupParallax { .. } => "effect_parallax",
         AstNode::SetupRasterEffect { .. } => "effect_raster",
+        AstNode::BindRetroFxPlane { .. } => "retrofx_scroll",
         AstNode::SetupWaveBand { .. } => "retrofx_wave",
         AstNode::InitAudio { .. } => "audio",
         AstNode::PlayBgm { .. } => "bgm",

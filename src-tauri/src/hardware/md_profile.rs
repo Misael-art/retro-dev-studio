@@ -516,7 +516,12 @@ fn analyze_md_vram(
         }
     }
     .saturating_add(
-        if scene.retrofx.as_ref().is_some_and(|fx| fx.wave.is_some()) {
+        if scene.retrofx.as_ref().is_some_and(|fx| {
+            fx.wave.is_some()
+                || (fx.scroll_entity_id.is_some()
+                    && (fx.parallax_layers.iter().any(|l| l.enabled)
+                        || fx.raster_lines.iter().any(|l| l.enabled)))
+        }) {
             video.height * 4
         } else {
             0

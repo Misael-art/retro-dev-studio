@@ -1,11 +1,17 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Icon from "../common/Icon";
 import { usePreviewPlayback } from "../common/usePreviewPlayback";
-import { studioVideoModes } from "../../core/studioVideoMode";
+import { studioFrame, studioVideoModes } from "../../core/studioVideoMode";
 import { nodeTranslationReason } from "../../core/nodegraph/nodeEngine";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { useEditorStore } from "../../core/store/editorStore";
-import WaveBandEditor from "./WaveBandEditor";
+import { getEntityDisplayName } from "../../core/entityDisplay";
+import { activeVisualCamera } from "../../core/cameraWorkflow";
+import { entityEditLock, entityLockScopeKey, resolvedTilemapPlanes } from "../../core/sceneComposition";
+import CameraConfigurator from "../inspector/CameraConfigurator";
+import SceneArtwork from "../viewport/SceneArtwork";
+import { sceneScroll } from "./sceneScroll";
+import WaveBandEditor, { wavePreviewTick } from "./WaveBandEditor";
 import type {
   RetroFXConfig,
   RetroFXParallaxLayer,
@@ -101,6 +107,7 @@ function normalizeLayerName(name: string, index: number): string {
 
 function cloneRetroFXConfig(config?: RetroFXConfig | null): RetroFXConfig {
   return structuredClone({
+    scroll_entity_id: config?.scroll_entity_id ?? null,
     parallax_layers:
       config?.parallax_layers?.map((layer, index) => ({
         ...layer,
@@ -112,6 +119,7 @@ function cloneRetroFXConfig(config?: RetroFXConfig | null): RetroFXConfig {
 
 function serializeRetroFXConfig(config: RetroFXConfig): string {
   return JSON.stringify({
+    scroll_entity_id: config.scroll_entity_id ?? null,
     parallax_layers: config.parallax_layers.map((layer, index) => ({
       ...layer,
       name: normalizeLayerName(layer.name, index),
@@ -510,7 +518,30 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
     parallax.find((layer) => layer.id === selectedLayerId) ?? parallax[0] ?? null;
   const enabledParallaxCount = activeScene?.retrofx?.parallax_layers?.filter(layer => layer.enabled).length ?? 0;
   const enabledRasterCount = activeScene?.retrofx?.raster_lines?.filter(line => line.enabled).length ?? 0;
+  const [boundId, setBoundId] = useState(activeScene?.retrofx?.scroll_entity_id ?? null);
+  const [original, setOriginal] = useState(false);
+  const selected = useEditorStore(state => state.selectedEntityId);
+  const fps = useEditorStore(state => state.projectFps);
+  const width = useEditorStore(state => state.megadriveVideoWidth);
+  const height = useEditorStore(state => state.megadriveVideoHeight);
+  const locks = useEditorStore(state => state.lockedEntityIdsByScene[entityLockScopeKey(activeProjectDir, activeScenePath)]);
+  const frame = studioFrame(target, width, height);
+  const md = target === "megadrive" && !example;
+  const maps = md ? resolvedTilemapPlanes(activeScene?.entities ?? []).filter(m => m.plane !== "WINDOW") : [];
+  const legacy = !boundId && !!(activeScene?.retrofx?.parallax_layers.length || activeScene?.retrofx?.raster_lines.length);
+  const chosen = boundId ? maps.find(m => m.entityId === boundId)
+    : legacy ? maps.find(m => m.plane === "BG_A")
+    : maps.find(m => m.entityId === selected) ?? maps.find(m => m.plane === "BG_B") ?? maps[0];
+  const background = activeScene?.entities.find(entity => entity.entity_id === chosen?.entityId);
+  const unavailable = md && !!boundId && !chosen;
+  const locked = !!chosen && entityEditLock(chosen.entityId, activeScene?.layers, locks ?? []).locked;
+  const hidden = chosen && activeScene?.layers?.some(layer => !layer.visible && layer.entity_ids.includes(chosen.entityId));
+  const enabled = parallax.filter(layer => layer.enabled);
+  const hasEffect = enabled.length > 0 || raster.some(line => line.enabled);
+  const busy = md && activeScene && hasEffect && (activeScene.retrofx?.wave ? "Ondular" : activeVisualCamera(activeScene) ? "A câmera visual" : null);
+  const blocked = unavailable || locked || !!busy;
   const currentRetroFX: RetroFXConfig = {
+    ...(boundId ? { scroll_entity_id: boundId } : {}),
     parallax_layers: parallax,
     raster_lines: raster,
   };
@@ -527,6 +558,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
     const config = JSON.parse(local?.draft ?? sceneSettings) as RetroFXConfig;
     setLoaded({ scene: sceneSettings, base: local && local.draft !== sceneSettings ? local.base : sceneSettings });
     setExample(false);
+    setBoundId(config.scroll_entity_id ?? null);
     setParallax(config.parallax_layers);
     setRaster(config.raster_lines);
   }, [sceneKey, sceneSettings]);
@@ -550,8 +582,32 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
   function cancelDraft() {
     setLoaded({ scene: sceneSettings, base: sceneSettings });
     setExample(false);
+    setBoundId(persistedRetroFX.scroll_entity_id ?? null);
     setParallax(persistedRetroFX.parallax_layers);
     setRaster(persistedRetroFX.raster_lines);
+  }
+
+  const preview = md && activeScene && activeProjectDir && (maps.length || unavailable) ? (
+    <svg data-testid="retrofx-scene" role="img" aria-label={"Prévia de " + (activeScene.display_name ?? activeScene.scene_id)}
+      className="mx-auto w-full rounded-lg bg-[var(--rds-surface-inset)]"
+      style={{ aspectRatio: frame.width / frame.height, maxHeight: "50vh", minHeight: 160 }}
+      viewBox={`0 0 ${frame.width} ${frame.height}`}>
+      <SceneArtwork scene={activeScene} project={activeProjectDir} target={target}
+        scroll={chosen && hasEffect && !original
+          ? sceneScroll(activeScene, currentRetroFX, chosen.entityId, frame, wavePreviewTick(previewTime, fps))
+          : undefined} />
+    </svg>
+  ) : null;
+
+  function animateSky() {
+    if (!chosen || parallax.length || locked) return;
+    setBoundId(chosen.entityId);
+    const sky = { id: newId([]), name: "Céu", speed_x: 1, speed_y: 0, enabled: true };
+    setParallax([sky, { ...sky, id: newId([sky.id]), name: "Chão", speed_x: 0 }]);
+    setSelectedLayerId(sky.id);
+    setOriginal(false);
+    setPreviewTime(0);
+    setPreviewPlaying(true);
   }
 
   const plan = <RetroFXBuildPlanCard scenePath={activeScenePath} example={example} failed={failed}
@@ -566,7 +622,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
   }, [parallax, selectedLayerId]);
 
   useEffect(() => {
-    if (!previewPlaying || activeTab !== "parallax") {
+    if (!previewPlaying || activeTab === "wave" || (activeTab === "raster" && !md) || (md && !hasEffect)) {
       previewLastTimeRef.current = null;
       return;
     }
@@ -586,7 +642,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
     return () => {
       cancelAnimationFrame(rafId);
     };
-  }, [activeTab, previewPlaying]);
+  }, [activeTab, previewPlaying, md, hasEffect]);
 
   function updateParallax(id: string, patch: Partial<RetroFXParallaxLayer>) {
     setParallax((items) => items.map((item) => (item.id === id ? { ...item, ...patch } : item)));
@@ -610,6 +666,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
   }
 
   function addParallax() {
+    if (chosen && !legacy) setBoundId(chosen.entityId);
     setParallax((items) => {
       const nextItems = [
         ...items,
@@ -635,6 +692,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
   }
 
   function addRaster() {
+    if (chosen && !legacy) setBoundId(chosen.entityId);
     setRaster((items) => [
       ...items,
       { id: newId(items.map((item) => item.id)), scanline: 100, offset_x: 2, enabled: true },
@@ -647,7 +705,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
 
   async function applyFX() {
     const state = useEditorStore.getState();
-    if (saving || example || conflict || !activeScene || !activeProjectDir || state.pendingHistorySnapshot
+    if (saving || example || conflict || blocked || !activeScene || !activeProjectDir || state.pendingHistorySnapshot
         || state.activeScene !== activeScene || state.activeProjectDir !== activeProjectDir
         || state.activeScenePath !== activeScenePath) return;
     setSaving(true);
@@ -710,6 +768,29 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
         {conflict && <span role="alert">A configuração da cena mudou. O rascunho foi preservado. Cancele o rascunho para usar a versão da cena.</span>}
         {waveReason && <span id="retrofx-wave-reason">{waveReason}</span>}
         {activeTab !== "wave" && <>
+          {preview && activeScene && <>
+            <strong>{activeScene.display_name || activeScene.scene_id}</strong>
+            <label className="flex items-center gap-2">Fundo
+              <select data-testid="retrofx-background" aria-label="Fundo de Construir" value={chosen?.entityId ?? ""}
+                className="max-w-64 rounded border border-[var(--rds-border-default)] bg-[var(--rds-surface-inset)] p-1"
+                onChange={event => { setBoundId(event.target.value); setOriginal(false); }}>
+                {!chosen && <option value="" disabled>Escolha o mapa</option>}
+                {maps.map(map => <option value={map.entityId} key={map.entityId}>
+                  {getEntityDisplayName(activeScene.entities.find(entity => entity.entity_id === map.entityId)!)} · Plano {map.plane.slice(-1)}
+                </option>)}
+              </select>
+            </label>
+            {background && <button type="button" data-testid="retrofx-open-scene" className="rds-authoring-button" onClick={() =>
+              useEditorStore.getState().openStudioEditor({ focus: { task: "scene", entityId: background.entity_id } })
+            }>Ver em Construir</button>}
+            {legacy && <span>Configuração antiga no Plano A. Escolha o fundo para mudar o destino.</span>}
+            {unavailable && <span role="alert">Fundo indisponível. Selecione outro mapa do Plano A ou B.</span>}
+            {locked && <span role="alert">Desbloqueie o fundo em Construir para salvar.</span>}
+            {hidden && <span role="status">O fundo está oculto em Construir.</span>}
+            {hasEffect && chosen && <button type="button" className="rds-authoring-button" aria-pressed={original}
+              onClick={() => setOriginal(!original)}>{original ? "Ver efeito" : "Ver original"}</button>}
+          </>}
+          {busy && <span role="alert">{busy} já controla a rolagem. Desative esse efeito ou desligue as faixas antes de salvar.</span>}
           <span role="status">{example ? "Simulação · exemplo" : hasUnsavedChanges ? "Simulação · rascunho" : "Simulação"}
             {failed && " · Falha ao salvar. Tente novamente."}</span>
           {!example && !hasUnsavedChanges && !parallax.length && !raster.length &&
@@ -718,7 +799,13 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
               setParallax(structuredClone(DEFAULT_PARALLAX));
               setRaster(structuredClone(DEFAULT_RASTER));
             }}>Simular exemplo</button>}
-          {example && <button type="button" className="rds-authoring-button" onClick={() => setExample(false)}>Usar como rascunho</button>}
+          {example && <button type="button" className="rds-authoring-button" onClick={() => {
+            if (target === "megadrive" && activeScene && !boundId) {
+              const available = resolvedTilemapPlanes(activeScene.entities).filter(m => m.plane !== "WINDOW");
+              setBoundId((available.find(m => m.entityId === selected) ?? available[0])?.entityId ?? null);
+            }
+            setExample(false);
+          }}>Usar como rascunho</button>}
           {(example || hasUnsavedChanges) && <button type="button" className="rds-authoring-button" onClick={cancelDraft}>Cancelar</button>}
         </>}
       </div>
@@ -728,15 +815,23 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
           <section className="flex min-h-0 flex-col overflow-hidden rounded-3xl border border-[#313244] bg-[linear-gradient(180deg,#111827,#0b1220)] shadow-[0_18px_50px_rgba(0,0,0,0.22)]">
             <div className="border-b border-[#1f2937] px-4 py-3">
               <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#7dd3fc]">
-                Editor visual de profundidade e movimento · Camadas
+                {preview ? "Paralaxe por faixas" : "Editor visual de profundidade e movimento · Camadas"}
               </div>
               <div className="mt-1 text-[12px] leading-5 text-[#94a3b8]">
-                Camadas mais distantes se movem mais devagar. Arraste ou use as setas. O topo da lista fica mais distante.
+                {preview ? "Cada camada ativa ocupa uma faixa do fundo. Arraste ou use as setas para mudar a ordem de cima para baixo."
+                  : "Camadas mais distantes se movem mais devagar. Arraste ou use as setas. O topo da lista fica mais distante."}
               </div>
             </div>
 
             <div ref={layerList} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+              {preview && !parallax.length && <div className="grid gap-2 text-xs leading-5">
+                <button type="button" className="rounded-xl bg-[#cba6f7] px-3 py-2 text-sm font-semibold text-[#111827] disabled:opacity-50"
+                  data-testid="retrofx-animate-sky" disabled={!chosen || locked || hidden} onClick={animateSky}>Animar o céu</button>
+                <p>Experimente mover a metade superior do fundo e manter a inferior parada. Ajuste a velocidade e clique em Salvar RetroFX.</p>
+              </div>}
               {parallax.map((layer, index) => {
+                const position = enabled.indexOf(layer);
+                const range = (i: number) => Math.floor(i * frame.height / enabled.length);
                 const role = getRoleDescriptor(index);
                 const depthPercent = getDepthPercent(index, Math.max(parallax.length, 1));
                 const isSelected = selectedLayer?.id === layer.id;
@@ -781,10 +876,10 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                               className="rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111827]"
                               style={{ backgroundColor: role.accent }}
                             >
-                              {role.label}
+                              {preview ? "Faixa " + (index + 1) : role.label}
                             </span>
                             <span className="text-[10px] uppercase tracking-[0.16em] text-[#64748b]">
-                              {role.subtitle}
+                              {preview ? position < 0 ? "Desligada" : `Linhas ${range(position)}–${range(position + 1) - 1}` : role.subtitle}
                             </span>
                           </span>
                           <span className="mt-1 block truncate text-sm font-semibold text-[#e5e7eb]">
@@ -839,14 +934,15 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                       <span className="rounded-full border border-[#313244] bg-[#11111b] px-2 py-1 font-mono text-[#cdd6f4]">
                         Y {layer.speed_y}
                       </span>
-                      <span className="text-[#64748b]">Profundidade {depthPercent}%</span>
+                      <span className="text-[#64748b]">{preview ? "px/quadro" : `Profundidade ${depthPercent}%`}</span>
                     </div>
 
                     <div className="mt-3 h-2 overflow-hidden rounded-full bg-[#11111b]">
                       <div
                         className="h-full rounded-full"
                         style={{
-                          width: `${Math.max(18, 100 - depthPercent)}%`,
+                          width: preview ? (layer.enabled ? 100 / enabled.length : 0) + "%" : `${Math.max(18, 100 - depthPercent)}%`,
+                          marginLeft: preview && layer.enabled ? 100 * position / enabled.length + "%" : undefined,
                           backgroundColor: role.accent,
                         }}
                       />
@@ -872,7 +968,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                     Prévia
                   </div>
                   <div className="mt-1 text-[12px] leading-5 text-[#94a3b8]">
-                    Observe a profundidade antes de salvar.
+                    {preview ? `${frame.width} × ${frame.height} · ${fps} fps · personagens no primeiro quadro` : "Observe a profundidade antes de salvar."}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -900,11 +996,11 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
             </div>
 
             <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4">
-              <ParallaxPreview
+              {preview ?? <ParallaxPreview
                 layers={parallax}
                 previewTime={previewTime}
                 playing={previewPlaying}
-              />
+              />}
 
               <div className="grid gap-3 lg:grid-cols-[1fr_240px]">
                 <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4">
@@ -912,7 +1008,10 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                     Como ler a prévia
                   </div>
                   <div className="mt-3 grid gap-3 text-[12px] leading-6 text-[#cdd6f4]">
-                    <p title="Velocidade X (Speed X) por quadro">
+                    {preview ? <>
+                      <p>X positivo move a faixa para a esquerda em pixels por quadro. Use zero para fixar o chão.</p>
+                      <p>O Mega Drive aplica o Y da primeira faixa ativa ao plano inteiro. Raster desloca linhas individuais.</p>
+                    </> : <><p title="Velocidade X (Speed X) por quadro">
                       Velocidade X controla o deslocamento horizontal da camada.
                     </p>
                     <p title="Velocidade Y (Speed Y) por quadro">
@@ -920,7 +1019,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                     </p>
                     <p>
                       Camadas mais distantes normalmente usam velocidades menores. Camadas próximas podem usar velocidades maiores para dar sensação de profundidade.
-                    </p>
+                    </p></>}
                   </div>
                 </div>
 
@@ -972,7 +1071,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                       </div>
                       <span className="rounded-full border border-[#313244] bg-[#11111b] px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#cdd6f4]">
                         {
-                          getRoleDescriptor(
+                          preview ? "Faixa " + (parallax.indexOf(selectedLayer) + 1) : getRoleDescriptor(
                             parallax.findIndex((layer) => layer.id === selectedLayer.id)
                           ).label
                         }
@@ -1009,7 +1108,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                   <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4">
                     <SpeedControl
                       label="Velocidade X"
-                      help="Movimento horizontal. Quanto maior a velocidade, mais próxima parece a camada."
+                      help={preview ? "Pixels por quadro. Um valor negativo move para a direita." : "Movimento horizontal. Quanto maior a velocidade, mais próxima parece a camada."}
                       value={selectedLayer.speed_x}
                       min={-12}
                       max={12}
@@ -1021,7 +1120,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                   <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4">
                     <SpeedControl
                       label="Velocidade Y"
-                      help="Movimento vertical. Use valores pequenos para deriva ou profundidade extra."
+                      help={preview ? "Só o Y da primeira faixa ativa move o plano inteiro." : "Movimento vertical. Use valores pequenos para deriva ou profundidade extra."}
                       value={selectedLayer.speed_y}
                       min={-12}
                       max={12}
@@ -1046,9 +1145,14 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                 </>
               ) : (
                 <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4 text-[12px] leading-6 text-[#94a3b8]">
-                  Selecione uma camada na lista para editar nome, visibilidade e velocidades.
+                  {preview ? "Comece com Animar o céu ou adicione uma camada para mover o fundo inteiro." : "Selecione uma camada na lista para editar nome, visibilidade e velocidades."}
                 </div>
               )}
+              {preview && <div className="rounded-xl border border-[var(--rds-border-default)] p-3 text-xs leading-5">
+                <strong className="block">Câmera e cutscenes</strong>
+                <p className="my-2">Para criar uma cutscene, escolha Sequência dirigida. Para acompanhar o jogador, ajuste a paralaxe por plano na câmera. Desligue e salve as faixas de paralaxe e raster antes de ativar a câmera visual.</p>
+                <CameraConfigurator />
+              </div>}
               {plan}
             </div>
 
@@ -1060,7 +1164,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                     ? "cursor-not-allowed bg-[#45475a] text-[#6c7086]"
                     : "bg-[#cba6f7] text-[#111827] hover:bg-[#b4a0e0]"
                 }`}
-                disabled={saving || example || conflict || !activeScene || !activeProjectDir || (!activeScene.retrofx && !hasUnsavedChanges)}
+                disabled={saving || example || conflict || blocked || !activeScene || !activeProjectDir || (!activeScene.retrofx && !hasUnsavedChanges)}
                 onClick={() => void applyFX()}
               >
                 {saving ? "Salvando..." : "Salvar RetroFX"}
@@ -1158,6 +1262,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
             <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#cba6f7]">
               Prévia de raster
             </div>
+            {preview}
             <RasterPreview lines={raster} />
               <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4 text-[12px] leading-6 text-[#94a3b8]">
                 Use scanlines para quebrar a imagem em faixas com offsets diferentes. O efeito continua experimental e serve como apoio visual rapido.
@@ -1170,7 +1275,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                   ? "cursor-not-allowed bg-[#45475a] text-[#6c7086]"
                   : "bg-[#cba6f7] text-[#111827] hover:bg-[#b4a0e0]"
               }`}
-              disabled={saving || example || conflict || !activeScene || !activeProjectDir || (!activeScene.retrofx && !hasUnsavedChanges)}
+              disabled={saving || example || conflict || blocked || !activeScene || !activeProjectDir || (!activeScene.retrofx && !hasUnsavedChanges)}
               onClick={() => void applyFX()}
             >
               {saving ? "Salvando..." : "Salvar RetroFX"}

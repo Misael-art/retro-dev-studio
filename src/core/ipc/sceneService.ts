@@ -431,6 +431,8 @@ export interface RetroFXWaveBand {
 }
 
 export interface RetroFXConfig {
+  /** Mega Drive. Ausente mantém o Plano A dos efeitos antigos. */
+  scroll_entity_id?: string | null;
   parallax_layers: RetroFXParallaxLayer[];
   raster_lines: RetroFXRasterLine[];
   wave?: RetroFXWaveBand | null;

@@ -204,6 +204,10 @@ fn build_main_c_inner(
     let tilemap_assets = collect_tilemap_assets(ast);
     let parallax_layers = collect_parallax_layers(ast);
     let raster_lines = collect_raster_lines(ast);
+    let linked_plane = ast.nodes.iter().find_map(|node| match node {
+        AstNode::BindRetroFxPlane { plane } => Some(*plane),
+        _ => None,
+    });
     let wave_band = ast.nodes.iter().find_map(|node| match node {
         AstNode::SetupWaveBand { wave, plane } => Some((wave, *plane)),
         _ => None,
@@ -634,7 +638,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
     }
     for node in &ast.nodes {
         match node {
-            AstNode::ConfigureCamera(_) => {},
+            AstNode::ConfigureCamera(_) | AstNode::BindRetroFxPlane { .. } => {},
             AstNode::SpriteSystemInit => {
                 if mode2_sprites {
                     out.push_str("    rds_mode2_init_sprites();\n    rds_residency_ready = TRUE;\n");
@@ -856,6 +860,11 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                             "    VDP_setTileMapXY({}, TILE_ATTR_FULL({}, {}, FALSE, FALSE, {}), {}, {});\n",
                             plane, tile_palette, cell_priority, tile, cell_x, cell_y
                         ));
+                    }
+                }
+                if linked_plane == Some(plane) && origin_x == 0 && origin_y == 0 {
+                    if let (Some(asset), Some(size)) = (asset, plane_size_for_tilemaps(&tilemap_assets, video)) {
+                        render_scroll_padding(&mut out, plane, asset, size);
                     }
                 }
                 if *scroll_x != 0 {
@@ -1090,7 +1099,21 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                         "        *rds_logic_recovery_oracle_flags = (logic_var_rom_d0_n ? 1 : 0) | (logic_var_rom_d0_z ? 2 : 0) | (logic_var_rom_d0_v ? 4 : 0) | (logic_var_rom_d0_c ? 8 : 0) | (logic_var_rom_d0_x ? 16 : 0);\n",
                     );
                 }
-                render_retrofx_frame(&mut out, &parallax_layers, &raster_lines, screen_height as usize, 8);
+                render_retrofx_frame(&mut out, &parallax_layers, &raster_lines, screen_height as usize, linked_plane, camera_follow);
+                if let Some(linked) = linked_plane {
+                    // HSCROLL_LINE is global. Preserve the other plane's base scroll on every line.
+                    let planes = resolved_tilemap_planes(ast);
+                    for (index, node) in ast.nodes.iter().filter(|node| matches!(node, AstNode::DrawTilemap { .. })).enumerate() {
+                        if let AstNode::DrawTilemap { scroll_x, .. } = node {
+                            let plane = planes[index];
+                            if plane == linked || plane == "WINDOW" { continue; }
+                            let base = if camera_follow { "-rds_camera_x".to_string() } else { scroll_x.to_string() };
+                            out.push_str(&format!("        for (u16 y = 0; y < {screen_height}; ++y) retro_hscroll_table[y] = {base};
+        VDP_setHorizontalScrollLine({plane}, 0, retro_hscroll_table, {screen_height}, DMA);
+"));
+                        }
+                    }
+                }
                 out.push_str(&super::mugen_runtime::render_ticks(ast, 8));
                 out.push_str(&render_palette_updates(8));
                 out.push_str(&super::hud_runtime::render_updates(
@@ -3199,18 +3222,58 @@ static void rds_wave_scroll(VDPPlane plane, s16 base) {{
     ));
 }
 
+// Extend the final name table once (after painting and priority overrides). A
+// 40x28 scene otherwise exposes 24 empty columns as its 64x32 plane scrolls.
+fn render_scroll_padding(out: &mut String, plane: &str, asset: &TilemapAsset, size: (u16, u16)) {
+    let (width, height) = (u32::from(size.0), u32::from(size.1));
+    let (mut x, mut y) = (asset.map_width, asset.map_height);
+    if x == 0 || y == 0 || x > width || y > height {
+        return;
+    }
+    while x < width {
+        let bytes = x.min(width - x) * 2;
+        out.push_str(&format!(
+            "    for (u16 row = 0; row < {y}; ++row) {{
+        VDP_waitDMACompletion();
+        DMA_doVRamCopy(VDP_getPlaneAddress({plane}, 0, row), VDP_getPlaneAddress({plane}, {x}, row), {bytes}, 1);
+    }}
+"
+        ));
+        x *= 2;
+    }
+    while y < height {
+        let bytes = y.min(height - y) * width * 2;
+        out.push_str(&format!(
+            "    VDP_waitDMACompletion();
+    DMA_doVRamCopy(VDP_getPlaneAddress({plane}, 0, 0), VDP_getPlaneAddress({plane}, 0, {y}), {bytes}, 1);
+"
+        ));
+        y *= 2;
+    }
+    out.push_str(
+        "    VDP_waitDMACompletion();
+    VDP_setAutoInc(2);
+",
+    );
+}
+
 fn render_retrofx_frame(
     out: &mut String,
     parallax_layers: &[ParallaxLayerConfig],
     raster_lines: &[RasterLineConfig],
     screen_height: usize,
-    indent: usize,
+    linked_plane: Option<&str>,
+    camera_follow: bool,
 ) {
     if parallax_layers.is_empty() && raster_lines.is_empty() {
         return;
     }
 
-    let indent_str = " ".repeat(indent);
+    let indent_str = "        ";
+    let plane = linked_plane.unwrap_or("BG_A");
+    let follow = linked_plane.is_some() && camera_follow;
+    let base_x = if follow { " - rds_camera_x" } else { "" };
+    let base_y = if follow { " + rds_camera_y" } else { "" };
     for (index, layer) in parallax_layers.iter().enumerate() {
         out.push_str(&format!(
             "{indent}retro_parallax_offset_{index}_x += {speed_x};\n",
@@ -3231,14 +3294,14 @@ fn render_retrofx_frame(
         indent = indent_str
     ));
     out.push_str(&format!(
-        "{indent}    retro_hscroll_table[retro_line] = 0;\n",
+        "{indent}    retro_hscroll_table[retro_line] = 0{base_x};\n",
         indent = indent_str
     ));
     for (index, _) in parallax_layers.iter().enumerate() {
         let start = (index * screen_height) / parallax_layers.len();
         let end = ((index + 1) * screen_height) / parallax_layers.len();
         out.push_str(&format!(
-            "{indent}    if (retro_line >= {start} && retro_line < {end}) retro_hscroll_table[retro_line] = -retro_parallax_offset_{index}_x;\n",
+            "{indent}    if (retro_line >= {start} && retro_line < {end}) retro_hscroll_table[retro_line] = -retro_parallax_offset_{index}_x{base_x};\n",
             indent = indent_str,
             start = start,
             end = end,
@@ -3257,7 +3320,7 @@ fn render_retrofx_frame(
     }
 
     out.push_str(&format!(
-        "{indent}VDP_setHorizontalScrollLine(BG_A, 0, retro_hscroll_table, {screen_height}, DMA);\n",
+        "{indent}VDP_setHorizontalScrollLine({plane}, 0, retro_hscroll_table, {screen_height}, DMA);\n",
         indent = indent_str
     ));
     if parallax_layers
@@ -3265,7 +3328,7 @@ fn render_retrofx_frame(
         .is_some_and(|layer| layer.speed_y != 0)
     {
         out.push_str(&format!(
-            "{indent}VDP_setVerticalScroll(BG_A, retro_parallax_offset_0_y);\n",
+            "{indent}VDP_setVerticalScroll({plane}, retro_parallax_offset_0_y{base_y});\n",
             indent = indent_str
         ));
     }

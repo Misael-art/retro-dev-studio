@@ -13522,6 +13522,28 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
   const reopenedIdleFps = await waitFor(async () => executeScript(sessionId, "return document.querySelector('[data-testid=\"inspector-anim-idle-fps\"]')?.value ?? false;"), 10000, "FPS do idle ausente apos reabrir.", 200);
   if (reopenedIdleFps !== "12") fail(`FPS do idle nao persistiu: ${reopenedIdleFps}`);
   addReportArtifact(report, await captureScreenshot(sessionId, `${artifactPrefix}-08-second-passage-reopened.png`), "passagens reabertas");
+  // Keep paint, pit, collision, animation and both passages in the same ROM.
+  await clickByTestId(sessionId, "workspace-rail-retrofx");
+  await waitFor(async () => executeScript(sessionId,
+    "return document.querySelector('[data-testid=retrofx-background]')?.value === 'reference_tilemap' && !!document.querySelector('[data-testid=retrofx-scene] image');"),
+    15000, "Efeitos não abriu o fundo da fase com o jogador selecionado.", 150);
+  await clickByTestId(sessionId, "retrofx-animate-sky");
+  await waitFor(async () => executeScript(sessionId,
+    "return document.querySelectorAll('[data-scroll-entity=reference_tilemap] > svg').length === 2;"),
+    10000, "A prévia não separou o céu do chão no mapa da fase.", 150);
+  addReportArtifact(report, await captureScreenshot(sessionId, artifactPrefix + "-retrofx.png"), "paralaxe no mapa da fase");
+  await clickByTestId(sessionId, "retrofx-save");
+  await waitFor(async () => {
+    const scene = JSON.parse(await readFile(path.join(createdState.activeProjectDir, "scenes", "main.json"), "utf8"));
+    return scene.retrofx?.scroll_entity_id === "reference_tilemap"
+      && scene.retrofx.parallax_layers.map(l => l.speed_x).join(",") === "1,0"
+      && JSON.stringify(scene.collision_map?.data) === JSON.stringify(savedCollision);
+  }, 15000, "A paralaxe não foi gravada no fundo com a colisão preservada.", 150);
+  await clickByTestId(sessionId, "retrofx-open-scene");
+  await waitFor(async () => {
+    const state = await readAutomationState(sessionId);
+    return state.activeWorkspace === "scene" && state.selectedEntityId === "reference_tilemap";
+  }, 10000, "Construir não voltou ao fundo da prévia.", 150);
   await clickByTestId(sessionId, "workspace-rail-game");
   const twoPassageBuild = await runBuildRunAndCollect(sessionId, "reference platformer two passages build", timeoutMs, report, artifactPrefix);
   const twoPassageRomPath = path.join(validationDir, `${artifactPrefix}-two-passages.rom`);
@@ -13552,6 +13574,10 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
     for (let y = y0; y < y0 + h; y += 1) hash.update(rgba.subarray((y * width + x0) * 4, (y * width + x0 + w) * 4));
     return hash.digest("hex");
   };
+  if (!(await readFile(twoPassageMainPath, "utf8")).includes("VDP_setHorizontalScrollLine(BG_B, 0, retro_hscroll_table")) {
+    fail("O emissor não vinculou a rolagem ao Plano B do mapa da fase.");
+  }
+  let lastObserved = null;
   const idleChanges = [];
   let lastIdle = null;
   let firstObserved = null;
@@ -13559,10 +13585,15 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
     await invokeCore("emulator_run_frames", { frames: 1 });
     const observed = (await invokeCore("emulator_observe")).value;
     firstObserved ??= observed;
+    lastObserved = observed;
     const idleHash = regionHash(observed, 32, 192, 16, 16);
     if (lastIdle !== null && idleHash !== lastIdle) idleChanges.push(frame);
     lastIdle = idleHash;
   }
+  const skyMoved = regionHash(firstObserved, 0, 40, 320, 64) !== regionHash(lastObserved, 0, 40, 320, 64);
+  const floorFixed = regionHash(firstObserved, 128, 208, 64, 16) === regionHash(lastObserved, 128, 208, 64, 16);
+  if (!skyMoved || !floorFixed) fail("A ROM precisa mover só o céu e manter o piso fixo.");
+  addReportStep(report, "retrofx_scene_to_rom", "passed", { skyMoved, floorFixed, plane: "BG_B" });
   const idleGaps = idleChanges.slice(1).map((frame, index) => frame - idleChanges[index]);
   if (idleChanges.length < 6 || !idleGaps.every((gap) => gap === 5)) {
     fail(`Animacao idle editada (12 fps) nao trocou a cada 5 frames na ROM: ${JSON.stringify(idleChanges)}`);
