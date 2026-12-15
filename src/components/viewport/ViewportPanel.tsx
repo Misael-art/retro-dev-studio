@@ -2605,7 +2605,7 @@ export default function ViewportPanel({
 
     function onKeyUp(event: KeyboardEvent) {
       if (event.code === "Space") {
-        event.preventDefault();
+        // WebKit activates a focused button on keyup. Pan already consumes its own keydown.
         setSpacePressed(false);
         if (panDragRef.current) {
           panDragRef.current = null;
