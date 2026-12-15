@@ -589,7 +589,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
 
   const preview = md && activeScene && activeProjectDir && (maps.length || unavailable) ? (
     <svg data-testid="retrofx-scene" role="img" aria-label={"Prévia de " + (activeScene.display_name ?? activeScene.scene_id)}
-      className="mx-auto w-full rounded-lg bg-[var(--rds-surface-inset)]"
+      className={`mx-auto block w-full shrink-0 rounded-lg bg-[var(--rds-surface-inset)] ${activeTab === "parallax" ? "h-full" : ""}`}
       style={{ aspectRatio: frame.width / frame.height, maxHeight: "50vh", minHeight: 160 }}
       viewBox={`0 0 ${frame.width} ${frame.height}`}>
       <SceneArtwork scene={activeScene} project={activeProjectDir} target={target}
@@ -995,14 +995,20 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
               </div>
             </div>
 
-            <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4">
-              {preview ?? <ParallaxPreview
+            <div className={preview
+              ? "flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
+              : "grid min-h-0 flex-1 gap-4 overflow-y-auto p-4"}>
+              {preview ? (
+                <div data-testid="retrofx-scene-frame" className="h-full max-h-[50vh] min-h-40 shrink-0">
+                  {preview}
+                </div>
+              ) : <ParallaxPreview
                 layers={parallax}
                 previewTime={previewTime}
                 playing={previewPlaying}
               />}
 
-              <div className="grid gap-3 lg:grid-cols-[1fr_240px]">
+              <div className="grid shrink-0 gap-3 lg:grid-cols-[1fr_240px]">
                 <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4">
                   <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#f9e2af]">
                     Como ler a prévia
@@ -1258,7 +1264,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
             </div>
           </section>
 
-          <section className="flex flex-col gap-3 overflow-hidden rounded-3xl border border-[#313244] bg-[linear-gradient(180deg,#111827,#0b1220)] p-4 shadow-[0_18px_50px_rgba(0,0,0,0.22)]">
+          <section className="flex min-h-0 flex-col gap-3 overflow-y-auto rounded-3xl border border-[#313244] bg-[linear-gradient(180deg,#111827,#0b1220)] p-4 shadow-[0_18px_50px_rgba(0,0,0,0.22)]">
             <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#cba6f7]">
               Prévia de raster
             </div>

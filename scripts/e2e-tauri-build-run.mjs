@@ -13531,6 +13531,15 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
   await waitFor(async () => executeScript(sessionId,
     "return document.querySelectorAll('[data-scroll-entity=reference_tilemap] > svg').length === 2;"),
     10000, "A prévia não separou o céu do chão no mapa da fase.", 150);
+  const wholeScene = await executeScript(sessionId, `
+    const frame = document.querySelector('[data-testid=retrofx-scene-frame]');
+    if (!frame) return false;
+    const scene = frame.querySelector('svg').getBoundingClientRect();
+    const panel = frame.parentElement.getBoundingClientRect();
+    const help = frame.nextElementSibling.getBoundingClientRect();
+    return scene.height >= 160 && scene.bottom <= panel.bottom + 1 && scene.bottom <= help.top;
+  `);
+  if (!wholeScene) fail("A prévia da fase está cortada ou coberta pelas instruções.");
   addReportArtifact(report, await captureScreenshot(sessionId, artifactPrefix + "-retrofx.png"), "paralaxe no mapa da fase");
   await clickByTestId(sessionId, "retrofx-save");
   await waitFor(async () => {
