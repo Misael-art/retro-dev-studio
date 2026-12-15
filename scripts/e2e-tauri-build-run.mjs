@@ -13673,6 +13673,41 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
   });
 
   await verifyCameraMapTools(sessionId, report, artifactPrefix);
+  // Keep the original one-screen gameplay proof intact, then extend that same authored level.
+  await clickByTestId(sessionId, "level-expand");
+  await clickByTestId(sessionId, "level-right");
+  await waitFor(() => executeScript(sessionId,
+    "return document.querySelector('[data-testid=level-apply]')?.disabled === false;"),
+    15000, "Mapa da fase indisponível para ampliar.", 150);
+  await clickByTestId(sessionId, "level-apply");
+  await waitFor(() => executeScript(sessionId, `
+    return document.querySelector('[data-testid=viewport-scene-overlay]')?.dataset.worldWidth === "640"
+      && !!document.querySelector('[data-testid=level-minimap] image');
+  `), 15000, "A fase ampliada ou o minimapa com arte não apareceu.", 150);
+  addReportArtifact(report, await captureScreenshot(sessionId, artifactPrefix + "-level.png"), "Fase ampliada");
+  await clickByTestId(sessionId, "workspace-rail-retrofx");
+  await waitFor(() => executeScript(sessionId,
+    "return !!document.querySelector('[data-testid=retrofx-add-column]');"), 10000, "Faltou a régua de colunas.", 150);
+  await clickByTestId(sessionId, "retrofx-add-column");
+  await setInputByTestIdNative(sessionId, "retrofx-marker-name", "Brisa");
+  await clickByTestId(sessionId, "retrofx-add-column");
+  await clickByTestId(sessionId, "retrofx-direction-baixo");
+  await clickByTestId(sessionId, "retrofx-save");
+  await waitFor(async () => {
+    const scene = JSON.parse(await readFile(path.join(createdState.activeProjectDir, "scenes", "main.json"), "utf8"));
+    const columns = scene.retrofx?.parallax_layers?.filter(l => l.vertical_strip);
+    const map = scene.entities.find(e => e.entity_id === "reference_tilemap")?.components.tilemap;
+    return columns?.length === 2 && columns[0].name === "Brisa" && columns[0].speed_y === 1 && columns[1].speed_y === -1
+      && map?.map_width === 80 && map.cells?.length === 2240 && scene.collision_map?.width === 80
+      && savedCollision.every((value, i) => scene.collision_map.data[Math.floor(i / 40) * 80 + i % 40] === value);
+  }, 15000, "Faixas verticais, mapa ou colisões divergiram no arquivo.", 150);
+  addReportArtifact(report, await captureScreenshot(sessionId, artifactPrefix + "-columns.png"), "Setas nos dois eixos");
+  await clickByTestId(sessionId, "workspace-rail-game");
+  const wide = await runBuildRunAndCollect(sessionId, "reference platformer extended level", timeoutMs, report, artifactPrefix);
+  const wideMain = await readFile(path.join(createdState.activeProjectDir, "build", "megadrive", "src", "main.c"), "utf8");
+  if (!wideMain.includes("VDP_setVerticalScrollTile(BG_B, 0, retro_vscroll_table, 20, DMA)")
+    || !wideMain.includes("#define RDS_CAMERA_MAX_X 320")) fail("A ROM não recebeu as colunas e o limite da nova tela.");
+  addReportStep(report, "level_and_columns_to_rom", "passed", { width: 640, cameraWidth: 320, plane: "BG_B", rom: wide.rom_path });
   const savedReport = await writeCreateGameReport(report, reportPath);
   console.log("OK: Desktop Tauri reference-platformer E2E passou.");
   console.log(`Projeto criado: ${generatedProjectName}`);

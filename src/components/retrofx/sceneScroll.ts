@@ -13,7 +13,7 @@ export function sceneScroll(scene: Scene, config: RetroFXConfig, entityId: strin
   const vertical = active.filter(layer => layer.vertical_strip);
   const edge = (i: number) => stripEdge(i, vertical.length, frame.width, true);
   const columns = vertical.map((layer, i) => ({
-    left: edge(i), width: edge(i + 1) - edge(i), y: -tick * layer.speed_y,
+    left: edge(i), width: edge(i + 1) - edge(i), y: 0 - tick * layer.speed_y,
   }));
   const lines = new Int16Array(frame.height);
   layers.forEach((layer, i) => {

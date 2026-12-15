@@ -81,6 +81,8 @@ import { requestAppCommand, useSceneAttentionStore } from "../../core/sceneAtten
 import { TilePalette, TilemapToolButtons } from "../tools/ContextualPalette";
 import { countTilemapReferences, sampleTilemapCell, tilemapPixelBlocked } from "../../core/tilemapPixelEditing";
 import TilemapWorkbench from "./TilemapWorkbench";
+import LevelSizeControl from "./LevelSizeControl";
+import SceneArtwork from "./SceneArtwork";
 import NewTilemapControl from "./NewTilemapControl";
 import { useTilemapPixelEditing } from "./useTilemapPixelEditing";
 import { getGameViewportScale } from "./gameViewportScale";
@@ -1353,6 +1355,13 @@ export default function ViewportPanel({
     focusWorldPoint(sceneWorld.bounds.minX + sceneWidth / 2, sceneWorld.bounds.minY + sceneHeight / 2, zoom);
     return zoom;
   }, [focusWorldPoint, sceneHeight, sceneWidth, sceneWorld.bounds.minX, sceneWorld.bounds.minY, setViewportZoom]);
+  const expandedMap = useRef(false);
+  useEffect(() => {
+    if (!expandedMap.current) return;
+    expandedMap.current = false;
+    resetSceneView();
+  }, [activeScene, resetSceneView]);
+
   const focusCollisionMapCenter = useCallback(() => {
     const sz = sceneWorld.collisionWorldSize;
     if (sz) {
@@ -5599,6 +5608,25 @@ export default function ViewportPanel({
                   onClick={() => { setShowMaterialBrush(!showMaterialBrush); setMaterialBrush(undefined); }}>Materiais</button>
               )}
                 {editorMode === "select" && showNativePoses ? <PoseDurationField testId="canvas-pose-duration" canvas /> : null}
+            {activeProjectDir && activeScene && !gameViewLight && !smsArt && <>
+              <LevelSizeControl key={sceneViewKey} blocked={tileEditing.busy || tileEditing.dirty}
+                getAsset={getViewportAsset} onExpanded={id => {
+                  expandedMap.current = true;
+                  tileEditing.close();
+                  setActiveTilemapId(id);
+                  setSelectedEntityId(id);
+                  setShowTilemaps(true);
+                  setShowCameraOverlay(true);
+                  setEditorMode("select");
+                  setShowSceneNavigator(true);
+                }} />
+              {(sceneWidth > sceneFrameWidth || sceneHeight > sceneFrameHeight) && <>
+                <button type="button" className="rds-authoring-button" data-testid="level-overview"
+                  onClick={resetSceneView}>Ver fase · {sceneWidth} × {sceneHeight}</button>
+                <button type="button" className="rds-authoring-button" data-testid="level-minimap-toggle"
+                  aria-pressed={showSceneNavigator} onClick={() => setShowSceneNavigator(!showSceneNavigator)}>Minimapa</button>
+              </>}
+            </>}
             {activeProjectDir && activeScene && !gameViewLight && !smsArt && <NewTilemapControl
               key={`${projectSessionId}:${activeScenePath}`}
               blocked={activeTarget !== "megadrive" ? "Criação de mapas indexados disponível para Mega Drive."
@@ -6298,20 +6326,31 @@ export default function ViewportPanel({
               ) : null}
               {showNonCriticalSceneOverlays ? (
                 <div className="absolute bottom-2 right-2 z-20 rounded border border-[#313244] bg-[#11111b]/92 p-2 text-[9px] text-[#a6adc8] shadow-lg">
-                <p className="mb-1 font-semibold uppercase tracking-[0.14em] text-[#94a3b8]">Navegador do Mundo</p>
+                <div className="mb-1 flex items-center justify-between gap-1">
+                  <strong className="text-xs">Minimapa</strong>
+                  <button type="button" aria-label="Fechar minimapa" className="h-6 w-6 text-sm" onClick={() => setShowSceneNavigator(false)}>×</button>
+                </div>
                 <button
-                  type="button"
+                  type="button" data-testid="level-minimap"
+                  aria-label="Ampliar e centralizar no ponto da fase"
                   onClick={(event) => {
                     const target = event.currentTarget.getBoundingClientRect();
-                    const ratioX = (event.clientX - target.left) / Math.max(target.width, 1);
-                    const ratioY = (event.clientY - target.top) / Math.max(target.height, 1);
+                    const ratioX = event.detail === 0 ? .5 : (event.clientX - target.left) / Math.max(target.width, 1);
+                    const ratioY = event.detail === 0 ? .5 : (event.clientY - target.top) / Math.max(target.height, 1);
                     const worldX = sceneWorld.bounds.minX + ratioX * sceneWorld.worldWidth;
                     const worldY = sceneWorld.bounds.minY + ratioY * sceneWorld.worldHeight;
-                    focusWorldPoint(worldX, worldY);
+                    const zoom = Math.max(viewportZoom, Math.min(3, (sceneStageSize.width - 24) / sceneFrameWidth, (sceneStageSize.height - 24) / sceneFrameHeight));
+                    setViewportZoom(zoom);
+                    focusWorldPoint(worldX, worldY, zoom);
                   }}
-                  className="relative block h-24 w-36 rounded border border-[#313244] bg-[#0b1020]"
+                  className="relative block overflow-hidden rounded border border-[#313244] bg-[#0b1020]"
+                  style={{ width: Math.min(184, 120 * sceneWidth / sceneHeight), aspectRatio: sceneWidth / sceneHeight }}
                   title="Mapa de navegacao: clique para centrar o pan no ponto. Moldura azul = area visivel no stage; amarelo = janela MD/camera quando definida."
                 >
+                  {activeScene && activeProjectDir && <svg className="absolute inset-0 h-full w-full" aria-hidden="true"
+                    viewBox={`${sceneWorld.bounds.minX} ${sceneWorld.bounds.minY} ${sceneWidth} ${sceneHeight}`}>
+                    <SceneArtwork scene={activeScene} project={activeProjectDir} target={frameTarget} />
+                  </svg>}
                   <div className="absolute inset-0 border border-[#6c7086]/40" />
                   {visibleWorldRect ? (
                     <div
@@ -6336,6 +6375,7 @@ export default function ViewportPanel({
                     />
                   ) : null}
                 </button>
+                <p className="mt-1 text-[10px]">Clique para navegar</p>
                 <p className="mt-1 text-[#6c7086]">
                   Denso: {sceneDensityStatus.spriteCount} sprites | max stack {sceneDensityStatus.maxStack}
                 </p>

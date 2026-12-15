@@ -1,3 +1,4 @@
+import { fitsResidentPlane } from "./levelExpansion";
 import type { TilemapComponent } from "./ipc/sceneService";
 import {
   buildSheetIndices, compositeFrame, createPixelDoc, enabledPixelPalettes, isPixelLayerLocked, isPixelLayerVisible, mdLevelTo8,
@@ -51,8 +52,8 @@ export interface TilemapPixelDraft {
 export function tilemapPixelBlocked(map: TilemapComponent): string | undefined {
   if (!tilemapPixelAssetPath.test(map.tileset)) return "Abra a arte do plano no Editor de pixels e salve um PNG indexado do Studio.";
   if (map.scroll_x || map.scroll_y) return "Zere o deslocamento do plano para editar os pixels nas coordenadas do mapa.";
-  if (![map.map_width, map.map_height].every(validMapSize)) {
-    return "A edição de pixels aceita mapas de até 64 × 64 tiles.";
+  if (!fitsResidentPlane(map.map_width, map.map_height)) {
+    return "Use um plano de até 128 × 32, 64 × 64 ou 32 × 128 tiles.";
   }
 }
 
