@@ -1974,6 +1974,7 @@ function PassagePanel({
       <div className="mt-2 grid grid-cols-3 gap-1 border-t border-[#313244] pt-1">
         <select
           data-testid="passage-add-blocker"
+          aria-label="Entidade que bloqueia a nova passagem"
           value={draftBlocker || candidateBlockers[0] || ""}
           onChange={(event) => setDraftBlocker(event.target.value)}
           className={inputClass}
@@ -1983,6 +1984,7 @@ function PassagePanel({
         </select>
         <input
           data-testid="passage-add-threshold"
+          aria-label="Limiar da nova passagem"
           type="number"
           value={draftThreshold}
           onChange={(event) => setDraftThreshold(event.target.value)}
@@ -1990,6 +1992,7 @@ function PassagePanel({
         />
         <input
           data-testid="passage-add-openvar"
+          aria-label="Variável de abertura da nova passagem"
           placeholder="estado (auto)"
           value={draftOpenVar}
           onChange={(event) => setDraftOpenVar(event.target.value)}
@@ -4016,6 +4019,7 @@ export default function NodeGraphEditor() {
             </span>
             <input
               type="search"
+              aria-label="Buscar nó no catálogo"
               placeholder="Buscar nó..."
               value={paletteSearch}
               onChange={(e) => setPaletteSearch(e.target.value)}
@@ -4393,8 +4397,8 @@ export default function NodeGraphEditor() {
                 className="rounded border border-[#f38ba8]/35 bg-[#f38ba8]/10 px-2 py-1.5 text-[10px] leading-snug text-[#f9e2af]"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#f38ba8]">
-                    Import Gaps
+                  <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#f38ba8]" title="Import Gaps">
+                    Lacunas da importação
                   </p>
                   <span className="font-mono text-[9px] text-[#f9e2af]">
                     {visibleImportGaps.length}/{importGaps.length}
@@ -4402,10 +4406,11 @@ export default function NodeGraphEditor() {
                 </div>
                 <input
                   data-testid="nodegraph-gap-filter"
+                  aria-label="Filtrar lacunas da importação"
                   value={gapFilter}
                   onChange={(event) => setGapFilter(event.target.value)}
                   className="mt-1 w-full rounded border border-[#45475a] bg-[#11111b] px-2 py-1 text-[10px] text-[#cdd6f4] outline-none focus:border-[#f38ba8]"
-                  placeholder="Filtrar gaps..."
+                  placeholder="Filtrar lacunas..."
                 />
                 <ul className="mt-1 max-h-24 space-y-1 overflow-auto">
                   {visibleImportGaps.map((gap) => (

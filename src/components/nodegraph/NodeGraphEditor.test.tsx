@@ -979,6 +979,8 @@ describe("NodeGraphEditor", () => {
   });
 
   it("UX10 moves the focused node using arrows and restores its coordinates in one undo", async () => {
+    const search = container.querySelector<HTMLInputElement>('input[placeholder="Buscar nó..."]')!;
+    expect(search.getAttribute("aria-label")).toBe("Buscar nó no catálogo");
     const heading = container.querySelector<HTMLButtonElement>("[data-testid='node-heading-entry_node']")!;
     const point = (id: string) => {
       const { x, y } = container.querySelector<HTMLElement>(`[data-testid='node-card-${id}']`)!.dataset;
@@ -1936,6 +1938,7 @@ describe("NodeGraphEditor", () => {
 
     const filter = container.querySelector("[data-testid='nodegraph-gap-filter']") as HTMLInputElement | null;
     expect(filter).toBeInstanceOf(HTMLInputElement);
+    expect(filter?.getAttribute("aria-label")).toBe("Filtrar lacunas da importação");
 
     await act(async () => {
       const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
