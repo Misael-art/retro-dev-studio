@@ -346,7 +346,9 @@ describe("NodeGraphEditor helpers", () => {
       ],
     };
 
-    const appended = appendQuickActionGraph(GRAPH_FIXTURE, quickAction, 160);
+    const groups = [{ id: "g", label: "Grupo inicial", nodeIds: ["entry_node", "move_node"] }];
+    const appended = appendQuickActionGraph({ ...GRAPH_FIXTURE, groups }, quickAction, 160);
+    expect(appended.graph.groups).toEqual(groups);
 
     expect(appended.graph.nodes).toHaveLength(5);
     expect(appended.graph.edges).toHaveLength(2);
@@ -936,6 +938,70 @@ describe("NodeGraphEditor", () => {
     container.remove();
   });
 
+  it("UX09 previews the real contact nodes and blocks unsupported models without replacing the graph", async () => {
+    const scene = buildSceneWithGraph(EMPTY_GRAPH, [
+      buildLogicEntity("hero", "Hero", EMPTY_GRAPH),
+      buildLogicEntity("sentinel", "Sentinela", EMPTY_GRAPH),
+    ]);
+    await act(async () => {
+      useEditorStore.setState({ activeScene: scene, activeSceneSource: scene, activeTarget: "sms" });
+      await flush();
+      await flush();
+    });
+    const button = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid='nodegraph-template-${id}']`)!;
+    expect(button("enemy_logic").disabled).toBe(true);
+    expect(button("timer_event").title).toContain("Master System");
+    expect(button("camera_rig").title).toContain("paralaxe");
+    expect(button("player_controller").disabled).toBe(false);
+    expect(container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-open-composer']")?.getAttribute("aria-disabled")).toBe("true");
+    const preview = container.querySelector("[data-testid='nodegraph-preview-enemy_logic']")!;
+    expect(preview.textContent).toContain("hero");
+    expect(preview.textContent).toContain("sentinel");
+    expect(preview.textContent).toContain("Objetos se encostam?");
+    expect(preview.querySelectorAll("li")).toHaveLength(5);
+    await act(async () => { button("enemy_logic").click(); await flush(); });
+    expect(container.querySelectorAll("[data-testid^='node-card-']")).toHaveLength(0);
+    await act(async () => { useEditorStore.setState({ activeTarget: "megadrive" }); await flush(); });
+    expect(button("enemy_logic").disabled).toBe(false);
+    await act(async () => { button("enemy_logic").click(); await flush(); });
+    expect(container.querySelectorAll("[data-testid^='node-card-']")).toHaveLength(5);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 680)); });
+    const raw = useEditorStore.getState().activeScene?.entities[0].components.logic?.graph;
+    const saved = (typeof raw === "string" ? JSON.parse(raw) : raw) as NodeGraph;
+    const id = (type: string) => saved.nodes.find(node => node.type === type)?.id;
+    expect(saved.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fromNode: id("event_update"), toNode: id("condition_overlap") }),
+      expect.objectContaining({ fromNode: id("condition_overlap"), fromPort: "true", toNode: id("action_sound") }),
+    ]));
+    await act(async () => { useEditorStore.setState({ activeTarget: "sms" }); await flush(); });
+    const append = container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-append-template-enemy_logic']");
+    expect(append?.disabled).toBe(true);
+  });
+
+  it("UX09 preserves imported references on Delete and Backspace while editable nodes remain removable", async () => {
+    const graph: NodeGraph = {
+      nodes: GRAPH_FIXTURE.nodes.slice(0, 2).map((node, i) => i ? node :
+        { ...node, params: { ...node.params, read_only: "true", source_path: "src/player.c" } }),
+      edges: [],
+    };
+    const scene = buildSceneWithGraph(graph);
+    await act(async () => {
+      useEditorStore.setState({ activeScene: scene, activeSceneSource: scene });
+      await flush();
+      await flush();
+    });
+    const heading = (i: number) => container.querySelector<HTMLButtonElement>(`[data-testid='node-heading-${graph.nodes[i].id}']`);
+    for (const i of [0, 1]) {
+      await act(async () => { heading(i)!.click(); await flush(); });
+      expect(heading(i)?.getAttribute("aria-pressed")).toBe("true");
+      for (const key of ["Delete", "Backspace"]) {
+        await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key })); await flush(); });
+        expect(heading(0)).toBeTruthy();
+      }
+    }
+    expect(heading(1)).toBeNull();
+  });
+
   it("renders overview/minimap context and focuses the entry node without mutating saved positions", async () => {
     const canvas = container.querySelector("[data-testid='nodegraph-canvas']") as HTMLDivElement | null;
     if (!canvas) {
@@ -1389,7 +1455,7 @@ describe("NodeGraphEditor", () => {
 
     expect(mocks.resolveScenePrefabs).toHaveBeenCalled();
     expect(container.querySelector("[data-testid='node-card-entry_node']")).toBeInstanceOf(HTMLDivElement);
-    expect(container.textContent).toContain("Origem do grafo: importado do graph_ref");
+    expect(container.textContent).toContain("Origem do grafo: importado de arquivo");
   });
 
   it("does not let a graph_ref re-hydration overwrite unsaved local edits", async () => {

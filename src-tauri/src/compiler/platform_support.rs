@@ -796,6 +796,8 @@ mod tests {
             "effect_raster",
             "effect_parallax",
             "code_block",
+            "action_sound",
+            "action_music",
         ] {
             let graph = serde_json::json!({
                 "nodes": [{"id": "imported", "type": kind, "params": {}}], "edges": []

@@ -9,6 +9,8 @@
       "authored_strike": "o teste de caixas por pose está disponível no Mega Drive"
     },
     "sms": {
+      "action_sound": "este emissor ainda não traduz efeitos sonoros do grafo",
+      "action_music": "este emissor ainda não traduz músicas do grafo",
       "event_dma_done": "este emissor não espera o fim de DMA",
       "event_hblank": "este emissor não usa interrupção horizontal",
       "effect_raster": "este emissor não gera efeitos raster por linha",

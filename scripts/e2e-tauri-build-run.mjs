@@ -19834,7 +19834,7 @@ async function openTimedRoomProbe(sessionId, projectDir, build) {
   const symbols = parseElf32Symbols(await readFile(path.join(projectDir, "build/megadrive/out/rom.out")));
   const epoch = await invokeCoreObserveEpoch(sessionId);
   const ram = async (symbol, size = 2) => {
-    const location = symbols.get(symbol);
+    const location = typeof symbol === "number" ? symbol : symbols.get(symbol);
     if (location === undefined) fail("Símbolo ausente no ELF do ensaio: " + symbol);
     const result = await invokeCoreObserveCommand(sessionId, "emulator_read_memory",
       { region: 2, offset: location & 0xffff, length: size });
@@ -20178,6 +20178,14 @@ async function verifyRingAuthoring(sessionId, projectDir, report, prefix, timeou
     await click("viewport-pause");
     await waitFor(async () => (await readAutomationState(sessionId))?.emulPaused, 15000, "A ROM da coleta não pausou.");
     const probe = await openTimedRoomProbe(sessionId, projectDir, build);
+    const link = JSON.parse(await readFile(path.join(projectDir, "build/megadrive/rds-runtime-link.v1.json"), "utf8"));
+    const hud = link.hud.find(item => item.entity_id === "hud_aneis");
+    const fox = link.entities.find(item => item.entity_id === "raposa");
+    if (link.rom_sha256 !== build.rom_sha256 || !fox?.symbols.x || !hud?.shown_symbol
+        || hud.x !== 16 || hud.y !== 16 || hud.width_px !== 88 || hud.height_px !== 8) {
+      fail("A ROM da coleta precisa vincular a raposa e o contador de dois dígitos.");
+    }
+    const digest = pixels => createHash("sha256").update(Buffer.from(pixels)).digest("hex");
     const clockSymbol = "logic_var_timeline_event_tempo";
     const generated = await readFile(path.join(projectDir, "build/megadrive/src/main.c"), "utf8");
     const dispatch = generated.match(/switch\s*\(logic_var_timeline_event_tempo\)\s*\{([\s\S]*?)default:/)?.[1];
@@ -20196,7 +20204,9 @@ async function verifyRingAuthoring(sessionId, projectDir, report, prefix, timeou
     if (createHash("sha256").update(await readFile(file)).digest("hex") !== build.rom_sha256) fail("A cópia da ROM do anel divergiu da compilação.");
     addReportArtifact(report, file, "ROM autoral do anel, atraso " + delay + " ticks");
     const sample = { delay, build, inputFrame, clockSymbol, soundCase: soundCases[0][0], frames: [],
-      regions: { ring: [111, 151, 1, 1], backdrop: [10, 110, 1, 1] } };
+      button: "JOY_1/BUTTON_RIGHT", hud, foxX: fox.symbols.x,
+      regions: { ring: [111, 151, 1, 1], backdrop: [10, 110, 1, 1],
+        units: [hud.x + 56, hud.y, 8, 8], labelAndTens: [hud.x, hud.y, 56, 8] } };
     report.ringTrials.push(sample);
     await probe.listen();
     try {
@@ -20209,6 +20219,8 @@ async function verifyRingAuthoring(sessionId, projectDir, report, prefix, timeou
         sample.core ??= await collectCoreIdentity(frame);
         const count = await probe.ram("logic_var_ctr_aneis", 4);
         sample.frames.push({ frame: frame.frames_run, right, count, clock: await probe.ram(clockSymbol, 4), rgb: frame.crops[0].slice(0, 3),
+          x: await probe.ram(fox.symbols.x), shown: await probe.ram(hud.shown_symbol),
+          units: digest(frame.crops[2]), labelAndTens: digest(frame.crops[3]),
           background: frame.crops[1].slice(0, 3), ...(await probe.audio()) });
         if (contact < 0 && count > 0) contact = i;
         if (contact >= 0 && i >= contact + 25) break;
@@ -20216,6 +20228,20 @@ async function verifyRingAuthoring(sessionId, projectDir, report, prefix, timeou
       const { frames } = sample;
       if (contact < 8 || frames.slice(0, contact).some(f => f.count !== 0 || f.rms > 100)
           || frames.slice(contact).some(f => f.count !== 1)) fail("Contagem ou som incorreto fora e dentro do contato.");
+      const moved = frames.findIndex(f => f.x !== frames[0].x);
+      const drawn = frames.findIndex(f => f.units !== frames[0].units);
+      if (moved < 8 || moved >= contact || frames[contact].x <= frames[0].x
+          || frames.slice(moved, contact + 1).some((f, i) => f.x !== frames[moved + i - 1].x + 1)
+          || frames.slice(contact + 2).some(f => f.x !== frames.at(-1).x)) {
+        fail("A raposa deve andar um pixel por quadro com Direita até o contato e parar ao soltar.");
+      }
+      if (drawn < contact || drawn > contact + 3 || frames.some(f => f.labelAndTens !== frames[0].labelAndTens)
+          || frames.slice(0, contact).some(f => f.shown !== 0)
+          || frames.slice(drawn).some(f => f.shown !== 1 || f.units !== frames[drawn].units)) {
+        fail("A unidade do HUD deve mudar uma única vez de 0 para 1, preservando a dezena e o rótulo.");
+      }
+      sample.movementFrame = frames[moved].frame;
+      sample.hudFrame = frames[drawn].frame;
       const lit = frames.flatMap((f, i) => Math.min(...f.rgb) > 220 ? [i - contact] : []);
       const pcm = frames.findIndex(f => f.rms > 100) - contact;
       // The generated switch runs before the counter increment. Sample the same clock in the loaded ROM.
@@ -20300,6 +20326,10 @@ async function verifyRingAuthoring(sessionId, projectDir, report, prefix, timeou
   await waitFor(async () => !(await readAutomationState(sessionId))?.activeProjectDir, 15000, "A sala não fechou.");
   await open();
   const after = await measure(6);
+  if (before.movementFrame !== after.movementFrame || before.hudFrame !== after.hudFrame
+      || before.frames[0].units !== after.frames[0].units || before.frames.at(-1).units !== after.frames.at(-1).units) {
+    fail("Editar o atraso do som alterou o movimento ou o HUD após reabrir.");
+  }
   const dispatchDelta = after.dispatchFrame - before.dispatchFrame;
   const audibleDelta = after.onsetTick - before.onsetTick;
   report.ringTiming = { dispatchDelta, audibleDelta, firstBlockDelta: after.firstPcmTick - before.firstPcmTick };

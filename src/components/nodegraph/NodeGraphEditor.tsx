@@ -390,14 +390,27 @@ export function canEditGraphNode(node: GraphNode): boolean {
     return false;
   }
   const readonly = node.params.readonly ?? node.params.read_only;
-  if (typeof readonly === "string" && readonly.toLowerCase() === "true") {
-    return false;
-  }
-  if (readonly === 1) {
+  if (["true", "1"].includes(String(readonly).toLowerCase())) {
     return false;
   }
   const importStatus = node.params.import_status;
   return importStatus !== "bridge" && importStatus !== "blocked";
+}
+
+// Posições e grupos podem mudar. O conteúdo importado e seus vínculos ficam intactos.
+function changesReadOnlyReference(previous: NodeGraph, next: NodeGraph) {
+  const locked = previous.nodes.filter(node => !canEditGraphNode(node));
+  if (!locked.length) return false;
+  const ids = new Set(locked.map(node => node.id));
+  const links = (graph: NodeGraph) => graph.edges.filter(edge => ids.has(edge.fromNode) || ids.has(edge.toNode));
+  const byId = new Map(next.nodes.map(node => [node.id, node]));
+  return locked.some(node => {
+    const after = byId.get(node.id);
+    return !after || after.type !== node.type || after.label !== node.label
+      || JSON.stringify(after.params) !== JSON.stringify(node.params)
+      || JSON.stringify(after.inputs) !== JSON.stringify(node.inputs)
+      || JSON.stringify(after.outputs) !== JSON.stringify(node.outputs);
+  }) || JSON.stringify(links(previous)) !== JSON.stringify(links(next));
 }
 
 export type NodeGraphHardwareFeedback = {
@@ -638,11 +651,11 @@ let _edgeCounter = 0;
 function newNodeId() { return `node_${++_nodeCounter}`; }
 function newEdgeId() { return `edge_${++_edgeCounter}`; }
 
-function makeNode(type: NodeType, x: number, y: number): GraphNode {
+function makeNode(type: NodeType, x: number, y: number, id = newNodeId()): GraphNode {
   const def = NODE_DEFS[type];
   return {
     ...def,
-    id: newNodeId(),
+    id,
     x,
     y,
     inputs: clonePorts(def.inputs),
@@ -655,10 +668,11 @@ function makeEdge(
   fromNode: GraphNode,
   fromPort: string,
   toNode: GraphNode,
-  toPort: string
+  toPort: string,
+  id = newEdgeId()
 ): NodeEdge {
   return {
-    id: newEdgeId(),
+    id,
     fromNode: fromNode.id,
     fromPort,
     toNode: toNode.id,
@@ -789,7 +803,7 @@ export function appendQuickActionGraph(
   }
   if (baseGraph.nodes.length === 0) {
     return {
-      graph: cloneGraph(quickGraph),
+      graph: { ...baseGraph, ...cloneGraph(quickGraph) },
       appendedNodeIds: quickGraph.nodes.map((node) => node.id),
     };
   }
@@ -803,8 +817,11 @@ export function appendQuickActionGraph(
   const offsetX = baseBounds.maxX - quickBounds.minX + spacing;
   const offsetY = Math.max(0, baseBounds.minY - quickBounds.minY);
   const nodeIdMap = new Map<string, string>();
+  const usedNodes = new Set(baseGraph.nodes.map(node => node.id));
+  const usedEdges = new Set(baseGraph.edges.map(edge => edge.id));
   const appendedNodes = quickGraph.nodes.map((node) => {
-    const nextId = newNodeId();
+    let nextId = newNodeId();
+    while (usedNodes.has(nextId)) nextId = newNodeId();
     nodeIdMap.set(node.id, nextId);
     return {
       ...structuredClone(node),
@@ -819,10 +836,12 @@ export function appendQuickActionGraph(
     if (!fromNode || !toNode) {
       return [];
     }
+    let id = newEdgeId();
+    while (usedEdges.has(id)) id = newEdgeId();
     return [
       {
         ...structuredClone(edge),
-        id: newEdgeId(),
+        id,
         fromNode,
         toNode,
       },
@@ -831,6 +850,7 @@ export function appendQuickActionGraph(
 
   return {
     graph: {
+      ...baseGraph,
       nodes: [...baseGraph.nodes, ...appendedNodes],
       edges: [...baseGraph.edges, ...appendedEdges],
     },
@@ -861,9 +881,22 @@ function resolveQuickActionSecondaryTarget(
   return primaryTarget === "player" ? "enemy" : "player";
 }
 
+// A prévia não consome IDs do editor. Ao anexar, appendQuickActionGraph
+// remapeia todos os IDs para o grafo de destino, inclusive em usos repetidos.
+function templateParts() {
+  let nodes = 0;
+  let edges = 0;
+  return {
+    makeNode: (type: NodeType, x: number, y: number) => makeNode(type, x, y, `model_node_${++nodes}`),
+    makeEdge: (from: GraphNode, output: string, to: GraphNode, input: string) =>
+      makeEdge(from, output, to, input, `model_edge_${++edges}`),
+  };
+}
+
 function buildMiniPlatformerQuickActionGraph(
   context: QuickActionContext,
 ): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const target = resolveQuickActionPrimaryTarget(context, "player");
 
   const start = makeNode("event_start", 120, 96);
@@ -968,6 +1001,7 @@ function buildMiniPlatformerQuickActionGraph(
 function buildPlayerControllerQuickActionGraph(
   context: QuickActionContext,
 ): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const start = makeNode("event_start", 140, 160);
   const move = makeNode("sprite_move", 380, 156);
   const anim = makeNode("sprite_anim", 620, 156);
@@ -986,10 +1020,12 @@ function buildPlayerControllerQuickActionGraph(
 }
 
 function buildEnemyLogicQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const patrolStart = makeNode("event_start", 140, 120);
   const patrolAnim = makeNode("sprite_anim", 380, 116);
-  const overlap = makeNode("condition_overlap", 140, 296);
-  const hitSound = makeNode("action_sound", 380, 296);
+  const update = makeNode("event_update", 140, 352);
+  const overlap = makeNode("condition_overlap", 420, 352);
+  const hitSound = makeNode("action_sound", 700, 352);
   const enemyTarget = resolveQuickActionPrimaryTarget(context, "enemy");
   const playerTarget = resolveQuickActionSecondaryTarget(context, enemyTarget, "player");
 
@@ -998,15 +1034,17 @@ function buildEnemyLogicQuickActionGraph(context: QuickActionContext): NodeGraph
   hitSound.params = { ...hitSound.params, sfx: "hit" };
 
   return {
-    nodes: [patrolStart, patrolAnim, overlap, hitSound],
+    nodes: [patrolStart, patrolAnim, update, overlap, hitSound],
     edges: [
       makeEdge(patrolStart, "exec", patrolAnim, "exec"),
+      makeEdge(update, "exec", overlap, "exec"),
       makeEdge(overlap, "true", hitSound, "exec"),
     ],
   };
 }
 
 function buildTimerQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   void context;
   const start = makeNode("event_start", 140, 192);
   const timeline = makeNode("timeline_sequence", 400, 176);
@@ -1031,6 +1069,7 @@ function buildTimerQuickActionGraph(context: QuickActionContext): NodeGraph {
 }
 
 function buildProjectileMotionQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const start = makeNode("event_start", 140, 168);
   const move = makeNode("sprite_move", 400, 164);
   const target = resolveQuickActionPrimaryTarget(context, "player");
@@ -1043,6 +1082,7 @@ function buildProjectileMotionQuickActionGraph(context: QuickActionContext): Nod
 }
 
 export function buildCameraRigQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   if (context.visualCameraId) {
     const tick = makeNode("event_update", 20, 20);
     const nodes: GraphNode[] = [tick], edges: NodeEdge[] = [];
@@ -1072,10 +1112,12 @@ export function buildCameraRigQuickActionGraph(context: QuickActionContext): Nod
 }
 
 function buildFighterCombatQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const start = makeNode("event_start", 140, 120);
   const stance = makeNode("sprite_anim", 380, 116);
-  const overlap = makeNode("condition_overlap", 140, 296);
-  const hitSound = makeNode("action_sound", 380, 296);
+  const update = makeNode("event_update", 140, 352);
+  const overlap = makeNode("condition_overlap", 420, 352);
+  const hitSound = makeNode("action_sound", 700, 352);
   const fighter = resolveQuickActionPrimaryTarget(context, "player");
   const other = resolveQuickActionSecondaryTarget(context, fighter, "enemy");
 
@@ -1084,15 +1126,17 @@ function buildFighterCombatQuickActionGraph(context: QuickActionContext): NodeGr
   hitSound.params = { ...hitSound.params, sfx: "hit" };
 
   return {
-    nodes: [start, stance, overlap, hitSound],
+    nodes: [start, stance, update, overlap, hitSound],
     edges: [
       makeEdge(start, "exec", stance, "exec"),
+      makeEdge(update, "exec", overlap, "exec"),
       makeEdge(overlap, "true", hitSound, "exec"),
     ],
   };
 }
 
 function buildFighterCommandQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const update = makeNode("event_update", 140, 160);
   const command = makeNode("input_command", 380, 150);
   const anim = makeNode("set_animation_state", 680, 156);
@@ -1120,6 +1164,7 @@ function buildFighterCommandQuickActionGraph(context: QuickActionContext): NodeG
 }
 
 function buildSupportStateTickQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const start = makeNode("event_start", 140, 160);
   const lane = makeNode("var_set", 380, 156);
   const anim = makeNode("sprite_anim", 640, 156);
@@ -1135,6 +1180,7 @@ function buildSupportStateTickQuickActionGraph(context: QuickActionContext): Nod
 }
 
 function buildHudVblankTickQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   void context;
   const vb = makeNode("event_vblank", 140, 176);
   const tick = makeNode("var_set", 400, 172);
@@ -1159,7 +1205,7 @@ const QUICK_ACTION_TEMPLATES: QuickActionTemplate[] = [
       "Gravidade, overlap simples e camera follow ficam em lanes separadas para leitura e ajuste posterior.",
     ],
     hardwareNote:
-      "Usa apenas nos do subset atual de build SGDK/SNES e evita dependencias externas.",
+      "A colisão inicial usa o próprio personagem. Escolha o chão antes de testar.",
     limitation:
       "A colisao inicial usa o proprio player como marcador simples; refine com entidades de chao quando o editor expor esse bootstrap por UI.",
     buildGraph: buildMiniPlatformerQuickActionGraph,
@@ -1182,14 +1228,14 @@ const QUICK_ACTION_TEMPLATES: QuickActionTemplate[] = [
     id: "enemy_logic",
     actionLabel: "Logica de Inimigo Simples",
     title: "Logica de Inimigo Simples",
-    summary: "Combina um estado inicial de patrulha com um gatilho de overlap para feedback imediato.",
+    summary: "Inicia a patrulha e toca um som quando os objetos se encostam.",
     comments: [
       "Ao Iniciar coloca o inimigo em uma animacao base de patrulha para o grafo nao nascer parado.",
       "Colisao (Overlap) separa o ramo de contato entre player e enemy sem inventar eventos fora do schema atual.",
       "Tocar Som funciona como feedback imediato enquanto a acao destrutiva ainda nao esta institucionalizada no NodeGraph.",
     ],
     hardwareNote:
-      "O overlap ja conversa com o build atual; destroy/remove ainda nao entra nesta wave de onboarding.",
+      "Escolha o efeito de som. Ele toca a cada quadro de contato.",
     limitation:
       "A remocao de entidade continua fora deste atalho para nao prometer um no que o pipeline canonico ainda nao expoe.",
     buildGraph: buildEnemyLogicQuickActionGraph,
@@ -1242,7 +1288,7 @@ const QUICK_ACTION_TEMPLATES: QuickActionTemplate[] = [
     id: "fighter_combat",
     actionLabel: "Lutador: stance + contato",
     title: "Lutador (stance / hit)",
-    summary: "Animacao de combate inicial com ramo de overlap para feedback sonoro.",
+    summary: "Inicia a postura de combate e toca um som durante o contato.",
     comments: [
       "Ao Iniciar define uma animacao de stance para o lutador principal inferido.",
       "Overlap separa o momento de contato entre o lutador e o oponente mais proximo na cena.",
@@ -1265,7 +1311,7 @@ const QUICK_ACTION_TEMPLATES: QuickActionTemplate[] = [
       "Estado de Animacao mostra onde conectar o golpe detectado sem escrever codigo manual.",
     ],
     hardwareNote:
-      "Runtime experimental: tokens fora do subset suportado bloqueiam codegen em vez de virar warning cosmetico.",
+      "Experimental. Comandos sem tradução impedem a compilação.",
     limitation:
       "Use command.dat local para substituir Hadouken por comandos reais da sua biblioteca.",
     buildGraph: buildFighterCommandQuickActionGraph,
@@ -2065,6 +2111,7 @@ function SoundPanel({
             <select
               data-testid={`sound-${node.id}-select`}
               aria-label={`Som de ${node.label}`}
+              disabled={!canEditGraphNode(node)}
               value={current}
               onChange={(event) =>
                 onGraphChange({
@@ -2257,7 +2304,53 @@ function importBadgeClass(tone: CapabilityTone): string {
   }
 }
 
+function TemplateCard({ template, context, block, onInsert, append = false }: {
+  template: QuickActionTemplate;
+  context: QuickActionContext;
+  block: (nodes: GraphNode[]) => string | null;
+  onInsert: (template: QuickActionTemplate) => void;
+  append?: boolean;
+}) {
+  const reasonId = useId();
+  const { nodes } = useMemo(() => template.buildGraph(context), [template, context]);
+  const reason = block(nodes);
+  const targets = new Set([context.selectedEntityId]);
+  for (const { type, params } of nodes) {
+    const keys = type === "condition_overlap" ? ["a", "b"] : ["target"];
+    for (const key of keys) if (params[key]) targets.add(String(params[key]));
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-[#45475a] bg-[#11111b] p-3 text-xs text-[#bac2de]">
+      <p className="break-words text-[#89b4fa]">{[...targets].filter(Boolean).join(" · ")}</p>
+      {!append && <p>{template.summary}</p>}
+      <details data-testid={`nodegraph-preview-${template.id}`}>
+        <summary className="cursor-pointer text-[#cdd6f4]" aria-describedby={reason ? reasonId : undefined}>
+          Ver os {nodes.length} nós<span className="sr-only"> de {template.title}</span>
+        </summary>
+        <ol className="mt-1 list-inside list-decimal space-y-1 break-words">
+          {nodes.map(node => {
+            const detail = node.type === "condition_overlap" ? [node.params.a, node.params.b].join(" × ")
+              : node.params.button || node.params.target || node.params.sfx;
+            return <li key={node.id}>{getNodeDisplayName(node.type)}{detail ? " · " + detail : ""}</li>;
+          })}
+        </ol>
+        <p className="mt-2 text-[#a6adc8]">{template.hardwareNote}</p>
+      </details>
+      {reason && <p id={reasonId} className="break-words text-[#f9e2af]">{reason}</p>}
+      <button type="button" disabled={!!reason} title={reason ?? template.summary}
+        data-testid={`nodegraph-${append ? "append-" : ""}template-${template.id}`}
+        onClick={() => onInsert(template)}
+        className="mt-auto rounded border border-[#89b4fa]/50 px-2 py-1.5 text-left font-semibold text-[#89b4fa] hover:bg-[#1e1e2e] disabled:opacity-60">
+        {append && "+ "}{template.actionLabel}
+      </button>
+    </div>
+  );
+}
+
 interface EmptyStateOverlayProps {
+  context: QuickActionContext;
+  block: (nodes: GraphNode[]) => string | null;
+  eventBlock: string | null;
   onAddEvent: () => void;
   onApplyTemplate: (template: QuickActionTemplate) => void;
   selectedEntityLabel?: string | null;
@@ -2267,6 +2360,7 @@ interface EmptyStateOverlayProps {
 }
 
 function EmptyStateOverlay({
+  context, block, eventBlock,
   onAddEvent,
   onApplyTemplate,
   selectedEntityLabel,
@@ -2277,7 +2371,9 @@ function EmptyStateOverlay({
   return (
     <div
       data-testid="nodegraph-empty-overlay"
-      className="absolute bottom-0 left-0 top-0 z-10 flex justify-center overflow-y-auto bg-[#11111b]/60 px-3 pb-6 pt-10"
+      onWheel={event => event.stopPropagation()}
+      onMouseDown={event => event.stopPropagation()}
+      className="absolute bottom-0 left-0 top-0 z-10 flex justify-center overflow-y-auto bg-[#11111b]/60 px-3 pb-6 pt-16"
       style={{ right: contextOpen ? 288 : 0 }}
     >
       <div className="h-fit w-full max-w-6xl rounded-2xl border border-dashed border-[#45475a] bg-[#181825]/95 p-4 shadow-2xl backdrop-blur-sm">
@@ -2285,37 +2381,27 @@ function EmptyStateOverlay({
           <h2 className="text-base font-semibold text-[#cdd6f4]">
             Crie um comportamento
           </h2>
-          <button type="button" className="w-fit rounded border px-3 py-1.5" onClick={onAddEvent}>Adicionar evento</button>
+          <button type="button" className="w-fit rounded border px-3 py-1.5" disabled={!!eventBlock} title={eventBlock ?? undefined} onClick={onAddEvent}>Adicionar evento</button>
           <p className="max-w-3xl text-xs text-[#a6adc8]">
-            Escolha um modelo com nós conectados ou abra a paleta para montar o fluxo.
+            <strong className="text-[#f9e2af]">Quando acontecer…</strong> escolha um evento.{" "}
+            <strong className="text-[#89b4fa]">Se…</strong> adicione uma condição.{" "}
+            <strong className="text-[#a6e3a1]">Faça…</strong> conecte a ação.
           </p>
           {selectedEntityLabel && (
             <p className="max-w-3xl text-xs text-[#89b4fa]" data-testid="nodegraph-empty-target-hint">
-              Os atalhos vao usar <span className="font-semibold text-[#cdd6f4]">{selectedEntityLabel}</span> como
-              alvo principal quando fizer sentido para o fluxo.
+              Comportamento de <strong>{selectedEntityLabel}</strong>. Confira os alvos e os nós antes de inserir.
             </p>
           )}
           {roleHint ? (
             <p className="max-w-3xl text-[10px] text-[#94e2d5]" data-testid="nodegraph-empty-role-order-hint">
-              Ordenacao por papel importado: <span className="font-mono font-semibold">{roleHint}</span> (heuristica
-              — revise o primeiro cartao sugerido antes de aplicar).
+              Sugestão pelo papel importado <strong>{roleHint}</strong>. Revise os alvos.
             </p>
           ) : null}
         </div>
 
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3">
           {templates.map((template) => (
-            <button
-              key={template.id}
-              type="button"
-              data-testid={`nodegraph-template-${template.id}`}
-              onClick={() => onApplyTemplate(template)}
-              className="flex h-full flex-col rounded-xl border border-[#313244] bg-[#11111b]/90 p-4 text-left transition-colors hover:border-[#89b4fa]/60 hover:bg-[#1e1e2e]"
-            >
-              <span className="text-sm font-semibold text-[#cdd6f4]">{template.actionLabel}</span>
-              <span className="mt-2 text-xs leading-5 text-[#a6adc8]">{template.summary}</span>
-              <span className="mt-3 text-[10px] leading-4 text-[#6c7086]">{template.hardwareNote}</span>
-            </button>
+            <TemplateCard key={template.id} template={template} context={context} block={block} onInsert={onApplyTemplate} />
           ))}
         </div>
 
@@ -2346,6 +2432,7 @@ export default function NodeGraphEditor() {
     selectedEntityId && !selectedEntityId.startsWith("layer::")
       ? activeScene?.entities.find((entity) => entity.entity_id === selectedEntityId) ?? null
       : null;
+  const [loadedReference, setLoadedReference] = useState<string | null>(null);
   const [graph, setGraphState] = useState<NodeGraph>(() => cloneGraph(EMPTY_GRAPH));
   const currentGraphRef = useRef(graph);
   currentGraphRef.current = graph;
@@ -2358,10 +2445,14 @@ export default function NodeGraphEditor() {
    */
   const setGraph = useCallback(
     (updater: NodeGraph | ((current: NodeGraph) => NodeGraph), label = "Editar grafo", coalesceKey?: string) => {
-      if (fixedRound) return;
+      if (fixedRound) return false;
       const previous = currentGraphRef.current;
       const next = typeof updater === "function" ? updater(previous) : updater;
-      if (next === previous) return;
+      if (next === previous) return false;
+      if (changesReadOnlyReference(previous, next)) {
+        logMessage("warn", "A referência importada e suas conexões são somente leitura.");
+        return false;
+      }
       const now = Date.now();
       const last = lastHistoryKeyRef.current;
       if (!(coalesceKey && last?.key === coalesceKey && now - last.at < 1500)) {
@@ -2371,8 +2462,9 @@ export default function NodeGraphEditor() {
       lastHistoryKeyRef.current = coalesceKey ? { key: coalesceKey, at: now } : null;
       currentGraphRef.current = next;
       setGraphState(next);
+      return true;
     },
-    [fixedRound]
+    [fixedRound, logMessage]
   );
   /** Alteracao transitoria (arrasto em andamento): o passo de historico e gravado no fim. */
   const setGraphTransient = useCallback((updater: (current: NodeGraph) => NodeGraph) => {
@@ -2471,6 +2563,7 @@ export default function NodeGraphEditor() {
       if (cancelled) {
         return;
       }
+      setLoadedReference(nextGraph.nodes.length ? entityId : null);
       // A scene change (e.g. another panel's autosave) re-runs this hydration, possibly
       // asynchronously. It must not overwrite local edits of the same entity that the
       // debounced autosave has not persisted yet.
@@ -2604,6 +2697,7 @@ export default function NodeGraphEditor() {
           (element.tagName === "INPUT" ||
             element.tagName === "TEXTAREA" ||
             element.tagName === "SELECT" ||
+            element.closest("button, summary") ||
             element.isContentEditable)
       );
     };
@@ -2841,7 +2935,7 @@ export default function NodeGraphEditor() {
       return false;
     }
     const edge: NodeEdge = { id: newEdgeId(), fromNode, fromPort, toNode, toPort };
-    setGraph((g) => ({ ...g, edges: [...g.edges, edge] }), "Conectar");
+    if (!setGraph((g) => ({ ...g, edges: [...g.edges, edge] }), "Conectar")) return false;
     logMessage("info", `Conexão criada: ${edge.fromNode}:${edge.fromPort} → ${edge.toNode}:${edge.toPort}`);
     return true;
   }, [logMessage, setGraph]);
@@ -3011,11 +3105,14 @@ export default function NodeGraphEditor() {
 
   const quickActionContext = useMemo<QuickActionContext>(() => {
     const selectedEntityIdValue = selectedEntity?.entity_id ?? null;
+    const others = activeScene?.entities.filter(entity => entity.entity_id !== selectedEntityIdValue);
+    const counterpart = others?.find(entity => entity.components.collision)
+      ?? others?.find(entity => entity.components.sprite)
+      ?? others?.find(entity => !entity.components.camera && !entity.components.hud && !entity.components.tilemap);
     return {
       selectedEntityId: selectedEntityIdValue,
       selectedEntityLabel: selectedEntity ? getEntityDisplayName(selectedEntity) : null,
-      otherEntityId:
-        activeScene?.entities.find((entity) => entity.entity_id !== selectedEntityIdValue)?.entity_id ?? null,
+      otherEntityId: counterpart?.entity_id ?? null,
       visualCameraId: selectedEntity?.components.camera?.visual ? selectedEntity.entity_id
         : activeScene?.entities.find(e => e.components.camera?.visual?.active)?.entity_id,
       target: activeTarget,
@@ -3124,10 +3221,23 @@ export default function NodeGraphEditor() {
 
   // ── Add node from palette ──────────────────────────────────────────────────
   const catalogId = useId();
+  const referencePending = !!selectedEntity?.components.logic?.graph_ref && loadedReference !== selectedEntity.entity_id;
+  const composerBlock = fixedRound ? "O compilador usa a sequência de combate da receita SMS."
+    : activeTarget !== "megadrive" ? "O Compositor de eventos está disponível no Mega Drive."
+    : isRecoveredRegionGraph(graph) ? "O Compositor exige um comportamento autoral."
+    : referencePending ? "Aguarde a abertura da referência importada." : null;
   const insertionBlock = useCallback((type: NodeType) => {
     if (fixedRound) return "A inserção de nós depende de geração de código para a receita SMS. Edite os parâmetros já ligados ao round.";
+    if (referencePending) return "Abra a referência importada antes de adicionar nós.";
     return nodeTranslationReason(activeTarget, type) ?? (!selectedEntity ? "Selecione uma entidade para editar." : null);
-  }, [activeTarget, fixedRound, selectedEntity]);
+  }, [activeTarget, fixedRound, referencePending, selectedEntity]);
+  const templateBlock = useCallback((nodes: GraphNode[]) => {
+    for (const node of nodes) {
+      const reason = insertionBlock(node.type);
+      if (reason) return reason;
+    }
+    return null;
+  }, [insertionBlock]);
   const addNode = useCallback((type: NodeType) => {
     if (insertionBlock(type)) return;
     const current = currentGraphRef.current;
@@ -3144,7 +3254,8 @@ export default function NodeGraphEditor() {
 
   const applyQuickActionTemplate = useCallback((template: QuickActionTemplate) => {
     const nextGraph = template.buildGraph(quickActionContext);
-    setGraph(nextGraph);
+    if (currentGraphRef.current.nodes.length || templateBlock(nextGraph.nodes)) return;
+    setGraph({ ...currentGraphRef.current, ...nextGraph });
     setSelectedId(nextGraph.nodes[0]?.id ?? null);
     setDragging(null);
     setPendingEdge(null);
@@ -3162,9 +3273,10 @@ export default function NodeGraphEditor() {
       ? ` para ${quickActionContext.selectedEntityLabel}`
       : "";
     logMessage("info", `Fluxo guiado aplicado: ${template.title}${contextSuffix}`);
-  }, [logMessage, quickActionContext]);
+  }, [logMessage, quickActionContext, setGraph, templateBlock]);
   const appendQuickActionTemplate = useCallback((template: QuickActionTemplate) => {
     const quickGraph = template.buildGraph(quickActionContext);
+    if (templateBlock(quickGraph.nodes)) return;
     const result = appendQuickActionGraph(graph, quickGraph);
     const firstNewNodeId = result.appendedNodeIds[0] ?? quickGraph.nodes[0]?.id ?? null;
     const firstNewNode =
@@ -3207,7 +3319,7 @@ export default function NodeGraphEditor() {
       "info",
       `[NodeGraph] Bloco guiado anexado: ${template.title}${contextSuffix}. Use 'Encadear exec (layout)' ou conecte manualmente se quiser ligar o fluxo novo ao existente.`
     );
-  }, [canvasSize.height, canvasSize.width, graph, logMessage, quickActionContext]);
+  }, [canvasSize.height, canvasSize.width, graph, logMessage, quickActionContext, setGraph, templateBlock]);
 
   const appendCommandTransition = useCallback((command: SpriteCommandBinding) => {
     if (!selectedEntity) {
@@ -3218,6 +3330,7 @@ export default function NodeGraphEditor() {
       selectedEntity.entity_id,
       command.button_profile || "megadrive"
     );
+    if (templateBlock(commandGraph.nodes)) return;
     const result = appendQuickActionGraph(graph, commandGraph);
     const firstNewNodeId = result.appendedNodeIds[0] ?? commandGraph.nodes[0]?.id ?? null;
     setGraph(result.graph);
@@ -3242,9 +3355,17 @@ export default function NodeGraphEditor() {
       "info",
       `[NodeGraph] command.dat anexado como transicao visual: ${command.display_name || command.id}.`
     );
-  }, [graph, logMessage, selectedEntity]);
+  }, [graph, logMessage, selectedEntity, setGraph, templateBlock]);
 
+  const patternBlock = useCallback((template: SgdkPatternTemplate) => {
+    for (const node of template.nodes_generated) {
+      const reason = insertionBlock(coercePatternNodeType(node.node_type));
+      if (reason) return reason;
+    }
+    return null;
+  }, [insertionBlock]);
   const appendSgdkPatternTemplate = useCallback((template: SgdkPatternTemplate) => {
+    if (patternBlock(template)) return;
     const baseBounds = getNodeGraphBounds(graph);
     const startX = baseBounds ? baseBounds.maxX + 260 : 180;
     const startY = baseBounds ? baseBounds.minY : 160;
@@ -3285,7 +3406,7 @@ export default function NodeGraphEditor() {
       limitation: "Template rastreavel; revise contratos e build real antes de tratar como evidencia.",
     });
     logMessage("warn", `[NodeGraph] Template SGDK experimental inserido: ${template.title}. Revise contratos runtime antes do build.`);
-  }, [graph, logMessage]);
+  }, [graph, logMessage, patternBlock, setGraph]);
 
   const applyExecChainFromLayout = useCallback(() => {
     setGraph((current) => {
@@ -3317,7 +3438,7 @@ export default function NodeGraphEditor() {
       }
       const doomed = selectedIds.size > 0 ? selectedIds : selectedId ? new Set([selectedId]) : null;
       if ((e.key === "Delete" || e.key === "Backspace") && doomed) {
-        setGraph(
+        const removed = setGraph(
           (g) => ({
             ...g,
             nodes: g.nodes.filter((n) => !doomed.has(n.id)),
@@ -3328,6 +3449,7 @@ export default function NodeGraphEditor() {
           }),
           doomed.size > 1 ? `Apagar ${doomed.size} nos` : "Apagar no"
         );
+        if (!removed) return;
         setSelectedId(null);
         setSelectedIds(new Set());
       }
@@ -3914,15 +4036,15 @@ export default function NodeGraphEditor() {
               </div>
             );
           })}
-          <fieldset disabled={fixedRound} title={fixedRound ? "Modelos do compilador SGDK para Mega Drive" : undefined}><SgdkPatternTemplateGallery onInsertTemplate={appendSgdkPatternTemplate} /></fieldset>
+          <fieldset disabled={fixedRound} title={fixedRound ? "Modelos do compilador SGDK para Mega Drive" : undefined}><SgdkPatternTemplateGallery onInsertTemplate={appendSgdkPatternTemplate} insertionBlock={patternBlock} /></fieldset>
         </div>
         <div className="mt-auto shrink-0 border-t border-[#313244] p-2">
           <p className="select-none px-1 text-[10px] text-[#45475a]">
-            {fixedRound ? "Parâmetros consumidos pelo SDCC. Os parâmetros de impacto e rolagem valem para todo o round." : selectedEntity ? "Autosave 600ms no LogicComponent.graph" : "Selecione uma entidade para editar"}
+            {fixedRound ? "Parâmetros consumidos pelo SDCC. Os parâmetros de impacto e rolagem valem para todo o round." : selectedEntity ? "Salva automaticamente após 600 ms" : "Selecione uma entidade para editar"}
           </p>
           {selectedEntity?.components.logic?.graph_ref ? (
             <p className="mt-1 select-none px-1 text-[10px] text-[#45475a]">
-              Origem do grafo: {graphOriginLabel === "user_edited_ref" ? "editado no editor" : "importado do graph_ref"}
+              Origem do grafo: {graphOriginLabel === "user_edited_ref" ? "editado no editor" : "importado de arquivo"}
             </p>
           ) : null}
           {!fixedRound && <p className="mt-1 select-none px-1 text-[10px] text-[#45475a]">
@@ -3932,9 +4054,9 @@ export default function NodeGraphEditor() {
             Space + drag ou botao do meio = pan.
           </p>
           {!fixedRound && <p className="select-none px-1 text-[10px] text-[#45475a]">Del = remover nó</p>}
-          {selectedEntity?.components.logic?.graph_ref && graph.nodes.length === 0 ? (
+          {selectedEntity?.components.logic?.graph_ref && referencePending ? (
             <p className="mt-1 px-1 text-[9px] leading-snug text-[#f9e2af]">
-              graph_ref {selectedEntity.components.logic.graph_ref}: grafo indisponivel para hidratacao.
+              Não foi possível abrir {selectedEntity.components.logic.graph_ref}.
             </p>
           ) : null}
         </div>
@@ -3973,11 +4095,13 @@ export default function NodeGraphEditor() {
             onMouseDown={(event) => event.stopPropagation()}
           >
             <GraphScopeChip entityId={selectedEntity.entity_id} hydrated={graph.nodes.length > 0 || !selectedEntity.components.logic?.graph_ref} />
-            <button type="button" aria-expanded={paletteOpen} onClick={() => { setPaletteOpen((open) => !open); if (window.innerWidth < 1100) setContextOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Nós</button>
+            <button type="button" aria-expanded={paletteOpen} onClick={() => { setPaletteOpen((open) => !open); if (window.innerWidth < 1100) setContextOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Catálogo de nós</button>
             <button type="button" aria-expanded={contextOpen} data-testid="nodegraph-toggle-context" disabled={fixedRound} title={fixedRound ? "O round possui comportamento fixo." : undefined} onClick={() => { setContextOpen((open) => !open); if (window.innerWidth < 1100) setPaletteOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Comportamentos</button>
-            {(fixedRound || activeTarget === "megadrive") && !isRecoveredRegionGraph(graph) && (
-              <button type="button" data-testid="nodegraph-open-composer" disabled={fixedRound} title={fixedRound ? "O SDCC compila a sequência de combate do C da receita. O compositor ainda não gera essa sequência para SMS." : undefined} className="rounded px-2 py-1 text-[#cdd6f4]"
+            <button type="button" data-testid="nodegraph-open-composer" aria-disabled={!!composerBlock}
+              title={composerBlock ?? undefined} data-tool-hint={composerBlock ?? undefined}
+              className="rounded px-2 py-1 text-[#cdd6f4] aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
                 onClick={() => {
+                  if (composerBlock) return;
                   if (window.innerWidth < 1100) setPaletteOpen(false);
                   requestAnimationFrame(() => {
                     const panel = eventComposerRef.current;
@@ -3987,7 +4111,6 @@ export default function NodeGraphEditor() {
                     panel.scrollIntoView?.({ block: "nearest" });
                   });
                 }}>Compositor</button>
-            )}
             <button type="button" data-testid="nodegraph-undo" aria-label="Desfazer" data-tool-hint="Desfazer no grafo (Ctrl+Z)" onClick={undoGraph} disabled={fixedRound ? !roundUndo : history.past.length === 0}
               title={history.past.length ? `Desfazer: ${history.past[history.past.length - 1].label} (Ctrl+Z)` : "Nada para desfazer"}
               className="flex items-center gap-1 rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
@@ -4635,20 +4758,12 @@ export default function NodeGraphEditor() {
                   Atalhos construtivos
                 </p>
                 <p className="mt-1 text-[#94a3b8]">
-                  Anexe um bloco coerente com o papel atual sem substituir o grafo que ja esta em edicao.
+                  Acrescente um modelo sem substituir os nós atuais.
                 </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {orderedQuickActionTemplates.slice(0, 3).map((template) => (
-                    <button
-                      key={template.id}
-                      type="button"
-                      data-testid={`nodegraph-append-template-${template.id}`}
-                      onClick={() => appendQuickActionTemplate(template)}
-                      className="rounded border border-[#a6e3a1]/40 bg-[#a6e3a1]/10 px-2 py-1 font-semibold text-[#a6e3a1] transition-colors hover:bg-[#a6e3a1]/20"
-                      title={template.summary}
-                    >
-                      + {template.actionLabel}
-                    </button>
+                    <TemplateCard key={template.id} template={template} context={quickActionContext}
+                      block={templateBlock} onInsert={appendQuickActionTemplate} append />
                   ))}
                 </div>
               </div>
@@ -5114,6 +5229,9 @@ export default function NodeGraphEditor() {
             onApplyTemplate={applyQuickActionTemplate}
             selectedEntityLabel={quickActionContext.selectedEntityLabel}
             templates={orderedQuickActionTemplates}
+            context={quickActionContext}
+            block={templateBlock}
+            eventBlock={insertionBlock("event_update")}
             roleHint={importedSemantics?.entity_role?.trim() || null}
             contextOpen={contextOpen}
           />
@@ -5131,7 +5249,7 @@ export default function NodeGraphEditor() {
           </div>
         )}
       </div>
-            {!fixedRound && selectedEntity && activeTarget === "megadrive" && !isRecoveredRegionGraph(graph) && (
+            {selectedEntity && !composerBlock && (
               <EventSequencePanel key={selectionKey} onOpen={sequence => fitRule(sequence.id)} panelRef={eventComposerRef} graph={graph} palettes={activeScene?.palettes ?? []} selected={selectedNode} selectedSteps={selectedSteps}
                 targets={(activeScene?.entities ?? []).filter((entity) => entity.components.sprite)
                   .map((entity) => ({ id: entity.entity_id, name: getEntityDisplayName(entity),

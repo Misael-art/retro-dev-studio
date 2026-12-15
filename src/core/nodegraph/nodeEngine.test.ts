@@ -375,7 +375,7 @@ describe("validateNodeGraph sound references", () => {
     expect(ok.errors.filter((issue) => issue.code === "missing_sfx")).toEqual([]);
   });
 
-  it.each(["event_hblank", "effect_raster", "effect_parallax", "code_block"] as const)(
+  it.each(["event_hblank", "effect_raster", "effect_parallax", "code_block", "action_sound", "action_music"] as const)(
     "retains imported %s for inspection and refuses its SMS translation", type => {
       const graph = { nodes: [{ ...eventStartNode("imported"), type }], edges: [] };
       const before = serializeNodeGraph(graph);
