@@ -978,6 +978,27 @@ describe("NodeGraphEditor", () => {
     expect(append?.disabled).toBe(true);
   });
 
+  it("UX10 moves the focused node using arrows and restores its coordinates in one undo", async () => {
+    const heading = container.querySelector<HTMLButtonElement>("[data-testid='node-heading-entry_node']")!;
+    const point = (id: string) => {
+      const { x, y } = container.querySelector<HTMLElement>(`[data-testid='node-card-${id}']`)!.dataset;
+      return [Number(x), Number(y)];
+    };
+    const start = point("entry_node");
+    const other = point("move_node");
+    heading.focus();
+    const send = (key: string, shiftKey = false) => act(() => {
+      heading.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key, shiftKey, cancelable: true }));
+    });
+    send("ArrowRight");
+    send("ArrowUp", true);
+    expect(point("entry_node")).toEqual([start[0] + 1, start[1] - 8]);
+    expect(point("move_node")).toEqual(other);
+    expect(document.activeElement).toBe(heading);
+    act(() => container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-undo']")!.click());
+    expect(point("entry_node")).toEqual(start);
+  });
+
   it("UX09 preserves imported references on Delete and Backspace while editable nodes remain removable", async () => {
     const graph: NodeGraph = {
       nodes: GRAPH_FIXTURE.nodes.slice(0, 2).map((node, i) => i ? node :

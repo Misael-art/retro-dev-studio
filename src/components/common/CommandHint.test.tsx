@@ -36,3 +36,30 @@ it("describes the same refusal on focus and hover and keeps existing description
     vi.useRealTimers();
   }
 });
+
+it("UX10 keeps the explanation reachable across the gap and dismisses it on exit", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.useFakeTimers();
+  try {
+    act(() => root.render(<><CommandHint /><button data-tool-hint="Mover">A</button></>));
+    const button = host.querySelector("button")!;
+    const hint = host.querySelector<HTMLElement>('[role="tooltip"]')!;
+    button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    vi.advanceTimersByTime(400);
+    button.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: host }));
+    vi.advanceTimersByTime(50);
+    hint.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: host }));
+    vi.advanceTimersByTime(500);
+    expect(hint.hidden).toBe(false);
+    hint.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: host }));
+    vi.advanceTimersByTime(500);
+    expect(hint.hidden).toBe(true);
+    expect(button.hasAttribute("aria-describedby")).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+  }
+});

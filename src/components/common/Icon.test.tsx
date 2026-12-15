@@ -39,6 +39,18 @@ describe("Icon system & UI iconography", () => {
     container.remove();
   });
 
+  it("exposes named icons and keeps decorative geometry out of the reading order", () => {
+    act(() => root.render(<>
+      <span id="tool">Pintar</span>
+      <Icon name="brush" aria-labelledby="tool" />
+      <Icon name="save" aria-label="Salvar" />
+      <Icon name="pause" />
+    </>));
+    expect(container.querySelectorAll('svg[role="img"]:not([aria-hidden])')).toHaveLength(2);
+    expect(container.querySelector('[data-icon="pause"]')?.getAttribute("aria-hidden")).toBe("true");
+    expect(container.querySelectorAll('svg[focusable="false"]')).toHaveLength(3);
+  });
+
   it("renders every registered IconName with valid SVG geometry", () => {
     act(() => {
       root.render(

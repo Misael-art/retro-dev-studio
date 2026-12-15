@@ -1,3 +1,4 @@
+import { usePreviewPlayback } from "../common/usePreviewPlayback";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   MAX_SPRITES_PER_LINE,
@@ -236,6 +237,7 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
   const [previewOverlay, setPreviewOverlay] = useState<PixelPreviewOverlay | null>(null);
   const [activeLine, setActiveLine] = useState(0);
   const [primary, setPrimary] = useState(packPixel(0, 1));
+  const [secondaryInk, setSecondaryInk] = useState(false);
   const [secondary, setSecondary] = useState(packPixel(0, 2));
   const [brushSize, setBrushSize] = useState(1);
   const [mirrorX, setMirrorX] = useState(false);
@@ -261,10 +263,17 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
   const [moveAll, setMoveAll] = useState(false);
   const [wrapMove, setWrapMove] = useState(false);
   const [editingSlot, setEditingSlot] = useState<number | null>(null);
+  const editOrigin = useRef<HTMLButtonElement | null>(null);
+  const firstChannel = useRef<HTMLInputElement | null>(null);
+  function closeColorEditor() {
+    setEditingSlot(null);
+    editOrigin.current?.focus();
+    editOrigin.current = null;
+  }
   const [showMaster, setShowMaster] = useState(false);
   const [showAllPalettes, setShowAllPalettes] = useState(false);
   const [fps, setFps] = useState(10);
-  const [playing, setPlaying] = useState(true);
+  const [playing, setPlaying] = usePreviewPlayback();
   const [proposalHost, setProposalHost] = useState<HTMLDivElement | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(() => window.innerWidth >= 1280);
   const [lightComparison, setLightComparison] = useState(false);
@@ -815,7 +824,7 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
       return;
     }
     if (!sourceReady) return;
-    if (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA") return;
+    if (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA") return;
     if ((event.ctrlKey || event.metaKey) && key === "z") {
       event.preventDefault();
       event.stopPropagation();
@@ -1358,6 +1367,17 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
 
           <Section title="Paleta do recurso" priority={task === "colors"}>
             <p className="mb-1 text-[#a6adc8]">{paletteLines.length} paleta(s) neste recurso · contagem de todos os quadros e camadas. A posição 0 é transparente. Os outros quadrados são cores disponíveis para pintar; a contagem mostra apenas as usadas.</p>
+            <div className="my-2 flex flex-wrap gap-1" role="group" aria-label="Cor a escolher na paleta">
+              {[primary, secondary].map((value, index) => (
+                <button type="button" key={index} data-testid={index ? "pixel-ink-secondary" : "pixel-ink-primary"}
+                  aria-pressed={secondaryInk === (index === 1)} onClick={() => setSecondaryInk(index === 1)}
+                  className="rds-ink-choice">
+                  <span aria-hidden="true" className="h-4 w-4 rounded-sm border border-current" style={{ background: swatch(value) ?? "transparent" }} />
+                  {index ? "Secundária" : "Primária"} · PAL{pixelLine(value)}[{pixelIndex(value)}]
+                </button>
+              ))}
+            </div>
+            <p className="mb-1">Escolha a cor acima e depois o índice. F2 edita o índice. Clique direito escolhe a secundária. X troca as duas.</p>
             <div className="flex flex-col gap-1" data-testid="pixel-palettes">
               {doc.palettes.map((palette, line) => {
                 const used = usedByLine(line);
@@ -1375,7 +1395,7 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
                         {used}/15 usadas · restam {Math.max(0, 15 - used)}
                       </span>
                     </button>
-                    <div className="mt-1 grid grid-cols-8 gap-0.5">
+                    <div className="mt-1 grid grid-cols-[repeat(8,minmax(24px,1fr))] gap-0.5 overflow-x-auto">
                       {palette.map((color, slot) => {
                         const value = packPixel(line, slot);
                         const isPrimary = slot > 0 && primary === value;
@@ -1385,15 +1405,28 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
                             key={slot}
                             type="button"
                             data-testid={`pixel-slot-${line}-${slot}`}
-                            onClick={(e) => { if (slot === 0) return; selectSlot(line, slot, false); if (e.shiftKey) setIsolation(value); }}
-                            aria-label={slot === 0 ? `Paleta ${line + 1}, transparente` : `Paleta ${line + 1}, cor ${slot}, ${mdColorToCss(color)}`}
+                            onClick={(e) => { if (slot === 0) return; selectSlot(line, slot, secondaryInk && !e.shiftKey); if (e.shiftKey) setIsolation(value); }}
+                            aria-label={slot === 0 ? `Paleta ${line + 1}, índice 0, transparente`
+                              : `Paleta ${line + 1}, cor ${slot}, ${mdColorToCss(color)}${isPrimary ? ", primária" : ""}${isSecondary ? ", secundária" : ""}`}
+                            aria-pressed={secondaryInk ? isSecondary : isPrimary}
+                            onKeyDown={event => {
+                              if (event.key === "F2") {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                editOrigin.current = event.currentTarget;
+                                setActiveLine(line);
+                                setEditingSlot(slot);
+                                firstChannel.current?.focus();
+                              }
+                            }}
+                            aria-keyshortcuts="F2"
                             onContextMenu={(e) => {
                               e.preventDefault();
                               if (slot > 0) selectSlot(line, slot, true);
                             }}
-                            onDoubleClick={() => { setActiveLine(line); setEditingSlot(slot); }}
-                            title={slot === 0 ? "Índice 0: transparente (em PAL0 também é a cor de fundo)" : `PAL${line}[${slot}] — duplo clique edita`}
-                            className={`relative h-6 rounded-sm border ${isPrimary ? "border-white" : isSecondary ? "border-[#f9e2af]" : "border-black/40"}`}
+                            onDoubleClick={event => { editOrigin.current = event.currentTarget; setActiveLine(line); setEditingSlot(slot); }}
+                            title={slot === 0 ? "Índice 0: transparente (em PAL0 também é a cor de fundo)" : `PAL${line}[${slot}] — F2 ou duplo clique edita`}
+                            className={`relative h-6 min-w-6 rounded-sm border ${isPrimary ? "border-white" : isSecondary ? "border-[#f9e2af]" : "border-black/40"}`}
                             style={{
                               background:
                                 slot === 0
@@ -1401,8 +1434,9 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
                                   : !paletteUsage[line].has(slot) && color.every(c => c === 0) ? "repeating-linear-gradient(135deg,transparent 0 4px,#7f849c33 4px 5px)" : mdColorToCss(color),
                             }}
                           >
-                            {isPrimary ? <span className="absolute inset-0 text-[8px] leading-5 text-white mix-blend-difference">1</span> : null}
-                            {isSecondary ? <span className="absolute inset-0 text-[8px] leading-5 text-white mix-blend-difference">2</span> : null}
+                            {(isPrimary || isSecondary) && <span aria-hidden="true" className="rounded-sm bg-black px-0.5 text-[10px] font-bold text-white">
+                              {isPrimary && isSecondary ? "1+2" : isPrimary ? "1" : "2"}
+                            </span>}
                           </button>
                         );
                       })}
@@ -1436,15 +1470,16 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
               </form>
             </details>
             <button type="button" data-testid="pixel-show-all-palettes" aria-expanded={showAllPalettes} onClick={() => setShowAllPalettes(!showAllPalettes)} className="mt-1 rounded border border-[#313244] px-2 py-1">{showAllPalettes ? "Fechar bancos disponíveis" : "Adicionar outra paleta"}</button>
-            <button type="button" className="mt-1 rounded border border-[#313244] px-2 py-1" onClick={() => { setActiveLine(pixelLine(primary)); setEditingSlot(pixelIndex(primary) || 1); }}>Editar cor selecionada</button>
+            <button type="button" className="mt-1 rounded border border-[#313244] px-2 py-1" onClick={event => { editOrigin.current = event.currentTarget; setActiveLine(pixelLine(primary)); setEditingSlot(pixelIndex(primary) || 1); }}>Editar cor selecionada</button>
             <p className="mt-1 text-[#a6adc8]">Cada tile 8×8 usa uma paleta. O PNG deste recurso sai com uma paleta; em Cores e filtros, Unificar paletas prepara as cores extras para salvar com prévia.</p>
             <div className="mt-2 flex gap-2 text-xs"><button type="button" className="rounded border border-[#313244] px-2 py-1" onClick={() => { setIsolation(primary); setTask("colors"); }}>Isolar esta cor</button>{isolation !== null && <button type="button" className="rounded border border-[#313244] px-2 py-1" onClick={() => setIsolation(null)}>Mostrar todas</button>}</div>
             {editingSlot !== null ? (
               <ColorEditor
+                firstChannel={firstChannel}
                 color={doc.palettes[activeLine][editingSlot]}
                 label={`PAL${activeLine}[${editingSlot}]`}
                 onChange={(c) => setSlotColor(activeLine, editingSlot, c)}
-                onClose={() => setEditingSlot(null)}
+                onClose={closeColorEditor}
               />
             ) : (
               <p className="mt-1 text-[#a6adc8]">Clique escolhe a cor; Shift+clique isola. Duplo clique muda a cor em todos os quadros e camadas que usam esta posição.</p>
@@ -1569,9 +1604,17 @@ function FrameThumb({ doc, index, active, onSelect }: { doc: PixelDoc; index: nu
   );
 }
 
-function ColorEditor({ color, label, onChange, onClose }: { color: MdColor; label: string; onChange: (c: MdColor) => void; onClose: () => void }) {
+function ColorEditor({ firstChannel, color, label, onChange, onClose }: { firstChannel: React.Ref<HTMLInputElement>; color: MdColor; label: string; onChange: (c: MdColor) => void; onClose: () => void }) {
   return (
-    <div className="mt-1 rounded-lg border border-[#313244] p-1" data-testid="pixel-color-editor">
+    <div className="mt-1 rounded-lg border border-[#313244] p-1" data-testid="pixel-color-editor"
+      role="group" aria-label={`Editar cor ${label}`}
+      onKeyDown={event => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }
+      }}>
       <div className="flex items-center gap-2">
         <span className="h-5 w-5 rounded border border-black/40" style={{ background: mdColorToCss(color) }} />
         <span className="font-mono">{label} · {mdColorToCss(color)}</span>
@@ -1585,6 +1628,9 @@ function ColorEditor({ color, label, onChange, onClose }: { color: MdColor; labe
             min={0}
             max={7}
             value={color[i]}
+            ref={i === 0 ? firstChannel : undefined}
+            autoFocus={i === 0}
+            aria-label={["Vermelho", "Verde", "Azul"][i]}
             data-testid={`pixel-color-${channel}`}
             onChange={(e) => onChange(color.map((c, ci) => (ci === i ? Number(e.target.value) : c)) as MdColor)}
             className="flex-1"

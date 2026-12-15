@@ -14,7 +14,7 @@ import { hudBand, mdHudGrid } from "../../core/hudText";
 import { cellsOnLine, isAuthoredTilemapAtlas, stampTilemapCells, terrainFromBrush, tilemapEraseCell, tilemapPatternHeight, TILESET_UPDATED_EVENT, type TerrainBrush, type TilesetUpdate } from "../../core/tilemapCells";
 import { defaultPath, dropOffset, ellipsePath, hitPathHandleOrControl, pathBlockedReason, pathIssue, pathWorldPoints, removePoint, sampleSegment, withPoint } from "../../core/objectPath";
 import { describeEntityEditLock, entityEditLock, escapeExitsIsolation, layerCompositionEntities, resolvedTilemapPlanes, restoreTemplateEntityPositions, translateCollisionMap, tilePriorityBands, priorityRegionBetween, type TemplatePositionChange } from "../../core/sceneComposition";
-import { type ReactNode, Suspense, lazy, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { type ReactNode, Suspense, lazy, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import Tabs from "../common/Tabs";
 import { useEditorStore } from "../../core/store/editorStore";
 import {
@@ -952,7 +952,12 @@ export default function ViewportPanel({
       useEditorStore.getState().activateTilemapTool(workbenchId, tool);
     }
   };
+  const roundReasonId = useId();
+  const roundToolReason = smsArt
+    ? "Master System · A receita deste round permite editar as posições dos lutadores. Use Selecionar (V)."
+    : undefined;
   const mapShortcut = useEffectEvent((key: string) => {
+    if (roundToolReason && ["b", "e", "c"].includes(key)) return roundToolReason;
     if (workbenchVisible && tileEditing.busy && ["v", "c", "p", "b", "e", "escape"].includes(key)) return mapToolBlock;
     if (!mapTools) return;
     if (key === "b" || key === "e") {
@@ -2512,8 +2517,9 @@ export default function ViewportPanel({
     }
 
     function onKeyDown(event: KeyboardEvent) {
-      if (isEditableTarget(event.target)) return;
+      if (event.defaultPrevented || isEditableTarget(event.target)) return;
       if (event.code === "Space") {
+        if (event.target instanceof Element && event.target.closest('button, summary, [role="button"], [role="tab"]')) return;
         event.preventDefault();
         setSpacePressed(true);
         return;
@@ -5272,6 +5278,7 @@ export default function ViewportPanel({
   const sceneToolRail = (
     <aside className={canvasToolsDocked ? "rds-canvas-tool-rail rds-canvas-tool-rail-docked" : "rds-canvas-tool-rail"} aria-label="Ferramentas da Cena">
       {canvasWorkspaceSwitcher}
+      {roundToolReason && <span id={roundReasonId} className="sr-only">{roundToolReason}</span>}
       {mapTools && workbenchMap && <TilemapToolButtons pixels={!!tileEditing.draft}
         packed={isAuthoredTilemapAtlas(workbenchMap.tileset)} blocked={mapToolBlock}
         current={tileEditing.draft ? tileEditing.tool : tilemapPlacement ? tilePaintTool : undefined}
@@ -5289,17 +5296,18 @@ export default function ViewportPanel({
             key={tool.id}
             type="button"
             data-studio-command={tool.id === "collision" ? "collision" : undefined} data-testid={`viewport-tool-${tool.id}`}
-            disabled={!!smsArt && tool.id !== "select"}
+            aria-disabled={tool.id !== "select" && !!roundToolReason || undefined}
+            aria-describedby={tool.id !== "select" && roundToolReason ? roundReasonId : undefined}
             aria-label={tool.label}
             aria-pressed={!tileEditing.draft && editorMode === tool.id}
-            onClick={() => setEditorMode(tool.id)}
+            onClick={() => { if (!roundToolReason || tool.id === "select") setEditorMode(tool.id); }}
             className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-[10px] font-semibold transition-all ${
               editorMode === tool.id
                 ? `${tool.activeColor} text-[#11111b]`
                 : "text-[#7f849c] hover:bg-[#313244] hover:text-[#cdd6f4]"
             }`}
-            data-tool-hint={tool.label}
-            title={smsArt && tool.id !== "select" ? "A receita deste round permite editar as posições dos lutadores." : tool.label}
+            data-tool-hint={tool.id !== "select" && roundToolReason || tool.label}
+            title={tool.id !== "select" && roundToolReason || tool.label}
           >
             <Icon name={tool.icon} size={18} /><span>{tool.label}</span>
           </button>

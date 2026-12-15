@@ -160,7 +160,42 @@ describe("RetroFXDesigner", () => {
     expect(container.textContent).toContain("Far");
     expect(container.textContent).toContain("Mid");
     expect(container.textContent).toContain("Near");
-    expect(findButton(container, "Pause")).toBeInstanceOf(HTMLButtonElement);
+    expect(findButton(container, "Pausar")).toBeInstanceOf(HTMLButtonElement);
+  });
+
+  it("UX10 moves the selected layer without dragging, restores focus and saves the same order", async () => {
+    const button = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="retrofx-${id}"]`)!;
+    const layers = () => Array.from(container.querySelectorAll<HTMLElement>("[data-testid^='retrofx-layer-p']"), e => e.dataset.testid);
+    expect(button("move-up-p0").disabled).toBe(true);
+    expect(button("move-down-p2").disabled).toBe(true);
+    await act(async () => { button("move-down-p1").click(); await flush(); });
+    expect(layers()).toEqual(["retrofx-layer-p0", "retrofx-layer-p2", "retrofx-layer-p1"]);
+    expect(document.activeElement).toBe(button("select-p1"));
+    expect(button("select-p1").getAttribute("aria-pressed")).toBe("true");
+    expect(mocks.persistActiveScene).not.toHaveBeenCalled();
+    await act(async () => { button("save").click(); await flush(); });
+    expect(useEditorStore.getState().activeSceneSource?.retrofx?.parallax_layers.map(layer => layer.id)).toEqual(["p0", "p2", "p1"]);
+  });
+
+  it("UX10 names the two ways to adjust each speed and pauses when reduced motion is requested", async () => {
+    const range = container.querySelector<HTMLInputElement>('[data-testid="retrofx-speed-x-range"]')!;
+    const number = container.querySelector<HTMLInputElement>('[data-testid="retrofx-speed-x-number"]')!;
+    expect(range.getAttribute("aria-label")).toContain("Velocidade X");
+    expect(number.getAttribute("aria-label")).toContain("Velocidade X");
+    expect(range.getAttribute("aria-describedby")).toBeTruthy();
+    const media = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal("matchMedia", () => media);
+    try {
+      await act(async () => root.render(<RetroFXDesigner key="motion" />));
+      const toggle = container.querySelector<HTMLButtonElement>('[data-testid="retrofx-preview-play"]')!;
+      expect(toggle.textContent).toBe("Reproduzir");
+      act(() => toggle.click());
+      expect(toggle.textContent).toBe("Pausar");
+      act(() => media.dispatchEvent(new Event("change")));
+      expect(toggle.textContent).toBe("Reproduzir");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("updates speed controls immediately for the selected layer", async () => {
@@ -254,11 +289,11 @@ describe("RetroFXDesigner", () => {
 
   it("toggles the animated preview state without losing the pedagogical workspace", async () => {
     await act(async () => {
-      findButton(container, "Pause").click();
+      findButton(container, "Pausar").click();
       await flush();
     });
 
-    expect(findButton(container, "Play")).toBeInstanceOf(HTMLButtonElement);
+    expect(findButton(container, "Reproduzir")).toBeInstanceOf(HTMLButtonElement);
     expect(container.textContent).toContain("LoopPausado");
   });
 

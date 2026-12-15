@@ -434,9 +434,12 @@ function IconPaths({ name }: { name: IconName }) {
 }
 
 export default function Icon({ name, size = 18, className = "", ...props }: IconProps) {
+  const named = Boolean(props["aria-label"] || props["aria-labelledby"]);
   return (
     <svg
-      aria-hidden={props["aria-label"] ? undefined : true}
+      role={named ? "img" : undefined}
+      focusable="false"
+      aria-hidden={named ? undefined : true}
       className={`shrink-0 ${className}`}
       data-icon={name}
       fill="none"

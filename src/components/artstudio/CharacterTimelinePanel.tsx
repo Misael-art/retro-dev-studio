@@ -261,8 +261,8 @@ function TimelineInspection({ entity, inspection, onAnimateInScene }: {
           className="rounded border border-[#334155] px-2 py-0.5"
           onClick={() => select(inspection.poses[(index + 1) % inspection.poses.length])}>Próximo quadro ▸</button>
         <label className="flex items-center gap-1">
-          <input type="checkbox" data-testid="character-onion" checked={onion} onChange={event => setOnion(event.target.checked)} />
-          Onion skin
+          <input type="checkbox" data-testid="character-onion" data-studio-command="onion" checked={onion} onChange={event => setOnion(event.target.checked)} />
+          Quadros vizinhos
         </label>
         <div className="flex items-center gap-1" role="group" aria-label="Zoom da prévia">
           <button type="button" aria-label="Reduzir zoom da prévia" disabled={zoom <= 1}
@@ -908,8 +908,8 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
           </label>
           <div className="character-visibility" role="group" aria-label="Visibilidade da prévia">
           <label className="flex items-center gap-1">
-            <input type="checkbox" data-testid="character-onion" checked={onion} onChange={(e) => setOnion(e.target.checked)} />
-            Onion
+            <input type="checkbox" data-testid="character-onion" data-studio-command="onion" checked={onion} onChange={(e) => setOnion(e.target.checked)} />
+            Quadros vizinhos
           </label>
           <label className="flex items-center gap-1">
             <input type="checkbox" data-testid="character-grid" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} />
@@ -1640,7 +1640,7 @@ function EditableTimeline({ entity, authored = false, onAnimateInScene }: Omit<P
           </ul>
         </details>
         <p data-testid="character-shortcuts" className="character-shortcuts">
-          Espaço reproduz. Setas ou , . andam 1 quadro. Cima/baixo mudam a velocidade. G grade, O onion, 1/2/3 fase.
+          Espaço reproduz. Setas ou , . andam 1 quadro. Cima/baixo mudam a velocidade. G alterna a grade. O alterna os quadros vizinhos. 1/2/3 mudam a fase.
         </p>
         </div>
       </aside>

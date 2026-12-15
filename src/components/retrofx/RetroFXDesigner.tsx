@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import Icon from "../common/Icon";
+import { usePreviewPlayback } from "../common/usePreviewPlayback";
 import { studioVideoModes } from "../../core/studioVideoMode";
 import { nodeTranslationReason } from "../../core/nodegraph/nodeEngine";
 import { persistActiveScene } from "../../core/scenePersistence";
@@ -27,8 +29,8 @@ const DEFAULT_RASTER: RetroFXRasterLine[] = [
 
 const PARALLAX_ROLE_COPY = [
   {
-    label: "Far",
-    subtitle: "fundo distante",
+    label: "Distante",
+    subtitle: "fundo",
     accent: "#7dd3fc",
     borderClass: "border-[#7dd3fc]/35",
     bgClass: "bg-[#7dd3fc]/10",
@@ -39,8 +41,8 @@ const PARALLAX_ROLE_COPY = [
     height: 104,
   },
   {
-    label: "Mid",
-    subtitle: "plano medio",
+    label: "Intermediária",
+    subtitle: "plano médio",
     accent: "#cba6f7",
     borderClass: "border-[#cba6f7]/35",
     bgClass: "bg-[#cba6f7]/10",
@@ -51,8 +53,8 @@ const PARALLAX_ROLE_COPY = [
     height: 110,
   },
   {
-    label: "Near",
-    subtitle: "foreground",
+    label: "Próxima",
+    subtitle: "primeiro plano",
     accent: "#f9e2af",
     borderClass: "border-[#f9e2af]/35",
     bgClass: "bg-[#f9e2af]/10",
@@ -131,7 +133,7 @@ function moveArrayItem<T>(items: T[], fromIndex: number, toIndex: number): T[] {
 
 function getRoleDescriptor(index: number) {
   return PARALLAX_ROLE_COPY[index] ?? {
-    label: `Layer ${index + 1}`,
+    label: `Camada ${index + 1}`,
     subtitle: "camada adicional",
     accent: "#94a3b8",
     borderClass: "border-[#94a3b8]/35",
@@ -184,6 +186,7 @@ function SpeedControl({
   testId,
   onChange,
 }: SpeedControlProps) {
+  const helpId = useId();
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3">
@@ -191,7 +194,7 @@ function SpeedControl({
           <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#cdd6f4]">
             {label}
           </div>
-          <div className="mt-1 text-[11px] leading-5 text-[#7f849c]" title={help}>
+          <div id={helpId} className="mt-1 text-[11px] leading-5 text-[#7f849c]" title={help}>
             {help}
           </div>
         </div>
@@ -202,17 +205,22 @@ function SpeedControl({
 
       <input
         data-testid={`${testId}-range`}
+        aria-label={`${label} · controle deslizante`}
+        aria-describedby={helpId}
         type="range"
         value={value}
         min={min}
         max={max}
         step={1}
-        className="w-full accent-[#cba6f7]"
+        className="min-h-8 w-full accent-[var(--rds-studio-accent)]"
         onChange={(event) => onChange(clampInteger(Number(event.target.value), min, max))}
       />
 
       <input
         data-testid={`${testId}-number`}
+        data-studio-command={testId.startsWith("retrofx-speed-") ? testId : undefined}
+        aria-label={`${label} · valor numérico`}
+        aria-describedby={helpId}
         type="number"
         value={value}
         min={min}
@@ -264,7 +272,7 @@ function RasterPreview({ lines }: { lines: RetroFXRasterLine[] }) {
         );
       })}
       <div className="absolute bottom-2 right-2 rounded-full border border-[#313244] bg-[#11111b]/90 px-2 py-0.5 text-[10px] text-[#7f849c]">
-        Raster Preview
+        Prévia de raster
       </div>
     </div>
   );
@@ -289,17 +297,17 @@ function ParallaxPreview({
 
       <div className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-2">
         <div className="rounded-full border border-[#f9e2af]/40 bg-[#f9e2af]/14 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-[#f9e2af]">
-          Camera
+          Câmera
         </div>
         <div className="h-12 w-12 rounded-2xl border border-[#f9e2af]/30 bg-[linear-gradient(180deg,#f9e2af,#f59e0b)] shadow-[0_12px_24px_rgba(245,158,11,0.28)]" />
       </div>
 
       <div className="absolute left-4 top-4 rounded-2xl border border-[#313244] bg-[#11111b]/85 px-4 py-3 text-[12px] leading-5 text-[#cdd6f4] backdrop-blur-sm">
         <div className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#7dd3fc]">
-          Preview animado
+          Prévia animada
         </div>
         <div className="mt-1">
-          {playing ? "Simulando movimento continuo" : "Preview pausado para ajuste fino"}
+          {playing ? "Simulando movimento contínuo" : "Prévia pausada para ajuste fino"}
         </div>
       </div>
 
@@ -483,7 +491,17 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(() =>
     cloneRetroFXConfig(useEditorStore.getState().activeScene?.retrofx).parallax_layers[0]?.id ?? null
   );
-  const [previewPlaying, setPreviewPlaying] = useState(true);
+  const [previewPlaying, setPreviewPlaying] = usePreviewPlayback();
+  const layerList = useRef<HTMLDivElement>(null);
+  const focusAfterMove = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!focusAfterMove.current) return;
+    const moved = Array.from(layerList.current?.querySelectorAll<HTMLButtonElement>("[data-layer-id]") ?? [])
+      .find(button => button.dataset.layerId === focusAfterMove.current);
+    focusAfterMove.current = null;
+    moved?.focus({ preventScroll: true });
+    moved?.scrollIntoView?.({ block: "nearest" });
+  }, [parallax]);
   const [previewTime, setPreviewTime] = useState(0);
   const [draggingLayerId, setDraggingLayerId] = useState<string | null>(null);
   const previewLastTimeRef = useRef<number | null>(null);
@@ -582,13 +600,22 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
     });
   }
 
+  function moveLayer(index: number, step: number) {
+    const target = parallax[index + step];
+    if (!target) return;
+    const id = parallax[index].id;
+    focusAfterMove.current = id;
+    setSelectedLayerId(id);
+    reorderParallax(id, target.id);
+  }
+
   function addParallax() {
     setParallax((items) => {
       const nextItems = [
         ...items,
         {
           id: newId(items.map((item) => item.id)),
-          name: `Layer ${items.length + 1}`,
+          name: `Camada ${items.length + 1}`,
           speed_x: 2,
           speed_y: 0,
           enabled: true,
@@ -657,13 +684,13 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
   }
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-[#090d16]">
+    <div className="rds-effects flex h-full w-full flex-col overflow-y-auto bg-[var(--rds-surface-base)]">
       <EffectHeader>
             {(["parallax", "raster", "wave"] as const).map((currentTab) => (
               <button
                 key={currentTab}
                 type="button"
-                data-studio-command={currentTab === "wave" ? "wave" : undefined} data-testid={`retrofx-tab-${currentTab}`}
+                data-studio-command={currentTab === "wave" ? "wave" : currentTab === "parallax" ? "layers" : undefined} data-testid={`retrofx-tab-${currentTab}`}
                 aria-pressed={activeTab === currentTab}
                 className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
                   activeTab === currentTab
@@ -675,7 +702,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                 data-tool-hint={currentTab === "wave" ? waveReason ?? undefined : undefined}
                 onClick={() => { if (currentTab !== "wave" || !waveReason) setTab(currentTab); }}
               >
-                {{ parallax: "Parallax", raster: "Raster", wave: "Ondular" }[currentTab]}
+                {{ parallax: "Paralaxe", raster: "Raster", wave: "Ondular" }[currentTab]}
               </button>
             ))}
       </EffectHeader>
@@ -697,18 +724,18 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
       </div>
 
       {activeTab === "wave" ? <WaveBandEditor key={JSON.stringify([activeProjectDir, activeScenePath])} /> : activeTab === "parallax" ? (
-        <div className="grid min-h-0 flex-1 gap-3 p-3 xl:grid-cols-[320px_minmax(0,1fr)_340px]">
+        <div className="rds-depth-grid grid flex-1 gap-3 p-3">
           <section className="flex min-h-0 flex-col overflow-hidden rounded-3xl border border-[#313244] bg-[linear-gradient(180deg,#111827,#0b1220)] shadow-[0_18px_50px_rgba(0,0,0,0.22)]">
             <div className="border-b border-[#1f2937] px-4 py-3">
               <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#7dd3fc]">
-                Editor visual de profundidade e movimento · Layers
+                Editor visual de profundidade e movimento · Camadas
               </div>
               <div className="mt-1 text-[12px] leading-5 text-[#94a3b8]">
-                Camadas mais distantes se movem mais devagar. Arraste para reorganizar a profundidade. O topo da lista fica mais distante.
+                Camadas mais distantes se movem mais devagar. Arraste ou use as setas. O topo da lista fica mais distante.
               </div>
             </div>
 
-            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+            <div ref={layerList} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
               {parallax.map((layer, index) => {
                 const role = getRoleDescriptor(index);
                 const depthPercent = getDepthPercent(index, Math.max(parallax.length, 1));
@@ -718,8 +745,8 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                   <div
                     key={layer.id}
                     data-testid={`retrofx-layer-${layer.id}`}
-                    role="button"
-                    tabIndex={0}
+                    role="group"
+                    aria-label={`Camada ${index + 1} de ${parallax.length} · ${layer.name}`}
                     draggable
                     className={`rounded-2xl border px-4 py-3 transition-colors ${
                       isSelected
@@ -727,11 +754,6 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                         : "border-[#1f2937] bg-[#0b1220] hover:border-[#334155]"
                     } ${draggingLayerId === layer.id ? "opacity-70" : ""}`}
                     onClick={() => setSelectedLayerId(layer.id)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        setSelectedLayerId(layer.id);
-                      }
-                    }}
                     onDragStart={() => {
                       setDraggingLayerId(layer.id);
                       setSelectedLayerId(layer.id);
@@ -748,13 +770,13 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                     }}
                     onDragEnd={() => setDraggingLayerId(null)}
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex min-w-0 items-start gap-3">
-                        <div className="rounded-xl border border-[#313244] bg-[#11111b] px-2 py-1 text-[11px] text-[#cdd6f4]">
-                          ::
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-start gap-2">
+                      <button type="button" data-layer-id={layer.id} data-testid={`retrofx-select-${layer.id}`}
+                        aria-pressed={isSelected}
+                        aria-label={`Selecionar ${layer.name}, posição ${index + 1} de ${parallax.length}`}
+                        className="min-w-0 flex-1 rounded text-left">
+                        <span className="block min-w-0">
+                          <span className="flex flex-wrap items-center gap-2">
                             <span
                               className="rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#111827]"
                               style={{ backgroundColor: role.accent }}
@@ -764,39 +786,53 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                             <span className="text-[10px] uppercase tracking-[0.16em] text-[#64748b]">
                               {role.subtitle}
                             </span>
-                          </div>
-                          <div className="mt-2 truncate text-sm font-semibold text-[#e5e7eb]">
+                          </span>
+                          <span className="mt-1 block truncate text-sm font-semibold text-[#e5e7eb]">
                             {layer.name}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <label className="flex items-center gap-1 text-[11px] text-[#94a3b8]">
-                          <input
-                            type="checkbox"
-                            checked={layer.enabled}
-                            className="accent-[#cba6f7]"
-                            onChange={(event) =>
-                              updateParallax(layer.id, { enabled: event.target.checked })
-                            }
-                            onClick={(event) => event.stopPropagation()}
-                          />
-                          visivel
-                        </label>
-                        <button
-                          className="rounded-lg border border-[#f38ba8]/30 bg-[#f38ba8]/10 px-2 py-1 text-[11px] font-semibold text-[#fda4af] transition-colors hover:bg-[#f38ba8]/16"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            removeParallax(layer.id);
-                          }}
-                        >
-                          Remover
-                        </button>
+                          </span>
+                        </span>
+                      </button>
+                      <div className="flex gap-1">
+                        {([-1, 1] as const).map(step => {
+                          const move = step < 0 ? "Afastar" : "Aproximar";
+                          const label = `${move} ${layer.name} · mover para ${step < 0 ? "cima" : "baixo"}`;
+                          return <button type="button" key={step}
+                            data-testid={`retrofx-move-${step < 0 ? "up" : "down"}-${layer.id}`}
+                            className="rds-layer-move" disabled={!parallax[index + step]}
+                            aria-label={label} data-tool-hint={label}
+                            onClick={event => { event.stopPropagation(); moveLayer(index, step); }}>
+                            <Icon name={step < 0 ? "chevron-up" : "chevron-down"} size={18} />
+                          </button>;
+                        })}
                       </div>
                     </div>
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center gap-1 text-[11px] text-[#94a3b8]">
+                        <input
+                          type="checkbox"
+                          aria-label={`Exibir ${layer.name}`}
+                          checked={layer.enabled}
+                          className="accent-[#cba6f7]"
+                          onChange={(event) =>
+                            updateParallax(layer.id, { enabled: event.target.checked })
+                          }
+                          onClick={(event) => event.stopPropagation()}
+                        />
+                        visível
+                      </label>
+                      <button
+                        className="rds-effect-remove"
+                        type="button" aria-label={`Remover ${layer.name}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          removeParallax(layer.id);
+                        }}
+                      >
+                        Remover
+                      </button>
+                    </div>
 
-                    <div className="mt-3 flex items-center justify-between gap-3 text-[11px] text-[#94a3b8]">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#94a3b8]">
                       <span className="rounded-full border border-[#313244] bg-[#11111b] px-2 py-1 font-mono text-[#cdd6f4]">
                         X {layer.speed_x}
                       </span>
@@ -833,10 +869,10 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#f9e2af]">
-                    Preview grande
+                    Prévia
                   </div>
                   <div className="mt-1 text-[12px] leading-5 text-[#94a3b8]">
-                    Veja o efeito de profundidade em movimento continuo antes de salvar.
+                    Observe a profundidade antes de salvar.
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -850,7 +886,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                     }`}
                     onClick={() => setPreviewPlaying((value) => !value)}
                   >
-                    {previewPlaying ? "Pause" : "Play"}
+                    {previewPlaying ? "Pausar" : "Reproduzir"}
                   </button>
                   <button
                     type="button"
@@ -863,7 +899,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
               </div>
             </div>
 
-            <div className="grid min-h-0 flex-1 gap-4 p-4">
+            <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4">
               <ParallaxPreview
                 layers={parallax}
                 previewTime={previewTime}
@@ -873,17 +909,17 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
               <div className="grid gap-3 lg:grid-cols-[1fr_240px]">
                 <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4">
                   <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#f9e2af]">
-                    Como ler o preview
+                    Como ler a prévia
                   </div>
                   <div className="mt-3 grid gap-3 text-[12px] leading-6 text-[#cdd6f4]">
-                    <p title="Speed X controla o deslocamento horizontal por frame. Valores maiores passam mais rapido pela camera.">
-                      `Speed X`: controla quanto a camada se desloca na horizontal.
+                    <p title="Velocidade X (Speed X) por quadro">
+                      Velocidade X controla o deslocamento horizontal da camada.
                     </p>
-                    <p title="Speed Y controla deslocamento vertical e ajuda a simular planos com subida, descida ou deriva.">
-                      `Speed Y`: adiciona movimento vertical e ajuda a simular planos mais vivos.
+                    <p title="Velocidade Y (Speed Y) por quadro">
+                      Velocidade Y controla o deslocamento vertical da camada.
                     </p>
                     <p>
-                      Camadas mais distantes normalmente usam velocidades menores. Camadas proximas aceitam velocidades maiores para dar sensacao de profundidade.
+                      Camadas mais distantes normalmente usam velocidades menores. Camadas próximas podem usar velocidades maiores para dar sensação de profundidade.
                     </p>
                   </div>
                 </div>
@@ -959,7 +995,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                   </label>
 
                   <label className="flex items-center justify-between rounded-2xl border border-[#1f2937] bg-[#0b1220] px-4 py-3 text-[12px] text-[#cdd6f4]">
-                    <span>Camada visivel no preview</span>
+                    <span>Camada visível na prévia</span>
                     <input
                       type="checkbox"
                       checked={selectedLayer.enabled}
@@ -972,8 +1008,8 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
 
                   <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4">
                     <SpeedControl
-                      label="Speed X"
-                      help="Movimento horizontal. Mais alto = camada parece mais proxima."
+                      label="Velocidade X"
+                      help="Movimento horizontal. Quanto maior a velocidade, mais próxima parece a camada."
                       value={selectedLayer.speed_x}
                       min={-12}
                       max={12}
@@ -984,7 +1020,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
 
                   <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4">
                     <SpeedControl
-                      label="Speed Y"
+                      label="Velocidade Y"
                       help="Movimento vertical. Use valores pequenos para deriva ou profundidade extra."
                       value={selectedLayer.speed_y}
                       min={-12}
@@ -1033,7 +1069,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
           </section>
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 gap-3 p-3 xl:grid-cols-[minmax(0,1fr)_280px]">
+        <div className="rds-raster-grid grid flex-1 gap-3 p-3 xl:grid-cols-[minmax(0,1fr)_280px]">
           <section className="flex min-h-0 flex-col overflow-hidden rounded-3xl border border-[#313244] bg-[linear-gradient(180deg,#111827,#0b1220)] shadow-[0_18px_50px_rgba(0,0,0,0.22)]">
             <div className="border-b border-[#1f2937] px-4 py-3">
               <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#cba6f7]">
@@ -1051,7 +1087,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                   className={`rounded-2xl border p-4 ${
                     line.enabled
                       ? "border-[#313244] bg-[#0b1220]"
-                      : "border-[#313244]/40 bg-[#0b1220]/40 opacity-60"
+                      : "border-[#313244]/40 bg-[#0b1220]/40"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-3">
@@ -1067,16 +1103,18 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                       <label className="flex items-center gap-1 text-[11px] text-[#94a3b8]">
                         <input
                           type="checkbox"
+                          aria-label={`Exibir linha ${line.scanline}`}
                           checked={line.enabled}
                           className="accent-[#cba6f7]"
                           onChange={(event) =>
                             updateRaster(line.id, { enabled: event.target.checked })
                           }
                         />
-                        visivel
+                        visível
                       </label>
                       <button
-                        className="rounded-lg border border-[#f38ba8]/30 bg-[#f38ba8]/10 px-2 py-1 text-[11px] font-semibold text-[#fda4af] transition-colors hover:bg-[#f38ba8]/16"
+                        className="rds-effect-remove"
+                        type="button" aria-label={`Remover linha ${line.scanline}`}
                         onClick={() => removeRaster(line.id)}
                       >
                         Remover
@@ -1086,7 +1124,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
 
                   <div className="mt-4 grid gap-3 md:grid-cols-2">
                     <SpeedControl
-                      label="Scanline"
+                      label={`Linha de varredura · ${line.id}`}
                       help="Define a linha em que o deslocamento horizontal passa a valer."
                       value={line.scanline}
                       min={0}
@@ -1095,7 +1133,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                       onChange={(value) => updateRaster(line.id, { scanline: value })}
                     />
                     <SpeedControl
-                      label="Offset X"
+                      label={`Deslocamento X · linha ${line.scanline}`}
                       help="Deslocamento horizontal dessa faixa de scanlines."
                       value={line.offset_x}
                       min={-319}
@@ -1118,7 +1156,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
 
           <section className="flex flex-col gap-3 overflow-hidden rounded-3xl border border-[#313244] bg-[linear-gradient(180deg,#111827,#0b1220)] p-4 shadow-[0_18px_50px_rgba(0,0,0,0.22)]">
             <div className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#cba6f7]">
-              Preview raster
+              Prévia de raster
             </div>
             <RasterPreview lines={raster} />
               <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4 text-[12px] leading-6 text-[#94a3b8]">

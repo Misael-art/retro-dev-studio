@@ -2281,12 +2281,12 @@ function ArtStudioInspectorSection() {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#cba6f7]">
-                    Onion skin
+                    Quadros vizinhos
                   </span>
                   <label className="flex items-center gap-2 text-[11px] text-[#e2e8f0]">
                     <input
                       type="checkbox"
-                      checked={activeSequence.onionSkin?.enabled ?? false}
+                      aria-label="Quadros vizinhos" data-studio-command="onion" checked={activeSequence.onionSkin?.enabled ?? false}
                       onChange={(event) =>
                         dispatch({
                           type: "SET_SEQUENCE_ONION_SKIN",
@@ -2321,7 +2321,7 @@ function ArtStudioInspectorSection() {
                         })
                       }
                     />
-                    Prev
+                    Anterior
                   </label>
                   <label className="flex items-center gap-1.5 text-[11px] text-[#94a3b8]">
                     <input
@@ -2340,7 +2340,7 @@ function ArtStudioInspectorSection() {
                         })
                       }
                     />
-                    Next
+                    Próximo
                   </label>
                   <input
                     type="number"
@@ -2361,7 +2361,7 @@ function ArtStudioInspectorSection() {
                       })
                     }
                     className="rounded-lg border border-[#334155] bg-[#0b1220] px-2 py-1.5 font-mono text-[12px] text-[#e2e8f0]"
-                    aria-label="Onion opacity"
+                    aria-label="Opacidade dos quadros vizinhos"
                   />
                 </div>
               </div>

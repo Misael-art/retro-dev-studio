@@ -71,6 +71,27 @@ function render(projectDir: string | null = "/proj") {
 }
 
 describe("PixelEditor", () => {
+  it("UX10 chooses a secondary ink without a right click and identifies both indices", () => {
+    render();
+    act(() => q("pixel-task-colors").click());
+    act(() => q("pixel-ink-secondary").click());
+    act(() => q("pixel-slot-0-3").click());
+    expect(q("pixel-slot-0-3").getAttribute("aria-label")).toContain("secundária");
+    expect(q("pixel-slot-0-1").getAttribute("aria-label")).toContain("primária");
+    expect(q("pixel-ink-secondary").textContent).toContain("3");
+    act(() => q("pixel-ink-primary").click());
+    act(() => q("pixel-slot-0-4").click());
+    expect(q("pixel-slot-0-4").getAttribute("aria-label")).toContain("primária");
+    act(() => { q("pixel-slot-0-5").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })); });
+    expect(q("pixel-slot-0-5").getAttribute("aria-label")).toContain("secundária");
+    act(() => { q("pixel-slot-0-5").dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true })); });
+    expect(document.activeElement).toBe(q("pixel-color-R"));
+    act(() => { q("pixel-color-R").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.activeElement).toBe(q("pixel-slot-0-5"));
+    expect(q("pixel-color-editor")).toBeNull();
+    expect(saveMock).not.toHaveBeenCalled();
+  });
+
   it("keeps navigation available before the asset arrives and can retry a failed load in StrictMode", async () => {
     const props = { projectDir: "/proj", log: vi.fn(), onSaved: vi.fn(), workspaceSwitcher: <button>Animar</button> };
     await act(async () => root.render(<PixelEditor {...props} pendingSource="Carregando fox.png…" source={null} />));

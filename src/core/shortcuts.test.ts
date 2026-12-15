@@ -252,11 +252,14 @@ describe("shortcut registry", () => {
 });
 
 
-it.each(["Fantasma", "câmera", "colisão", "novo mapa", "onda", "texto"])("routes %s to its mounted control or explains the restriction", query => {
+it.each(["Fantasma", "câmera", "colisão", "novo mapa", "onda", "texto", "Onion", "Speed X", "Layers"])("routes %s to its mounted control or explains the restriction", query => {
   const root = document.implementation.createHTMLDocument();
   const command = searchCommands(query, contextualToolCommands(root))[0].command;
+  if (query === "Onion") expect(command.id).toBe("tool.onion");
+  if (query === "Speed X") expect(command.id).toBe("tool.retrofx-speed-x");
+  if (query === "Layers") expect(command.id).toBe("tool.layers");
   expect(resolveToolControl(root, command.id).reason).toBeTruthy();
-  const control = root.createElement("button");
+  const control = root.createElement(query === "Speed X" ? "input" : "button");
   control.dataset.studioCommand = command.id.slice(5);
   root.body.append(control);
   expect(resolveToolControl(root, command.id).control).toBe(control);

@@ -1501,6 +1501,7 @@ interface NodeCardProps {
   title: string;
   fixedRound?: boolean;
   onActivate: () => void;
+  onNudge: (dx: number, dy: number) => void;
   usedOutputs: ReadonlySet<string>;
   onMouseDown: (e: React.MouseEvent) => void;
   onPortMouseDown: (e: React.MouseEvent, portId: string, isOutput: boolean) => void;
@@ -1554,6 +1555,7 @@ function NodeCard({
   portChecks,
   title,
   onActivate,
+  onNudge,
   usedOutputs,
   onMouseDown,
   onPortMouseDown,
@@ -1758,6 +1760,18 @@ function NodeCard({
           <span className={overview ? "sr-only" : undefined}>{role.label}</span>
         </span>
         <button type="button" data-node-heading data-testid={`node-heading-${node.id}`} title={title} aria-pressed={selected}
+          aria-keyshortcuts={fixedRound ? undefined : "ArrowUp ArrowDown ArrowLeft ArrowRight"}
+          data-tool-hint={fixedRound ? undefined : `${title} · Setas movem 1 px. Shift + seta move 8 px. Mais ações também permite mover.`}
+          onKeyDown={event => {
+            if (fixedRound || event.altKey || event.ctrlKey || event.metaKey) return;
+            const dx = Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft");
+            const dy = Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp");
+            if (!dx && !dy) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const step = event.shiftKey ? 8 : 1;
+            onNudge(dx * step, dy * step);
+          }}
           onClick={(event) => { if (event.detail === 0) onActivate(); }}
           style={{ fontSize: Math.max(13, 11 / zoom) }}
           className={`min-w-0 flex-1 text-left leading-[1.12] ${overview ? "line-clamp-2 break-words" : "truncate"}`}>{title}</button>
@@ -3055,6 +3069,20 @@ export default function NodeGraphEditor() {
   useEffect(() => {
     if (selectedId && schedule.has(selectedId) && eventComposerRef.current) eventComposerRef.current.open = true;
   }, [selectedId, schedule]);
+  const nudgeNodes = (nodeId: string, dx: number, dy: number) => {
+    if (dragging || pendingEdge || referencePending) return;
+    const ids = selectedIds.has(nodeId) ? selectedIds : new Set([nodeId]);
+    const moved = setGraph(current => ({
+      ...current,
+      nodes: current.nodes.map(item => ids.has(item.id)
+        ? { ...item, x: item.x + dx, y: item.y + dy } : item),
+    }), ids.size === 1 ? "Mover nó" : "Mover nós", "nudge:" + JSON.stringify([...ids]));
+    if (moved) {
+      setSelectedId(nodeId);
+      setSelectedIds(ids);
+    }
+  };
+
   const selectStep = (id: string) => {
     setSelectedId(id);
     setSelectedIds(new Set([id]));
@@ -4139,7 +4167,7 @@ export default function NodeGraphEditor() {
             <button type="button" data-testid="nodegraph-more-actions" popoverTarget="nodegraph-visual-tools" className="rounded border border-[#45475a] px-2 py-1 text-[#cdd6f4]">Mais ações</button>
             <div id="nodegraph-visual-tools" data-testid="nodegraph-visual-tools" popover="auto"
               className="fixed left-4 top-24 m-0 max-h-[calc(100vh-120px)] w-[min(480px,calc(100vw-32px))] overflow-y-auto rounded-lg border border-[#313244] bg-[var(--rds-surface-panel)] p-3 text-xs text-[var(--rds-text-primary)] shadow-xl"
-              onClick={(event) => { if ((event.target as Element).closest("button")) event.currentTarget.hidePopover?.(); }}
+              onClick={(event) => { if ((event.target as Element).closest("button:not([data-nudge])")) event.currentTarget.hidePopover?.(); }}
               onWheel={(event) => event.stopPropagation()}>
             <div className="flex flex-wrap items-center gap-2 [&>button]:min-h-8">
             <button type="button" data-testid="nodegraph-organize-selection" onClick={() => organizeGraph("selection")} disabled={fixedRound || selectionIds.length === 0}
@@ -4163,6 +4191,20 @@ export default function NodeGraphEditor() {
               className="flex items-center gap-1 rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
               <Icon name="group" size={13} /> Agrupar
             </button>
+            {selectedNode && !fixedRound && !referencePending && (
+              <div role="group" aria-label="Mover seleção no grafo" className="flex flex-wrap items-center gap-1">
+                <span role="status" className="text-xs">X {selectedNode.x} · Y {selectedNode.y}</span>
+                {([["esquerda", "←", -1, 0], ["direita", "→", 1, 0], ["cima", "↑", 0, -1], ["baixo", "↓", 0, 1]] as const)
+                  .map(([name, arrow, dx, dy]) => (
+                    <button type="button" key={name} data-nudge data-testid={`nodegraph-move-${name}`}
+                      aria-label={`Mover seleção para ${name}`} data-tool-hint="Mover 1 px ou 8 px com Shift"
+                      className="size-8 rounded border border-[var(--rds-border-default)]"
+                      onClick={event => nudgeNodes(selectedNode.id, dx * (event.shiftKey ? 8 : 1), dy * (event.shiftKey ? 8 : 1))}>
+                      {arrow}
+                    </button>
+                  ))}
+              </div>
+            )}
             <span data-testid="nodegraph-selection-count" className="px-1 text-[10px] text-[#6c7086]">
               {selectionIds.length > 0 ? `${selectionIds.length} selecionado(s)` : "Shift+clique seleciona varios"} · {Math.round(view.zoom * 100)}%
             </span>
@@ -5123,6 +5165,7 @@ export default function NodeGraphEditor() {
               title={actionTitle(graph, node, names, schedule.get(node.id) ?? [])}
               usedOutputs={usedPorts.get(node.id) ?? new Set()}
               onActivate={() => selectStep(node.id)}
+              onNudge={(dx, dy) => nudgeNodes(node.id, dx, dy)}
               portChecks={pendingEdge ? new Map(node.inputs.map(port => [port.id, checkConnection(graph, pendingEdge.fromNode, pendingEdge.fromPort, node.id, port.id)])) : null}
               onMouseDown={(e) => { if (fixedRound) setSelectedId(node.id); else onNodeMouseDown(e, node.id); }}
               onPortMouseDown={(e, portId, isOutput) => !fixedRound && onPortMouseDown(e, node.id, portId, isOutput)}
