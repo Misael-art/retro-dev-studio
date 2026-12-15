@@ -10,6 +10,13 @@ import type { TilemapComponent } from "./ipc/sceneService";
  */
 export const TILEMAP_CELL_BASE = 0;
 export const TILEMAP_CELL_EMPTY = 0xffffffff;
+export const TILEMAP_HISTORY_EVENT = "rds:tilemap-history";
+
+/** An open pixel draft owns history even when its local stack is empty. */
+export function dispatchTilemapHistory(action: "undo" | "redo"): boolean {
+  return !window.dispatchEvent(new CustomEvent(TILEMAP_HISTORY_EVENT, { cancelable: true, detail: action }));
+}
+
 export const TILESET_UPDATED_EVENT = "rds:tileset-updated";
 
 export function tilemapPatternHeight(map?: Pick<TilemapComponent, "pattern_height"> | null): 8 | 16 {

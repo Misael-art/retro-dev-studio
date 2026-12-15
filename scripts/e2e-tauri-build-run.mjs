@@ -11374,6 +11374,87 @@ async function verifyReferenceMotionTrace(sessionId, projectDir, timeoutMs, repo
   addReportArtifact(report, await captureScreenshot(sessionId, `${prefix}-sobreposicao.png`), "Sobreposição dos dois saltos no jogo pausado");
 }
 
+// After ROM measurements, use the disposable reference project and restore its original scene.
+async function verifyCameraMapTools(sessionId, report, prefix) {
+  const state = () => readAutomationState(sessionId);
+  const click = id => clickButtonByTestIdNativeWhenReady(sessionId, id);
+  const strip = '[data-testid="viewport-tile-paint-flow-strip"]';
+  const overlay = '[data-testid="viewport-scene-overlay"]';
+  const data = key => executeScript(sessionId, 'return document.querySelector(arguments[0])?.dataset[arguments[1]];', [strip, key]);
+  const patterns = n => waitFor(async () => await data("patterns") === String(n), 8000,
+    `A prévia do mapa não chegou a ${n} padrões.`, 100);
+  await setSessionWindowRect(sessionId, 1920, 1080);
+  await click("workspace-rail-scene");
+  await closeVisibleConsoleDrawer(sessionId, "antes de criar o mapa da câmera");
+  const original = await state();
+  await click("tilemap-new-toggle");
+  await click("tilemap-cover-camera");
+  await click("tilemap-new-submit");
+  await patterns(0);
+  const initial = await state();
+  const id = initial.activeTilemapId;
+  const map = s => s.activeScene.entities.find(e => e.id === id)?.tilemap;
+  if (!id || map(original) || map(initial)?.mapWidth !== 40 || map(initial)?.mapHeight !== 28) {
+    fail("Cobrir câmera não criou a grade 40 × 28 na sala de referência.");
+  }
+  const paint = async col => {
+    const [x, y] = await executeScript(sessionId, `
+      const d = document.querySelector(arguments[0]).dataset;
+      return [(arguments[1] * 8 + 4 - Number(d.worldMinX)) / Number(d.worldWidth),
+              (100 - Number(d.worldMinY)) / Number(d.worldHeight)];
+    `, [overlay, col]);
+    let last = "", stable = 0;
+    await waitFor(async () => {
+      const point = await nativeCanvasPoint(sessionId, overlay, x, y);
+      const rect = point?.unobstructed ? JSON.stringify(point.rect) : "";
+      stable = rect && rect === last ? stable + 1 : 0;
+      last = rect;
+      return stable >= 3;
+    }, 6000, "O ponto do mapa da câmera ficou obstruído.", 100);
+    await clickCanvasPointNatively(sessionId, overlay, x, y, `célula ${col},12`);
+    await waitFor(async () => await data("cellIndex") === String(12 * 40 + col), 4000, "A seleção caiu em outra célula.", 100);
+  };
+  await click("viewport-fit-scene");
+  for (const color of [1, 2, 3]) {
+    await click("map-color-" + color);
+    await paint(15 + color);
+    await patterns(color);
+  }
+  await click("map-color-1");
+  await pressNativeUndoRedo(sessionId, "z");
+  await patterns(2);
+  await pressNativeUndoRedo(sessionId, "y");
+  await patterns(3);
+  await click("map-flip-h");
+  await click("map-flip-v");
+  await click("map-optimize");
+  if ((await state()).undoDepth !== initial.undoDepth) fail("Um traço da prévia alterou o histórico da cena.");
+  addReportArtifact(report, await captureScreenshot(sessionId, prefix + "-mapa-camera.png"), "Três padrões na grade da câmera");
+  await click("map-apply");
+  const applied = await waitFor(async () => {
+    const s = await state();
+    return map(s)?.tileset !== map(initial).tileset && map(s)?.cells[498] === 3 && s.undoDepth === initial.undoDepth + 1 ? s : false;
+  }, 15000, "O mapa otimizado não foi aplicado como uma única edição local.", 100);
+  await click("viewport-tool-tile-picker");
+  await paint(17);
+  await waitFor(async () => (await state()).activeBrush?.id === "tile:2", 5000, "O conta-gotas não recuperou o segundo tile.", 100);
+  await paint(19);
+  await waitFor(async () => map(await state())?.cells[499] === 2, 5000, "A amostra não pintou a nova célula.", 100);
+  await pressNativeUndoRedo(sessionId, "z");
+  await waitFor(async () => isDeepStrictEqual(map(await state()), map(applied)), 5000, "Desfazer alterou outro tile.", 100);
+  await click("viewport-tile-flow-exit-paint");
+  for (const depth of [initial.undoDepth, original.undoDepth]) {
+    await pressNativeUndoRedo(sessionId, "z");
+    await waitFor(async () => (await state()).undoDepth === depth, 5000, "Histórico da criação do mapa divergente.", 100);
+  }
+  const restored = await state();
+  if (!isDeepStrictEqual(restored.activeScene, original.activeScene)) fail("O ensaio não restaurou a cena de referência.");
+  await clickTopBarMenuAction(sessionId, "Salvar");
+  await waitFor(() => executeScript(sessionId, `return document.querySelector('[data-testid="scene-save-status"]')?.dataset.status === "saved";`),
+    10000, "A restauração do projeto da prova não foi salva.", 100);
+  addReportStep(report, "camera_map_patterns_sample_and_history", "passed", { patterns: 3, cell: 499, sample: 2, restored: true });
+}
+
 async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCreated) {
   if (process.env.RDS_AUTHORING_TARGET === "snes") return runSnesGuidedAuthoringScenario(sessionId, timeoutMs, onProjectCreated);
   const artifactPrefix = `reference-platformer-${artifactTimestamp()}`;
@@ -13525,6 +13606,7 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
     inputDriver: "core emulator_send_input (controlled measurement; native keyboard is covered by movement/jump steps)",
   });
 
+  await verifyCameraMapTools(sessionId, report, artifactPrefix);
   const savedReport = await writeCreateGameReport(report, reportPath);
   console.log("OK: Desktop Tauri reference-platformer E2E passou.");
   console.log(`Projeto criado: ${generatedProjectName}`);

@@ -16,6 +16,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useFloatingStudioPanels } from "./components/common/useFloatingStudioPanels";
 import { APP_COMMAND_EVENT, requestAppCommand, useSceneAttentionStore } from "./core/sceneAttentionStore";
+import { dispatchTilemapHistory } from "./core/tilemapCells";
 import { dispatchGraphHistory } from "./core/nodegraph/graphHistory";
 import { open } from "@tauri-apps/plugin-dialog";
 import { MugenCompatibilityPanel } from "./components/common/MugenCompatibilityPanel";
@@ -2335,10 +2336,10 @@ export default function App() {
         void handleGenerateC();
         break;
       case "edit.undo":
-        if (sms.project) sms.stepHistory(-1); else if (!dispatchGraphHistory("undo")) undo();
+        if (sms.project) sms.stepHistory(-1); else if (!dispatchGraphHistory("undo") && !dispatchTilemapHistory("undo")) undo();
         break;
       case "edit.redo":
-        if (sms.project) sms.stepHistory(1); else if (!dispatchGraphHistory("redo")) redo();
+        if (sms.project) sms.stepHistory(1); else if (!dispatchGraphHistory("redo") && !dispatchTilemapHistory("redo")) redo();
         break;
       case "layout.focus":
         toggleFocusMode();

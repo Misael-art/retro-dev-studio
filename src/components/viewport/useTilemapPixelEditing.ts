@@ -6,7 +6,7 @@ import { deserializePixelDoc, exportSheetPng, serializePixelDoc } from "../../co
 import { entityEditLock, entityLockScopeKey } from "../../core/sceneComposition";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { useEditorStore } from "../../core/store/editorStore";
-import { isAuthoredTilemapAtlas, TILEMAP_CELL_EMPTY, TILESET_UPDATED_EVENT, type TilesetUpdate } from "../../core/tilemapCells";
+import { isAuthoredTilemapAtlas, TILEMAP_CELL_EMPTY, TILEMAP_HISTORY_EVENT, TILESET_UPDATED_EVENT, type TilesetUpdate } from "../../core/tilemapCells";
 import {
   countTilemapPatterns, createTilemapPixelDraft, drawTilemapPixels, flipTilemapPixels, optimizeTilemapDraft,
   newTilemapAtlasName, packSharedTilemapDraft, packTilemapDraft, sharedTilemapEditBlocked, tilemapDraftPixel, tilemapDraftRgba, type TilemapPixelDraft,
@@ -30,14 +30,22 @@ function refreshSharedTileset(project: string, tileset: string) {
 }
 
 export function useTilemapPixelEditing(project: string | null, scenePath: string | null, entityId: string | undefined, map: TilemapComponent | undefined) {
-  const key = JSON.stringify([project, scenePath, entityId, map?.tileset, map?.pattern_height]);
+  const projectSession = useEditorStore(state => state.projectSessionId);
+  const gridKey = JSON.stringify([projectSession, project, scenePath, entityId, map?.map_width, map?.map_height]);
+  const key = JSON.stringify([gridKey, map?.tileset, map?.pattern_height]);
   const [session, setSession] = useState<Session | null>(null);
   const [sync, setSync] = useState(false);
   const [shared, setShared] = useState(false);
   const [sharedEdit, setSharedEdit] = useState<SharedEdit | null>(null);
   const [color, setColor] = useState(1);
   const [tool, setTool] = useState<"pencil" | "picker" | "eraser">("pencil");
-  const [selection, setSelection] = useState<number | null>(null);
+  const [cellFocus, setCellFocus] = useState<{ gridKey: string; index: number } | null>(null);
+  const selection = cellFocus?.gridKey === gridKey ? cellFocus.index : null;
+  const selectCell = (col: number, row: number) => {
+    if (!map || col < 0 || row < 0 || col >= map.map_width || row >= map.map_height) return;
+    const index = row * map.map_width + col;
+    if (index !== selection) setCellFocus({ gridKey, index });
+  };
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const request = useRef(0);
@@ -73,7 +81,6 @@ export function useTilemapPixelEditing(project: string | null, scenePath: string
       const draft = createTilemapPixelDraft(map, deserializePixelDoc(data));
       setSession({ key, map, initial: draft, draft, rawDoc: data, past: [], future: [],
         sharedBlocked: isAuthoredTilemapAtlas(map.tileset) ? sharedTilemapEditBlocked(draft.source) : "Use uma biblioteca criada na Cena para editar em todos os mapas." });
-      setSelection(null);
       setTool("pencil");
       setColor(1);
       setSync(false);
@@ -114,12 +121,25 @@ export function useTilemapPixelEditing(project: string | null, scenePath: string
     });
   };
 
+  useEffect(() => {
+    if (!active) return;
+    const handleHistory = (event: Event) => {
+      const state = useEditorStore.getState();
+      if (event.defaultPrevented || state.activeViewportTab !== "scene" || state.activeWorkspace !== "scene"
+        || state.projectSessionId !== projectSession || state.activeScenePath !== scenePath) return;
+      event.preventDefault();
+      restore((event as CustomEvent<string>).detail === "redo");
+    };
+    window.addEventListener(TILEMAP_HISTORY_EVENT, handleHistory);
+    return () => window.removeEventListener(TILEMAP_HISTORY_EVENT, handleHistory);
+  }, [active, busy, projectSession, scenePath]);
+
   const start = (point: Point, erase: boolean) => {
     if (!active || busy || !sameMap(active.map)) return;
     const { x, y } = point;
     if (x < 0 || y < 0 || x >= active.draft.columns * 8 || y >= active.draft.rows * active.draft.patternHeight) return;
     const cell = Math.floor(y / active.draft.patternHeight) * active.draft.columns + Math.floor(x / 8);
-    setSelection(cell);
+    selectCell(Math.floor(x / 8), Math.floor(y / active.draft.patternHeight));
     if (tool === "picker" && !erase) { setColor(tilemapDraftPixel(active.draft, x, y)); setTool("pencil"); return; }
     if (shared && active.draft.cells[cell] === TILEMAP_CELL_EMPTY) {
       setMessage("Posicione um tile da biblioteca nesta célula para editar todas as cópias.");
@@ -223,7 +243,7 @@ export function useTilemapPixelEditing(project: string | null, scenePath: string
   return {
     open, close, apply, start, move, finish: () => { stroke.current = null; },
     draft, preview, unique, sync, setSync, shared, setShared, sharedBlocked: active?.sharedBlocked,
-    canUndoShared, undoShared, color, setColor, tool, setTool, selection, busy, message,
+    canUndoShared, undoShared, color, setColor, tool, setTool, selection, selectCell, busy, message,
     dirty: active ? active.initial !== active.draft : false,
     undo: () => restore(false), redo: () => restore(true),
     canUndo: Boolean(active?.past.length), canRedo: Boolean(active?.future.length),

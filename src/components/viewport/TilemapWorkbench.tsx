@@ -37,7 +37,8 @@ export default function TilemapWorkbench({ name, map, editing, tileIndex, refere
   const selectedTile = selectedId == null ? null : draft?.tiles[selectedId - 1];
   const palette = draft?.source.palettes[draft.line];
   const nativePixels = draft?.patternHeight === 16;
-  return <section data-testid="viewport-tile-paint-flow-strip" data-tile-index={tileIndex} aria-label="Autoria de tilemap"
+  return <section data-testid="viewport-tile-paint-flow-strip" data-tile-index={tileIndex} data-cell-index={selection ?? undefined}
+    data-patterns={draft ? editing.unique : undefined} aria-label="Autoria de tilemap"
     className="shrink-0 border-b border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)] text-[11px] text-[var(--rds-text-primary)]">
     <div className="flex min-w-0 flex-wrap items-center gap-1 px-2 py-1">
       <button type="button" data-testid="viewport-tile-flow-focus-target" className={`${button} max-w-36 truncate`} onClick={onFocus} title={`Enquadrar ${name}`}><Icon name="tilemap" size={14} /><span className="truncate">{name}</span></button>
@@ -56,9 +57,10 @@ export default function TilemapWorkbench({ name, map, editing, tileIndex, refere
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pb-1 text-[var(--rds-text-secondary)]">
       <span>{map.map_width} × {map.map_height} tiles · 8 × {tilemapPatternHeight(map)} px</span>
       {draft ? <><span>Edição de pixels · Experimental</span><span>{editing.unique} padrões em uso · {editing.unique * draft.patternHeight * 4} B estimados de padrões (4 bpp)</span>
-        <span>{selection !== null ? `Célula ${selection % draft.columns + 1}, ${Math.floor(selection / draft.columns) + 1}` : "Clique no mapa"}</span></>
+        {selection === null && <span>Clique no mapa</span>}</>
         : <><span>{referenceCount === undefined ? "Carregando tileset" : `${referenceCount} índices em uso`}</span>
           {tileIndex !== undefined && <span>{tileIndex === 0xffffffff ? "Célula vazia" : tileIndex === 0 ? "Arte-base" : `Tile #${tileIndex}`}</span>}</>}
+      {selection !== null && <span>Célula {selection % map.map_width + 1}, {Math.floor(selection / map.map_width) + 1}</span>}
       {editing.busy && <span role="status">{draft ? "Gravando" : "Carregando arte indexada"}…</span>}
       {(editing.message || blocked) && <span role="status" className="text-[var(--rds-status-warning)]">{editing.message || blocked}</span>}
     </div>
@@ -76,7 +78,7 @@ export default function TilemapWorkbench({ name, map, editing, tileIndex, refere
         <input type="checkbox" checked={editing.sync} onChange={event => editing.setSync(event.currentTarget.checked)} disabled={editing.busy} /> Sincronizar cópias
       </label>}
       <div className="flex items-center gap-0.5" role="group" aria-label={`Cores de PAL${draft.line}`}>
-        {palette.slice(1).map((color, i) => <button key={i} type="button" aria-label={`Cor ${i + 1} de PAL${draft.line}`} title={`PAL${draft.line} · ${i + 1}`}
+        {palette.slice(1).map((color, i) => <button key={i} type="button" data-testid={`map-color-${i + 1}`} aria-label={`Cor ${i + 1} de PAL${draft.line}`} title={`PAL${draft.line} · ${i + 1}`}
           aria-pressed={editing.color === i + 1} disabled={editing.busy} onClick={() => { editing.setColor(i + 1); editing.setTool("pencil"); }}
           className="size-5 rounded border border-[var(--rds-border-default)] focus-visible:outline focus-visible:outline-2 aria-pressed:scale-90 aria-pressed:outline aria-pressed:outline-2 aria-pressed:outline-[var(--rds-studio-accent)]"
           style={{ background: mdColorToCss(color) }} />)}
@@ -87,13 +89,13 @@ export default function TilemapWorkbench({ name, map, editing, tileIndex, refere
           {Array.from(selectedTile, (value, i) => <span key={i} style={{ background: value ? mdColorToCss(palette[value]) : "transparent" }} />)}
         </div>}
       </div>
-      <button type="button" className={button} disabled={!selectedTile || editing.busy} onClick={() => editing.flip(true)} title="Espelhar o desenho da célula horizontalmente">Flip H</button>
-      <button type="button" className={button} disabled={!selectedTile || editing.busy} onClick={() => editing.flip(false)} title="Espelhar o desenho da célula verticalmente">Flip V</button>
-      <button type="button" className={button} disabled={editing.busy || editing.shared} onClick={editing.optimize} title={editing.shared
+      <button type="button" className={button} disabled={!selectedTile || editing.busy} data-testid="map-flip-h" onClick={() => editing.flip(true)} title="Espelhar o desenho da célula horizontalmente">Flip H</button>
+      <button type="button" className={button} disabled={!selectedTile || editing.busy} data-testid="map-flip-v" onClick={() => editing.flip(false)} title="Espelhar o desenho da célula verticalmente">Flip V</button>
+      <button type="button" className={button} disabled={editing.busy || editing.shared} data-testid="map-optimize" onClick={editing.optimize} title={editing.shared
         ? "Os índices da biblioteca compartilhada precisam ser preservados." : "Mantém padrões únicos em uso na cópia. Os índices das famílias de terreno podem mudar."}>Otimizar</button>
       <button type="button" className={button} onClick={editing.undo} disabled={!editing.canUndo || editing.busy} aria-label="Desfazer no mapa" title="Desfazer traço (Ctrl+Z)"><Icon name="undo" size={14} /></button>
       <button type="button" className={button} onClick={editing.redo} disabled={!editing.canRedo || editing.busy} aria-label="Refazer no mapa" title="Refazer traço (Ctrl+Y)"><Icon name="redo" size={14} /></button>
-      <button type="button" className={button} disabled={!editing.dirty || editing.busy} onClick={() => void editing.apply()}><Icon name="save" size={14} /> {editing.shared ? "Aplicar a todos os mapas" : "Aplicar"}</button>
+      <button type="button" className={button} disabled={!editing.dirty || editing.busy} data-testid="map-apply" onClick={() => void editing.apply()}><Icon name="save" size={14} /> {editing.shared ? "Aplicar a todos os mapas" : "Aplicar"}</button>
       <button type="button" className={button} disabled={editing.busy} onClick={editing.close}>{editing.dirty ? "Cancelar prévia" : "Fechar edição"}</button>
     </div>}
   </section>;

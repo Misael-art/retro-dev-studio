@@ -4266,6 +4266,7 @@ export default function ViewportPanel({
       const terrain = terrainTool ? terrainFromBrush(activeBrush, tilePaintTool === "terrain-erase") : null;
       if (terrainTool && (event.button !== 0 || !terrain || tilePaintSize !== 8)) return;
 
+      if (target.entity.entity_id === workbenchId) tileEditing.selectCell(target.col, target.row);
       if (tilePaintTool === "picker") {
         const asset = getViewportAsset(targetMap.tileset);
         const sample = sampleTilemapCell(targetMap, target.col, target.row, asset?.width ?? 0, asset?.height ?? 0);
@@ -4616,6 +4617,7 @@ export default function ViewportPanel({
       if (!target || target.entity.entity_id !== drag.entityId) {
         return;
       }
+      if (drag.entityId === workbenchId) tileEditing.selectCell(target.col, target.row);
       if (drag.tool === "rect" && drag.rectOrigin) {
         setTilePaintRectPreview({
           c0: drag.rectOrigin.col,
@@ -5907,6 +5909,15 @@ export default function ViewportPanel({
                     height: scaleSceneDimension(workbenchMap.map_height * 8),
                     backgroundImage: "linear-gradient(to right, rgb(166 227 161 / 0.26) 1px, transparent 1px), linear-gradient(to bottom, rgb(166 227 161 / 0.26) 1px, transparent 1px)",
                     backgroundSize: [8 * viewportZoom + "px", 8 * viewportZoom + "px"].join(" "),
+                  }} />
+              )}
+              {workbenchVisible && workbenchEntity && workbenchMap && tileEditing.selection !== null && (
+                <div aria-hidden="true" data-testid="viewport-map-cell" className="pointer-events-none absolute"
+                  style={{
+                    left: sceneChromeOffset + worldToSceneCanvasX(workbenchEntity.transform.x + tileEditing.selection % workbenchMap.map_width * 8),
+                    top: sceneChromeOffset + worldToSceneCanvasY(workbenchEntity.transform.y + Math.floor(tileEditing.selection / workbenchMap.map_width) * 8),
+                    width: scaleSceneDimension(8), height: scaleSceneDimension(8),
+                    outline: "1px solid var(--rds-focus-ring)", boxShadow: "0 0 0 2px #0009",
                   }} />
               )}
               <canvas

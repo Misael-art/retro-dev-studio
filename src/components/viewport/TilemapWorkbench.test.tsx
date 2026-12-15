@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createPixelDoc, serializePixelDoc } from "../../core/pixelEditor";
 import type { Scene, TilemapComponent } from "../../core/ipc/sceneService";
 import { useEditorStore } from "../../core/store/editorStore";
+import { dispatchTilemapHistory } from "../../core/tilemapCells";
 import { useTilemapPixelEditing } from "./useTilemapPixelEditing";
 
 const { loadDoc, saveAsset, saveScene } = vi.hoisted(() => ({ loadDoc: vi.fn(), saveAsset: vi.fn(), saveScene: vi.fn() }));
@@ -34,7 +35,14 @@ describe("Tilemap workbench transaction", () => {
     function Harness() { editing = useTilemapPixelEditing("/test", "mapa.json", "chao", map); return null; }
     try {
       act(() => root.render(<Harness />));
+      expect(dispatchTilemapHistory("undo")).toBe(false);
+      act(() => editing!.selectCell(1, 0));
       await act(async () => editing!.open());
+      expect(editing!.selection).toBe(1);
+      act(() => editing!.close());
+      await act(async () => editing!.open());
+      expect(editing!.selection).toBe(1);
+      act(() => { expect(dispatchTilemapHistory("undo")).toBe(true); });
       expect(loadDoc).toHaveBeenCalledWith("/test", "assets/tilesets/pixel/chao.rdspixel.json");
       act(() => {
         editing!.start({ x: 1, y: 0 }, false);
@@ -42,12 +50,14 @@ describe("Tilemap workbench transaction", () => {
         editing!.finish();
       });
       expect(editing!.dirty).toBe(true);
-      act(() => editing!.undo());
+      expect(editing!.selection).toBe(0);
+      act(() => { expect(dispatchTilemapHistory("undo")).toBe(true); });
       expect(editing!.dirty).toBe(false);
-      act(() => editing!.redo());
+      act(() => { expect(dispatchTilemapHistory("redo")).toBe(true); });
       expect(editing!.dirty).toBe(true);
       expect(getState().activeScene?.entities[0].components.tilemap).toBe(map);
       await act(async () => editing!.apply());
+      expect(dispatchTilemapHistory("undo")).toBe(false);
       expect(saveAsset).toHaveBeenCalledOnce();
       expect(saveAsset.mock.calls[0][1]).toMatch(/_maptile_/);
       expect(getState().activeScene?.entities[0].components.tilemap?.tileset).toBe("assets/tilesets/pixel/novo.png");

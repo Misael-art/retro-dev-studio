@@ -134,7 +134,7 @@ export default function NewTilemapControl({ blocked, onCreated }: { blocked?: st
         })}
       </select></label>
       <span className="self-end py-1 text-[var(--rds-text-secondary)]">{libraries === null ? "Carregando biblioteca…" : catalogError ? "Biblioteca indisponível" : `Novos tiles de 8 × ${videoInterlace === 2 ? 16 : 8} · Experimental`}</span>
-      <button type="submit" className={button} disabled={busy || Boolean(blocked)}>{busy ? "Criando…" : "Criar mapa"}</button>
+      <button type="submit" data-testid="tilemap-new-submit" className={button} disabled={busy || Boolean(blocked)}>{busy ? "Criando…" : "Criar mapa"}</button>
     </form>}
     {status && <p role="status" className="text-[11px]">{status}</p>}
   </div>;
