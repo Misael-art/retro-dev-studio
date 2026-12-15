@@ -1,6 +1,8 @@
 # Prompt de implementação do RetroDev Studio · UX01 a UX13
 
-Assuma a implementação das correções do [diagnóstico de autoria 2D de 13/12/2026](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md) no repositório RetroDev Studio. **Comece pela UX01.** Reproduza a falha, escreva o teste de regressão, corrija o produto, verifique no Tauri e prossiga em ordem de prioridade. Entregue alterações funcionais, provas reproduzíveis e continuidade para a próxima sessão. Responda em português.
+**Retomada de 15/12/2026 · Experimental.** Leia a [matriz de evidências e pendências](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#matriz-1512) e siga a [ordem de retomada](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#prioridades). A UX01 já tem correção e provas no Tauri. Use o roteiro abaixo como regressão. Se a falha reaparecer, registre o caso, corrija e valide. Aproveite as provas dos demais itens e repita o que depender de código alterado.
+
+A próxima frente de implementação é a UX11, após conferir as dependências UX03–05. Compare o assistente, o seletor, Portar e a compilação múltipla. Preserve o [aceite humano pendente da UX10](#ux10-acesso) e a prova integrada da [fase de referência](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#fase-referencia). Entregue alterações funcionais, provas reproduzíveis e continuidade para a próxima sessão. Responda em português.
 
 O objetivo é que uma pessoa aprenda uma vez a construir, editar, testar e voltar ao trabalho em qualquer console. **Preserve toda função existente**, inclusive avançada, experimental, condicional ou pouco visível. A interface deve explorar o máximo comprovado de cada plataforma sem reduzir o conjunto de ferramentas ao console mais limitado.
 
@@ -11,7 +13,8 @@ O objetivo é que uma pessoa aprenda uma vez a construir, editar, testar e volta
 3. Na raiz registrada, confira branch, alterações locais, remoto, PR e verificações. Preserve trabalho alheio. A revisão examinada foi `003ff092d9e80f78815e5fa46fe70cc617e5403e`. O diagnóstico foi publicado em `d35f8fb1`. Compare com o HEAD, sem retroceder a árvore. Se uma correção já existe, comprove-a, complete a cobertura que faltar e siga adiante.
 4. Execute `npm run host:diagnose` pelo ambiente gerenciado. No Linux use `bash scripts/new-host.sh --run npm run host:diagnose`. Sem READY, siga o protocolo oficial de reparo antes de editar o produto. Antes de cargas pesadas siga as medições, reservas e limites térmicos do host, consulte `folego session capacity` e use `folego session run` pelo ambiente gerenciado quando disponível. Uma carga pesada por vez, começando com um job. Mantenha projetos de teste e evidências brutas no destino de trabalho externo às fontes.
 
-## 2. Faça a UX01 primeiro · voltar ao uso correto do atlas
+<a id="2-faça-a-ux01-primeiro--voltar-ao-uso-correto-do-atlas"></a>
+## 2. Revalide a UX01 · voltar ao uso correto do atlas
 
 **Primeiro resultado esperado** — ao voltar de Pixels, Arquivos mostra a mesma raposa, o mesmo atlas e a paleta vinculada. É possível continuar a edição imediatamente. Limite este lote à continuidade da navegação e aos testes correspondentes. Preserve o layout aprovado e os emissores.
 
@@ -24,7 +27,7 @@ O objetivo é que uma pessoa aprenda uma vez a construir, editar, testar e volta
 
 ### Corrija na origem
 
-Rastreie `selectedUseIndex` e `chosenUse` em [ExplorerWorkspace](../../src/components/explorer/ExplorerWorkspace.tsx), `navigateStudio` e `workspaceToStudioTask` em [studioContext](../../src/core/studioContext.ts), `setActiveWorkspace` em [editorStore](../../src/core/store/editorStore.ts), [StudioContextBar](../../src/components/common/StudioContextBar.tsx) e as ligações em [App](../../src/App.tsx). Confirme em que transição a identidade se perde antes de escolher a mudança mínima.
+Confira a identidade composta em `keyFor`, `useKey` e `chosenUse` em [ExplorerWorkspace](../../src/components/explorer/ExplorerWorkspace.tsx), `navigateStudio` e `workspaceToStudioTask` em [studioContext](../../src/core/studioContext.ts), `setActiveWorkspace` em [editorStore](../../src/core/store/editorStore.ts), [StudioContextBar](../../src/components/common/StudioContextBar.tsx) e as ligações em [App](../../src/App.tsx). Confirme em que transição a identidade se perde antes de escolher a mudança mínima.
 
 Restaure o uso por identidade estável de projeto, cena, recurso, entidade e vínculo. Revalide-o ao retornar, inclusive após recarga assíncrona. Índice da lista, nome exibido e caminho do PNG isolado são insuficientes. A legenda e o destino devem vir da mesma origem efetiva. Preserve foco, busca, rolagem, seleção, zoom, câmeras, painéis, rascunhos e histórico. Navegar por si só deve deixar cena, arquivos e pilha de edição intactos.
 
@@ -67,7 +70,7 @@ A UX01 pertence a P0. Execute os quatro itens seguintes após a correção do re
 | Ordem | Entrega e prova decisiva |
 | --- | --- |
 | **UX06** | Garanta as sete áreas nos quatro perfis, com rolagem perceptível, indicador ativo correto, atalhos e restauração do layout. A busca por Fantasma, câmera, colisão, novo mapa, onda e texto deve abrir a mesma ação da ferramenta ou explicar a restrição. |
-| **UX07** | Execute a [fase de referência](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#organizacao). Integre criação de mapa, cobertura da câmera, tileset novo ou compartilhado, pintura, espelhos, otimização, colisão, materiais, planos, prioridade, trajetória e câmera. Teste outro objeto além da raposa, escopo local/compartilhado, um Desfazer por traço e precisão numérica. Emissor plano incapaz de preservar o vão deve recusar a conversão. Respeite PROD10–12. |
+| **UX07** | Execute a [fase de referência](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#fase-referencia). Integre criação de mapa, cobertura da câmera, tileset novo ou compartilhado, pintura, espelhos, otimização, colisão, materiais, planos, prioridade, trajetória e câmera. Teste outro objeto além da raposa, escopo local/compartilhado, um Desfazer por traço e precisão numérica. Emissor plano incapaz de preservar o vão deve recusar a conversão. Respeite PROD10–12. |
 | **UX08** | Preserve importação de folha, clipes, GIF, fundo, atlas compartilhado, 14 ferramentas, 13 filtros, acabamentos, paletas, máscaras, recortes, quadros, cels, pivôs, caixas e eventos. Diferencie FPS da prévia, duração por ocorrência e tempo emitido. Informe quando o alvo não reproduz uma animação existente. |
 | **UX09** | Prove botão lógico → ação → contato → som e HUD nos destinos elegíveis. Preserve Nós, Código, Dividido, Compositor e vínculos de entidade, quadro e origem. Teste importação somente leitura e recusa de tradução. Respeite os estágios PROD19 e PROD22. |
 | **UX10** | Revise todas as rotas com teclado, alternativa ao arraste, foco, Esc, nomes acessíveis, idioma, contraste, cor e índice, temas, escalas e movimento reduzido. A dica de bloqueio deve funcionar por ponteiro e foco e ser descrita à tecnologia assistiva. |
@@ -118,8 +121,9 @@ Registre **UX e prioridade | causa e arquivos | antes/depois | funções preserv
 
 Revise o diff, atualize a continuidade no handoff e no Memory Bank sem alterar decisões consolidadas. Faça commits pequenos com arquivos explícitos, siga as regras do repositório para publicar na branch autorizada, reutilize o PR correspondente e confirme o SHA remoto. Preserve caminhos privados, capturas brutas, SDKs e ROMs fora do Git público. Não faça merge, release ou deploy por este pedido.
 
-Prossiga da UX01 às demais tarefas elegíveis sem pedir confirmação entre correções rotineiras. Se faltar uma condição real, indique a ação exata para retomada e o que ainda pode ser feito independentemente. Ao encerrar, apresente uma linha por UX01–UX13 com estado, evidência e pendência. **Critérios inegociáveis — zero edição da instância errada, zero perda silenciosa de dados ou funções e zero ROM antiga apresentada como atual.**
+Prossiga pela ordem de retomada com as tarefas elegíveis sem pedir confirmação entre correções rotineiras. Se faltar uma condição real, indique a ação exata para retomada e o que ainda pode ser feito independentemente. Ao encerrar, apresente uma linha por UX01–UX13 com estado, evidência e pendência. **Critérios inegociáveis — zero edição da instância errada, zero perda silenciosa de dados ou funções e zero ROM antiga apresentada como atual.**
 
+<a id="provas-ux"></a>
 ## Registro da execução iniciada em 13/12/2026
 
 ### UX01 · P0 · Experimental
@@ -205,6 +209,7 @@ No Deck, passaram a estrutura, lint, TypeScript, formato Rust, sintaxe do roteir
 
 No Deck passaram também `check:tree`, sintaxe do roteiro, TypeScript e lint da revisão de Pixels.
 
+<a id="prova-fantasma"></a>
 #### UX01 e UX08–12 · Carga de Pixels e provas de e51e0acd
 
 Em `e51e0acd`, passaram [CI](https://github.com/Misael-art/retro-dev-studio/actions/runs/49219908022), [desktop do PR](https://github.com/Misael-art/retro-dev-studio/actions/runs/49219907988), [autoria Windows com comparação visual](https://github.com/Misael-art/retro-dev-studio/actions/runs/49219898897) e, no Deck, 1.649 testes do frontend com 14 ignorados. Artefato de autoria `16721796591`, SHA-256 conferido `ce8614c42b35a3478c1f0e31d47f851ad4f56a6e456a4d3cfd7989039a9b727e`. Foram observados no Mega Drive efeitos indexados, iluminação, substituição de atlas, terreno, emenda, saltos, gravidade, ondulação e HUD. No Fantasma em movimento, Genesis Plus GX, quadros 181 a 220, mudaram os 32 pixels esperados da máscara parcial em dez quadros. Nos outros 30 não houve diferença. A testemunha foi preservada. ROM original `1c7e4ece82f9dd5def3f982c01de62d91c7e92db538f934b67e02c17bf3b98a4` e editada `ed449a55ecb8956124763e90e3d9991406f030178cf8a28024c1b6c86fdb822c`.
@@ -214,6 +219,7 @@ Na [autoria avançada](https://github.com/Misael-art/retro-dev-studio/actions/ru
 - `697b048d` · Pixels → uso da imagem, edição, salvar e Ctrl+S. Um teste com resposta retardada demonstrou que Ctrl+S podia enviar um documento vazio enquanto o atlas abria. Outro detectou que a repetição de efeitos em StrictMode deixava a leitura cancelada. Agora a barra, o Canvas e o atalho aguardam a origem, o seletor de arte e a navegação permanecem acessíveis e uma falha permite repetir a leitura. A espera não gera edição, histórico ou persistência. Os dois testes falharam antes e passaram depois entre 69 aprovados no Deck.
 - `83575d88` · O roteiro espera os cinco quadros da raposa, exige a segunda pose após as duas trocas nativas, confere a comparação de Fantasma, abre Comportamentos após montar Nós e mede a seta após confirmar o tamanho automático e o foco da timeline. Mantidos os limites de deslocamento. Sintaxe do arquivo e dos quatro trechos injetados aprovada. Repetir os três percursos desktop, verificar o candidato Linux pelo SHA e seguir com o roteiro físico e humano. Continuam as condições da seção 5 para o aceite.
 
+<a id="retornos-atlas"></a>
 #### UX01–13 · Resultados da revisão 2ee9b2b5 e launcher do Duelo Aurora
 
 Em 14/12/2026, o [PR 113](https://github.com/Misael-art/retro-dev-studio/pull/113) e a branch passaram nos seis checks de `2ee9b2b5afac7b9ac16408a41fa292a725001c67`. [CI](https://github.com/Misael-art/retro-dev-studio/actions/runs/49223395410) com Clippy e testes Rust em Linux (1.254 aprovados, 139 ignorados) e Windows (1.240 e 138). Deck com estrutura, sintaxe, TypeScript, lint e 1.651 testes aprovados, 14 ignorados. O primeiro TypeScript recusou Array.at no novo teste, corrigido em `02789d6a`.
@@ -265,7 +271,7 @@ Base `71454239`, [PR 113](https://github.com/Misael-art/retro-dev-studio/pull/11
 
 **Pendências de aceite.** UX07 e UX08 continuam P1 Experimentais. A cobertura por capacidade é distribuída entre as cenas. Falta repetir na mesma cópia o novo mapa salvo e reaberto, o compartilhamento entre dois mapas, o reposicionamento do ator, a curva da plataforma com alça, espera, retorno numérico e gatilho, o plano distante, o som e o contador até a ROM. Repetir a troca MD → SMS nessa cópia. A recusa do vão foi verificada no emissor e no validador. Não há prova de um cartucho PAL a 50 Hz neste lote. Em UX08 faltam percursos desktop de folha, GIF, fundo, clipes gerados, cels, máscaras e acabamentos depois da troca de plataforma. Faltam ainda outros temas e escalas, o painel físico a 135%, repetição de teclado e ponteiro nativos no Linux e observação humana. Nenhuma mudança de fase no roadmap.
 
-**Retomada.** Com o ambiente disponível e um job admitido, executar `RDS_BUILD_JOBS=1 bash scripts/new-host.sh --run npm test -- --maxWorkers=1 src/core/tilemapPixelEditing.test.ts src/components/viewport/TilemapWorkbench.test.tsx src/components/artstudio/PixelEditor.test.tsx src/components/artstudio/CharacterTimelinePanel.test.tsx src/core/imageIngress.test.ts`. Depois, `bash scripts/open-development.sh` e a [fase de referência](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#organizacao) em cópia autoral. Os relatórios, as capturas e os projetos de teste locais ficam na sessão de QA `mapa-arte-hqEgKo`, fora do Git. As entradas anteriores conservam as evidências de cada revisão.
+**Retomada.** Com o ambiente disponível e um job admitido, executar `RDS_BUILD_JOBS=1 bash scripts/new-host.sh --run npm test -- --maxWorkers=1 src/core/tilemapPixelEditing.test.ts src/components/viewport/TilemapWorkbench.test.tsx src/components/artstudio/PixelEditor.test.tsx src/components/artstudio/CharacterTimelinePanel.test.tsx src/core/imageIngress.test.ts`. Depois, `bash scripts/open-development.sh` e a [fase de referência](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#fase-referencia) em cópia autoral. Os relatórios, as capturas e os projetos de teste locais ficam na sessão de QA `mapa-arte-hqEgKo`, fora do Git. As entradas anteriores conservam as evidências de cada revisão.
 
 <a id="ux09-logica"></a>
 #### UX09 · Do controle ao contato, som e HUD · 14–15/12/2026
@@ -335,7 +341,7 @@ Em Lógica → Nós, selecione a referência, pressione Delete e Backspace e con
 
 **Certificação do Deck bloqueada.** O Fôlego adiou o lote de `host:certify` por RAM insuficiente após o pico previsto de 4.608 MiB, com 15.360 MiB estimados em disco e um job. A consulta final mediu 7.995.248 KiB disponíveis, sem paginação durante a amostra. A previsão mais a reserva de 4.096 MiB exigia 8.704 MiB. Repetir `folego session capacity --ram-mib 4608 --disk-mib 15360 --destination "$RDS_WORK_ROOT"` no ambiente gerenciado e, com margem, usar `folego session run` com as mesmas estimativas para `RDS_BUILD_JOBS=1 bash scripts/new-host.sh --run npm run host:certify`. Depois, repetir o percurso de foco, bloqueio e alternativa ao arraste da UX10 com `bash scripts/open-development.sh`.
 
-**Situação de UX01–13 ao fechar esta etapa.** Evidências cumulativas, com o histórico datado acima. As jornadas continuam experimentais.
+**Situação de UX01–13 ao fechar a UX09.** A [matriz de 15/12](../studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#matriz-1512) incorpora as provas posteriores de UX10 e distingue a máscara em movimento já testada no Mega Drive do aceite completo da UX12.
 
 | ID | Evidência | Pendência de aceite |
 | --- | --- | --- |

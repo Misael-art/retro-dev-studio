@@ -1,13 +1,64 @@
 # Uma bancada de criação 2D para vários consoles
 
-**Diagnóstico de UX e interface · 13/12/2026 · RetroDev Studio · Experimental**
+**RetroDev Studio · Experimental · Atualização de 15/12/2026**
 
-[O que corrigir primeiro](#prioridades) · [Percurso observado](#percurso) · [Como organizar](#organizacao) · [Portabilidade](#portabilidade) · [Capacidades por console](#consoles) · [Tarefas com aceite](#tarefas) · [Como repetir](#prova)
+Auditoria original de 13/12 preservada abaixo. A revisão examinada agora é [b4c94320](https://github.com/Misael-art/retro-dev-studio/commit/b4c9432024f586619fa1431535dbd342ace7c179).
+
+[Estado atual](#estado-1512) · [UX01 a UX13](#matriz-1512) · [Ordem de retomada](#prioridades) · [Percurso original](#percurso) · [Organização](#organizacao) · [Portabilidade](#portabilidade) · [Consoles](#consoles) · [Critérios de aceite](#tarefas) · [Como repetir](#prova)
+
+<a id="estado-1512"></a>
+## Estado em 15/12/2026
+
+**Já é possível voltar à mesma instância do atlas, editar o mapa com histórico próprio e conferir alterações na ROM em cenas de referência.** O risco principal agora é juntar essas operações na mesma fase e conservar a edição ao mudar de console. A prova de cada parte está distribuída entre cenas, revisões e plataformas. As 13 tarefas têm algum avanço documentado. Todas continuam **Experimentais**.
+
+| O que foi conferido | Resultado e alcance |
+| --- | --- |
+| Aplicativo em uso no Deck | Em 15/12 às 12h24 BRT, o atalho KDE passou em `desktop-file-validate` e apontava para `scripts/open-development.sh`. O recibo da abertura das 12h20 registrou `b4c94320` sem alterações locais. O SHA-256 do processo Tauri coincidiu com o da [prova de UX10](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#ux10-acesso), `fcef4ccb54f7945d2d173058f6a27c68ab27f36d0b54b093a3b64c0e3c9c2c62`. Entre o código de `4f3a352a` e `b4c94320` só mudou documentação. |
+| Validação e distribuição | O [PR 113](https://github.com/Misael-art/retro-dev-studio/pull/113) estava aberto em rascunho. Em `b4c94320`, cinco verificações passaram, incluindo a de desktop, e a geração do candidato Linux foi pulada. A release `v0.1.0-experimental-studio-20261214` segue em rascunho com pacote Linux e somas de verificação de [996d58cf](https://github.com/Misael-art/retro-dev-studio/commit/996d58cf), anterior às últimas correções de UX07–10. |
+| Ambiente local | `npm run host:diagnose` retornou `READY` no BigLinux x64. A certificação completa desta revisão continua pendente. Para um job de 4.608 MiB de RAM e 15.360 MiB de disco, o Fôlego indicou espera por carga concorrente, paginação e margem insuficiente de RAM. |
+| Preservação de controles | Entre `003ff092` e `b4c94320`, 26 arquivos TSX de produto alterados concentram 1.076 das 3.459 referências do [inventário](AUDITORIA_ACESSO_CONTROLES_2026-12-11.tsv). Os 499 pares de arquivo e atributo literal `data-testid` da base permanecem, com 22 novos. Os 36 IDs explícitos de [atalhos](../../src/core/shortcuts.ts) permanecem. O recorte considera atributos escritos diretamente entre aspas no TSX, excluindo testes, seletores de consulta e IDs dinâmicos. Ainda é preciso testar se cada comando está acessível e mantém seu efeito. |
+
+Esta atualização verificou o executável em uso, o repositório, o ambiente e o GitHub sem interagir com a janela do usuário. As provas de edição, compilação e execução abaixo são as dos [ensaios datados](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#provas-ux). Não houve nova sessão de uso humano nem nova compilação de ROM nesta conferência.
+
+<a id="matriz-1512"></a>
+## O que mudou e o que ainda decide o aceite
+
+| Tarefa | Resultado já observado | Verificação que falta |
+| --- | --- | --- |
+| UX01 · P0 · Voltar ao atlas | Em [2ee9b2b5](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#retornos-atlas), 24 retornos no Windows e 48 no Deck recuperaram o uso correto nas cenas testadas. Vínculo perdido exige nova escolha. | No painel físico, alternar projetos com nomes iguais, remover o uso escolhido e verificar que a outra instância permanece intacta. |
+| UX02 · P0 · Custo | Rodapé, cena e inspetor usam [o mesmo resumo](../../src/core/studioVideoMode.ts). O teste SMS distingue 2 instâncias, 16 de 64 peças e pico de 8 por linha. | Comparar a estimativa com as peças de fato emitidas no pior quadro de cada modo. |
+| UX03 · P0 · Disponibilidade | Catálogo e compilador compartilham as restrições. No SMS, um modelo com áudio sem tradução explica a recusa antes de inserir nós. | Importar, salvar e reabrir grafos com operações recusadas. Verificar preservação dos dados e o mesmo motivo em cada rota. |
+| UX04 · P0 · Efeitos | O editor separa exemplo, rascunho e efeito salvo. Ondular permanece visível com a restrição fora do Mega Drive. Há prova de ondulação na ROM do Mega Drive. | No Duelo Aurora, editar, salvar e reabrir os parâmetros de combate e verificar o resultado emitido no SMS. |
+| UX05 · P0 · Entrega | A revisão distingue referências, orçamento e validade da ROM. O teste de DMA detecta 7.850 bytes para um teto de 7.372 por quadro, mesmo com arquivos válidos. | Compilar, mudar a cena ou o alvo e tentar exportar. Conferir se a revisão vencida é identificada e se o SHA carregado corresponde ao novo artefato. |
+| UX06 · P1 · Navegação | As sete áreas permaneceram acessíveis nos dois percursos KDE da UX10. A busca leva à ferramenta ou informa a condição de acesso. | Alternar os quatro perfis, restaurar o layout e repetir atalhos e busca em janela pequena. |
+| [UX07 · P1 · Mapa](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#ux07-ux08-mapa-tempo) | B/E atuam no mapa. A pintura da célula 1001 preservou a colisão. Abrir a passagem alterou o piso de 88 para 87 células sólidas e mudou o percurso na ROM. | Fazer a fase completa na mesma cópia, incluindo dois mapas compartilhados, ator, curva, espera, gatilho, plano distante, som e contador. Conferir precisão a 135%. |
+| UX08 · P1 · Animação | No Deck, 24 FPS de prévia conservaram 100 ms. Aplicar gravou 42 ms e Desfazer restaurou 100 ms. A troca de velocidade preservou as ocorrências. | Repetir folha, GIF, camadas, máscaras e clipes após trocar o alvo. Medir o tempo em ROM PAL a 50 Hz. |
+| [UX09 · P1 · Lógica](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#ux09-logica) | Referências externas de leitura foram preservadas. No Mega Drive, o contato mudou o HUD de 0 para 1 e a edição do atraso deslocou a chamada de som em dois ticks. | Repetir com projeto importado, conferir a percepção do som e a compreensão das recusas. A chamada no código não confirma a escuta. |
+| [UX10 · P1 · Acesso](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#ux10-acesso) | Tab, Espaço e Enter alcançaram e ativaram Pintar onde permitido. No round SMS a ferramenta bloqueada expôs o motivo via AT-SPI e preservou Selecionar. Esc fechou a dica. Prévias respeitaram movimento reduzido. | Ouvir o leitor de tela com participante, testar contraste por estado e tema, alternativas ao arraste e escala fracionária no painel físico. |
+| UX11 · P1 · Comparar consoles | [Portar](../../src/components/common/PlatformPortDialog.tsx) guarda uma preferência local. Trocar console altera o projeto após confirmação. Cancelar a prévia preservou a revisão. O Saci trocou de alvo e o Duelo Aurora manteve o Master System fixo. | Conferir assistente, Portar, troca e compilação múltipla com a mesma cena. Confrontar perdas, bancos de paleta e custos previstos com a ROM produzida. |
+| UX12 · P2 · Fantasma | O teste de 16 × 16 abriu 128 pixels por fase. Em [e51e0acd](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#prova-fantasma), no Mega Drive, a máscara parcial em movimento mudou os 32 pixels esperados em 10 de 40 quadros. A instância de controle permaneceu intacta. | Reunir dois fundos, dois usos, paleta, movimento e reversão na mesma prova. Conservar a restrição de aplicação em SMS e SNES enquanto faltar integração. |
+| UX13 · P2 · Hardware | Há testes no limite e uma peça acima por linha em Mega Drive H32/H40, SMS e SNES. São previsões. | Medir o pior quadro. Para cada capacidade, comparar uma cena que cabe com outra em excesso ou conflito, incluindo mapa e colisão SMS, BG3 e prioridade SNES. |
+
+### O que os cartuchos já demonstraram
+
+Em [3da18cd1](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#ux07-ux08-mapa-tempo), o **Saci do Vento** saltou, pousou e fez duas coletas por alvo no Genesis Plus GX (Master System e Mega Drive) e no Snes9x (Super Nintendo). A coordenada vertical voltou a 129 nos três casos. No ar, as amostras foram 109, 117 e 115, respectivamente. Essa diferença precisa ser considerada ao avaliar a troca de console. O **Duelo Aurora** compilou para Master System e avançou no emulador. Os avisos do SDCC, inclusive os de possíveis acessos inválidos, seguem para investigação. O round tem receita própria e restrições de edição.
 
 <a id="prioridades"></a>
-## Decisão para a próxima entrega
+## Ordem de retomada
 
-A pessoa precisa conseguir fazer uma fase, ajustar uma animação e testar o jogo sem reaprender a interface. **Hoje o Studio conserva melhor o arquivo do que a intenção de quem o está editando.** A galeria recuperou o atlas certo, mas esqueceu qual das duas raposas estava em edição. A troca de console atualizou os planos, mas tirou a pessoa da bancada de efeitos. A revisão aprovou quatro verificações enquanto o orçamento estimado de transferência de gráficos estava em 106%.
+1. **Proteger a autoria e a entrega.** Repetir as verificações P0 de UX01–05 no início do próximo lote. Se houver edição na instância errada, perda de dados ou aprovação de ROM vencida, corrigir a regressão antes de avançar.
+2. **Concluir o aceite da UX10 e a fase de referência.** Usar o [roteiro humano](ROTEIRO_VALIDACAO_HUMANA.md) no Deck e a [fase de referência](#fase-referencia) para repetir UX06–09 sem mudar de cópia. O botão Aplicar FPS exigiu centralização na janela menor e a célula do mapa chegou a cerca de 2 px a 135%. São dois pontos prioritários para observar no painel físico.
+3. **Prosseguir pela UX11.** É a próxima frente de implementação após as conferências de UX03–05. Preservar as operações existentes. UX12 depende da comparação da UX11 e de um emissor elegível. UX13 segue o [roadmap por plataforma](../03_ROADMAP_MVP.md#ferramentas-producao-r8). Manter separados o aceite de autoria, a certificação local e a publicação.
+
+---
+
+<a id="decisão-para-a-próxima-entrega"></a>
+<a id="auditoria-1312"></a>
+## Auditoria original de 13/12/2026
+
+As observações F00–F28, os sintomas, as referências de linha e a fila a seguir descrevem `003ff092`. Para decidir o que reproduzir hoje, consultar a [matriz atual](#matriz-1512). Os critérios originais continuam disponíveis para regressão.
+
+A pessoa precisa conseguir fazer uma fase, ajustar uma animação e testar o jogo sem reaprender a interface. **Na revisão de 13/12, o Studio conservava melhor o arquivo do que a intenção de quem o editava.** A galeria recuperou o atlas certo, mas esqueceu qual das duas raposas estava em edição. A troca de console atualizou os planos, mas tirou a pessoa da bancada de efeitos. A revisão aprovou quatro verificações enquanto o orçamento estimado de transferência de gráficos estava em 106%.
 
 | Dimensão | O que isso custa para quem cria | Primeiro resultado observável |
 | --- | --- | --- |
@@ -79,6 +130,8 @@ Os números F identificam arquivos de captura. As etapas agrupam três percursos
 | Interface e texto | Texto | HUD dinâmico, diálogo ou desenho rasterizado, conforme suporte | Fonte bitmap, caixa, alinhamento, área segura, substituição de variáveis, acentos e caracteres faltantes | Conferir texto longo, mudança de valor e dois idiomas. Manter texto editável antes de rasterizar. |
 | Som e controles | Áudio ou Entrada | Ação lógica, porta, botão, canal, prioridade ou evento | Ouvir amostra, ver canal ocupado e conflito. Pressionar botão e ver ação interpretada, inclusive combinação e remapeamento | Comparar com o evento na ROM. Separar configuração do jogador dos atalhos do editor. |
 | Teste e diagnóstico | Jogar, Pausar, Avançar ou Inspecionar | Cena de entrada ou atual, revisão, controle, sobreposição | Ver a ROM e tempo do quadro. Selecionar na imagem e abrir o vínculo disponível | Voltar à mesma instância e bancada. Estado salvo da emulação informa a ROM compatível. |
+
+<a id="fase-referencia"></a>
 
 **Exemplo completo de fase para avaliação.** Em uma cópia autoral, escolher mapa do tamanho da câmera, criar três peças de chão e pintar um trecho. Usar amostra para repetir o trecho, mudar apenas uma célula e desfazer. Marcar piso e um vão, colocar o ator, posicionar câmera e definir o fim da sala. Arrastar uma plataforma por curva, ajustar espera e retorno numericamente e ligar o início a um evento. Adicionar plano distante, som e contador. Conferir um salto, uma queda, coleta e retorno à edição. Depois comparar uma cópia SMS. O piso com vão é um **negativo obrigatório** para o emissor plano atual. Não preencher o vão silenciosamente. A sequência é um cenário de aceite por capacidade, com etapas ainda em aberto.
 
@@ -216,12 +269,14 @@ Oferecer três níveis no painel existente. Na barra, exibir o recurso de maior 
 Registrar cenário de pico e pior quadro além da média. Onde o core não expõe ciclos ou barramento, assinalar a lacuna. Exemplo concreto — [o perfil SMS](../../src-tauri/src/hardware/sms_profile.rs#L220) devolve zero em DMA sem estabelecer um orçamento. Mostrar “Não se aplica a esta medição”, sem inferir custo nulo ou capacidade livre.
 
 
+<a id="fila-para-o-próximo-agente"></a>
 <a id="tarefas"></a>
-## Fila para o próximo agente
+## Fila original e critérios de aceite · 13/12/2026
 
 Executar uma fatia por vez, com a ordem de entrega do [roadmap](../03_ROADMAP_MVP.md#continuidade-de-trabalho). **P0** protege a confiança na autoria e na saída. **P1** melhora o fluxo repetido. **P2** depende de tradução, provas ou aprovação de escopo. As prioridades classificam risco de UX, sem autorização automática para implementar horizontes futuros.
 
-### Primeiro lote sugerido · corrigir o retorno sem redesenhar a tela
+<a id="primeiro-lote-sugerido--corrigir-o-retorno-sem-redesenhar-a-tela"></a>
+### Primeiro lote da auditoria · corrigir o retorno sem redesenhar a tela
 
 **UX01 · P0 · F04–07, F10–12, F18.** Começar com um teste que reproduza a perda da instância. A entrada está em [ExplorerWorkspace](../../src/components/explorer/ExplorerWorkspace.tsx#L310). `chosenUse` depende de um índice local. As ações [mudam com o vínculo](../../src/components/explorer/ExplorerWorkspace.tsx#L928). Em [navigateStudio](../../src/core/studioContext.ts#L115) a legenda deriva da tarefa anterior, mas o retorno também guarda a bancada. [workspaceToStudioTask](../../src/core/studioContext.ts#L84) associa Depurar a Entrega e deixa RetroFX cair em Cena. [setActiveWorkspace](../../src/core/store/editorStore.ts#L972) pode trocar a bancada sem atualizar a tarefa.
 
@@ -253,7 +308,7 @@ Executar uma fatia por vez, com a ordem de entrega do [roadmap](../03_ROADMAP_MV
 <a id="prova"></a>
 ## Como repetir, comparar e aceitar
 
-**Prova desta revisão.** Tauri local, Linux x64 BigLinux no Deck, monitor virtual KDE 1366 × 768 a 1×, modo Pro, tema claro. SHA-256 do processo conferido em cada série com imagens — `e16e99301b97cc44ffc6b0e94acd9db6ac9e261741aea276bfcbebf578289ba7`. Abertura com launcher do projeto e perfis isolados, fixture autoral de 20 KiB. A cópia do último ensaio passou de quatro para cinco entidades ao criar o mapa. Nenhum projeto do operador foi editado.
+**Prova original de 13/12.** Tauri local, Linux x64 BigLinux no Deck, monitor virtual KDE 1366 × 768 a 1×, modo Pro, tema claro. SHA-256 do processo conferido em cada série com imagens — `e16e99301b97cc44ffc6b0e94acd9db6ac9e261741aea276bfcbebf578289ba7`. Abertura com launcher do projeto e perfis isolados, fixture autoral de 20 KiB. A cópia do último ensaio passou de quatro para cinco entidades ao criar o mapa. Nenhum projeto do operador foi editado.
 
 **Galeria privada.** No Deck, em `$HOME/RetroDevStudio-work/sessions/ux-universal-yahGcqmV/galeria.html`. Os identificadores correspondem ao prefixo numérico do PNG e do JSON vizinho. Imagens originais e registros com caminhos locais ficam fora do Git público. Em outro host, reproduzir com a receita abaixo.
 
