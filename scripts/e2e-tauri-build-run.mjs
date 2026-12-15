@@ -11381,6 +11381,10 @@ async function verifyCameraMapTools(sessionId, report, prefix) {
   const strip = '[data-testid="viewport-tile-paint-flow-strip"]';
   const overlay = '[data-testid="viewport-scene-overlay"]';
   const data = key => executeScript(sessionId, 'return document.querySelector(arguments[0])?.dataset[arguments[1]];', [strip, key]);
+  const saved = revision => waitFor(() => executeScript(sessionId, `
+    const chip = document.querySelector('[data-testid="scene-save-status"]');
+    return chip?.dataset.status === "saved" && Number(chip.dataset.savedRevision) === arguments[0];
+  `, [revision]), 15000, `O mapa não terminou de salvar a revisão ${revision}.`, 100);
   const patterns = n => waitFor(async () => await data("patterns") === String(n), 8000,
     `A prévia do mapa não chegou a ${n} padrões.`, 100);
   await setSessionWindowRect(sessionId, 1920, 1080);
@@ -11412,7 +11416,15 @@ async function verifyCameraMapTools(sessionId, report, prefix) {
       return stable >= 3;
     }, 6000, "O ponto do mapa da câmera ficou obstruído.", 100);
     await clickCanvasPointNatively(sessionId, overlay, x, y, `célula ${col},12`);
-    await waitFor(async () => await data("cellIndex") === String(12 * 40 + col), 4000, "A seleção caiu em outra célula.", 100);
+    const expected = 12 * 40 + col;
+    try {
+      await waitFor(async () => await data("cellIndex") === String(expected), 4000, `A seleção não chegou à célula ${expected}.`, 100);
+    } catch (error) {
+      const s = await state();
+      await captureScreenshot(sessionId, prefix + "-celula-" + expected + ".png");
+      fail(`${error.message} ${JSON.stringify({ cell: await data("cellIndex"), mode: s.editorMode,
+        sameMap: s.activeTilemapId === id, brush: s.activeBrush?.id, rect: last })}`);
+    }
   };
   await click("viewport-fit-scene");
   for (const color of [1, 2, 3]) {
@@ -11435,11 +11447,26 @@ async function verifyCameraMapTools(sessionId, report, prefix) {
     const s = await state();
     return map(s)?.tileset !== map(initial).tileset && map(s)?.cells[498] === 3 && s.undoDepth === initial.undoDepth + 1 ? s : false;
   }, 15000, "O mapa otimizado não foi aplicado como uma única edição local.", 100);
+  // Applying swaps the atlas before the scene write finishes. Wait for the cell
+  // tool (not the identically named pixel picker) to accept a native click.
+  await saved(applied.sceneRevision);
+  await waitFor(() => executeScript(sessionId, `
+    const button = document.querySelector('[aria-label="Células do mapa"] [data-map-tool="picker"]');
+    return !!button && !button.disabled && button.getAttribute("aria-disabled") !== "true";
+  `), 5000, "O conta-gotas de células ficou bloqueado após salvar o atlas.", 100);
   await click("viewport-tool-tile-picker");
+  await waitFor(() => executeScript(sessionId, `
+    return document.querySelector('[data-map-tool="picker"]')?.getAttribute("aria-pressed") === "true";
+  `), 5000, "A coluna não ativou o conta-gotas de células.", 100);
+  if (await executeScript(sessionId, `return document.querySelector('[data-testid="viewport-tile-flow-toggle"]')?.getAttribute("aria-expanded") === "true";`)) {
+    await click("viewport-tile-flow-toggle");
+  }
+  await click("viewport-fit-scene");
   await paint(17);
   await waitFor(async () => (await state()).activeBrush?.id === "tile:2", 5000, "O conta-gotas não recuperou o segundo tile.", 100);
   await paint(19);
   await waitFor(async () => map(await state())?.cells[499] === 2, 5000, "A amostra não pintou a nova célula.", 100);
+  await saved((await state()).sceneRevision);
   await pressNativeUndoRedo(sessionId, "z");
   await waitFor(async () => isDeepStrictEqual(map(await state()), map(applied)), 5000, "Desfazer alterou outro tile.", 100);
   await click("viewport-tile-flow-exit-paint");
@@ -11450,8 +11477,7 @@ async function verifyCameraMapTools(sessionId, report, prefix) {
   const restored = await state();
   if (!isDeepStrictEqual(restored.activeScene, original.activeScene)) fail("O ensaio não restaurou a cena de referência.");
   await clickTopBarMenuAction(sessionId, "Salvar");
-  await waitFor(() => executeScript(sessionId, `return document.querySelector('[data-testid="scene-save-status"]')?.dataset.status === "saved";`),
-    10000, "A restauração do projeto da prova não foi salva.", 100);
+  await saved(restored.sceneRevision);
   addReportStep(report, "camera_map_patterns_sample_and_history", "passed", { patterns: 3, cell: 499, sample: 2, restored: true });
 }
 
