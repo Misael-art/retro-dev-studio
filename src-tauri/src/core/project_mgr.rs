@@ -17740,7 +17740,9 @@ pub fn collect_external_graph_refs(
 ) -> Result<BTreeMap<PathBuf, String>, LoadError> {
     validate_scene(source_scene)?;
     validate_scene(resolved_scene)?;
-    let mut writes = BTreeMap::new();
+    // Check every use before filtering untouched files. Otherwise an unchanged
+    // instance could silently inherit a divergent edit to a shared definition.
+    let mut candidates = BTreeMap::<PathBuf, (serde_json::Value, Vec<&mut LogicComponent>)>::new();
     for source_entity in &mut source_scene.entities {
         let Some(source_logic) = source_entity.components.logic.as_mut() else {
             continue;
@@ -17768,16 +17770,42 @@ pub fn collect_external_graph_refs(
         let full_path = graph_write_path(project_dir, graph_ref)?;
         let value = serde_json::from_str::<serde_json::Value>(graph_json)
             .map_err(|e| LoadError(format!("Graph '{graph_ref}' invalido: {e}")))?;
-        let graph_json = render_line_mapped_graph(value);
-        if let Some(previous) = writes.insert(full_path, graph_json.clone()) {
-            if previous != graph_json {
+        if let Some((previous, uses)) = candidates.get_mut(&full_path) {
+            if previous != &value {
                 return Err(LoadError(format!(
                     "Graph compartilhado '{graph_ref}' tem edicoes divergentes."
                 )));
             }
+            uses.push(source_logic);
+        } else {
+            candidates.insert(full_path, (value, vec![source_logic]));
         }
-        source_logic.graph = None;
-        source_logic.graph_origin = Some("user_edited_ref".to_string());
+    }
+
+    let mut writes = BTreeMap::new();
+    for (path, (value, uses)) in candidates {
+        // A scene save is not an edit of every hydrated reference. Compare the
+        // JSON before line mapping, preserving original bytes and provenance.
+        let unchanged = match fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+                .is_ok_and(|saved| saved == value),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => {
+                return Err(LoadError(format!(
+                    "Graph '{}' ilegivel: {e}",
+                    path.display()
+                )))
+            }
+        };
+        for logic in uses {
+            logic.graph = None;
+            if !unchanged {
+                logic.graph_origin = Some("user_edited_ref".to_string());
+            }
+        }
+        if !unchanged {
+            writes.insert(path, render_line_mapped_graph(value));
+        }
     }
     Ok(writes)
 }
@@ -20966,6 +20994,47 @@ void tick_player(void) {\n\
             .is_some_and(|graph| graph.contains("\"event_start\"")));
 
         let _ = fs::remove_dir_all(project_dir);
+    }
+
+    #[test]
+    fn saving_another_entity_preserves_imported_bytes_origin_and_shared_conflicts() {
+        let dir = temp_dir("graph-ref-preserve");
+        create_project_skeleton(&dir, "Graph Ref Preserve", "megadrive").unwrap();
+        fs::create_dir_all(dir.join("graphs")).unwrap();
+        let path = dir.join("graphs/origem.json");
+        let original = r#"{ "nodes": [{"id":"ref","type":"bridge_unconverted_source","params":{"source_line":88}}], "edges":[] }"#;
+        fs::write(&path, original).unwrap();
+        let entities = ["a", "b"].map(|id| serde_json::json!({
+            "entity_id":id,"transform":{"x":0,"y":0},
+            "components":{"logic":{"graph_ref":"graphs/origem.json","graph_origin":"imported_ref"}}
+        }));
+        let mut source: Scene = serde_json::from_value(serde_json::json!({
+            "scene_id":"main", "background_layers":[], "palettes":[], "entities":entities
+        }))
+        .unwrap();
+        let (mut resolved, _) = resolve_prefabs_with_graph_baseline(&dir, &source).unwrap();
+        source.entities[0].transform.x = 12;
+        let writes = collect_external_graph_refs(&dir, &mut source, &resolved).unwrap();
+        assert!(writes.is_empty());
+        let guard = super::super::scene_save::begin(&dir).unwrap();
+        super::super::scene_save::commit(&dir, "scenes/main.json", &source, &writes, &guard)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        for entity in &source.entities {
+            let logic = entity.components.logic.as_ref().unwrap();
+            assert_eq!(logic.graph_origin.as_deref(), Some("imported_ref"));
+            assert!(logic.graph.is_none());
+        }
+        resolved.entities[1]
+            .components
+            .logic
+            .as_mut()
+            .unwrap()
+            .graph = Some(platformer_logic_graph());
+        let error = collect_external_graph_refs(&dir, &mut source, &resolved).unwrap_err();
+        assert!(error.to_string().contains("divergentes"));
+        drop(guard);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
