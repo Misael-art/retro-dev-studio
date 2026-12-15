@@ -10,7 +10,8 @@ import { activeVisualCamera } from "../../core/cameraWorkflow";
 import { entityEditLock, entityLockScopeKey, resolvedTilemapPlanes } from "../../core/sceneComposition";
 import CameraConfigurator from "../inspector/CameraConfigurator";
 import SceneArtwork from "../viewport/SceneArtwork";
-import { sceneScroll } from "./sceneScroll";
+import ParallaxCanvas from "./ParallaxCanvas";
+import { sceneScroll, stripEdge } from "./sceneScroll";
 import WaveBandEditor, { wavePreviewTick } from "./WaveBandEditor";
 import type {
   RetroFXConfig,
@@ -537,9 +538,12 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
   const locked = !!chosen && entityEditLock(chosen.entityId, activeScene?.layers, locks ?? []).locked;
   const hidden = chosen && activeScene?.layers?.some(layer => !layer.visible && layer.entity_ids.includes(chosen.entityId));
   const enabled = parallax.filter(layer => layer.enabled);
+  const rows = enabled.filter(layer => !layer.vertical_strip);
+  const columns = enabled.filter(layer => layer.vertical_strip);
+  const stripLimit = columns.length > frame.width / 16 || rows.length > frame.height;
   const hasEffect = enabled.length > 0 || raster.some(line => line.enabled);
   const busy = md && activeScene && hasEffect && (activeScene.retrofx?.wave ? "Ondular" : activeVisualCamera(activeScene) ? "A câmera visual" : null);
-  const blocked = unavailable || locked || !!busy;
+  const blocked = unavailable || locked || !!busy || (md && stripLimit);
   const currentRetroFX: RetroFXConfig = {
     ...(boundId ? { scroll_entity_id: boundId } : {}),
     parallax_layers: parallax,
@@ -593,7 +597,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
       style={{ aspectRatio: frame.width / frame.height, maxHeight: "50vh", minHeight: 160 }}
       viewBox={`0 0 ${frame.width} ${frame.height}`}>
       <SceneArtwork scene={activeScene} project={activeProjectDir} target={target}
-        scroll={chosen && hasEffect && !original
+        scroll={chosen && hasEffect && !original && !stripLimit
           ? sceneScroll(activeScene, currentRetroFX, chosen.entityId, frame, wavePreviewTick(previewTime, fps))
           : undefined} />
     </svg>
@@ -665,22 +669,21 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
     reorderParallax(id, target.id);
   }
 
-  function addParallax() {
+  function addParallax(vertical = false) {
     if (chosen && !legacy) setBoundId(chosen.entityId);
-    setParallax((items) => {
-      const nextItems = [
-        ...items,
-        {
-          id: newId(items.map((item) => item.id)),
-          name: `Camada ${items.length + 1}`,
-          speed_x: 2,
-          speed_y: 0,
-          enabled: true,
-        },
-      ];
-      setSelectedLayerId(nextItems[nextItems.length - 1]?.id ?? null);
-      return nextItems;
-    });
+    const id = newId(parallax.map(layer => layer.id));
+    let number = parallax.length + 1;
+    const prefix = preview ? "Faixa " : "Camada ";
+    while (parallax.some(layer => layer.name === prefix + number)) number++;
+    setParallax([...parallax, {
+      id, name: prefix + number, enabled: true,
+      ...(vertical ? { vertical_strip: true } : {}),
+      speed_x: vertical ? 0 : 2,
+      speed_y: vertical ? 1 : 0,
+    }]);
+    setSelectedLayerId(id);
+    setOriginal(false);
+    if (preview) setPreviewPlaying(true);
   }
 
   function removeParallax(id: string) {
@@ -790,6 +793,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
             {hasEffect && chosen && <button type="button" className="rds-authoring-button" aria-pressed={original}
               onClick={() => setOriginal(!original)}>{original ? "Ver efeito" : "Ver original"}</button>}
           </>}
+          {md && stripLimit && <span role="alert">Neste modo use até {frame.width / 16} colunas e {frame.height} faixas horizontais. Desligue as excedentes.</span>}
           {busy && <span role="alert">{busy} já controla a rolagem. Desative esse efeito ou desligue as faixas antes de salvar.</span>}
           <span role="status">{example ? "Simulação · exemplo" : hasUnsavedChanges ? "Simulação · rascunho" : "Simulação"}
             {failed && " · Falha ao salvar. Tente novamente."}</span>
@@ -818,7 +822,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                 {preview ? "Paralaxe por faixas" : "Editor visual de profundidade e movimento · Camadas"}
               </div>
               <div className="mt-1 text-[12px] leading-5 text-[#94a3b8]">
-                {preview ? "Cada camada ativa ocupa uma faixa do fundo. Arraste ou use as setas para mudar a ordem de cima para baixo."
+                {preview ? "Adicione ↔ para mover linhas ou ↕ para mover colunas. Arraste para mudar a ordem."
                   : "Camadas mais distantes se movem mais devagar. Arraste ou use as setas. O topo da lista fica mais distante."}
               </div>
             </div>
@@ -830,8 +834,11 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                 <p>Experimente mover a metade superior do fundo e manter a inferior parada. Ajuste a velocidade e clique em Salvar RetroFX.</p>
               </div>}
               {parallax.map((layer, index) => {
-                const position = enabled.indexOf(layer);
-                const range = (i: number) => Math.floor(i * frame.height / enabled.length);
+                const vertical = !!layer.vertical_strip;
+                const strips = vertical ? columns : rows;
+                const position = strips.indexOf(layer);
+                const extent = vertical ? frame.width : frame.height;
+                const range = (i: number) => stripEdge(i, strips.length, extent, vertical);
                 const role = getRoleDescriptor(index);
                 const depthPercent = getDepthPercent(index, Math.max(parallax.length, 1));
                 const isSelected = selectedLayer?.id === layer.id;
@@ -879,7 +886,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                               {preview ? "Faixa " + (index + 1) : role.label}
                             </span>
                             <span className="text-[10px] uppercase tracking-[0.16em] text-[#64748b]">
-                              {preview ? position < 0 ? "Desligada" : `Linhas ${range(position)}–${range(position + 1) - 1}` : role.subtitle}
+                              {preview ? position < 0 ? "Desligada" : `${vertical ? "Colunas" : "Linhas"} ${range(position)}–${range(position + 1) - 1}` : role.subtitle}
                             </span>
                           </span>
                           <span className="mt-1 block truncate text-sm font-semibold text-[#e5e7eb]">
@@ -941,8 +948,8 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                       <div
                         className="h-full rounded-full"
                         style={{
-                          width: preview ? (layer.enabled ? 100 / enabled.length : 0) + "%" : `${Math.max(18, 100 - depthPercent)}%`,
-                          marginLeft: preview && layer.enabled ? 100 * position / enabled.length + "%" : undefined,
+                          width: preview ? (layer.enabled ? 100 * (range(position + 1) - range(position)) / extent : 0) + "%" : `${Math.max(18, 100 - depthPercent)}%`,
+                          marginLeft: preview && layer.enabled ? 100 * range(position) / extent + "%" : undefined,
                           backgroundColor: role.accent,
                         }}
                       />
@@ -953,7 +960,8 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
 
               <button
                 className="rounded-2xl border border-dashed border-[#334155] py-3 text-sm font-semibold text-[#94a3b8] transition-colors hover:border-[#cba6f7] hover:text-[#e9d5ff]"
-                onClick={addParallax}
+                disabled={!!preview && (!chosen || locked || !!hidden || rows.length >= frame.height)}
+                onClick={() => addParallax()}
               >
                 + Adicionar camada
               </button>
@@ -999,9 +1007,11 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
               ? "flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
               : "grid min-h-0 flex-1 gap-4 overflow-y-auto p-4"}>
               {preview ? (
-                <div data-testid="retrofx-scene-frame" className="h-full max-h-[50vh] min-h-40 shrink-0">
+                <ParallaxCanvas frame={frame} layers={parallax} selected={selectedLayer}
+                  disabled={!chosen || locked || !!hidden || saving} onSelect={setSelectedLayerId}
+                  onAdd={addParallax} onUpdate={updateParallax}>
                   {preview}
-                </div>
+                </ParallaxCanvas>
               ) : <ParallaxPreview
                 layers={parallax}
                 previewTime={previewTime}
@@ -1015,8 +1025,8 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                   </div>
                   <div className="mt-3 grid gap-3 text-[12px] leading-6 text-[#cdd6f4]">
                     {preview ? <>
-                      <p>X positivo move a faixa para a esquerda em pixels por quadro. Use zero para fixar o chão.</p>
-                      <p>O Mega Drive aplica o Y da primeira faixa ativa ao plano inteiro. Raster desloca linhas individuais.</p>
+                      <p>Clique numa seta para nomear a faixa. Escolha o sentido e ajuste os pixels por quadro. Use ■ para parar.</p>
+                      <p>A lateral divide a altura em linhas e a base divide a largura em blocos de 16 pixels. O Y da primeira faixa horizontal ativa soma-se a todas as colunas.</p>
                     </> : <><p title="Velocidade X (Speed X) por quadro">
                       Velocidade X controla o deslocamento horizontal da camada.
                     </p>
@@ -1092,6 +1102,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                     <input
                       type="text"
                       value={selectedLayer.name}
+                      data-testid="retrofx-layer-name"
                       className="w-full rounded-2xl border border-[#313244] bg-[#11111b] px-4 py-3 text-sm font-semibold text-[#e5e7eb] focus:border-[#cba6f7] focus:outline-none"
                       onChange={(event) =>
                         updateParallax(selectedLayer.id, { name: event.target.value })
@@ -1111,7 +1122,7 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                     />
                   </label>
 
-                  <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4">
+                  {(!preview || !selectedLayer.vertical_strip) && <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4">
                     <SpeedControl
                       label="Velocidade X"
                       help={preview ? "Pixels por quadro. Um valor negativo move para a direita." : "Movimento horizontal. Quanto maior a velocidade, mais próxima parece a camada."}
@@ -1121,12 +1132,12 @@ function SceneRetroFXDesigner({ sceneKey }: { sceneKey: string }) {
                       testId="retrofx-speed-x"
                       onChange={(value) => updateParallax(selectedLayer.id, { speed_x: value })}
                     />
-                  </div>
+                  </div>}
 
                   <div className="rounded-2xl border border-[#1f2937] bg-[#0b1220] p-4">
                     <SpeedControl
                       label="Velocidade Y"
-                      help={preview ? "Só o Y da primeira faixa ativa move o plano inteiro." : "Movimento vertical. Use valores pequenos para deriva ou profundidade extra."}
+                      help={preview ? selectedLayer.vertical_strip ? "Positivo sobe, negativo desce. Soma-se ao Y do plano." : "Só o Y da primeira faixa horizontal ativa move o plano inteiro." : "Movimento vertical. Use valores pequenos para deriva ou profundidade extra."}
                       value={selectedLayer.speed_y}
                       min={-12}
                       max={12}

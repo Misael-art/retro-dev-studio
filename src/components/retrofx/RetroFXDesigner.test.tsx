@@ -169,6 +169,65 @@ describe("RetroFXDesigner", () => {
     ]);
   });
 
+  it("edita setas, nomes e velocidades nos dois eixos em um só rascunho", async () => {
+    const map = { entity_id: "mapa", transform: { x: 0, y: 0 }, components: {
+      tilemap: { tileset: "mapa.ppm", map_width: 40, map_height: 28 },
+    } };
+    const source = { ...useEditorStore.getState().activeSceneSource!, retrofx: null, entities: [map] };
+    await act(async () => {
+      useEditorStore.setState({ activeSceneSource: source, activeScene: source });
+      await flush();
+    });
+    const input = (id: string) => container.querySelector<HTMLInputElement>(`[data-testid="retrofx-${id}"]`)!;
+    const click = async (id: string) => act(async () => { input(id).click(); await flush(); });
+    const type = async (id: string, value: string) => act(async () => setInputValue(input(id), value));
+    await click("add-row");
+    expect(input("marker-name").value).toBe("Faixa 1");
+    await type("marker-name", "Nuvens");
+    await click("direction-direita");
+    await type("marker-speed", "4");
+    expect(input("speed-x-number").value).toBe("-4");
+    await click("add-column");
+    await type("layer-name", "Cachoeira");
+    expect(input("marker-name").value).toBe("Cachoeira");
+    await click("direction-baixo");
+    expect(input("speed-y-number").value).toBe("-1");
+    await click("add-column");
+    await click("direction-parar");
+    expect(input("speed-y-number").value).toBe("0");
+    const arrows = container.querySelectorAll<HTMLButtonElement>(".rds-fx-slot button");
+    expect(Array.from(arrows, b => b.textContent)).toEqual(["1→Nuvens", "2↓Cachoeira", "3•Faixa 3"]);
+    await act(async () => arrows[0].click());
+    expect(input("layer-name").value).toBe("Nuvens");
+    await click("direction-esquerda");
+    expect(input("speed-x-number").value).toBe("4");
+    expect(useEditorStore.getState().activeSceneSource?.retrofx).toBeNull();
+    await click("save");
+    const fx = useEditorStore.getState().activeSceneSource!.retrofx!;
+    expect(fx.scroll_entity_id).toBe("mapa");
+    expect(fx.parallax_layers).toMatchObject([
+      { name: "Nuvens", speed_x: 4, speed_y: 0 },
+      { name: "Cachoeira", vertical_strip: true, speed_y: -1 },
+      { name: "Faixa 3", vertical_strip: true, speed_y: 0 },
+    ]);
+  });
+
+  it.each([320, 256])("separa colunas em passos de 16 pixels e conserva o Y do plano em %i", width => {
+    const scene = useEditorStore.getState().activeScene!;
+    const layer = scene.retrofx!.parallax_layers[0];
+    const fx = { parallax_layers: [
+      { ...layer, speed_y: -2 },
+      ...[1, -2, 0, 4].map((speed_y, index) => ({
+        ...layer, id: "col" + index, vertical_strip: true, enabled: index !== 3, speed_y,
+      })),
+    ], raster_lines: [] };
+    const scroll = sceneScroll(scene, fx, "mapa", { width, height: 224 }, 7);
+    expect(scroll.bands).toEqual([{ top: 0, height: 224, x: -7 }]);
+    expect(scroll.y).toEqual(14);
+    expect(scroll.columns.map(c => c.y)).toEqual([-7, 14, 0]);
+    expect(scroll.columns.map(c => c.width)).toEqual(width === 320 ? [96, 112, 112] : [80, 80, 96]);
+  });
+
   it("vincula o fundo herdado do jogo de plataforma sem materializar o prefab", async () => {
     const source = { ...useEditorStore.getState().activeSceneSource!, retrofx: null,
       entities: [{ entity_id: "reference_tilemap", display_name: "Ground and Tilemap",

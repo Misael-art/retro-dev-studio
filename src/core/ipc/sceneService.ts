@@ -406,6 +406,8 @@ export interface PaletteEntry {
 }
 
 export interface RetroFXParallaxLayer {
+  /** Mega Drive column scroll in units of two tiles. Absent for horizontal bands. */
+  vertical_strip?: boolean;
   id: string;
   name: string;
   speed_x: number;

@@ -202,7 +202,15 @@ fn build_main_c_inner(
     let collision_checks = collect_collision_checks(ast);
     let physics_applications = collect_physics_applications(ast);
     let tilemap_assets = collect_tilemap_assets(ast);
-    let parallax_layers = collect_parallax_layers(ast);
+    let (columns, parallax_layers): (Vec<_>, Vec<_>) = collect_parallax_layers(ast)
+        .into_iter()
+        .partition(|layer| layer.vertical_strip);
+    let column_count = screen_width / 16;
+    let scroll_mode = if columns.is_empty() {
+        "    VDP_setScrollingMode(HSCROLL_LINE, VSCROLL_PLANE);\n"
+    } else {
+        "    VDP_setScrollingMode(HSCROLL_LINE, VSCROLL_COLUMN);\n"
+    };
     let raster_lines = collect_raster_lines(ast);
     let linked_plane = ast.nodes.iter().find_map(|node| match node {
         AstNode::BindRetroFxPlane { plane } => Some(*plane),
@@ -495,7 +503,20 @@ fn build_main_c_inner(
         );
         out.push_str("static u16 rds_branch_recovery_index = 0;\n\n");
     }
-    if !parallax_layers.is_empty() || !raster_lines.is_empty() {
+    if !columns.is_empty() {
+        if columns.len() > column_count as usize {
+            out.push_str(&format!(
+                "#error O modo de {screen_width}px permite ate {column_count} faixas verticais.\n"
+            ));
+        }
+        out.push_str(&format!(
+            "static s16 retro_vscroll_table[{column_count}];\n"
+        ));
+        for index in 0..columns.len() {
+            out.push_str(&format!("static s16 retro_column_{index} = 0;\n"));
+        }
+    }
+    if !parallax_layers.is_empty() || !raster_lines.is_empty() || !columns.is_empty() {
         out.push_str(&format!(
             "static s16 retro_hscroll_table[{screen_height}];\n"
         ));
@@ -883,7 +904,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
             }
             AstNode::SetupParallax { layers } => {
                 if !retrofx_initialized {
-                    out.push_str("    VDP_setScrollingMode(HSCROLL_LINE, VSCROLL_PLANE);\n");
+                    out.push_str(scroll_mode);
                     retrofx_initialized = true;
                 }
                 out.push_str(&format!(
@@ -896,7 +917,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
             }
             AstNode::SetupRasterEffect { lines } => {
                 if !retrofx_initialized {
-                    out.push_str("    VDP_setScrollingMode(HSCROLL_LINE, VSCROLL_PLANE);\n");
+                    out.push_str(scroll_mode);
                     retrofx_initialized = true;
                 }
                 out.push_str(&format!(
@@ -1099,14 +1120,19 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                         "        *rds_logic_recovery_oracle_flags = (logic_var_rom_d0_n ? 1 : 0) | (logic_var_rom_d0_z ? 2 : 0) | (logic_var_rom_d0_v ? 4 : 0) | (logic_var_rom_d0_c ? 8 : 0) | (logic_var_rom_d0_x ? 16 : 0);\n",
                     );
                 }
-                render_retrofx_frame(&mut out, &parallax_layers, &raster_lines, screen_height as usize, linked_plane, camera_follow);
+                render_retrofx_frame(&mut out, &parallax_layers, &columns, &raster_lines, video, linked_plane, camera_follow);
                 if let Some(linked) = linked_plane {
                     // HSCROLL_LINE is global. Preserve the other plane's base scroll on every line.
                     let planes = resolved_tilemap_planes(ast);
                     for (index, node) in ast.nodes.iter().filter(|node| matches!(node, AstNode::DrawTilemap { .. })).enumerate() {
-                        if let AstNode::DrawTilemap { scroll_x, .. } = node {
+                        if let AstNode::DrawTilemap { scroll_x, scroll_y, .. } = node {
                             let plane = planes[index];
                             if plane == linked || plane == "WINDOW" { continue; }
+                            if !columns.is_empty() {
+                                let y = if camera_follow { "rds_camera_y".to_string() } else { scroll_y.to_string() };
+                                let scale = if mode2 { 2 } else { 1 };
+                                out.push_str(&format!("        for (u16 i = 0; i < {column_count}; ++i) retro_vscroll_table[i] = ({y}) * {scale};\n        VDP_setVerticalScrollTile({plane}, 0, retro_vscroll_table, {column_count}, DMA);\n"));
+                            }
                             let base = if camera_follow { "-rds_camera_x".to_string() } else { scroll_x.to_string() };
                             out.push_str(&format!("        for (u16 y = 0; y < {screen_height}; ++y) retro_hscroll_table[y] = {base};
         VDP_setHorizontalScrollLine({plane}, 0, retro_hscroll_table, {screen_height}, DMA);
@@ -3260,12 +3286,14 @@ fn render_scroll_padding(out: &mut String, plane: &str, asset: &TilemapAsset, si
 fn render_retrofx_frame(
     out: &mut String,
     parallax_layers: &[ParallaxLayerConfig],
+    columns: &[ParallaxLayerConfig],
     raster_lines: &[RasterLineConfig],
-    screen_height: usize,
+    video: MdVideoProfile,
     linked_plane: Option<&str>,
     camera_follow: bool,
 ) {
-    if parallax_layers.is_empty() && raster_lines.is_empty() {
+    let screen_height = video.height as usize;
+    if parallax_layers.is_empty() && raster_lines.is_empty() && columns.is_empty() {
         return;
     }
 
@@ -3323,7 +3351,25 @@ fn render_retrofx_frame(
         "{indent}VDP_setHorizontalScrollLine({plane}, 0, retro_hscroll_table, {screen_height}, DMA);\n",
         indent = indent_str
     ));
-    if parallax_layers
+    // VSRAM addresses pairs of tiles. Keep the existing plane Y as an additive offset.
+    if !columns.is_empty() {
+        let cells = video.width as usize / 16;
+        let shared = if parallax_layers.is_empty() {
+            ""
+        } else {
+            " + retro_parallax_offset_0_y"
+        };
+        let scale = if video.interlace == 2 { 2 } else { 1 };
+        for (i, column) in columns.iter().enumerate() {
+            let start = i * cells / columns.len();
+            let end = (i + 1) * cells / columns.len();
+            let speed = column.speed_y;
+            out.push_str(&format!("        retro_column_{i} += {speed};\n        for (u16 c = {start}; c < {end}; ++c) retro_vscroll_table[c] = (retro_column_{i}{shared}{base_y}) * {scale};\n"));
+        }
+        out.push_str(&format!(
+            "        VDP_setVerticalScrollTile({plane}, 0, retro_vscroll_table, {cells}, DMA);\n"
+        ));
+    } else if parallax_layers
         .first()
         .is_some_and(|layer| layer.speed_y != 0)
     {
@@ -4727,6 +4773,7 @@ mod tests {
                         layer_name: "BG_A".to_string(),
                         speed_x: 2,
                         speed_y: 1,
+                        vertical_strip: false,
                     }],
                 },
                 AstNode::SetupRasterEffect {
@@ -4761,6 +4808,47 @@ mod tests {
         assert!(output
             .main_c
             .contains("VDP_setVerticalScroll(BG_A, retro_parallax_offset_0_y);"));
+    }
+
+    #[test]
+    fn retrofx_columns_use_vsram_without_splitting_the_horizontal_band() {
+        let make_layer = |vertical_strip, speed_y| ParallaxLayerConfig {
+            layer_name: String::new(),
+            vertical_strip,
+            speed_x: if vertical_strip { 0 } else { -2 },
+            speed_y,
+        };
+        let ast = AstOutput {
+            nodes: vec![
+                AstNode::BindRetroFxPlane { plane: "BG_B" },
+                AstNode::SetupParallax {
+                    layers: vec![
+                        make_layer(true, 1),
+                        make_layer(false, 2),
+                        make_layer(true, -3),
+                    ],
+                },
+                AstNode::GameLoopBegin,
+                AstNode::SpriteUpdate,
+                AstNode::VSync,
+                AstNode::GameLoopEnd,
+            ],
+            sprite_assets: Vec::new(),
+            logic_scripts: Vec::new(),
+        };
+        let code = emit_sgdk(&ast, "Columns").main_c;
+        assert!(code.contains("VDP_setScrollingMode(HSCROLL_LINE, VSCROLL_COLUMN)"));
+        assert!(code.contains("retro_line < 224) retro_hscroll_table"));
+        assert!(code.contains("retro_parallax_offset_0_x += -2;"));
+        assert!(code.contains("retro_column_1 += -3;"));
+        assert!(code.contains("c = 10; c < 20; ++c) retro_vscroll_table[c] = (retro_column_1 + retro_parallax_offset_0_y)"));
+        assert!(code.contains("VDP_setVerticalScrollTile(BG_B, 0, retro_vscroll_table, 20, DMA)"));
+        let narrow = MdVideoProfile {
+            width: 256,
+            ..Default::default()
+        };
+        let narrow_code = emit_sgdk_profile(&ast, "Columns", None, narrow).main_c;
+        assert!(narrow_code.contains("c = 8; c < 16;"));
     }
 
     #[test]

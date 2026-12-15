@@ -269,6 +269,20 @@ pub(super) fn retrofx_scroll_plane(
     let Some(fx) = &scene.retrofx else {
         return Ok(None);
     };
+    let columns = fx
+        .parallax_layers
+        .iter()
+        .filter(|l| l.enabled && l.vertical_strip)
+        .count();
+    if columns > 0 && (target != "megadrive" || fx.scroll_entity_id.is_none()) {
+        return Err(LogicSupportIssue {
+            platform: target.to_string(),
+            entity_id: fx.scroll_entity_id.clone().unwrap_or_default(),
+            node_id: "retrofx-columns".into(),
+            node_type: "retrofx_scroll".into(),
+            reason: "As faixas verticais exigem um fundo do Mega Drive no Plano A ou B.".into(),
+        });
+    }
     let Some(id) = &fx.scroll_entity_id else {
         return Ok(None);
     };

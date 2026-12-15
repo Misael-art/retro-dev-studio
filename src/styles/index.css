@@ -1586,3 +1586,87 @@
 @media (max-width: 1279px) {
   .rds-raster-grid { flex: none; grid-template-rows: 440px auto; }
 }
+
+/* RetroFX rulers follow the painted frame, including when the preview is letterboxed. */
+.rds-fx-canvas {
+  flex: none;
+  height: min(100%, calc(50vh + 84px));
+  min-height: 248px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--rds-text-primary);
+}
+.rds-fx-stage {
+  container-type: size;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0,1fr);
+  grid-template-rows: minmax(0,1fr);
+}
+.rds-fx-picture {
+  --rail: clamp(76px, 17cqw, 126px);
+  position: relative;
+  margin-left: var(--rail);
+  margin-bottom: 38px;
+}
+.rds-fx-picture > svg { width: 100%; height: 100%; }
+.rds-fx-rows, .rds-fx-columns {
+  position: absolute;
+  display: grid;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.rds-fx-rows { inset: 0 100% 0 auto; width: var(--rail); padding-right: 6px; }
+.rds-fx-columns { inset: 100% 0 auto 0; height: 38px; padding-top: 6px; }
+.rds-fx-slot { display: grid; place-items: center; container-type: inline-size; min-width: 40px; min-height: 25px; }
+.rds-fx-rows .rds-fx-slot + .rds-fx-slot { border-top: 1px dashed var(--rds-border-default); }
+.rds-fx-columns .rds-fx-slot + .rds-fx-slot { border-left: 1px dashed var(--rds-border-default); }
+.rds-fx-slot button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 24px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 5px;
+  border-radius: 6px;
+  border: 1px solid var(--rds-border-default);
+  background: var(--rds-surface-panel);
+  font-size: 11px;
+}
+.rds-fx-slot button[aria-pressed=true], .rds-fx-slot button:hover {
+  color: var(--rds-text-primary);
+  background: color-mix(in srgb, var(--rds-studio-accent) 15%, var(--rds-surface-panel));
+  border-color: var(--rds-studio-accent);
+}
+.rds-fx-slot [aria-hidden] { font-size: 17px; font-weight: bold; line-height: 1; }
+.rds-fx-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 72px) { .rds-fx-label { display: none; } }
+.rds-fx-picture .rds-fx-add-row, .rds-fx-picture .rds-fx-add-column {
+  position: absolute;
+  top: calc(100% + 6px);
+  width: calc(var(--rail) / 2 - 5px);
+  height: 30px;
+  font-size: 16px;
+  padding: 0;
+  border-style: dashed;
+}
+.rds-fx-add-row { right: calc(100% + var(--rail) / 2 + 5px); }
+.rds-fx-add-column { right: calc(100% + 6px); }
+.rds-fx-tools, .rds-fx-tools label { display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 11px; }
+.rds-fx-tools label { flex: 1; min-width: 0; max-width: 200px; }
+.rds-fx-tools input {
+  min-width: 0;
+  width: 100%;
+  height: 30px;
+  padding: 3px 6px;
+  background: var(--rds-surface-inset);
+  border: 1px solid var(--rds-border-default);
+  border-radius: 5px;
+  font-size: 12px;
+}
+.rds-fx-tools input[type=number] { width: 48px; }
+.rds-fx-tools button { padding: 0; width: 30px; height: 30px; font-size: 16px; }

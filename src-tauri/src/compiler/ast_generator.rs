@@ -382,6 +382,7 @@ pub struct GroundProbe {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParallaxLayerConfig {
+    pub vertical_strip: bool,
     pub layer_name: String,
     pub speed_x: i32,
     pub speed_y: i32,
@@ -1817,6 +1818,7 @@ fn enabled_parallax_layers(scene: &Scene) -> Vec<ParallaxLayerConfig> {
                     layer_name: layer.name.clone(),
                     speed_x: layer.speed_x,
                     speed_y: layer.speed_y,
+                    vertical_strip: layer.vertical_strip,
                 })
                 .collect()
         })
@@ -2998,6 +3000,7 @@ fn compile_logic_node(
                     layer_name: param_string(node, "layer").unwrap_or_else(|| "BG_A".to_string()),
                     speed_x: param_i32(node, "speed_x", 0),
                     speed_y: param_i32(node, "speed_y", 0),
+                    vertical_strip: false,
                 },
             );
             Some(CompiledLogicNode::NoOp)
@@ -5530,6 +5533,7 @@ mod tests {
                         name: "BG_A".to_string(),
                         speed_x: 2,
                         speed_y: 1,
+                        vertical_strip: false,
                         enabled: true,
                     },
                     crate::ugdm::entities::RetroFXParallaxLayer {
@@ -5537,6 +5541,7 @@ mod tests {
                         name: "BG_B".to_string(),
                         speed_x: 4,
                         speed_y: 0,
+                        vertical_strip: false,
                         enabled: false,
                     },
                 ],
@@ -5568,6 +5573,7 @@ mod tests {
                 layer_name: "BG_A".to_string(),
                 speed_x: 2,
                 speed_y: 1,
+                vertical_strip: false,
             }]
         );
         assert_eq!(
@@ -5722,6 +5728,7 @@ mod tests {
                 layer_name: "BG_A".to_string(),
                 speed_x: 3,
                 speed_y: 1,
+                vertical_strip: false,
             }]
         );
         assert_eq!(

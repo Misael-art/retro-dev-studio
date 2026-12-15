@@ -78,6 +78,9 @@ pub struct PaletteEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RetroFXParallaxLayer {
+    /// Mega Drive VSRAM strip. Older layers keep their horizontal bands and shared Y.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vertical_strip: bool,
     pub id: String,
     pub name: String,
     #[serde(deserialize_with = "deserialize_f64_to_i32")]

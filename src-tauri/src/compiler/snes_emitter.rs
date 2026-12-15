@@ -3018,6 +3018,7 @@ mod tests {
                         layer_name: "BG1".to_string(),
                         speed_x: 2,
                         speed_y: 1,
+                        vertical_strip: false,
                     }],
                 },
                 AstNode::SetupRasterEffect {

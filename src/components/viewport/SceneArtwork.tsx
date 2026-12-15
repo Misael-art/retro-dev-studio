@@ -20,6 +20,7 @@ export default function SceneArtwork({ scene, project, target, probe, camera, sc
   scene: Scene; project: string; target: StudioVideoTarget; probe?: { id: string; x: number; y: number };
   scroll?: {
     entityId: string; width: number; planeWidth: number; planeHeight: number;
+    columns: { left: number; width: number; y: number }[];
     y: number; bands: { top: number; height: number; x: number }[];
   };
   camera?: { x: number; y: number; ratios: { entity_id: string; ratio_x: number; ratio_y: number }[] };
@@ -86,6 +87,7 @@ export default function SceneArtwork({ scene, project, target, probe, camera, sc
         // Each strip clips the same image, retaining its original priority pass.
         const tile = clip + "-tile", plane = clip + "-plane";
         const { planeWidth, planeHeight } = scroll;
+        const columns = scroll.columns.length ? scroll.columns : [{ left: 0, width: scroll.width, y: 0 }];
         return <g key={key} data-scroll-entity={entity.entity_id}>
           <defs>
             <pattern id={tile} patternUnits="userSpaceOnUse" width={width} height={height}>
@@ -96,13 +98,13 @@ export default function SceneArtwork({ scene, project, target, probe, camera, sc
                 fill={"url(#" + tile + ")"} transform={`translate(${x} ${y})`} />
             </pattern>
           </defs>
-          {scroll.bands.map(band => (
-            <svg key={band.top} y={band.top} width={scroll.width} height={band.height} overflow="hidden">
+          {scroll.bands.flatMap(band => columns.map(column => (
+            <svg key={band.top + ":" + column.left} x={column.left} y={band.top} width={column.width} height={band.height} overflow="hidden">
               <rect x={-planeWidth} y={-planeHeight} width={scroll.width + 2 * planeWidth}
                 height={band.height + 2 * planeHeight} fill={"url(#" + plane + ")"}
-                transform={"translate(" + (band.x % planeWidth) + " " + ((scroll.y - band.top) % planeHeight) + ")"} />
+                transform={`translate(${(band.x - column.left) % planeWidth} ${(scroll.y + column.y - band.top) % planeHeight})`} />
             </svg>
-          ))}
+          )))}
         </g>;
       }
       return href ? <g key={key} transform={`translate(${x} ${y})`}>{image}</g>

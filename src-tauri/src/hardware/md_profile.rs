@@ -522,7 +522,12 @@ fn analyze_md_vram(
                     && (fx.parallax_layers.iter().any(|l| l.enabled)
                         || fx.raster_lines.iter().any(|l| l.enabled)))
         }) {
-            video.height * 4
+            let columns = scene.retrofx.as_ref().is_some_and(|fx| {
+                fx.parallax_layers
+                    .iter()
+                    .any(|l| l.enabled && l.vertical_strip)
+            });
+            video.height * 4 + if columns { video.width / 16 * 4 } else { 0 }
         } else {
             0
         },

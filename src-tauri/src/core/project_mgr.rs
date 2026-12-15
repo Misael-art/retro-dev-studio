@@ -8919,6 +8919,7 @@ fn push_mugen_background_metadata(
             name: name.to_string(),
             speed_x: delta.0,
             speed_y: delta.1,
+            vertical_strip: false,
             enabled: true,
         });
     }
@@ -24516,6 +24517,7 @@ int main(void) {\n    while (1) {\n        u16 joy = JOY_readJoypad(JOY_1);\n   
                 name: "BG1".to_string(),
                 speed_x: 2,
                 speed_y: 0,
+                vertical_strip: false,
                 enabled: true,
             }],
             raster_lines: vec![RetroFXRasterLine {
