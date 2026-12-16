@@ -13705,7 +13705,7 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
   await clickByTestId(sessionId, "workspace-rail-game");
   const wide = await runBuildRunAndCollect(sessionId, "reference platformer extended level", timeoutMs, report, artifactPrefix);
   const wideMain = await readFile(path.join(createdState.activeProjectDir, "build", "megadrive", "src", "main.c"), "utf8");
-  if (!wideMain.includes("VDP_setVerticalScrollTile(BG_B, 0, retro_vscroll_table, 20, DMA)")
+  if (!wideMain.includes("VDP_setVerticalScrollTile(BG_B, 0, retro_vscroll_table, 20, DMA_QUEUE_COPY)")
     || !wideMain.includes("#define RDS_CAMERA_MAX_X 320")) fail("A ROM não recebeu as colunas e o limite da nova tela.");
   // Play through the original two passages again. Measure world coordinates in
   // this build's RAM, independently of the editor zoom and the generated C.
@@ -13723,11 +13723,12 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
   const beforeColumns = (await invokeCore("emulator_observe")).value;
   await invokeCore("emulator_run_frames", { frames: 5 });
   const afterColumns = (await invokeCore("emulator_observe")).value;
-  // The sky also moves left. Check both axes in regions away from the split and sprite edges.
+  // The sky also moves left. Even after shifting up 5 px, stay below the
+  // fixed title (rows 8–15) and above the horizontal split at row 112.
   for (const [left, dy] of [[32, -5], [192, 5]]) {
-    const patch = regionHash(beforeColumns, left, 16, 96, 80);
-    const moved = regionHash(afterColumns, left - 5, 16 + dy, 96, 80);
-    const still = regionHash(afterColumns, left - 5, 16, 96, 80);
+    const patch = regionHash(beforeColumns, left, 24, 96, 80);
+    const moved = regionHash(afterColumns, left - 5, 24 + dy, 96, 80);
+    const still = regionHash(afterColumns, left - 5, 24, 96, 80);
     if (patch !== moved || moved === still) fail("Deslocamento divergente na coluna que começa em " + left);
   }
   const pathSamples = [];
@@ -13737,7 +13738,7 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
   });
   await sample();
   // Replay the measured jump pulses, batching consecutive frames of identical input.
-  const inputs = timeline.map((previous, index) => index > 0 && timeline[index - 1].y >= 184);
+  const inputs = [false, ...timeline.slice(0, -1).map(previous => previous.y >= 184)];
   for (let start = 0; start < inputs.length;) {
     let end = start + 1;
     while (end < inputs.length && inputs[end] === inputs[start]) end++;

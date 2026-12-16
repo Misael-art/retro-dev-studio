@@ -335,6 +335,11 @@ fn build_main_c_inner(
         out.push_str("static void rds_camera_apply_scroll(void) {");
         for (layer, plane) in planes.iter().enumerate() {
             if visual_camera.is_none() {
+                // Both planes receive the camera via the queued tables. A direct
+                // plane write here would overwrite column zero during scanout.
+                if linked_plane.is_some() && !columns.is_empty() {
+                    continue;
+                }
                 out.push_str(&format!(" VDP_setHorizontalScroll({plane}, -rds_camera_x); VDP_setVerticalScroll({plane}, rds_camera_y);"));
                 continue;
             }
@@ -1123,6 +1128,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                 render_retrofx_frame(&mut out, &parallax_layers, &columns, &raster_lines, video, linked_plane, camera_follow);
                 if let Some(linked) = linked_plane {
                     // HSCROLL_LINE is global. Preserve the other plane's base scroll on every line.
+                    let transfer = if columns.is_empty() { "DMA" } else { "DMA_QUEUE_COPY" };
                     let planes = resolved_tilemap_planes(ast);
                     for (index, node) in ast.nodes.iter().filter(|node| matches!(node, AstNode::DrawTilemap { .. })).enumerate() {
                         if let AstNode::DrawTilemap { scroll_x, scroll_y, .. } = node {
@@ -1131,11 +1137,11 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                             if !columns.is_empty() {
                                 let y = if camera_follow { "rds_camera_y".to_string() } else { scroll_y.to_string() };
                                 let scale = if mode2 { 2 } else { 1 };
-                                out.push_str(&format!("        for (u16 i = 0; i < {column_count}; ++i) retro_vscroll_table[i] = ({y}) * {scale};\n        VDP_setVerticalScrollTile({plane}, 0, retro_vscroll_table, {column_count}, DMA);\n"));
+                                out.push_str(&format!("        for (u16 i = 0; i < {column_count}; ++i) retro_vscroll_table[i] = ({y}) * {scale};\n        VDP_setVerticalScrollTile({plane}, 0, retro_vscroll_table, {column_count}, DMA_QUEUE_COPY);\n"));
                             }
                             let base = if camera_follow { "-rds_camera_x".to_string() } else { scroll_x.to_string() };
                             out.push_str(&format!("        for (u16 y = 0; y < {screen_height}; ++y) retro_hscroll_table[y] = {base};
-        VDP_setHorizontalScrollLine({plane}, 0, retro_hscroll_table, {screen_height}, DMA);
+        VDP_setHorizontalScrollLine({plane}, 0, retro_hscroll_table, {screen_height}, {transfer});
 "));
                         }
                     }
@@ -3347,8 +3353,15 @@ fn render_retrofx_frame(
         ));
     }
 
+    // Queue both axes for the same VBlank. SGDK must copy the buffers now
+    // because the other plane may reuse them before SYS_doVBlankProcess.
+    let transfer = if columns.is_empty() {
+        "DMA"
+    } else {
+        "DMA_QUEUE_COPY"
+    };
     out.push_str(&format!(
-        "{indent}VDP_setHorizontalScrollLine({plane}, 0, retro_hscroll_table, {screen_height}, DMA);\n",
+        "{indent}VDP_setHorizontalScrollLine({plane}, 0, retro_hscroll_table, {screen_height}, {transfer});\n",
         indent = indent_str
     ));
     // VSRAM addresses pairs of tiles. Keep the existing plane Y as an additive offset.
@@ -3367,7 +3380,7 @@ fn render_retrofx_frame(
             out.push_str(&format!("        retro_column_{i} += {speed};\n        for (u16 c = {start}; c < {end}; ++c) retro_vscroll_table[c] = (retro_column_{i}{shared}{base_y}) * {scale};\n"));
         }
         out.push_str(&format!(
-            "        VDP_setVerticalScrollTile({plane}, 0, retro_vscroll_table, {cells}, DMA);\n"
+            "        VDP_setVerticalScrollTile({plane}, 0, retro_vscroll_table, {cells}, DMA_QUEUE_COPY);\n"
         ));
     } else if parallax_layers
         .first()
@@ -4842,7 +4855,12 @@ mod tests {
         assert!(code.contains("retro_parallax_offset_0_x += -2;"));
         assert!(code.contains("retro_column_1 += -3;"));
         assert!(code.contains("c = 10; c < 20; ++c) retro_vscroll_table[c] = (retro_column_1 + retro_parallax_offset_0_y)"));
-        assert!(code.contains("VDP_setVerticalScrollTile(BG_B, 0, retro_vscroll_table, 20, DMA)"));
+        assert!(code.contains(
+            "VDP_setHorizontalScrollLine(BG_B, 0, retro_hscroll_table, 224, DMA_QUEUE_COPY)"
+        ));
+        assert!(code.contains(
+            "VDP_setVerticalScrollTile(BG_B, 0, retro_vscroll_table, 20, DMA_QUEUE_COPY)"
+        ));
         let narrow = MdVideoProfile {
             width: 256,
             ..Default::default()
