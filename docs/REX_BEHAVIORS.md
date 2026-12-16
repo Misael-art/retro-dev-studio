@@ -84,7 +84,7 @@ Rodada 2: check:tree, lint, tsc, Vitest 688/6 skipped, `cargo fmt --check`, clip
 ## Limitações e pendentes
 
 - Sem saltos adicionais (duplo salto) — não exposto; o nó manual do template continua sem checagem de chão (inalterado).
-- `condition_on_ground` só no Mega Drive. No SNES (rodada 3): o build é **recusado antes de gerar código**, com diagnóstico estruturado (plataforma, entidade, nó), ROMs antigas de `build/snes/out` são removidas e o emissor SNES emite `#error` (nunca "falso"); o validador do grafo e o formulário do comportamento explicam antes do build. Testes: `snes_build_refuses_unsupported_logic_before_codegen_and_drops_stale_roms` (com o nó: recusado, sem Makefile, sem ROM; sem o nó: compila), unitários TS.
+- `condition_on_ground` no Mega Drive e no SNES: os dois emissores declaram `<sprite>_on_ground` e ligam o flag quando há piso (`floor_y`) ou sonda do mapa. Sem piso o flag fica em zero e o C compila. `condition_crushed` continua recusado no SNES antes do código, e o teste `snes_build_refuses_unsupported_logic_before_codegen_and_drops_stale_roms` cobre essa recusa. O salto e o retorno ao chão foram confirmados no Snes9x para a cena Experimental do Saci. Consulte o [recibo da validação no Deck](06_AI_MEMORY_BANK.md#saci-portabilidade-deck).
 - A passagem bloqueia apenas o movimento horizontal gerado pelo comportamento (não a física vertical nem outras lógicas) — agora dito na descrição do painel. A política de salto do comportamento é diferente da do grafo manual do modelo; o painel diz isso e nenhum projeto existente é alterado.
 - Biblioteca com 2 comportamentos; coleta, porta e vitória pendentes. Sequência de animação com ordem/duração na ROM pendente.
 - Sem animação de "andar" automática; sem nó "ao soltar".

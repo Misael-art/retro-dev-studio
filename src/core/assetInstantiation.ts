@@ -1,5 +1,6 @@
 import type { Entity, Scene } from "./ipc/sceneService";
 import type { ProjectAssetEntry } from "./ipc/toolsService";
+import type { StudioVideoTarget } from "./studioVideoMode";
 import { createSpriteEntityFromAsset, createTilemapEntityFromAsset } from "./editorEntityFactory";
 
 /** Normaliza caminho relativo de asset para comparação estável (Windows/Linux). */
@@ -192,7 +193,7 @@ export function shouldInstantiateImageAsTilemapEntity(options: {
 
 export function createEntityFromProjectAsset(options: {
   asset: ProjectAssetEntry;
-  target: "megadrive" | "snes";
+  target: StudioVideoTarget;
   projectSourceKind: string;
   scene: Pick<Scene, "entities" | "background_layers">;
 }): Entity {

@@ -5,11 +5,13 @@ import type { SgdkPatternTemplate } from "../../core/projectCapability";
 
 interface SgdkPatternTemplateGalleryProps {
   templates?: SgdkPatternTemplate[];
+  insertionBlock?: (template: SgdkPatternTemplate) => string | null;
   onInsertTemplate: (template: SgdkPatternTemplate) => void;
 }
 
 export default function SgdkPatternTemplateGallery({
   templates: injectedTemplates,
+  insertionBlock,
   onInsertTemplate,
 }: SgdkPatternTemplateGalleryProps) {
   const [templates, setTemplates] = useState<SgdkPatternTemplate[]>(injectedTemplates ?? []);
@@ -62,31 +64,37 @@ export default function SgdkPatternTemplateGallery({
       {expanded ? (
         <div className="mt-2 flex max-h-72 flex-col gap-2 overflow-y-auto pr-1">
           {loading ? <p className="px-1 text-[9px] text-[#7f849c]">Carregando...</p> : null}
-          {templates.map((template) => (
-            <button
-              key={template.id}
-              type="button"
-              data-testid={`sgdk-pattern-${template.id}`}
-              onClick={() => onInsertTemplate(template)}
-              className="rounded border border-[#313244] bg-[#11111b] p-2 text-left hover:border-[#cba6f7]/50"
-            >
-              <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-[#cdd6f4]">{template.title}</span>
-                <span className="rounded border border-[#cba6f7]/35 bg-[#cba6f7]/10 px-1.5 py-0.5 text-[8px] font-semibold uppercase text-[#cba6f7]">
-                  Experimental
-                </span>
-              </div>
-              <p className="mt-1 line-clamp-2 text-[9px] leading-snug text-[#7f849c]">
-                {template.technical_description}
-              </p>
-              <p className="mt-1 truncate text-[8px] text-[#f9e2af]" title={template.hardware_warnings.join(" ")}>
-                {template.hardware_warnings[0]}
-              </p>
-              <p className="mt-1 truncate font-mono text-[8px] text-[#45475a]">
-                {template.nodes_generated.map((node) => node.node_type).join(" -> ")}
-              </p>
-            </button>
-          ))}
+          {templates.map((template) => {
+            const reason = insertionBlock?.(template);
+            return (
+              <button
+                key={template.id}
+                type="button"
+                data-testid={`sgdk-pattern-${template.id}`}
+                aria-disabled={!!reason}
+                title={reason ?? template.title}
+                onClick={() => { if (!reason) onInsertTemplate(template); }}
+                className="rounded border border-[#313244] bg-[#11111b] p-2 text-left hover:border-[#cba6f7]/50"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-[10px] font-semibold text-[#cdd6f4]">{template.title}</span>
+                  <span className="rounded border border-[#cba6f7]/35 bg-[#cba6f7]/10 px-1.5 py-0.5 text-[8px] font-semibold uppercase text-[#cba6f7]">
+                    Experimental
+                  </span>
+                </div>
+                <p className="mt-1 line-clamp-2 text-[9px] leading-snug text-[#7f849c]">
+                  {template.technical_description}
+                </p>
+                <p className="mt-1 truncate text-[8px] text-[#f9e2af]" title={template.hardware_warnings.join(" ")}>
+                  {template.hardware_warnings[0]}
+                </p>
+                <p className="mt-1 truncate font-mono text-[8px] text-[#45475a]">
+                  {template.nodes_generated.map((node) => node.node_type).join(" -> ")}
+                </p>
+                {reason && <span className="block text-xs text-[#f9e2af]">{reason}</span>}
+              </button>
+            );
+          })}
           {!loading && templates.length === 0 ? (
             <p className="px-1 text-[9px] text-[#7f849c]">Sem templates SGDK.</p>
           ) : null}

@@ -6,6 +6,7 @@ import type { PalettePlan } from "./palettePlan";
 import { resolveImportedEntityContext } from "./importedEntityContext";
 import { getSceneEntityBounds } from "./sceneWorldModel";
 import type { HwStatus } from "./store/editorStore";
+import type { StudioVideoTarget } from "./studioVideoMode";
 
 export type AttentionSeverity = "blocker" | "warning" | "tip";
 
@@ -40,9 +41,9 @@ export const ATTENTION_ACTION_LABEL: Record<AttentionActionId, string> = {
   test_scene: "Testar a cena",
 };
 
-/** Hardware sprites por linha que um objeto ocupa (MD: peças de até 32 px; SNES: 64 px). */
-function hardwareSpritesPerLine(width: number, target: "megadrive" | "snes"): number {
-  const piece = target === "snes" ? 64 : 32;
+/** Hardware sprites por linha que um objeto ocupa (MD: peças de até 32 px; SNES: 64 px; SMS: 8 px). */
+function hardwareSpritesPerLine(width: number, target: StudioVideoTarget): number {
+  const piece = target === "sms" ? 8 : target === "snes" ? 64 : 32;
   return Math.max(1, Math.ceil(width / piece));
 }
 
@@ -53,7 +54,7 @@ interface SpriteSpan {
   weight: number;
 }
 
-function spriteSpans(scene: Scene, target: "megadrive" | "snes"): SpriteSpan[] {
+function spriteSpans(scene: Scene, target: StudioVideoTarget): SpriteSpan[] {
   return scene.entities
     .filter((entity) => entity.components?.sprite && !entity.components?.tilemap)
     .map((entity) => {
@@ -86,7 +87,7 @@ export interface ScanlineHotspot {
 /** Faixas contíguas de linhas acima do limite, ordenadas da pior para a menor. */
 export function findScanlineHotspots(
   scene: Scene,
-  target: "megadrive" | "snes",
+  target: StudioVideoTarget,
   limit: number
 ): ScanlineHotspot[] {
   const spans = spriteSpans(scene, target);
@@ -120,7 +121,7 @@ export interface RedistributionMove {
  */
 export function suggestScanlineRedistribution(
   scene: Scene,
-  target: "megadrive" | "snes",
+  target: StudioVideoTarget,
   limit: number,
   maxShift = 128
 ): RedistributionMove[] {
@@ -168,7 +169,7 @@ export function suggestScanlineRedistribution(
 
 export interface AttentionInput {
   scene: Scene | null;
-  target: "megadrive" | "snes";
+  target: StudioVideoTarget;
   hwStatus: HwStatus | null;
   palettePlan: PalettePlan | null;
   assets?: { missing: number; failed: number };
@@ -179,7 +180,7 @@ export function buildAttentionItems({ scene, target, hwStatus, palettePlan, asse
   if (!scene) return [];
   const items: AttentionItem[] = [];
   const known = new Set(scene.entities.map((e) => e.entity_id));
-  const limit = hwStatus?.scanline_sprite_limit ?? (target === "snes" ? 32 : 20);
+  const limit = hwStatus?.scanline_sprite_limit ?? (target === "snes" ? 32 : target === "sms" ? 8 : 20);
 
   const hotspots = findScanlineHotspots(scene, target, limit);
   if (hotspots.length > 0) {

@@ -1,9 +1,10 @@
 // Clipboard/drop transport and scene proposal over the existing art/palette writers.
+import { occurrenceIds } from "./characterTimeline";
 import { invoke } from "@tauri-apps/api/core";
 import type { AnimationDef, Entity, PaletteEntry, Scene } from "./ipc/sceneService";
 import { createSpriteEntityFromAsset, createTilemapEntityFromAsset } from "./editorEntityFactory";
 import { fetchPalettePlan, newErrors, type PalettePlan } from "./palettePlan";
-import { buildSheetIndices, deserializePixelDoc, exportSheetPng, mdColorToCss, serializePixelDoc, type PixelDoc, type PixelConversion } from "./pixelEditor";
+import { buildSheetIndices, deserializePixelDoc, exportPixelAsset, mdColorToCss, pixelFrameHeight, pixelFrameTicks, type PixelDoc, type PixelConversion } from "./pixelEditor";
 import { savePixelArtAsset } from "./ipc/artStudioService";
 
 export type ImageRole = "sprite" | "background";
@@ -12,8 +13,26 @@ export interface PreparedImage {
   source_relative: string; name: string; source_width: number; source_height: number; frame_count: number;
   preview_base64: string; suggested_role: ImageRole; background_mode: string; warnings: string[]; doc_json: string | null;
   preview_url?: string;
+  sheet_hint?: boolean;
 }
 export interface ImageCandidate { entity: Entity; doc: PixelDoc; assetPath: string; prepared: PreparedImage }
+export type SheetBackground = "auto" | "keep" | "uniform" | "checker" | "cells";
+export interface SheetRect { x: number; y: number; width: number; height: number }
+export interface SheetClip { name: string; frames: SheetRect[]; fps: number; loop: boolean; anchor: "base" | "center" | "layout" }
+export interface SheetAnnotation { rect: SheetRect; text: string; ignore: boolean }
+export interface PreparedSheet {
+  clips: SheetClip[]; annotations: SheetAnnotation[]; empty: SheetRect[]; background: string;
+  warnings: string[]; original_base64: string; preview_base64: string;
+}
+export interface SheetSelection { clips: SheetClip[]; background: SheetBackground; ignore: SheetRect[] }
+
+export function detectSpriteSheet(projectRoot: string, source: string, background: SheetBackground): Promise<PreparedSheet> {
+  return invoke("art_detect_sheet", { projectRoot, source, background });
+}
+
+export function convertSpriteSheet(projectRoot: string, image: PreparedImage, selection: SheetSelection, conversion: PixelConversion): Promise<PreparedImage> {
+  return invoke("art_convert_sheet", { projectRoot, source: image.source_relative, name: image.name, selection, conversion });
+}
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export const IMAGE_CONVERSIONS: { id: PixelConversion; name: string; description: string }[] = [
   { id: "balanced", name: "Agrupamento de cores", description: "Inspirado no agrupamento k-means do SGDKForge, adaptado com frequência e inicialização determinística. Equilibra áreas grandes e detalhes no RGB333 do Mega Drive." },
@@ -99,39 +118,182 @@ export async function captureClipboardImage(projectRoot:string):Promise<Prepared
 
 /** SGDK timers are bytes. Split long holds into occurrences of the same source
  * frame instead of wrapping their delay or duplicating the source PNG pixels. */
-export function pixelDocAnimation(doc: PixelDoc): AnimationDef {
+export function pixelDocAnimation(doc: PixelDoc, indices = doc.frames.flatMap((frame, index) => frame.generatedClip ? [] : [index]), loop = true, projectFps = 60): AnimationDef {
   const frames: number[] = [], frame_durations: number[] = [];
-  doc.frames.forEach((frame, index) => {
-    let ticks = Math.max(1, Math.round(frame.durationMs * 60 / 1000));
+  const poses = indices.length ? indices : [0];
+  poses.forEach(index => {
+    const frame = doc.frames[index];
+    let ticks = pixelFrameTicks(frame.durationMs, projectFps);
     while (ticks > 0) {
       frames.push(index); frame_durations.push(Math.min(ticks, 255)); ticks -= 255;
       if (frames.length > 255) throw new Error("A animação excede 255 ocorrências no Mega Drive. O original foi preservado; use uma versão com menos quadros ou menor duração.");
     }
   });
-  return { frames, frame_durations, fps: Math.max(1, Math.min(60, Math.round(1000 / doc.frames[0].durationMs))), loop: true };
+  return { frames, frame_durations, fps: Math.max(1, Math.min(projectFps, Math.round(1000 / doc.frames[poses[0]].durationMs))), loop };
 }
 
-export async function publishImage(projectDir: string, prepared: PreparedImage, role: ImageRole, scene: Scene, position?: { x: number; y: number }): Promise<ImageCandidate> {
+function importedSheetAnimations(doc: PixelDoc, projectFps: number): Record<string, AnimationDef> | undefined {
+  if (!doc.spriteSheetClips?.length) return undefined;
+  const indices = new Map(doc.frames.map((frame, index) => [frame.id, index]));
+  return Object.fromEntries(doc.spriteSheetClips.map(clip => {
+    const definition = pixelDocAnimation(doc, clip.frameIds.map(id => indices.get(id)!), clip.loop, projectFps);
+    return [clip.name, { ...definition, fps: clip.fps, occurrence_ids: occurrenceIds(definition) }];
+  }));
+}
+
+export async function publishImage(projectDir: string, prepared: PreparedImage, role: ImageRole, scene: Scene, position?: { x: number; y: number }, projectFps = 60): Promise<ImageCandidate> {
   if (!prepared.doc_json) throw new Error("A conversão da imagem não foi concluída.");
   const doc = deserializePixelDoc(prepared.doc_json);
-  const animation = role === "sprite" ? pixelDocAnimation(doc) : undefined;
+  const animations = role === "sprite" ? importedSheetAnimations(doc, projectFps) ?? { idle: pixelDocAnimation(doc, undefined, true, projectFps) } : undefined;
   doc.name = `${prepared.name}_${crypto.randomUUID().replace(/-/g, "")}`;
-  const exported = await exportSheetPng(doc);
-  const saved = await savePixelArtAsset(projectDir, doc.name, exported.png, serializePixelDoc(doc));
+  const exported = await exportPixelAsset(doc);
+  const saved = await savePixelArtAsset(projectDir, doc.name, exported.png, exported.document);
   const common = { assetPath: saved.png_relative, existingEntityIds: scene.entities.map(e => e.entity_id), suggestedName: prepared.name, ...position };
   const entity = role === "background" ? createTilemapEntityFromAsset({ ...common, mapWidth: doc.width / 8, mapHeight: doc.height / 8 })
     : createSpriteEntityFromAsset({ ...common, target: "megadrive", includeStarterLogic: scene.entities.length === 0 && scene.background_layers.length === 0 });
   if (entity.components.tilemap) entity.components.tilemap.cells = Array.from({length: doc.width * doc.height / 64}, (_, i) => i + 1);
   if (entity.components.sprite) entity.components.sprite = {
-    ...entity.components.sprite, frame_width: doc.width, frame_height: doc.height, meta_sprite: doc.width > 32 || doc.height > 32,
-    animations: { idle: animation! },
+    ...entity.components.sprite, frame_width: doc.width, frame_height: pixelFrameHeight(doc), meta_sprite: doc.width > 32 || pixelFrameHeight(doc) > 32,
+    animations,
   };
   entity.components.logic = { ...entity.components.logic, logic_hints: [...(entity.components.logic?.logic_hints ?? []), `pixel_art:document=${saved.doc_relative}`, ...(prepared.source_relative ? [`art_ingress:original=${prepared.source_relative}`] : [])] };
   return { entity, doc, assetPath: saved.png_relative, prepared };
 }
 
-export function applyImageEdits(scene: Scene, id: string, asset: string, doc: PixelDoc): Scene {
-  const animation = doc.target === "sprite" ? pixelDocAnimation(doc) : undefined;
+export function imageAnimations(definitions: Record<string, AnimationDef> | undefined, doc: PixelDoc, previous?: PixelDoc, projectFps = 60) {
+  const animations = { ...(definitions && Object.keys(definitions).length ? definitions : importedSheetAnimations(previous ?? doc, projectFps)) };
+  const previousFrames = previous?.frames ?? doc.frames;
+  const nextIndices = new Map(doc.frames.map((frame, index) => [frame.id, index]));
+  const ambiguous = previous && (nextIndices.size !== doc.frames.length || new Set(previousFrames.map((frame) => frame.id)).size !== previousFrames.length);
+  const originals = new Map(previousFrames.map(frame => [frame.id, frame]));
+  const variants = doc.frames.filter(frame => frame.variant && !originals.has(frame.id));
+  const scopedAtlas = previousFrames.some(frame => frame.variant) || doc.frames.some(frame => frame.variant);
+  for (const [name, definition] of Object.entries(animations)) {
+    if (name === "idle" && !scopedAtlas && !isAuthoredIdle(definition)) continue;
+    if (ambiguous) throw new Error(`A animação «${name}» usa um atlas com identidades de quadros ambíguas.`);
+    const remap = (index: number) => {
+      let source = previousFrames[index];
+      const seen = new Set<string>();
+      while (source?.variant && !nextIndices.has(source.id) && !seen.has(source.id)) {
+        seen.add(source.id);
+        source = originals.get(source.variant.sourceId)!;
+      }
+      const next = source && nextIndices.get(source.id);
+      if (next === undefined) throw new Error(`O quadro ${index + 1} é usado em «${name}». Restaure-o ou remapeie essa ocorrência antes de salvar.`);
+      return next;
+    };
+    let mapped = remapAnimationImages(definition, remap);
+    // Undoing a split can bring the two copies of a frame-wide box together.
+    if (mapped.hitboxes && definition.hitboxes && mapped !== definition && scopedAtlas) {
+      const firstSource = new Map<string, number>();
+      const restored = mapped.hitboxes.filter((box, i) => {
+        if (box.occurrence_id) return true;
+        const key = JSON.stringify([box.frame, box.kind, box.x, box.y, box.width, box.height]);
+        const oldFrame = definition.hitboxes![i].frame;
+        if (firstSource.has(key)) return firstSource.get(key) === oldFrame;
+        firstSource.set(key, oldFrame);
+        return true;
+      });
+      if (restored.length !== mapped.hitboxes.length) mapped = { ...mapped, hitboxes: restored };
+    }
+    const ids = occurrenceIds(definition);
+    for (const { id, variant } of variants) {
+      if (!variant || variant.animation !== name) continue;
+      const source = nextIndices.get(variant.sourceId);
+      const next = nextIndices.get(id)!;
+      const affected = new Set(variant.occurrences);
+      if (source === undefined || variant.occurrences.some(occ => mapped.frames[ids.indexOf(occ)] !== source)) {
+        throw new Error(`As ocorrências de «${name}» mudaram. Confira a seleção antes de salvar.`);
+      }
+      const frames = mapped.frames.map((frame, i) => affected.has(ids[i]) ? next : frame);
+      const hitboxes = mapped.hitboxes?.flatMap(box => {
+        if (box.frame !== source || (box.occurrence_id && !affected.has(box.occurrence_id))) return [box];
+        const copy = { ...box, frame: next };
+        return !box.occurrence_id && frames.includes(source) ? [box, copy] : [copy];
+      });
+      mapped = { ...mapped, frames, occurrence_ids: ids, ...(hitboxes ? { hitboxes } : {}) };
+    }
+    animations[name] = mapped;
+  }
+  if (variants.some(frame => !animations[frame.variant!.animation])) throw new Error("A animação da variante deixou de existir.");
+  const previousIdle = animations.idle;
+  if (previousIdle ? !scopedAtlas && !isAuthoredIdle(previousIdle) : Object.keys(animations).length === 0) {
+    animations.idle = pixelDocAnimation(doc, undefined, previousIdle?.loop ?? true, projectFps);
+  }
+  const clips = new Map<string, { indices: number[]; loop: boolean }>();
+  doc.frames.forEach(({ generatedClip }, index) => {
+    if (!generatedClip || Object.prototype.hasOwnProperty.call(animations, generatedClip.name)) return;
+    const clip = clips.get(generatedClip.name) ?? { indices: [], loop: generatedClip.loop };
+    clip.indices.push(index);
+    clips.set(generatedClip.name, clip);
+  });
+  for (const [name, clip] of clips) animations[name] = pixelDocAnimation(doc, clip.indices, clip.loop, projectFps);
+  return animations;
+}
+
+function remapAnimationImages(definition: AnimationDef, remap: (index: number) => number): AnimationDef {
+  const frames = definition.frames.map(remap);
+  const hitboxes = definition.hitboxes?.map((box) => {
+    const frame = remap(box.frame);
+    return frame === box.frame ? box : { ...box, frame };
+  });
+  if (frames.every((index, occurrence) => index === definition.frames[occurrence])
+      && !hitboxes?.some((box, index) => box !== definition.hitboxes?.[index])) return definition;
+  return { ...definition, frames, ...(hitboxes ? { hitboxes } : {}) };
+}
+
+export function atlasUses(owners: readonly Entity[]): number[] {
+  return [...new Set(owners.flatMap((entity) => Object.values(entity.components.sprite?.animations ?? {}).flatMap(
+    ({ frames, hitboxes }) => [...frames, ...(hitboxes ?? []).map(({ frame }) => frame)],
+  )))].sort((left, right) => left - right);
+}
+
+/** Replace only scene references. Both source files remain available for undo. */
+export function replaceLinkedAtlas(
+  scene: Scene,
+  entityIds: readonly string[],
+  asset: string,
+  mapping: ReadonlyMap<number, number>,
+  pixelDocumentPath?: string,
+  originalSource?: string,
+): Scene {
+  const selected = new Set(entityIds);
+  const remap = (index: number) => {
+    const next = mapping.get(index);
+    if (next === undefined || !Number.isSafeInteger(next) || next < 0) throw new Error(`O quadro ${index + 1} precisa de uma correspondência.`);
+    return next;
+  };
+  return {
+    ...scene,
+    entities: scene.entities.map((entity) => {
+      const sprite = entity.components.sprite;
+      if (!selected.has(entity.entity_id) || !sprite) return entity;
+      const animations = Object.fromEntries(Object.entries(sprite.animations ?? {}).map(([name, definition]) =>
+        [name, remapAnimationImages(definition, remap)]));
+      const logic = entity.components.logic;
+      const hints = (logic?.logic_hints ?? []).filter((hint) =>
+        !hint.startsWith("pixel_art:document=") && !hint.startsWith("art_ingress:original="));
+      if (pixelDocumentPath) hints.push(`pixel_art:document=${pixelDocumentPath}`);
+      if (originalSource && /^\.rds\/art-sources\/[a-f0-9]{64}\.[a-z0-9]+$/.test(originalSource)) hints.push(`art_ingress:original=${originalSource}`);
+      return { ...entity, components: { ...entity.components, sprite: { ...sprite, asset, animations },
+        ...(logic || hints.length ? { logic: { ...logic, logic_hints: hints } } : {}) } };
+    }),
+  };
+}
+
+function isAuthoredIdle(definition: AnimationDef) {
+  return Boolean(definition.occurrence_ids || definition.mugen_frames || definition.pose_alignment || definition.pose_sockets
+    || definition.pose_code_drafts || definition.frame_events || definition.hitboxes || definition.onion_skin
+    || definition.loop_start != null);
+}
+
+/** Checks linked, authored occurrences before the pixel writer changes any project file. */
+export function validateImageBinding(scene: Scene, id: string, doc: PixelDoc, previous?: PixelDoc, projectFps = 60): void {
+  const entity = scene.entities.find((item) => item.entity_id === id);
+  if (entity?.components.sprite) imageAnimations(entity.components.sprite?.animations, doc, previous, projectFps);
+}
+
+export function applyImageEdits(scene: Scene, id: string, asset: string, doc: PixelDoc, previous?: PixelDoc, document?: string, projectFps = 60): Scene {
   const oldEntity = scene.entities.find(e => e.entity_id === id);
   if (!oldEntity) return scene;
   const assetOf = (e: Entity) => e.components.sprite?.asset ?? e.components.tilemap?.tileset;
@@ -149,11 +311,16 @@ export function applyImageEdits(scene: Scene, id: string, asset: string, doc: Pi
     entities: scene.entities.map(entity => {
       if (entity.entity_id !== id) return entity;
       const sprite = entity.components.sprite, tilemap = entity.components.tilemap;
+      const logic = entity.components.logic;
       const mounted = tilemap && tilemap.cells?.every((cell,i) => cell === i + 1);
       return { ...entity, components: { ...entity.components,
-        ...(sprite ? { sprite: { ...sprite, asset, frame_width: doc.width, frame_height: doc.height, meta_sprite: doc.width > 32 || doc.height > 32,
-          animations: { ...sprite.animations, idle: { ...animation!, loop: sprite.animations?.idle?.loop ?? true } } } } : {}),
+        ...(sprite ? { sprite: { ...sprite, asset, frame_width: doc.width, frame_height: pixelFrameHeight(doc), meta_sprite: doc.width > 32 || pixelFrameHeight(doc) > 32,
+          animations: imageAnimations(entity.components.sprite?.animations, doc, previous, projectFps) } } : {}),
         ...(tilemap ? { tilemap: { ...tilemap, tileset: asset, ...(mounted ? { map_width: doc.width / 8, map_height: doc.height / 8, cells: Array.from({length: doc.width * doc.height / 64}, (_,i) => i+1) } : {}) } } : {}),
+        ...(document ? { logic: { ...logic, logic_hints: [
+          ...(logic?.logic_hints ?? []).filter((hint) => !hint.startsWith("pixel_art:document=")),
+          `pixel_art:document=${document}`,
+        ] } } : {}),
       } };
     }),
   };

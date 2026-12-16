@@ -8,16 +8,19 @@
 import type { Scene } from "./ipc/sceneService";
 import type { EditorWorkspace } from "./store/editorStore";
 
-export type StudioTask = "scene" | "files" | "character" | "actions" | "interface" | "test" | "delivery";
+export type StudioTask = "scene" | "files" | "character" | "pixels" | "actions" | "interface" | "test" | "effects" | "debug" | "delivery";
 
 /** Tarefa → workspace canônico existente. */
 export const STUDIO_TASK_WORKSPACE: Record<StudioTask, EditorWorkspace> = {
   scene: "scene",
   files: "explorer",
   character: "artstudio",
+  pixels: "artstudio",
   actions: "logic",
   interface: "scene",
   test: "game",
+  effects: "retrofx",
+  debug: "debug",
   delivery: "debug",
 };
 
@@ -25,9 +28,12 @@ export const STUDIO_TASK_LABEL: Record<StudioTask, string> = {
   scene: "Cena",
   files: "Arquivos",
   character: "Arte",
+  pixels: "Editor de pixels",
   actions: "Lógica",
   interface: "Interface",
   test: "Teste",
+  effects: "Efeitos",
+  debug: "Depurar",
   delivery: "Entrega",
 };
 
@@ -46,6 +52,7 @@ export interface StudioFocus {
 
 export interface WorkspaceCamera {
   zoom: number;
+  scenePath?: string;
   /** Deslocamento da câmera do editor (pan), em pixels de tela. */
   panX: number;
   panY: number;
@@ -65,6 +72,7 @@ export interface StudioContextState {
   cameras: Partial<Record<EditorWorkspace, WorkspaceCamera>>;
   /** Incrementa a cada retorno; editores reaplicam a câmera lembrada quando muda. */
   restoreSeq: number;
+  savedScenePath?: string | null;
 }
 
 export const STUDIO_RETURN_STACK_LIMIT = 16;
@@ -87,11 +95,17 @@ export function workspaceToStudioTask(workspace: EditorWorkspace): StudioTask {
       return "actions";
     case "game":
       return "test";
+    case "retrofx":
+      return "effects";
     case "debug":
-      return "delivery";
+      return "debug";
     default:
       return "scene";
   }
+}
+
+export function effectiveStudioTask(workspace: EditorWorkspace, task: StudioTask): StudioTask {
+  return STUDIO_TASK_WORKSPACE[task] === workspace && task !== "delivery" ? task : workspaceToStudioTask(workspace);
 }
 
 export function returnLabelFor(task: StudioTask): string {
@@ -101,6 +115,7 @@ export function returnLabelFor(task: StudioTask): string {
 export interface StudioNavigation {
   /** Destino; campos omitidos herdam da origem só quando são da mesma entidade. */
   focus: Partial<StudioFocus> & { task: StudioTask };
+  mode?: "switch" | "replace";
 }
 
 /**
@@ -112,18 +127,29 @@ export function navigateStudio(
   from: { workspace: EditorWorkspace; camera: WorkspaceCamera | null },
   nav: StudioNavigation
 ): StudioContextState {
+  const task = effectiveStudioTask(from.workspace, state.focus.task);
   const origin: StudioReturnEntry = {
-    focus: { ...state.focus },
+    focus: { ...state.focus, task },
     workspace: from.workspace,
     camera: from.camera ? { ...from.camera } : null,
-    label: returnLabelFor(state.focus.task),
+    label: returnLabelFor(task),
   };
   const sameEntity = nav.focus.entityId === undefined || nav.focus.entityId === state.focus.entityId;
   const base = sameEntity ? { ...state.focus } : emptyStudioFocus(nav.focus.task);
   const nextFocus: StudioFocus = { ...base, ...nav.focus };
   const cameras = from.camera ? { ...state.cameras, [from.workspace]: { ...from.camera } } : state.cameras;
-  const returnStack = [...state.returnStack, origin].slice(-STUDIO_RETURN_STACK_LIMIT);
-  return { focus: nextFocus, returnStack, cameras, restoreSeq: state.restoreSeq };
+  let returnStack = [...state.returnStack, origin].slice(-STUDIO_RETURN_STACK_LIMIT);
+  const workspace = STUDIO_TASK_WORKSPACE[nextFocus.task];
+  if (nav.mode === "replace") returnStack = state.returnStack;
+  if (nav.mode === "switch") {
+    const previous = state.returnStack[state.returnStack.length - 1];
+    if (workspace === from.workspace) returnStack = state.returnStack;
+    else if (previous?.workspace === workspace && previous.focus.entityId === nextFocus.entityId) {
+      returnStack = state.returnStack.slice(0, -1);
+    }
+  }
+  const restoreCamera = nav.mode === "switch" && workspace === "scene" && workspace !== from.workspace;
+  return { focus: nextFocus, returnStack, cameras, restoreSeq: state.restoreSeq + (restoreCamera ? 1 : 0) };
 }
 
 export type StudioReturnResult =
@@ -180,13 +206,17 @@ export function rememberWorkspaceCamera(
 
 const STORAGE_PREFIX = "rds.studioContext.v1:";
 
+export function serializeStudioContext(state: StudioContextState, scenePath?: string | null): string {
+  return JSON.stringify({ schema: 1, focus: state.focus, cameras: state.cameras, scenePath });
+}
+
 /** Serialização por projeto (conveniência do usuário; falha silenciosa sem armazenamento). */
-export function saveStudioContext(projectDir: string, state: StudioContextState): void {
+export function saveStudioContext(projectDir: string, state: StudioContextState, scenePath?: string | null): void {
   if (!projectDir) return;
   try {
     globalThis.localStorage?.setItem(
       STORAGE_PREFIX + projectDir,
-      JSON.stringify({ schema: 1, focus: state.focus, cameras: state.cameras })
+      serializeStudioContext(state, scenePath)
     );
   } catch {
     // armazenamento indisponível: contexto continua só em memória
@@ -194,21 +224,28 @@ export function saveStudioContext(projectDir: string, state: StudioContextState)
 }
 
 export function loadStudioContext(projectDir: string): StudioContextState {
-  const fallback = initialStudioContext();
-  if (!projectDir) return fallback;
+  if (!projectDir) return initialStudioContext();
   try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_PREFIX + projectDir);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as { schema?: number; focus?: Partial<StudioFocus>; cameras?: StudioContextState["cameras"] };
-    if (parsed.schema !== 1 || !parsed.focus) return fallback;
+    return parseStudioContext(globalThis.localStorage?.getItem(STORAGE_PREFIX + projectDir)) ?? initialStudioContext();
+  } catch {
+    return initialStudioContext();
+  }
+}
+
+export function parseStudioContext(raw?: string | null): StudioContextState | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { schema?: number; focus?: Partial<StudioFocus>; cameras?: StudioContextState["cameras"]; scenePath?: unknown };
+    if (!parsed || parsed.schema !== 1 || !parsed.focus) return null;
     const task = parsed.focus.task && parsed.focus.task in STUDIO_TASK_LABEL ? parsed.focus.task : "scene";
     return {
       focus: { ...emptyStudioFocus(task), ...parsed.focus, task },
       returnStack: [],
       cameras: parsed.cameras ?? {},
       restoreSeq: 0,
+      ...(typeof parsed.scenePath === "string" ? { savedScenePath: parsed.scenePath } : {}),
     };
   } catch {
-    return fallback;
+    return null;
   }
 }

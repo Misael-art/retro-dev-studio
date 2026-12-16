@@ -4,11 +4,13 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import Dialog from "../common/Dialog";
 import Icon from "../common/Icon";
+import SpriteSheetReview from "./SpriteSheetReview";
 import { useEditorStore, type EditorWorkspace } from "../../core/store/editorStore";
 import { persistActiveScene } from "../../core/scenePersistence";
 import { resolveSceneWorldMetrics } from "../../core/sceneWorldModel";
 import { captureClipboardImage, editableImageTarget, imageFileInput, imageTransferSources, insertImageEntity, prepareImage, proposeImage, publishImage,
-  type ImageCandidate, type ImageInput, type ImageRole, type PreparedImage } from "../../core/imageIngress";
+  convertSpriteSheet, detectSpriteSheet, type ImageCandidate, type ImageInput, type ImageRole, type PreparedImage,
+  type PreparedSheet, type SheetBackground, type SheetSelection } from "../../core/imageIngress";
 import type { PalettePlan } from "../../core/palettePlan";
 import { loadPixelArtDoc } from "../../core/ipc/artStudioService";
 import { deserializePixelDoc } from "../../core/pixelEditor";
@@ -16,17 +18,18 @@ import type { PixelConversion } from "../../core/pixelEditor";
 import { IMAGE_CONVERSIONS } from "../../core/imageIngress";
 
 type Request = { source: File | ImageInput; position?: { x: number; y: number }; nativeDocument?: string; assetPath?: string; clipboard?:Promise<{prepared:PreparedImage|null;error?:unknown}> };
-type Context = { project: string; session: number; scene: string; target: string };
-const context = (): Context => { const s = useEditorStore.getState();return { project: s.activeProjectDir, session: s.projectSessionId, scene: s.activeScenePath, target: s.activeTarget }; };
+type Context = { project: string; session: number; scene: string; target: string; projectFps: number };
+const context = (): Context => { const s = useEditorStore.getState();return { project: s.activeProjectDir, session: s.projectSessionId, scene: s.activeScenePath, target: s.activeTarget, projectFps: s.projectFps }; };
 const contextKey = () => JSON.stringify(context());
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 
 /** Single ingress owner for scene, art and files; never a second scene writer. */
-export default function ImageIngress({ onWorkspaceSelect }: { onWorkspaceSelect: (workspace: EditorWorkspace) => void }) {
+export default function ImageIngress({ onWorkspaceSelect, onAnimate }: { onWorkspaceSelect: (workspace: EditorWorkspace) => void; onAnimate?: () => void }) {
   const project = useEditorStore(s => s.activeProjectDir);
   const session = useEditorStore(s => s.projectSessionId);
   const scenePath = useEditorStore(s => s.activeScenePath);
   const target = useEditorStore(s => s.activeTarget);
+  const projectFps = useEditorStore(s => s.projectFps);
   const workspace = useEditorStore(s => s.activeWorkspace);
   const [prepared, setPrepared] = useState<PreparedImage | null>(null);
   const [busy, setBusy] = useState("");
@@ -37,6 +40,10 @@ export default function ImageIngress({ onWorkspaceSelect }: { onWorkspaceSelect:
   const [inserted, setInserted] = useState<string | null>(null);
   const [committing, setCommitting] = useState(false);
   const [conversion, setConversion] = useState<PixelConversion>("balanced");
+  const [sheet, setSheet] = useState<PreparedSheet | null>(null);
+  const [sheetBackground, setSheetBackground] = useState<SheetBackground>("auto");
+  const [sheetVersion, setSheetVersion] = useState(0);
+  const [convertedSheet, setConvertedSheet] = useState<PreparedImage | null>(null);
   const queue = useRef<Request[]>([]);
   const active = useRef<{ request: Request; key: string; generation: number } | null>(null);
   const generation = useRef(0);
@@ -44,6 +51,7 @@ export default function ImageIngress({ onWorkspaceSelect }: { onWorkspaceSelect:
   const cancel = useCallback(() => {
     ++generation.current;active.current = null;queue.current = [];
     setPrepared(null);setBusy("");setCandidate(null);setPlan(null);setError("");setCommitting(false);
+    setSheet(null);setConvertedSheet(null);
   }, []);
 
   const begin = useCallback(async (request: Request): Promise<void> => {
@@ -77,7 +85,7 @@ export default function ImageIngress({ onWorkspaceSelect }: { onWorkspaceSelect:
     finally { if (current()) setBusy(""); }
   }, []);
 
-  useEffect(() => { cancel();setNotice("");setInserted(null); }, [project, session, scenePath, target, cancel]);
+  useEffect(() => { cancel();setNotice("");setInserted(null); }, [project, session, scenePath, target, projectFps, cancel]);
   useEffect(() => { if (inserted && workspace !== "scene") setNotice(""); }, [workspace, inserted]);
   useEffect(() => () => { ++generation.current;active.current = null; }, []);
 
@@ -86,7 +94,10 @@ export default function ImageIngress({ onWorkspaceSelect }: { onWorkspaceSelect:
       const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="viewport-scene-canvas"]');
       if (!canvas) return undefined;
       const r = canvas.getBoundingClientRect();if (x < r.left || x > r.right || y < r.top || y > r.bottom) return undefined;
-      const s = useEditorStore.getState();const world = resolveSceneWorldMetrics(s.activeScene, s.activeTarget);
+      const state = useEditorStore.getState();
+      const world = resolveSceneWorldMetrics(
+        state.activeScene, state.activeTarget, state.megadriveVideoWidth, state.megadriveVideoHeight,
+      );
       return { x: Math.round(world.bounds.minX + (x-r.left)*canvas.width/r.width), y: Math.round(world.bounds.minY + (y-r.top)*canvas.height/r.height) };
     };
     const otherDialog = () => Boolean(document.querySelector('[role="dialog"]:not([data-testid="image-ingress-dialog"])'));
@@ -165,7 +176,7 @@ export default function ImageIngress({ onWorkspaceSelect }: { onWorkspaceSelect:
     if (!current()) return;
     setInserted(item.entity.entity_id);setNotice(`${item.prepared.name}: ${item.doc.frames.length} quadro(s), ${item.doc.width}×${item.doc.height} px. ${saved ? "Salvo no projeto." : "Alteração no editor; salvamento pendente. Mantenha a janela aberta."} ${item.prepared.warnings.join(" ")}`);
     if (op.request.nativeDocument) onWorkspaceSelect("scene");
-    active.current=null;setPrepared(null);setCandidate(null);setPlan(null);
+    active.current=null;setPrepared(null);setCandidate(null);setPlan(null);setSheet(null);setConvertedSheet(null);
     const next=queue.current.shift();if (next) void begin(next);
   };
   const convert = async (role: ImageRole, background="auto") => {
@@ -176,7 +187,7 @@ export default function ImageIngress({ onWorkspaceSelect }: { onWorkspaceSelect:
       const result=op.request.nativeDocument ? prepared : await prepareImage(s.activeProjectDir,{ path:`${s.activeProjectDir}/${prepared.source_relative}`,name:prepared.name },role,background,conversion);
       if (active.current!==op || op.key!==contextKey()) return;
       const scene=useEditorStore.getState().activeScene;if (!scene) return;
-      const item=await publishImage(s.activeProjectDir,result,role,scene,op.request.position);
+      const item=await publishImage(s.activeProjectDir,result,role,scene,op.request.position,s.projectFps);
       if (active.current!==op || op.key!==contextKey()) return;
       setPrepared(result);await finish(item);
     } catch(e) { if (active.current===op) setError(message(e)); }
@@ -188,26 +199,87 @@ export default function ImageIngress({ onWorkspaceSelect }: { onWorkspaceSelect:
     if (active.current?.request.nativeDocument && prepared && !busy && !candidate && !error) void convertRef.current(prepared.suggested_role);
   },[prepared,busy,candidate,error]);
 
+  async function analyzeSheet(background: SheetBackground) {
+    const operation = active.current;
+    if (!prepared || !operation) return;
+    const current = () => active.current === operation && operation.key === contextKey();
+    setBusy("Detectando quadros e clipes…");
+    setError("");
+    try {
+      const result = await detectSpriteSheet(useEditorStore.getState().activeProjectDir, prepared.source_relative, background);
+      if (!current()) return;
+      setSheet(result);
+      setSheetBackground(background);
+      setSheetVersion(version => version + 1);
+    } catch (e) { if (current()) setError(message(e)); }
+    finally { if (current()) setBusy(""); }
+  }
+
+  async function previewSheet(selection: SheetSelection) {
+    const operation = active.current;
+    if (!prepared || !operation) return;
+    const current = () => active.current === operation && operation.key === contextKey();
+    setBusy("Convertendo a folha para a paleta do Mega Drive…");
+    setError("");
+    try {
+      const result = await convertSpriteSheet(useEditorStore.getState().activeProjectDir, prepared, selection, conversion);
+      if (current()) setConvertedSheet(result);
+    } catch (e) { if (current()) setError(message(e)); }
+    finally { if (current()) setBusy(""); }
+  }
+
+  async function commitSheet() {
+    const operation = active.current;
+    const state = useEditorStore.getState();
+    if (!convertedSheet || !operation || !state.activeScene) return;
+    const current = () => active.current === operation && operation.key === contextKey();
+    setBusy("Salvando os clipes no projeto…");
+    setError("");
+    try {
+      const item = await publishImage(state.activeProjectDir, convertedSheet, "sprite", state.activeScene, operation.request.position, state.projectFps);
+      if (current()) await finish(item);
+    } catch (e) { if (current()) setError(message(e)); }
+    finally { if (current()) setBusy(""); }
+  }
+
   return <>
     {notice && <div data-testid="image-ingress-notice" role="status" className="rds-surface-panel rds-border-subtle mx-3 my-1 shrink-0 rounded-xl border p-3 text-sm">
       <p>{notice}</p><div className="mt-2 flex flex-wrap gap-2">
-      {inserted && <><button type="button" data-testid="image-ingress-edit" className="rounded border px-3 py-2" onClick={()=>{useEditorStore.getState().setSelectedEntityId(inserted);onWorkspaceSelect("artstudio");setNotice("");}}>Editar imagem e quadros</button>
+      {inserted && <><button type="button" data-testid="image-ingress-edit" className="rounded border px-3 py-2" onClick={()=>{useEditorStore.getState().setSelectedEntityId(inserted);onWorkspaceSelect("artstudio");setNotice("");}}>Editar em Pixels</button>
+      {onAnimate && <button type="button" data-testid="image-ingress-animate" className="rounded border px-3 py-2" onClick={() => { useEditorStore.getState().setSelectedEntityId(inserted); onAnimate(); setNotice(""); }}>Abrir em Animar</button>}
       <button type="button" className="rounded border px-3 py-2" onClick={()=>{useEditorStore.getState().setSelectedEntityId(inserted);onWorkspaceSelect("logic");setNotice("");}}>Adicionar lógica</button></>}
       <button type="button" className="rounded border px-3 py-2" onClick={()=>setNotice("")}>Fechar</button></div>
     </div>}
-    <Dialog open={Boolean(active.current)} testId="image-ingress-dialog" title={busy || (plan ? "Qual paleta deve dar lugar à imagem?" : "Como usar esta imagem?")}
+    <Dialog open={Boolean(active.current)} testId="image-ingress-dialog" title={busy || (plan ? "Qual paleta deve dar lugar à imagem?" : sheet ? "Revisar folha de sprites" : "Como usar esta imagem?")}
+      className={sheet ? "!w-[min(960px,calc(100vw-24px))]" : undefined}
       description="Entrada rápida · Experimental. O original é preservado; Ctrl+Z desfaz a inserção e a troca de paleta." onClose={cancel} closeDisabled={committing}>
-      {prepared && <><img alt="Prévia da imagem recebida" src={prepared.preview_url ?? `data:image/png;base64,${prepared.preview_base64}`} className="mx-auto max-h-52 max-w-full rounded bg-slate-950 object-contain [image-rendering:pixelated]"/>
+      {prepared && <>{!sheet && <img alt="Prévia da imagem recebida" src={prepared.preview_url ?? `data:image/png;base64,${prepared.preview_base64}`} className="mx-auto max-h-52 max-w-full rounded bg-slate-950 object-contain [image-rendering:pixelated]"/>}
       <p className="my-3 text-sm">{prepared.name} · {prepared.source_width}×{prepared.source_height} · {prepared.frame_count} quadro(s)</p>
       {!active.current?.request.nativeDocument && <details className="mb-3 rounded-lg border p-3 text-sm"><summary>Conversão: {IMAGE_CONVERSIONS.find(m => m.id === conversion)?.name}</summary><label className="mt-2 block">Método de cores<select disabled={Boolean(busy)} data-testid="image-conversion-method" value={conversion} onChange={e => setConversion(e.target.value as PixelConversion)} className="ml-2 rounded border bg-[var(--rds-surface-panel)] p-2">{IMAGE_CONVERSIONS.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label><p className="mt-2">{IMAGE_CONVERSIONS.find(m => m.id === conversion)?.description} O original permanece preservado para comparar outro método no editor.</p></details>}</>}
       {prepared && prepared.frame_count > 1 && !plan && <p className="mb-3 text-sm">Animação reconhecida: todos os {prepared.frame_count} quadros entram como objeto. O cartucho guarda a animação; o jogo carrega os quadros conforme são usados. Margens transparentes comuns são ajustadas automaticamente.</p>}
       {error && <p role="alert" className="my-3 rounded border border-red-500 p-3 text-sm">{error}</p>}
       {error && !prepared && !busy && <button type="button" className="rounded border px-3 py-2" onClick={()=>{const request=active.current?.request;if(request){active.current=null;void begin(request);}}}>Tentar novamente</button>}
+      {sheet && prepared && <div hidden={Boolean(plan || convertedSheet)}>
+        <SpriteSheetReview projectFps={projectFps} key={sheetVersion} sheet={sheet} width={prepared.source_width} height={prepared.source_height}
+          background={sheetBackground} disabled={Boolean(busy)} onAnalyze={analyzeSheet} onConvert={previewSheet} />
+        <button type="button" disabled={Boolean(busy)} className="mt-2 rounded border px-2 py-1 text-xs" onClick={() => { setSheet(null); setError(""); }}>Usar como imagem inteira</button>
+      </div>}
       {busy ? <p aria-live="polite" className="p-3 text-sm">Processando localmente. Você pode cancelar sem substituir os objetos existentes.</p> : plan && candidate ? <div className="grid gap-3">{plan.banks.map(b=>{
         const names=plan.resources.filter(r=>r.bank===b.bank).flatMap(r=>r.uses.map(u=>useEditorStore.getState().activeScene?.entities.find(e=>e.entity_id===u.entity_id)?.display_name || u.entity_id));
         return <button key={b.bank} type="button" data-testid={`image-ingress-bank-${b.bank}`} className="rounded-xl border p-4 text-left hover:bg-violet-500/10" onClick={async()=>{const operation=active.current;setBusy("Aplicando a paleta escolhida…");setError("");try {await finish(candidate,b.bank);} catch(e){if(active.current===operation)setError(message(e));}finally{if(active.current===operation||!active.current)setBusy("");}}}>
           <strong>Paleta {String.fromCharCode(65+b.bank)}</strong><p className="mt-1 text-sm">{names.length ? `As cores de ${[...new Set(names)].join(", ")} serão trocadas. As imagens originais permanecem intactas.` : "Banco disponível."}</p></button>;
-      })}</div> : active.current?.request.nativeDocument ? <p>Preparando a imagem da biblioteca…</p> : prepared && <div className={`grid gap-3 ${prepared.frame_count > 1 ? "" : "sm:grid-cols-2"}`}>
+      })}</div> : active.current?.request.nativeDocument ? <p>Preparando a imagem da biblioteca…</p> : convertedSheet ? <div className="grid gap-2" data-testid="sheet-converted-preview">
+        <p>{convertedSheet.frame_count} quadro(s) na paleta do Mega Drive</p>
+        <div className="overflow-x-auto rounded border rds-border-subtle bg-slate-900">
+          <img alt="Atlas convertido, na ordem dos quadros" src={`data:image/png;base64,${convertedSheet.preview_base64}`} className="block max-w-none [image-rendering:pixelated]" />
+        </div>
+        {convertedSheet.warnings.map(warning => <p className="text-xs" key={warning}>{warning}</p>)}
+        <div className="flex justify-end gap-2"><button className="rounded border px-3 py-2" type="button" onClick={() => { setConvertedSheet(null); setError(""); }}>Revisar quadros</button>
+          <button className="rounded border px-3 py-2 font-semibold" type="button" data-testid="sheet-import" onClick={commitSheet}>Importar clipes</button></div>
+      </div> : prepared && !sheet && <div className={`grid gap-3 ${prepared.frame_count > 1 ? "" : "sm:grid-cols-2"}`}>
+        {prepared.frame_count === 1 && <button type="button" className="rounded-xl border p-3 text-left sm:col-span-2" data-testid="image-ingress-sheet" onClick={() => void analyzeSheet("auto")}>
+          <strong>{prepared.sheet_hint ? "Revisar folha de sprites sugerida" : "Detectar folha de sprites"}</strong><span className="ml-2 text-xs">Propor quadros e clipes para revisar.</span>
+        </button>}
         {prepared.frame_count === 1 && <button type="button" data-testid="image-ingress-background" className="rounded-xl border p-5 text-left hover:bg-blue-500/10" onClick={()=>void convert("background")}>
           <Icon name="studio-scene" size={28}/><strong className="mt-2 block">Cenário / fundo</strong><span className="mt-1 block text-sm">Mantém o fundo e prepara a imagem inteira para a cena.</span></button>}
         <div className="rounded-xl border p-5"><button type="button" data-testid="image-ingress-sprite" className="w-full text-left" onClick={()=>void convert("sprite")}><Icon name="studio-art" size={28}/><strong className="mt-2 block">{prepared.frame_count > 1 ? "Usar animação na cena" : "Personagem / objeto"}</strong><span className="mt-1 block text-sm">Preserva todos os quadros e seus tempos. Remove apenas o fundo uniforme conectado às bordas.</span></button>

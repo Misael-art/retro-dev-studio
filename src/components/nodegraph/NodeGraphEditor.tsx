@@ -1,15 +1,19 @@
 import { isRecoveredRegionGraph } from "../../core/nodegraph/profileGraphBridge";
-import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, type CSSProperties } from "react";
+import { smsRoundField, smsRoundFields } from "../../core/smsFightScene";
+import { useId, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, type CSSProperties } from "react";
 import { persistActiveScene, registerPendingEditFlusher } from "../../core/scenePersistence";
 import { openProjectSourcePath } from "../../core/ipc/projectService";
 import { parseSceneJson, resolveScenePrefabs } from "../../core/ipc/sceneService";
 import { useEditorStore, type HwStatus } from "../../core/store/editorStore";
+import { logicSelectionKey, useCodeFocusStore } from "../../core/codeFocusStore";
 import { collectDeclaredTransitions, describeGraphScope, resolveGraphScope, searchTransitions } from "../../core/sceneComposition";
 import { listScenes } from "../../core/ipc/sceneService";
 import { getEntityDisplayName } from "../../core/entityDisplay";
 import { resolveEntitySourceRefs } from "../../core/entityAuthoring";
 import type { SgdkPatternTemplate } from "../../core/projectCapability";
 import SgdkPatternTemplateGallery from "./SgdkPatternTemplateGallery";
+import { actionTitle, idleExecutionOutput, sequenceSteps } from "../../core/nodegraph/eventSchedule";
+import EventSequencePanel from "./EventSequencePanel";
 import {
   collectGraphImportGaps,
   filterGraphImportGaps,
@@ -22,6 +26,7 @@ import type { SpriteCommandBinding } from "../../core/ipc/sceneService";
 import {
   EVENT_NODE_TYPES,
   LOCAL_TRACE_EVIDENCE_LABEL,
+  nodeTranslationReason,
   normalizeGraphEntityKey,
   resolveRuntimeEvidenceForGraph,
   runNodeGraphLocally,
@@ -55,7 +60,7 @@ import {
   type NodeGraph,
   type NodeType,
 } from "../../core/nodegraph/nodeTypes";
-import { NODE_DEFS, clonePorts, deserializeNodeGraph } from "../../core/nodegraph/nodeDefinitions";
+import { NODE_DEFS, clonePorts, deserializeNodeGraph, tryDeserializeNodeGraph } from "../../core/nodegraph/nodeDefinitions";
 import {
   INPUT_MODE_HELP,
   MEGADRIVE_INPUT_BUTTONS,
@@ -67,6 +72,8 @@ import {
   describeNodeAction,
   getNodeCatalogEntry,
   getNodeCategory,
+  graphRole,
+  GRAPH_ROLES,
   getNodeEntityRefs,
   getPortDisplayLabel,
   getPortVisualKind,
@@ -98,7 +105,7 @@ import Icon from "../common/Icon";
 import BehaviorPanel from "./BehaviorPanel";
 import { valueParam } from "../../core/nodegraph/profileGraphBridge";
 import ProfileGraphBridgePanel from "./ProfileGraphBridgePanel";
-import RomValueInput from "./RomValueInput";
+import RomValueInput, { IntegerParamInput } from "./RomValueInput";
 import { behaviorOwnerOfNode, buildBehaviorSceneContext, needsManualConversion, nodeSignature } from "../../core/nodegraph/behaviorLibrary";
 import AssetPreview from "../common/AssetPreview";
 
@@ -161,7 +168,7 @@ type QuickActionContext = {
   selectedEntityLabel: string | null;
   otherEntityId: string | null;
   visualCameraId?: string;
-  target?: "megadrive" | "snes";
+  target?: "megadrive" | "snes" | "sms";
 };
 
 type QuickActionTemplate = GuidedFlowCommentary & {
@@ -298,6 +305,20 @@ export function snapNodeGraphPoint(
   };
 }
 
+function fittedRuleView(bounds: GraphBounds, width: number, height: number): NodeGraphView {
+  const worldWidth = bounds.maxX - bounds.minX;
+  const worldHeight = bounds.maxY - bounds.minY;
+  const top = 56;
+  const bottom = 32;
+  const zoom = clampNodeGraphZoom(Math.min(1,
+    (width - 2 * FOCUS_PADDING) / worldWidth, (height - top - bottom) / worldHeight));
+  return {
+    zoom,
+    x: (width - worldWidth * zoom) / 2 - bounds.minX * zoom,
+    y: top + (height - top - bottom - worldHeight * zoom) / 2 - bounds.minY * zoom,
+  };
+}
+
 export function getNodeGraphWheelZoomState(input: NodeGraphWheelZoomInput): NodeGraphView {
   const localX = input.clientX - input.rect.left;
   const localY = input.clientY - input.rect.top;
@@ -319,7 +340,7 @@ export function getNodeGraphDotGridStyle(
 ): Pick<CSSProperties, "backgroundImage" | "backgroundSize" | "backgroundPosition"> {
   const scaledSize = Math.max(1, gridSize * clampNodeGraphZoom(view.zoom || 1));
   return {
-    backgroundImage: "radial-gradient(circle, #313244 1px, transparent 1px)",
+    backgroundImage: "radial-gradient(circle, color-mix(in srgb, var(--rds-text-muted) 35%, transparent) 1px, transparent 1px)",
     backgroundSize: `${scaledSize}px ${scaledSize}px`,
     backgroundPosition: `${view.x}px ${view.y}px`,
   };
@@ -369,14 +390,27 @@ export function canEditGraphNode(node: GraphNode): boolean {
     return false;
   }
   const readonly = node.params.readonly ?? node.params.read_only;
-  if (typeof readonly === "string" && readonly.toLowerCase() === "true") {
-    return false;
-  }
-  if (readonly === 1) {
+  if (["true", "1"].includes(String(readonly).toLowerCase())) {
     return false;
   }
   const importStatus = node.params.import_status;
   return importStatus !== "bridge" && importStatus !== "blocked";
+}
+
+// Posições e grupos podem mudar. O conteúdo importado e seus vínculos ficam intactos.
+function changesReadOnlyReference(previous: NodeGraph, next: NodeGraph) {
+  const locked = previous.nodes.filter(node => !canEditGraphNode(node));
+  if (!locked.length) return false;
+  const ids = new Set(locked.map(node => node.id));
+  const links = (graph: NodeGraph) => graph.edges.filter(edge => ids.has(edge.fromNode) || ids.has(edge.toNode));
+  const byId = new Map(next.nodes.map(node => [node.id, node]));
+  return locked.some(node => {
+    const after = byId.get(node.id);
+    return !after || after.type !== node.type || after.label !== node.label
+      || JSON.stringify(after.params) !== JSON.stringify(node.params)
+      || JSON.stringify(after.inputs) !== JSON.stringify(node.inputs)
+      || JSON.stringify(after.outputs) !== JSON.stringify(node.outputs);
+  }) || JSON.stringify(links(previous)) !== JSON.stringify(links(next));
 }
 
 export type NodeGraphHardwareFeedback = {
@@ -617,11 +651,11 @@ let _edgeCounter = 0;
 function newNodeId() { return `node_${++_nodeCounter}`; }
 function newEdgeId() { return `edge_${++_edgeCounter}`; }
 
-function makeNode(type: NodeType, x: number, y: number): GraphNode {
+function makeNode(type: NodeType, x: number, y: number, id = newNodeId()): GraphNode {
   const def = NODE_DEFS[type];
   return {
     ...def,
-    id: newNodeId(),
+    id,
     x,
     y,
     inputs: clonePorts(def.inputs),
@@ -634,10 +668,11 @@ function makeEdge(
   fromNode: GraphNode,
   fromPort: string,
   toNode: GraphNode,
-  toPort: string
+  toPort: string,
+  id = newEdgeId()
 ): NodeEdge {
   return {
-    id: newEdgeId(),
+    id,
     fromNode: fromNode.id,
     fromPort,
     toNode: toNode.id,
@@ -768,7 +803,7 @@ export function appendQuickActionGraph(
   }
   if (baseGraph.nodes.length === 0) {
     return {
-      graph: cloneGraph(quickGraph),
+      graph: { ...baseGraph, ...cloneGraph(quickGraph) },
       appendedNodeIds: quickGraph.nodes.map((node) => node.id),
     };
   }
@@ -782,8 +817,11 @@ export function appendQuickActionGraph(
   const offsetX = baseBounds.maxX - quickBounds.minX + spacing;
   const offsetY = Math.max(0, baseBounds.minY - quickBounds.minY);
   const nodeIdMap = new Map<string, string>();
+  const usedNodes = new Set(baseGraph.nodes.map(node => node.id));
+  const usedEdges = new Set(baseGraph.edges.map(edge => edge.id));
   const appendedNodes = quickGraph.nodes.map((node) => {
-    const nextId = newNodeId();
+    let nextId = newNodeId();
+    while (usedNodes.has(nextId)) nextId = newNodeId();
     nodeIdMap.set(node.id, nextId);
     return {
       ...structuredClone(node),
@@ -798,10 +836,12 @@ export function appendQuickActionGraph(
     if (!fromNode || !toNode) {
       return [];
     }
+    let id = newEdgeId();
+    while (usedEdges.has(id)) id = newEdgeId();
     return [
       {
         ...structuredClone(edge),
-        id: newEdgeId(),
+        id,
         fromNode,
         toNode,
       },
@@ -810,6 +850,7 @@ export function appendQuickActionGraph(
 
   return {
     graph: {
+      ...baseGraph,
       nodes: [...baseGraph.nodes, ...appendedNodes],
       edges: [...baseGraph.edges, ...appendedEdges],
     },
@@ -840,9 +881,22 @@ function resolveQuickActionSecondaryTarget(
   return primaryTarget === "player" ? "enemy" : "player";
 }
 
+// A prévia não consome IDs do editor. Ao anexar, appendQuickActionGraph
+// remapeia todos os IDs para o grafo de destino, inclusive em usos repetidos.
+function templateParts() {
+  let nodes = 0;
+  let edges = 0;
+  return {
+    makeNode: (type: NodeType, x: number, y: number) => makeNode(type, x, y, `model_node_${++nodes}`),
+    makeEdge: (from: GraphNode, output: string, to: GraphNode, input: string) =>
+      makeEdge(from, output, to, input, `model_edge_${++edges}`),
+  };
+}
+
 function buildMiniPlatformerQuickActionGraph(
   context: QuickActionContext,
 ): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const target = resolveQuickActionPrimaryTarget(context, "player");
 
   const start = makeNode("event_start", 120, 96);
@@ -947,6 +1001,7 @@ function buildMiniPlatformerQuickActionGraph(
 function buildPlayerControllerQuickActionGraph(
   context: QuickActionContext,
 ): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const start = makeNode("event_start", 140, 160);
   const move = makeNode("sprite_move", 380, 156);
   const anim = makeNode("sprite_anim", 620, 156);
@@ -965,10 +1020,12 @@ function buildPlayerControllerQuickActionGraph(
 }
 
 function buildEnemyLogicQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const patrolStart = makeNode("event_start", 140, 120);
   const patrolAnim = makeNode("sprite_anim", 380, 116);
-  const overlap = makeNode("condition_overlap", 140, 296);
-  const hitSound = makeNode("action_sound", 380, 296);
+  const update = makeNode("event_update", 140, 352);
+  const overlap = makeNode("condition_overlap", 420, 352);
+  const hitSound = makeNode("action_sound", 700, 352);
   const enemyTarget = resolveQuickActionPrimaryTarget(context, "enemy");
   const playerTarget = resolveQuickActionSecondaryTarget(context, enemyTarget, "player");
 
@@ -977,15 +1034,17 @@ function buildEnemyLogicQuickActionGraph(context: QuickActionContext): NodeGraph
   hitSound.params = { ...hitSound.params, sfx: "hit" };
 
   return {
-    nodes: [patrolStart, patrolAnim, overlap, hitSound],
+    nodes: [patrolStart, patrolAnim, update, overlap, hitSound],
     edges: [
       makeEdge(patrolStart, "exec", patrolAnim, "exec"),
+      makeEdge(update, "exec", overlap, "exec"),
       makeEdge(overlap, "true", hitSound, "exec"),
     ],
   };
 }
 
 function buildTimerQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   void context;
   const start = makeNode("event_start", 140, 192);
   const timeline = makeNode("timeline_sequence", 400, 176);
@@ -1010,6 +1069,7 @@ function buildTimerQuickActionGraph(context: QuickActionContext): NodeGraph {
 }
 
 function buildProjectileMotionQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const start = makeNode("event_start", 140, 168);
   const move = makeNode("sprite_move", 400, 164);
   const target = resolveQuickActionPrimaryTarget(context, "player");
@@ -1022,6 +1082,7 @@ function buildProjectileMotionQuickActionGraph(context: QuickActionContext): Nod
 }
 
 export function buildCameraRigQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   if (context.visualCameraId) {
     const tick = makeNode("event_update", 20, 20);
     const nodes: GraphNode[] = [tick], edges: NodeEdge[] = [];
@@ -1051,10 +1112,12 @@ export function buildCameraRigQuickActionGraph(context: QuickActionContext): Nod
 }
 
 function buildFighterCombatQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const start = makeNode("event_start", 140, 120);
   const stance = makeNode("sprite_anim", 380, 116);
-  const overlap = makeNode("condition_overlap", 140, 296);
-  const hitSound = makeNode("action_sound", 380, 296);
+  const update = makeNode("event_update", 140, 352);
+  const overlap = makeNode("condition_overlap", 420, 352);
+  const hitSound = makeNode("action_sound", 700, 352);
   const fighter = resolveQuickActionPrimaryTarget(context, "player");
   const other = resolveQuickActionSecondaryTarget(context, fighter, "enemy");
 
@@ -1063,15 +1126,17 @@ function buildFighterCombatQuickActionGraph(context: QuickActionContext): NodeGr
   hitSound.params = { ...hitSound.params, sfx: "hit" };
 
   return {
-    nodes: [start, stance, overlap, hitSound],
+    nodes: [start, stance, update, overlap, hitSound],
     edges: [
       makeEdge(start, "exec", stance, "exec"),
+      makeEdge(update, "exec", overlap, "exec"),
       makeEdge(overlap, "true", hitSound, "exec"),
     ],
   };
 }
 
 function buildFighterCommandQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const update = makeNode("event_update", 140, 160);
   const command = makeNode("input_command", 380, 150);
   const anim = makeNode("set_animation_state", 680, 156);
@@ -1099,6 +1164,7 @@ function buildFighterCommandQuickActionGraph(context: QuickActionContext): NodeG
 }
 
 function buildSupportStateTickQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   const start = makeNode("event_start", 140, 160);
   const lane = makeNode("var_set", 380, 156);
   const anim = makeNode("sprite_anim", 640, 156);
@@ -1114,6 +1180,7 @@ function buildSupportStateTickQuickActionGraph(context: QuickActionContext): Nod
 }
 
 function buildHudVblankTickQuickActionGraph(context: QuickActionContext): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
   void context;
   const vb = makeNode("event_vblank", 140, 176);
   const tick = makeNode("var_set", 400, 172);
@@ -1138,7 +1205,7 @@ const QUICK_ACTION_TEMPLATES: QuickActionTemplate[] = [
       "Gravidade, overlap simples e camera follow ficam em lanes separadas para leitura e ajuste posterior.",
     ],
     hardwareNote:
-      "Usa apenas nos do subset atual de build SGDK/SNES e evita dependencias externas.",
+      "A colisão inicial usa o próprio personagem. Escolha o chão antes de testar.",
     limitation:
       "A colisao inicial usa o proprio player como marcador simples; refine com entidades de chao quando o editor expor esse bootstrap por UI.",
     buildGraph: buildMiniPlatformerQuickActionGraph,
@@ -1161,14 +1228,14 @@ const QUICK_ACTION_TEMPLATES: QuickActionTemplate[] = [
     id: "enemy_logic",
     actionLabel: "Logica de Inimigo Simples",
     title: "Logica de Inimigo Simples",
-    summary: "Combina um estado inicial de patrulha com um gatilho de overlap para feedback imediato.",
+    summary: "Inicia a patrulha e toca um som quando os objetos se encostam.",
     comments: [
       "Ao Iniciar coloca o inimigo em uma animacao base de patrulha para o grafo nao nascer parado.",
       "Colisao (Overlap) separa o ramo de contato entre player e enemy sem inventar eventos fora do schema atual.",
       "Tocar Som funciona como feedback imediato enquanto a acao destrutiva ainda nao esta institucionalizada no NodeGraph.",
     ],
     hardwareNote:
-      "O overlap ja conversa com o build atual; destroy/remove ainda nao entra nesta wave de onboarding.",
+      "Escolha o efeito de som. Ele toca a cada quadro de contato.",
     limitation:
       "A remocao de entidade continua fora deste atalho para nao prometer um no que o pipeline canonico ainda nao expoe.",
     buildGraph: buildEnemyLogicQuickActionGraph,
@@ -1221,7 +1288,7 @@ const QUICK_ACTION_TEMPLATES: QuickActionTemplate[] = [
     id: "fighter_combat",
     actionLabel: "Lutador: stance + contato",
     title: "Lutador (stance / hit)",
-    summary: "Animacao de combate inicial com ramo de overlap para feedback sonoro.",
+    summary: "Inicia a postura de combate e toca um som durante o contato.",
     comments: [
       "Ao Iniciar define uma animacao de stance para o lutador principal inferido.",
       "Overlap separa o momento de contato entre o lutador e o oponente mais proximo na cena.",
@@ -1244,7 +1311,7 @@ const QUICK_ACTION_TEMPLATES: QuickActionTemplate[] = [
       "Estado de Animacao mostra onde conectar o golpe detectado sem escrever codigo manual.",
     ],
     hardwareNote:
-      "Runtime experimental: tokens fora do subset suportado bloqueiam codegen em vez de virar warning cosmetico.",
+      "Experimental. Comandos sem tradução impedem a compilação.",
     limitation:
       "Use command.dat local para substituir Hadouken por comandos reais da sua biblioteca.",
     buildGraph: buildFighterCommandQuickActionGraph,
@@ -1383,6 +1450,15 @@ export function isCardEditableParam(node: GraphNode, key: string): boolean {
   return cardEditableParam(node, key) !== null;
 }
 
+/** Faixa do antigo `type=number`. O rascunho pode sair dela; o commit é que aplica o limite. */
+function integerParamBounds(node: GraphNode, key: string): { min: number; max: number } {
+  if (node.type === "camera_control") {
+    return key === "frames" ? { min: 0, max: 36000 } : { min: -1024, max: 1024 };
+  }
+  if (node.type === "set_velocity" || node.type === "sprite_move") return { min: -32768, max: 32767 };
+  return { min: 0, max: 32767 };
+}
+
 function estimatedPortAnchor(node: GraphNode, portId: string, output: boolean, width: number): { x: number; y: number } {
   const ports = output ? node.outputs : node.inputs;
   const index = Math.max(0, ports.findIndex((port) => port.id === portId));
@@ -1421,7 +1497,12 @@ interface NodeCardProps {
   /** Porta de entrada destacada pelo ima durante uma conexao (`in:<id>`). */
   snapPortKey: string | null;
   /** Portas de entrada compativeis com a conexao em andamento. */
-  compatiblePortIds: Set<string> | null;
+  portChecks: Map<string, ReturnType<typeof checkConnection>> | null;
+  title: string;
+  fixedRound?: boolean;
+  onActivate: () => void;
+  onNudge: (dx: number, dy: number) => void;
+  usedOutputs: ReadonlySet<string>;
   onMouseDown: (e: React.MouseEvent) => void;
   onPortMouseDown: (e: React.MouseEvent, portId: string, isOutput: boolean) => void;
   onPortMouseUp: (e: React.MouseEvent, portId: string, isOutput: boolean) => void;
@@ -1471,7 +1552,11 @@ function NodeCard({
   projectDir,
   detailsOpen,
   snapPortKey,
-  compatiblePortIds,
+  portChecks,
+  title,
+  onActivate,
+  onNudge,
+  usedOutputs,
   onMouseDown,
   onPortMouseDown,
   onPortMouseUp,
@@ -1479,10 +1564,15 @@ function NodeCard({
   onToggleDetails,
   onMeasure,
   sfx,
-  behaviorOrigin,
+  behaviorOrigin, fixedRound,
 }: NodeCardProps) {
   const catalog = getNodeCatalogEntry(node.type);
   const category = getNodeCategory(node.type);
+  const role = GRAPH_ROLES[graphRole(node)];
+  const overview = zoom < 0.8;
+  // Give the title the summary's space at small scales; ports keep their world coordinates.
+  const headerHeight = overview ? Math.min(CARD_HEADER_HEIGHT + CARD_ACTION_HEIGHT, 32 / zoom) : CARD_HEADER_HEIGHT;
+  const summaryHeight = CARD_HEADER_HEIGHT + CARD_ACTION_HEIGHT - headerHeight;
   const importBadges = getGraphNodeImportBadges(node);
   const editable = canEditGraphNode(node);
   const essential = (node.type==="camera_control"?["target","action",...(["shake","offset"].includes(String(node.params.action))?["frames","x","y"]:[])]:catalog?.essentialParams ?? []).filter((key) => key in node.params);
@@ -1516,8 +1606,14 @@ function NodeCard({
     const kind = getPortVisualKind(port);
     const key = `${output ? "out" : "in"}:${port.id}`;
     const snapped = snapPortKey === key;
-    const compatible = !output && compatiblePortIds?.has(port.id);
-    const label = getPortDisplayLabel(port);
+    const check = !output ? portChecks?.get(port.id) : undefined;
+    const compatible = check?.ok;
+    const rejection = check && !check.ok ? check.reason : undefined;
+    const branch = kind === "true" || kind === "false";
+    const scheduled = output && node.type === "timeline_sequence" && /^slot_[0-3]$/.test(port.id);
+    const tick = Number(node.params[port.id + "_delay"] ?? -1);
+    const label = scheduled ? (tick < 0 ? "Desativada" : "Tick " + tick)
+      : getPortDisplayLabel(port) + (output && branch && !usedOutputs.has(port.id) ? (idleExecutionOutput(node, port.id, usedOutputs) ? " · sem ação" : " · sem destino") : "");
     return (
       <div key={key} className={`flex h-5 items-center gap-1.5 ${output ? "justify-end" : ""}`}>
         {output && label ? <span className="text-[10px]" style={{ color: "var(--rds-text-secondary)" }}>{label}</span> : null}
@@ -1527,11 +1623,13 @@ function NodeCard({
           data-port-kind={kind}
           data-snapped={snapped ? "true" : undefined}
           data-compatible={compatible ? "true" : undefined}
-          title={`${kind === "exec" ? "Execucao" : kind === "data" ? `Dado${port.dataType ? ` (${port.dataType})` : ""}` : kind === "true" ? "Saida Sim" : "Saida Nao"}: ${port.id}`}
+          aria-label={rejection ?? label}
+          data-tool-hint={rejection}
+          title={rejection ?? `${kind === "exec" ? "Execucao" : kind === "data" ? `Dado${port.dataType ? ` (${port.dataType})` : ""}` : kind === "true" ? "Saida Sim" : "Saida Nao"}: ${port.id}`}
           className={`port-handle shrink-0 cursor-crosshair border-2 ${kind === "data" ? "h-3 w-3 rounded-full" : "h-3 w-3 rotate-45 rounded-[2px]"} ${
             snapped ? "scale-150 ring-2 ring-[#f9e2af]" : compatible ? "ring-2 ring-[#f9e2af]/50" : ""
           }`}
-          style={{ borderColor: PORT_VISUAL_COLORS[kind], backgroundColor: `${PORT_VISUAL_COLORS[kind]}${kind === "data" ? "66" : "cc"}` }}
+          style={{ borderColor: PORT_VISUAL_COLORS[kind], backgroundColor: `color-mix(in srgb, ${PORT_VISUAL_COLORS[kind]} ${kind === "data" ? "45%" : "85%"}, transparent)` }}
           onMouseDown={(e) => onPortMouseDown(e, port.id, output)}
           onMouseUp={(e) => onPortMouseUp(e, port.id, output)}
         />
@@ -1541,7 +1639,19 @@ function NodeCard({
   };
 
   const renderParamValue = (key: string, value: string | number) => {
-    const mode = editable ? cardEditableParam(node, key) : null;
+    const roundField = fixedRound && key === "value" ? smsRoundField(node.id) : undefined;
+    const roundPosition = fixedRound && node.type === "set_position" && key === "x";
+    if (roundField || roundPosition) {
+      const field = roundField ? smsRoundFields[roundField] : undefined;
+      return <input type="number" key={String(value)} defaultValue={value} data-testid={`node-param-${node.id}-${key}`}
+        aria-label={field?.label ?? `Nó X ${String(node.params.target).toUpperCase()}`}
+        min={field?.min} max={field?.max}
+        className="w-16 rounded border bg-[var(--rds-surface-input)] px-1 font-mono"
+        onMouseDown={event => event.stopPropagation()}
+        onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
+        onBlur={event => { const next = event.currentTarget.valueAsNumber; event.currentTarget.value = String(value); if (Number.isFinite(next)) onParamChange(node.id, key, next); }} />;
+    }
+    const mode = editable && !fixedRound ? cardEditableParam(node, key) : null;
     if(mode==="camera_action"||mode==="camera_target"){
       const actions=[{id:"select",label:"Selecionar câmera"},{id:"regions",label:"Devolver às regiões"},{id:"pause",label:"Travar / pausar"},{id:"resume",label:"Liberar / continuar"},{id:"shake",label:"Tremor temporário"},{id:"offset",label:"Deslocamento temporário"},{id:"restart",label:"Reiniciar câmera ativa"}];
       const options=mode==="camera_action"?actions:(useEditorStore.getState().activeScene?.entities??[]).filter(e=>e.components.camera?.visual).map(e=>({id:e.entity_id,label:getEntityDisplayName(e)}));
@@ -1593,15 +1703,15 @@ function NodeCard({
       );
     }
     if (mode === "number") {
+      const bounds = integerParamBounds(node, key);
       return (
-        <input
-          data-testid={`node-param-${node.id}-${key}`}
-          type="number"
-          min={node.type==="camera_control"&&key!=="frames"?-1024:node.type === "set_velocity" || node.type === "sprite_move" ? -32768 : 0}
-          max={node.type==="camera_control"?(key==="frames"?36000:1024):32767}
-          value={String(value)}
-          onMouseDown={(event) => event.stopPropagation()}
-          onChange={(event) => onParamChange(node.id, key, Number.parseInt(event.target.value, 10) || 0)}
+        <IntegerParamInput
+          testId={`node-param-${node.id}-${key}`}
+          label={getNodeParamDisplayName(key)}
+          value={value}
+          min={bounds.min}
+          max={bounds.max}
+          onCommit={(next) => onParamChange(node.id, key, next)}
           className="w-16 rounded border border-[#cba6f7]/50 bg-[#11111b] px-1 py-0.5 text-right font-mono text-[#cdd6f4] outline-none focus:border-[#f9e2af]"
         />
       );
@@ -1621,6 +1731,7 @@ function NodeCard({
       ref={cardRef}
       data-testid={`node-card-${node.id}`}
       data-selected={selected ? "true" : undefined}
+      data-role={role.label}
       data-editable={editable ? "true" : "false"}
       data-pinned={node.pinned ? "true" : undefined}
       data-x={node.x}
@@ -1633,7 +1744,7 @@ function NodeCard({
         left: screenX,
         top: screenY,
         width: NODE_CARD_WIDTH,
-        borderColor: `${category.color}66`,
+        borderColor: role.color,
         transform: `scale(${zoom})`,
         transformOrigin: "top left",
       }}
@@ -1641,18 +1752,36 @@ function NodeCard({
     >
       <div
         className="flex items-center gap-1.5 rounded-t-xl px-2 text-[11px] font-semibold text-[var(--rds-text-primary)] cursor-grab"
-        style={{ height: CARD_HEADER_HEIGHT, backgroundColor: `${category.color}33`, borderBottom: `1px solid ${category.color}55` }}
+        style={{ height: headerHeight, backgroundColor: role.color, color: "#fff" }}
         title={`${category.label} · ${catalog?.description ?? ""}`}
       >
-        <span style={{ color: category.color }}><Icon name={catalog?.icon ?? "chip"} size={14} /></span>
-        <span className="min-w-0 flex-1 truncate">{catalog?.title ?? node.type}</span>
+        <span title={role.label} className="flex shrink-0 items-center gap-1 text-[9px]">
+          <Icon name={overview ? role.icon : catalog?.icon ?? "chip"} size={overview ? Math.min(26, 12 / zoom) : 14} />
+          <span className={overview ? "sr-only" : undefined}>{role.label}</span>
+        </span>
+        <button type="button" data-node-heading data-testid={`node-heading-${node.id}`} title={title} aria-pressed={selected}
+          aria-keyshortcuts={fixedRound ? undefined : "ArrowUp ArrowDown ArrowLeft ArrowRight"}
+          data-tool-hint={fixedRound ? undefined : `${title} · Setas movem 1 px. Shift + seta move 8 px. Mais ações também permite mover.`}
+          onKeyDown={event => {
+            if (fixedRound || event.altKey || event.ctrlKey || event.metaKey) return;
+            const dx = Number(event.key === "ArrowRight") - Number(event.key === "ArrowLeft");
+            const dy = Number(event.key === "ArrowDown") - Number(event.key === "ArrowUp");
+            if (!dx && !dy) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const step = event.shiftKey ? 8 : 1;
+            onNudge(dx * step, dy * step);
+          }}
+          onClick={(event) => { if (event.detail === 0) onActivate(); }}
+          style={{ fontSize: Math.max(13, 11 / zoom) }}
+          className={`min-w-0 flex-1 text-left leading-[1.12] ${overview ? "line-clamp-2 break-words" : "truncate"}`}>{title}</button>
         {node.pinned ? <span data-testid={`node-pinned-${node.id}`} title="Posicao fixada: Organizar nao move este no"><Icon name="pin" size={12} /></span> : null}
       </div>
 
       <p
         data-testid={`node-action-${node.id}`}
         className="line-clamp-2 px-2 pt-1 text-[11px] leading-[15px] text-[#cdd6f4]"
-        style={{ height: CARD_ACTION_HEIGHT }}
+        style={{ height: summaryHeight, paddingTop: summaryHeight < 15 ? 0 : undefined, visibility: summaryHeight < 15 ? "hidden" : undefined }}
       >
         {describeNodeAction(node)}
       </p>
@@ -1683,7 +1812,7 @@ function NodeCard({
           {behaviorOrigin.edited ? "Personalizado nos nós · " : "Gerado por "}{behaviorOrigin.label}
         </p>
       ) : null}
-      {node.params.authoring_origin ? (
+      {(selected || detailsOpen) && node.params.authoring_origin ? (
         <p data-testid={`node-origin-${node.id}`} className="truncate px-2 pb-0.5 font-mono text-[9px] text-[#7f849c]" title="Origem autoral (rastreabilidade)">
           origem: {String(node.params.authoring_origin)}
         </p>
@@ -1845,6 +1974,7 @@ function PassagePanel({
       <div className="mt-2 grid grid-cols-3 gap-1 border-t border-[#313244] pt-1">
         <select
           data-testid="passage-add-blocker"
+          aria-label="Entidade que bloqueia a nova passagem"
           value={draftBlocker || candidateBlockers[0] || ""}
           onChange={(event) => setDraftBlocker(event.target.value)}
           className={inputClass}
@@ -1854,6 +1984,7 @@ function PassagePanel({
         </select>
         <input
           data-testid="passage-add-threshold"
+          aria-label="Limiar da nova passagem"
           type="number"
           value={draftThreshold}
           onChange={(event) => setDraftThreshold(event.target.value)}
@@ -1861,6 +1992,7 @@ function PassagePanel({
         />
         <input
           data-testid="passage-add-openvar"
+          aria-label="Variável de abertura da nova passagem"
           placeholder="estado (auto)"
           value={draftOpenVar}
           onChange={(event) => setDraftOpenVar(event.target.value)}
@@ -1996,6 +2128,7 @@ function SoundPanel({
             <select
               data-testid={`sound-${node.id}-select`}
               aria-label={`Som de ${node.label}`}
+              disabled={!canEditGraphNode(node)}
               value={current}
               onChange={(event) =>
                 onGraphChange({
@@ -2085,12 +2218,12 @@ function RuleItemEditor({
         ) : (
           <label key={key} className="inline-flex items-center gap-0.5 text-[10px] text-[#a6adc8]">
             {getNodeParamDisplayName(key)}
-            <input
-              data-testid={`rule-edit-${node.id}-${key}`}
-              type="number"
-              value={String(node.params[key])}
-              onClick={stop}
-              onChange={(event) => onParamChange(node.id, key, Number.parseInt(event.target.value, 10) || 0)}
+            <IntegerParamInput
+              testId={`rule-edit-${node.id}-${key}`}
+              value={node.params[key] ?? 0}
+              min={integerParamBounds(node, key).min}
+              max={integerParamBounds(node, key).max}
+              onCommit={(next) => onParamChange(node.id, key, next)}
               className="w-14 rounded border border-[#cba6f7]/50 bg-[#11111b] px-1 text-right font-mono text-[10px]"
             />
           </label>
@@ -2188,74 +2321,107 @@ function importBadgeClass(tone: CapabilityTone): string {
   }
 }
 
+function TemplateCard({ template, context, block, onInsert, append = false }: {
+  template: QuickActionTemplate;
+  context: QuickActionContext;
+  block: (nodes: GraphNode[]) => string | null;
+  onInsert: (template: QuickActionTemplate) => void;
+  append?: boolean;
+}) {
+  const reasonId = useId();
+  const { nodes } = useMemo(() => template.buildGraph(context), [template, context]);
+  const reason = block(nodes);
+  const targets = new Set([context.selectedEntityId]);
+  for (const { type, params } of nodes) {
+    const keys = type === "condition_overlap" ? ["a", "b"] : ["target"];
+    for (const key of keys) if (params[key]) targets.add(String(params[key]));
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-[#45475a] bg-[#11111b] p-3 text-xs text-[#bac2de]">
+      <p className="break-words text-[#89b4fa]">{[...targets].filter(Boolean).join(" · ")}</p>
+      {!append && <p>{template.summary}</p>}
+      <details data-testid={`nodegraph-preview-${template.id}`}>
+        <summary className="cursor-pointer text-[#cdd6f4]" aria-describedby={reason ? reasonId : undefined}>
+          Ver os {nodes.length} nós<span className="sr-only"> de {template.title}</span>
+        </summary>
+        <ol className="mt-1 list-inside list-decimal space-y-1 break-words">
+          {nodes.map(node => {
+            const detail = node.type === "condition_overlap" ? [node.params.a, node.params.b].join(" × ")
+              : node.params.button || node.params.target || node.params.sfx;
+            return <li key={node.id}>{getNodeDisplayName(node.type)}{detail ? " · " + detail : ""}</li>;
+          })}
+        </ol>
+        <p className="mt-2 text-[#a6adc8]">{template.hardwareNote}</p>
+      </details>
+      {reason && <p id={reasonId} className="break-words text-[#f9e2af]">{reason}</p>}
+      <button type="button" disabled={!!reason} title={reason ?? template.summary}
+        data-testid={`nodegraph-${append ? "append-" : ""}template-${template.id}`}
+        onClick={() => onInsert(template)}
+        className="mt-auto rounded border border-[#89b4fa]/50 px-2 py-1.5 text-left font-semibold text-[#89b4fa] hover:bg-[#1e1e2e] disabled:opacity-60">
+        {append && "+ "}{template.actionLabel}
+      </button>
+    </div>
+  );
+}
+
 interface EmptyStateOverlayProps {
+  context: QuickActionContext;
+  block: (nodes: GraphNode[]) => string | null;
+  eventBlock: string | null;
+  onAddEvent: () => void;
   onApplyTemplate: (template: QuickActionTemplate) => void;
   selectedEntityLabel?: string | null;
   templates: QuickActionTemplate[];
   roleHint?: string | null;
+  contextOpen: boolean;
 }
 
 function EmptyStateOverlay({
+  context, block, eventBlock,
+  onAddEvent,
   onApplyTemplate,
   selectedEntityLabel,
   templates,
   roleHint,
+  contextOpen,
 }: EmptyStateOverlayProps) {
   return (
     <div
       data-testid="nodegraph-empty-overlay"
-      className="absolute bottom-0 left-0 top-0 z-10 flex justify-center overflow-y-auto bg-[#11111b]/60 px-6 pb-8 pt-14"
-      style={{ right: 288 }}
+      onWheel={event => event.stopPropagation()}
+      onMouseDown={event => event.stopPropagation()}
+      className="absolute bottom-0 left-0 top-0 z-10 flex justify-center overflow-y-auto bg-[#11111b]/60 px-3 pb-6 pt-16"
+      style={{ right: contextOpen ? 288 : 0 }}
     >
-      <div className="h-fit w-full max-w-6xl rounded-2xl border border-dashed border-[#45475a] bg-[#181825]/95 p-6 shadow-2xl backdrop-blur-sm">
+      <div className="h-fit w-full max-w-6xl rounded-2xl border border-dashed border-[#45475a] bg-[#181825]/95 p-4 shadow-2xl backdrop-blur-sm">
         <div className="mb-5 flex flex-col gap-2">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#89b4fa]">
-            Guided Empty State
-          </p>
-          <h2 className="text-xl font-semibold text-[#cdd6f4]">
-            Comece o primeiro fluxo sem precisar descobrir a paleta inteira
+          <h2 className="text-base font-semibold text-[#cdd6f4]">
+            Crie um comportamento
           </h2>
-          <p className="max-w-3xl text-sm text-[#a6adc8]">
-            Escolha um atalho para gerar um grafo base com nos ja conectados. Depois voce pode ajustar os parametros,
-            trocar nos e expandir o fluxo pela paleta lateral.
+          <button type="button" className="w-fit rounded border px-3 py-1.5" disabled={!!eventBlock} title={eventBlock ?? undefined} onClick={onAddEvent}>Adicionar evento</button>
+          <p className="max-w-3xl text-xs text-[#a6adc8]">
+            <strong className="text-[#f9e2af]">Quando acontecer…</strong> escolha um evento.{" "}
+            <strong className="text-[#89b4fa]">Se…</strong> adicione uma condição.{" "}
+            <strong className="text-[#a6e3a1]">Faça…</strong> conecte a ação.
           </p>
           {selectedEntityLabel && (
             <p className="max-w-3xl text-xs text-[#89b4fa]" data-testid="nodegraph-empty-target-hint">
-              Os atalhos vao usar <span className="font-semibold text-[#cdd6f4]">{selectedEntityLabel}</span> como
-              alvo principal quando fizer sentido para o fluxo.
+              Comportamento de <strong>{selectedEntityLabel}</strong>. Confira os alvos e os nós antes de inserir.
             </p>
           )}
           {roleHint ? (
             <p className="max-w-3xl text-[10px] text-[#94e2d5]" data-testid="nodegraph-empty-role-order-hint">
-              Ordenacao por papel importado: <span className="font-mono font-semibold">{roleHint}</span> (heuristica
-              — revise o primeiro cartao sugerido antes de aplicar).
+              Sugestão pelo papel importado <strong>{roleHint}</strong>. Revise os alvos.
             </p>
           ) : null}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3">
           {templates.map((template) => (
-            <button
-              key={template.id}
-              type="button"
-              data-testid={`nodegraph-template-${template.id}`}
-              onClick={() => onApplyTemplate(template)}
-              className="flex h-full flex-col rounded-xl border border-[#313244] bg-[#11111b]/90 p-4 text-left transition-colors hover:border-[#89b4fa]/60 hover:bg-[#1e1e2e]"
-            >
-              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#89b4fa]">
-                Quick Action
-              </span>
-              <span className="mt-2 text-sm font-semibold text-[#cdd6f4]">{template.actionLabel}</span>
-              <span className="mt-2 text-xs leading-5 text-[#a6adc8]">{template.summary}</span>
-              <span className="mt-3 text-[10px] leading-4 text-[#6c7086]">{template.hardwareNote}</span>
-            </button>
+            <TemplateCard key={template.id} template={template} context={context} block={block} onInsert={onApplyTemplate} />
           ))}
         </div>
 
-        <p className="mt-4 text-[11px] text-[#6c7086]">
-          Esses atalhos usam somente nos ja suportados no pipeline atual. O objetivo aqui e acelerar descoberta, nao
-          criar um fluxo paralelo.
-        </p>
       </div>
     </div>
   );
@@ -2264,8 +2430,12 @@ function EmptyStateOverlay({
 // ── Main NodeGraph Editor ─────────────────────────────────────────────────────
 
 export default function NodeGraphEditor() {
+  const fixedRound = useEditorStore(state => state.projectSourceKind === "sms_fighter");
+  const roundUndo = useEditorStore(state => fixedRound && state.undoStack.length > 0);
+  const roundRedo = useEditorStore(state => fixedRound && state.redoStack.length > 0);
   const activeProjectDir = useEditorStore((state) => state.activeProjectDir);
   const activeScene = useEditorStore((state) => state.activeScene);
+  const activeScenePath = useEditorStore((state) => state.activeScenePath);
   const activeTarget = useEditorStore((state) => state.activeTarget);
   const activeSceneSource = useEditorStore((state) => state.activeSceneSource);
   const selectedEntityId = useEditorStore((state) => state.selectedEntityId);
@@ -2279,6 +2449,10 @@ export default function NodeGraphEditor() {
     selectedEntityId && !selectedEntityId.startsWith("layer::")
       ? activeScene?.entities.find((entity) => entity.entity_id === selectedEntityId) ?? null
       : null;
+  const referenceKey = selectedEntity?.components.logic?.graph_ref
+    ? JSON.stringify([activeProjectDir, activeScene?.scene_id, selectedEntity.entity_id, selectedEntity.components.logic.graph_ref])
+    : null;
+  const [loadedReference, setLoadedReference] = useState<string | null>(null);
   const [graph, setGraphState] = useState<NodeGraph>(() => cloneGraph(EMPTY_GRAPH));
   const currentGraphRef = useRef(graph);
   currentGraphRef.current = graph;
@@ -2291,9 +2465,14 @@ export default function NodeGraphEditor() {
    */
   const setGraph = useCallback(
     (updater: NodeGraph | ((current: NodeGraph) => NodeGraph), label = "Editar grafo", coalesceKey?: string) => {
+      if (fixedRound) return false;
       const previous = currentGraphRef.current;
       const next = typeof updater === "function" ? updater(previous) : updater;
-      if (next === previous) return;
+      if (next === previous) return false;
+      if (changesReadOnlyReference(previous, next)) {
+        logMessage("warn", "A referência importada e suas conexões são somente leitura.");
+        return false;
+      }
       const now = Date.now();
       const last = lastHistoryKeyRef.current;
       if (!(coalesceKey && last?.key === coalesceKey && now - last.at < 1500)) {
@@ -2303,16 +2482,19 @@ export default function NodeGraphEditor() {
       lastHistoryKeyRef.current = coalesceKey ? { key: coalesceKey, at: now } : null;
       currentGraphRef.current = next;
       setGraphState(next);
+      return true;
     },
-    []
+    [fixedRound, logMessage]
   );
   /** Alteracao transitoria (arrasto em andamento): o passo de historico e gravado no fim. */
   const setGraphTransient = useCallback((updater: (current: NodeGraph) => NodeGraph) => {
+    if (fixedRound) return;
     const next = updater(currentGraphRef.current);
     currentGraphRef.current = next;
     setGraphState(next);
-  }, []);
+  }, [fixedRound]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectionKey = logicSelectionKey(activeProjectDir, activeScenePath, selectedEntityId);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [dragging, setDragging] = useState<{
     nodeIds: string[];
@@ -2342,9 +2524,13 @@ export default function NodeGraphEditor() {
   const [paletteSearch, setPaletteSearch] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [view, setView] = useState<NodeGraphView>({ x: 0, y: 0, zoom: 1 });
+  const fittedRule = useRef<{ bounds: GraphBounds; view: NodeGraphView } | null>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  const [legendOpen, setLegendOpen] = useState(true);
   const [paletteOpen, setPaletteOpen] = useState(() => window.innerWidth >= 1100);
-  const [contextOpen, setContextOpen] = useState(() => window.innerWidth >= 1440);
+  const [contextRequested, setContextOpen] = useState(() => window.innerWidth >= 1440);
+  const contextOpen = !fixedRound && contextRequested;
+  const eventComposerRef = useRef<HTMLDetailsElement>(null);
   // PLAT07: explicit choice is remembered; without one, large graphs show the map.
   const [minimapPreference, setMinimapPreferenceState] = useState<boolean | null>(readMinimapPreference);
   // Auto-open only when the canvas has room; an explicit (remembered) choice always wins.
@@ -2393,10 +2579,12 @@ export default function NodeGraphEditor() {
     if (hydratedEntityIdRef.current !== null && hydratedEntityIdRef.current !== entityId) {
       pendingCommitRef.current?.();
     }
-    const resetFromGraph = (nextGraph: NodeGraph) => {
+    const resetFromGraph = (parsed: NodeGraph | null) => {
       if (cancelled) {
         return;
       }
+      setLoadedReference(parsed ? referenceKey : null);
+      const nextGraph = parsed ?? cloneGraph(EMPTY_GRAPH);
       // A scene change (e.g. another panel's autosave) re-runs this hydration, possibly
       // asynchronously. It must not overwrite local edits of the same entity that the
       // debounced autosave has not persisted yet.
@@ -2451,8 +2639,8 @@ export default function NodeGraphEditor() {
       lastPersistedGraphRef.current = serializeNodeGraph(nextGraph);
     };
     const entityGraph = selectedEntity?.components.logic?.graph;
-    const parsedGraph = deserializeNodeGraph(entityGraph);
-    if (parsedGraph.nodes.length > 0 || !selectedEntity?.components.logic?.graph_ref) {
+    const parsedGraph = tryDeserializeNodeGraph(entityGraph);
+    if (parsedGraph || !selectedEntity?.components.logic?.graph_ref) {
       resetFromGraph(parsedGraph);
       return () => {
         cancelled = true;
@@ -2475,7 +2663,7 @@ export default function NodeGraphEditor() {
         const resolvedEntity = resolvedScene?.entities.find(
           (entity) => entity.entity_id === selectedEntity.entity_id
         );
-        const hydrated = deserializeNodeGraph(resolvedEntity?.components.logic?.graph);
+        const hydrated = tryDeserializeNodeGraph(resolvedEntity?.components.logic?.graph);
         resetFromGraph(hydrated);
       } catch {
         resetFromGraph(parsedGraph);
@@ -2484,7 +2672,7 @@ export default function NodeGraphEditor() {
     return () => {
       cancelled = true;
     };
-  }, [activeProjectDir, activeSceneSource, selectedEntity]);
+  }, [activeProjectDir, activeSceneSource, referenceKey, selectedEntity]);
 
   useEffect(() => {
     let previous = { width: 0, height: 0 };
@@ -2495,7 +2683,11 @@ export default function NodeGraphEditor() {
       if (previous.width > 0 && previous.height > 0) {
         const dx = (next.width - previous.width) / 2;
         const dy = (next.height - previous.height) / 2;
-        setView((current) => ({ ...current, x: current.x + dx, y: current.y + dy }));
+        const fit = fittedRule.current;
+        const resized = fit && { bounds: fit.bounds, view: fittedRuleView(fit.bounds, next.width, next.height) };
+        fittedRule.current = resized;
+        setView(current => fit && resized && current === fit.view ? resized.view
+          : { ...current, x: current.x + dx, y: current.y + dy });
       }
       previous = next;
       setCanvasSize(next);
@@ -2526,6 +2718,7 @@ export default function NodeGraphEditor() {
           (element.tagName === "INPUT" ||
             element.tagName === "TEXTAREA" ||
             element.tagName === "SELECT" ||
+            element.closest("button, summary") ||
             element.isContentEditable)
       );
     };
@@ -2631,13 +2824,44 @@ export default function NodeGraphEditor() {
     [cardMetrics]
   );
 
+  // ── Organizar visualmente (so posicoes) ─────────────────────────────────────
+  const fitViewTo = useCallback((nodes: GraphNode[]) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const width = rect?.width || canvasSize.width;
+    const height = rect?.height || canvasSize.height;
+    if (!nodes.length || !width || !height) return;
+    const minX = Math.min(...nodes.map((node) => node.x));
+    const minY = Math.min(...nodes.map((node) => node.y));
+    const maxX = Math.max(...nodes.map((node) => node.x + nodeSizeOf(node).width));
+    const maxY = Math.max(...nodes.map((node) => node.y + nodeSizeOf(node).height));
+    const bounds = { minX, minY, maxX, maxY };
+    const fitted = fittedRuleView(bounds, width, height);
+    fittedRule.current = { bounds, view: fitted };
+    setView(fitted);
+  }, [canvasSize.height, canvasSize.width, nodeSizeOf]);
+
+  const fitRule = useCallback((id: string, revealed: readonly string[] = []) => {
+    const component = new Set([id]);
+    const adjacent = new Map<string, string[]>();
+    for (const { fromNode, toNode } of graph.edges) {
+      if (!adjacent.has(fromNode)) adjacent.set(fromNode, []);
+      if (!adjacent.has(toNode)) adjacent.set(toNode, []);
+      adjacent.get(fromNode)!.push(toNode);
+      adjacent.get(toNode)!.push(fromNode);
+    }
+    for (const id of component) for (const other of adjacent.get(id) ?? []) component.add(other);
+    fitViewTo(graph.nodes.filter(node => component.has(node.id) && (!hiddenNodeIdsRef.current.has(node.id) || revealed.includes(node.id))));
+  }, [fitViewTo, graph]);
+
   useEffect(() => {
-    if (!initialFocusPendingRef.current || !graph.nodes.length || !canvasSize.width || !canvasSize.height) return;
-    const first = graph.nodes.find((node) => EVENT_NODE_TYPES.includes(node.type)) ?? graph.nodes[0];
+    if (!initialFocusPendingRef.current || graph !== currentGraphRef.current || !graph.nodes.length || !canvasSize.width || !canvasSize.height) return;
+    const remembered = useCodeFocusStore.getState().graphNode;
+    const previous = remembered?.key === selectionKey ? graph.nodes.find((node) => node.id === remembered.nodeId) : null;
+    const first = previous ?? graph.nodes.find((node) => EVENT_NODE_TYPES.includes(node.type)) ?? graph.nodes[0];
     initialFocusPendingRef.current = false;
     setSelectedId(first.id);
-    setView(getNodeEditingView({ ...nodeSizeOf(first), x: first.x, y: first.y }, canvasSize));
-  }, [canvasSize, graph.nodes, nodeSizeOf]);
+    fitRule(first.id);
+  }, [canvasSize, fitRule, graph, selectionKey]);
 
   const onCardMeasure = useCallback((nodeId: string, metrics: NodeCardMetrics) => {
     setCardMetrics((current) => {
@@ -2666,7 +2890,7 @@ export default function NodeGraphEditor() {
     }
     e.stopPropagation();
     const target = e.target as HTMLElement;
-    if (target.classList.contains("cursor-crosshair") || target.closest("input, select, button, textarea")) return;
+    if (target.classList.contains("cursor-crosshair") || target.closest("input, select, button:not([data-node-heading]), textarea")) return;
     let nextSelection: Set<string>;
     if (e.shiftKey || e.ctrlKey || e.metaKey) {
       nextSelection = new Set(selectedIds);
@@ -2732,7 +2956,7 @@ export default function NodeGraphEditor() {
       return false;
     }
     const edge: NodeEdge = { id: newEdgeId(), fromNode, fromPort, toNode, toPort };
-    setGraph((g) => ({ ...g, edges: [...g.edges, edge] }), "Conectar");
+    if (!setGraph((g) => ({ ...g, edges: [...g.edges, edge] }), "Conectar")) return false;
     logMessage("info", `Conexão criada: ${edge.fromNode}:${edge.fromPort} → ${edge.toNode}:${edge.toPort}`);
     return true;
   }, [logMessage, setGraph]);
@@ -2833,7 +3057,54 @@ export default function NodeGraphEditor() {
     setSnapTarget(null);
   }, [connectPorts, pendingEdge]);
 
+  const schedule = useMemo(() => sequenceSteps(graph), [graph]);
+  const selectedSteps = selectedId ? schedule.get(selectedId) ?? [] : [];
+  const names = useMemo(() => new Map(activeScene?.entities.map(entity => [entity.entity_id, getEntityDisplayName(entity)])), [activeScene?.entities]);
+  const usedPorts = useMemo(() => {
+    const ports = new Map<string, Set<string>>();
+    for (const edge of graph.edges) {
+      const used = ports.get(edge.fromNode) ?? new Set<string>();
+      used.add(edge.fromPort);
+      ports.set(edge.fromNode, used);
+    }
+    return ports;
+  }, [graph.edges]);
+  useEffect(() => {
+    if (selectedId && schedule.has(selectedId) && eventComposerRef.current) eventComposerRef.current.open = true;
+  }, [selectedId, schedule]);
+  const nudgeNodes = (nodeId: string, dx: number, dy: number) => {
+    if (dragging || pendingEdge || referencePending) return;
+    const ids = selectedIds.has(nodeId) ? selectedIds : new Set([nodeId]);
+    const moved = setGraph(current => ({
+      ...current,
+      nodes: current.nodes.map(item => ids.has(item.id)
+        ? { ...item, x: item.x + dx, y: item.y + dy } : item),
+    }), ids.size === 1 ? "Mover nó" : "Mover nós", "nudge:" + JSON.stringify([...ids]));
+    if (moved) {
+      setSelectedId(nodeId);
+      setSelectedIds(ids);
+    }
+  };
+
+  const selectStep = (id: string) => {
+    setSelectedId(id);
+    setSelectedIds(new Set([id]));
+    const node = graph.nodes.find(item => item.id === id);
+    if (!node) return;
+    const group = graph.groups?.find(item => item.collapsed && item.nodeIds.includes(id));
+    if (group) setGraph(current => ({ ...current, groups: current.groups?.map(item => item.id === group.id ? { ...item, collapsed: false } : item) }), "Revelar grupo");
+    const size = nodeSizeOf(node);
+    const left = view.x + node.x * view.zoom;
+    const top = view.y + node.y * view.zoom;
+    if (left < 0 || top < 48 || left + size.width * view.zoom > canvasSize.width || top + size.height * view.zoom > canvasSize.height - 32) {
+      fitRule(id, group?.nodeIds);
+    }
+  };
   const selectedNode = graph.nodes.find((node) => node.id === selectedId) ?? null;
+  useEffect(() => {
+    if (!selectedId || !selectedEntityId || hydratedEntityIdRef.current !== selectedEntityId || graph !== currentGraphRef.current) return;
+    if (selectedNode?.id === selectedId) useCodeFocusStore.getState().setGraphNode(selectionKey, selectedId);
+  }, [graph, selectedEntityId, selectedId, selectionKey, selectedNode?.id]);
   const selectedEntitySourceRefs = useMemo(
     () => resolveEntitySourceRefs(selectedEntity),
     [selectedEntity]
@@ -2869,11 +3140,14 @@ export default function NodeGraphEditor() {
 
   const quickActionContext = useMemo<QuickActionContext>(() => {
     const selectedEntityIdValue = selectedEntity?.entity_id ?? null;
+    const others = activeScene?.entities.filter(entity => entity.entity_id !== selectedEntityIdValue);
+    const counterpart = others?.find(entity => entity.components.collision)
+      ?? others?.find(entity => entity.components.sprite)
+      ?? others?.find(entity => !entity.components.camera && !entity.components.hud && !entity.components.tilemap);
     return {
       selectedEntityId: selectedEntityIdValue,
       selectedEntityLabel: selectedEntity ? getEntityDisplayName(selectedEntity) : null,
-      otherEntityId:
-        activeScene?.entities.find((entity) => entity.entity_id !== selectedEntityIdValue)?.entity_id ?? null,
+      otherEntityId: counterpart?.entity_id ?? null,
       visualCameraId: selectedEntity?.components.camera?.visual ? selectedEntity.entity_id
         : activeScene?.entities.find(e => e.components.camera?.visual?.active)?.entity_id,
       target: activeTarget,
@@ -2981,7 +3255,26 @@ export default function NodeGraphEditor() {
   ]);
 
   // ── Add node from palette ──────────────────────────────────────────────────
+  const catalogId = useId();
+  const referencePending = referenceKey !== null && loadedReference !== referenceKey;
+  const composerBlock = fixedRound ? "O compilador usa a sequência de combate da receita SMS."
+    : activeTarget !== "megadrive" ? "O Compositor de eventos está disponível no Mega Drive."
+    : isRecoveredRegionGraph(graph) ? "O Compositor exige um comportamento autoral."
+    : referencePending ? "Aguarde a abertura da referência importada." : null;
+  const insertionBlock = useCallback((type: NodeType) => {
+    if (fixedRound) return "A inserção de nós depende de geração de código para a receita SMS. Edite os parâmetros já ligados ao round.";
+    if (referencePending) return "Abra a referência importada antes de adicionar nós.";
+    return nodeTranslationReason(activeTarget, type) ?? (!selectedEntity ? "Selecione uma entidade para editar." : null);
+  }, [activeTarget, fixedRound, referencePending, selectedEntity]);
+  const templateBlock = useCallback((nodes: GraphNode[]) => {
+    for (const node of nodes) {
+      const reason = insertionBlock(node.type);
+      if (reason) return reason;
+    }
+    return null;
+  }, [insertionBlock]);
   const addNode = useCallback((type: NodeType) => {
+    if (insertionBlock(type)) return;
     const current = currentGraphRef.current;
     const node = makeNode(type, 0, 0);
     const size = nodeSizeOf(node);
@@ -2992,11 +3285,12 @@ export default function NodeGraphEditor() {
     setSelectedIds(new Set([node.id]));
     setView(getNodeEditingView({ ...size, x: node.x, y: node.y }, canvasSize));
     logMessage("info", `No adicionado: ${getNodeDisplayName(type)}`);
-  }, [canvasSize, logMessage, nodeSizeOf, setGraph, view]);
+  }, [canvasSize, insertionBlock, logMessage, nodeSizeOf, setGraph, view]);
 
   const applyQuickActionTemplate = useCallback((template: QuickActionTemplate) => {
     const nextGraph = template.buildGraph(quickActionContext);
-    setGraph(nextGraph);
+    if (currentGraphRef.current.nodes.length || templateBlock(nextGraph.nodes)) return;
+    setGraph({ ...currentGraphRef.current, ...nextGraph });
     setSelectedId(nextGraph.nodes[0]?.id ?? null);
     setDragging(null);
     setPendingEdge(null);
@@ -3014,9 +3308,10 @@ export default function NodeGraphEditor() {
       ? ` para ${quickActionContext.selectedEntityLabel}`
       : "";
     logMessage("info", `Fluxo guiado aplicado: ${template.title}${contextSuffix}`);
-  }, [logMessage, quickActionContext]);
+  }, [logMessage, quickActionContext, setGraph, templateBlock]);
   const appendQuickActionTemplate = useCallback((template: QuickActionTemplate) => {
     const quickGraph = template.buildGraph(quickActionContext);
+    if (templateBlock(quickGraph.nodes)) return;
     const result = appendQuickActionGraph(graph, quickGraph);
     const firstNewNodeId = result.appendedNodeIds[0] ?? quickGraph.nodes[0]?.id ?? null;
     const firstNewNode =
@@ -3059,7 +3354,7 @@ export default function NodeGraphEditor() {
       "info",
       `[NodeGraph] Bloco guiado anexado: ${template.title}${contextSuffix}. Use 'Encadear exec (layout)' ou conecte manualmente se quiser ligar o fluxo novo ao existente.`
     );
-  }, [canvasSize.height, canvasSize.width, graph, logMessage, quickActionContext]);
+  }, [canvasSize.height, canvasSize.width, graph, logMessage, quickActionContext, setGraph, templateBlock]);
 
   const appendCommandTransition = useCallback((command: SpriteCommandBinding) => {
     if (!selectedEntity) {
@@ -3070,6 +3365,7 @@ export default function NodeGraphEditor() {
       selectedEntity.entity_id,
       command.button_profile || "megadrive"
     );
+    if (templateBlock(commandGraph.nodes)) return;
     const result = appendQuickActionGraph(graph, commandGraph);
     const firstNewNodeId = result.appendedNodeIds[0] ?? commandGraph.nodes[0]?.id ?? null;
     setGraph(result.graph);
@@ -3094,9 +3390,17 @@ export default function NodeGraphEditor() {
       "info",
       `[NodeGraph] command.dat anexado como transicao visual: ${command.display_name || command.id}.`
     );
-  }, [graph, logMessage, selectedEntity]);
+  }, [graph, logMessage, selectedEntity, setGraph, templateBlock]);
 
+  const patternBlock = useCallback((template: SgdkPatternTemplate) => {
+    for (const node of template.nodes_generated) {
+      const reason = insertionBlock(coercePatternNodeType(node.node_type));
+      if (reason) return reason;
+    }
+    return null;
+  }, [insertionBlock]);
   const appendSgdkPatternTemplate = useCallback((template: SgdkPatternTemplate) => {
+    if (patternBlock(template)) return;
     const baseBounds = getNodeGraphBounds(graph);
     const startX = baseBounds ? baseBounds.maxX + 260 : 180;
     const startY = baseBounds ? baseBounds.minY : 160;
@@ -3137,7 +3441,7 @@ export default function NodeGraphEditor() {
       limitation: "Template rastreavel; revise contratos e build real antes de tratar como evidencia.",
     });
     logMessage("warn", `[NodeGraph] Template SGDK experimental inserido: ${template.title}. Revise contratos runtime antes do build.`);
-  }, [graph, logMessage]);
+  }, [graph, logMessage, patternBlock, setGraph]);
 
   const applyExecChainFromLayout = useCallback(() => {
     setGraph((current) => {
@@ -3169,7 +3473,7 @@ export default function NodeGraphEditor() {
       }
       const doomed = selectedIds.size > 0 ? selectedIds : selectedId ? new Set([selectedId]) : null;
       if ((e.key === "Delete" || e.key === "Backspace") && doomed) {
-        setGraph(
+        const removed = setGraph(
           (g) => ({
             ...g,
             nodes: g.nodes.filter((n) => !doomed.has(n.id)),
@@ -3180,6 +3484,7 @@ export default function NodeGraphEditor() {
           }),
           doomed.size > 1 ? `Apagar ${doomed.size} nos` : "Apagar no"
         );
+        if (!removed) return;
         setSelectedId(null);
         setSelectedIds(new Set());
       }
@@ -3258,6 +3563,7 @@ export default function NodeGraphEditor() {
 
   // ── Desfazer / refazer ──────────────────────────────────────────────────────
   const undoGraph = useCallback(() => {
+    if (useEditorStore.getState().projectSourceKind === "sms_fighter") { useEditorStore.getState().undo(); return; }
     const result = undoGraphHistory(historyRef.current, currentGraphRef.current);
     if (!result) {
       logMessage("info", "[NodeGraph] Nada para desfazer.");
@@ -3271,6 +3577,7 @@ export default function NodeGraphEditor() {
     logMessage("info", `[NodeGraph] Desfeito: ${result.label}.`);
   }, [logMessage]);
   const redoGraph = useCallback(() => {
+    if (useEditorStore.getState().projectSourceKind === "sms_fighter") { useEditorStore.getState().redo(); return; }
     const result = redoGraphHistory(historyRef.current, currentGraphRef.current);
     if (!result) {
       logMessage("info", "[NodeGraph] Nada para refazer.");
@@ -3284,20 +3591,6 @@ export default function NodeGraphEditor() {
     logMessage("info", `[NodeGraph] Refeito: ${result.label}.`);
   }, [logMessage]);
   useEffect(() => registerGraphHistoryHandler({ undo: undoGraph, redo: redoGraph }), [redoGraph, undoGraph]);
-
-  // ── Organizar visualmente (so posicoes) ─────────────────────────────────────
-  const fitViewTo = useCallback((nodes: GraphNode[]) => {
-    const rect = canvasRef.current?.getBoundingClientRect();
-    const width = rect?.width || canvasSize.width;
-    const height = rect?.height || canvasSize.height;
-    if (!nodes.length || !width || !height) return;
-    const minX = Math.min(...nodes.map((node) => node.x));
-    const minY = Math.min(...nodes.map((node) => node.y));
-    const maxX = Math.max(...nodes.map((node) => node.x + nodeSizeOf(node).width));
-    const maxY = Math.max(...nodes.map((node) => node.y + nodeSizeOf(node).height));
-    const zoom = clampNodeGraphZoom(Math.min(1, (width - 2 * FOCUS_PADDING) / (maxX - minX), (height - 2 * FOCUS_PADDING - 48) / (maxY - minY)));
-    setView({ zoom, x: FOCUS_PADDING - minX * zoom, y: FOCUS_PADDING + 48 - minY * zoom });
-  }, [canvasSize.height, canvasSize.width, nodeSizeOf]);
 
   const organizeGraph = useCallback((scope: "all" | "selection") => {
     const current = currentGraphRef.current;
@@ -3639,13 +3932,24 @@ export default function NodeGraphEditor() {
     );
   }, [setGraph]);
   const onParamChange = useCallback((nodeId: string, key: string, value: string | number) => {
+    if (fixedRound) {
+      const field = key === "value" ? smsRoundField(nodeId) : undefined;
+      if (field) {
+        useEditorStore.getState().editSmsRoundProfile({ [field]: Number(value) });
+        return;
+      }
+      if (selectedEntity && nodeId === selectedEntity.entity_id + "_start" && key === "x" && Number.isFinite(Number(value))) {
+        updateEntity(selectedEntity.entity_id, { transform: { x: Number(value) - 32, y: 0 } });
+      }
+      return;
+    }
     const owner = needsManualConversion(graph, nodeId, manualAck);
     if (owner) {
       setPendingManualEdit({ nodeId, key, value, instanceId: owner.id, label: owner.label });
       return;
     }
     applyParamChange(nodeId, key, value);
-  }, [applyParamChange, graph, manualAck]);
+  }, [applyParamChange, graph, manualAck, fixedRound, selectedEntity, updateEntity]);
 
   const focusFirstDisconnectedNode = useCallback(() => {
     const firstDisconnectedNode = graphSummary.disconnectedNodeIds[0];
@@ -3675,6 +3979,7 @@ export default function NodeGraphEditor() {
     logMessage("info", "No de entrada adicionado para orientar o fluxo atual.");
   }, [graph.nodes, graphSummary.entryNodeIds.length, logMessage, selectedNode]);
 
+  const visibleRoles = new Set(graph.nodes.filter(node => !hiddenNodeIds.has(node.id)).map(graphRole));
   const searchLower = paletteSearch.trim().toLowerCase();
   const filteredGroups = searchLower
     ? NODE_PALETTE_GROUPS.map((g) => ({
@@ -3714,6 +4019,7 @@ export default function NodeGraphEditor() {
             </span>
             <input
               type="search"
+              aria-label="Buscar nó no catálogo"
               placeholder="Buscar nó..."
               value={paletteSearch}
               onChange={(e) => setPaletteSearch(e.target.value)}
@@ -3737,55 +4043,67 @@ export default function NodeGraphEditor() {
                   <span>{group.label}</span>
                 </button>
                 {!isCollapsed &&
-                  group.types.map((type) => (
-                    <button
-                      key={type}
-                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-[#a6adc8] transition-colors hover:bg-[#313244] hover:text-[#cdd6f4] disabled:cursor-not-allowed disabled:opacity-40"
-                      onClick={() => addNode(type)}
-                      data-testid={`nodegraph-add-${type}`}
-                      disabled={!selectedEntity || type === "camera_bounds"}
-                      title={`${getNodeCategory(type).label}: ${getNodeCatalogEntry(type).description}`}
-                    >
-                      <span className="opacity-80" style={{ color: getNodeCategory(type).color }}>
-                        <Icon name={getNodeCatalogEntry(type).icon} size={13} />
-                      </span>
-                      <span className="min-w-0 truncate">{getNodeDisplayName(type)}</span>
-                    </button>
-                  ))}
+                  group.types.map((type) => {
+                    const reason = insertionBlock(type);
+                    const hint = reason ?? `${getNodeCategory(type).label}: ${getNodeCatalogEntry(type).description}`;
+                    const description = `${catalogId}-reason-${type}`;
+                    return (
+                      <button
+                        key={type}
+                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] text-[#a6adc8] transition-colors hover:bg-[#313244] hover:text-[#cdd6f4] aria-disabled:cursor-not-allowed"
+                        onClick={() => addNode(type)}
+                        data-testid={`nodegraph-add-${type}`}
+                        aria-disabled={!!reason}
+                        aria-describedby={reason ? description : undefined}
+                        title={hint}
+                        data-tool-hint={hint}
+                      >
+                        <span className="opacity-80" style={{ color: getNodeCategory(type).color }}>
+                          <Icon name={getNodeCatalogEntry(type).icon} size={13} />
+                        </span>
+                        <span className="min-w-0 truncate">{getNodeDisplayName(type)}</span>
+                        {reason && <>
+                          <Icon name="lock" size={12} />
+                          <span className="sr-only" id={description}>{reason}</span>
+                        </>}
+                      </button>
+                    );
+                  })}
               </div>
             );
           })}
-          <SgdkPatternTemplateGallery onInsertTemplate={appendSgdkPatternTemplate} />
+          <fieldset disabled={fixedRound} title={fixedRound ? "Modelos do compilador SGDK para Mega Drive" : undefined}><SgdkPatternTemplateGallery onInsertTemplate={appendSgdkPatternTemplate} insertionBlock={patternBlock} /></fieldset>
         </div>
         <div className="mt-auto shrink-0 border-t border-[#313244] p-2">
           <p className="select-none px-1 text-[10px] text-[#45475a]">
-            {selectedEntity ? "Autosave 600ms no LogicComponent.graph" : "Selecione uma entidade para editar"}
+            {fixedRound ? "Parâmetros consumidos pelo SDCC. Os parâmetros de impacto e rolagem valem para todo o round." : selectedEntity ? "Salva automaticamente após 600 ms" : "Selecione uma entidade para editar"}
           </p>
           {selectedEntity?.components.logic?.graph_ref ? (
             <p className="mt-1 select-none px-1 text-[10px] text-[#45475a]">
-              Origem do grafo: {graphOriginLabel === "user_edited_ref" ? "editado no editor" : "importado do graph_ref"}
+              Origem do grafo: {graphOriginLabel === "user_edited_ref" ? "editado no editor" : "importado de arquivo"}
             </p>
           ) : null}
-          <p className="mt-1 select-none px-1 text-[10px] text-[#45475a]">
+          {!fixedRound && <p className="mt-1 select-none px-1 text-[10px] text-[#45475a]">
             Dica: arraste da saída para a entrada para conectar.
-          </p>
+          </p>}
           <p className="select-none px-1 text-[10px] text-[#45475a]">
             Space + drag ou botao do meio = pan.
           </p>
-          <p className="select-none px-1 text-[10px] text-[#45475a]">Del = remover nó</p>
-          {selectedEntity?.components.logic?.graph_ref && graph.nodes.length === 0 ? (
+          {!fixedRound && <p className="select-none px-1 text-[10px] text-[#45475a]">Del = remover nó</p>}
+          {selectedEntity?.components.logic?.graph_ref && referencePending ? (
             <p className="mt-1 px-1 text-[9px] leading-snug text-[#f9e2af]">
-              graph_ref {selectedEntity.components.logic.graph_ref}: grafo indisponivel para hidratacao.
+              Não foi possível abrir {selectedEntity.components.logic.graph_ref}.
             </p>
           ) : null}
         </div>
       </div>
 
       {/* ── Canvas ── */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         data-testid="nodegraph-canvas-shell"
         data-zoom={view.zoom.toFixed(3)}
-        className={`relative flex-1 overflow-hidden ${panning ? "cursor-grabbing" : spacePressed ? "cursor-grab" : "cursor-default"}`}
+        className={`relative flex-1 overflow-clip ${panning ? "cursor-grabbing" : spacePressed ? "cursor-grab" : "cursor-default"}`}
         style={{
           ...dotGridStyle,
         }}
@@ -3812,18 +4130,32 @@ export default function NodeGraphEditor() {
             style={{ maxWidth: `calc(100% - ${selectedEntity && contextOpen ? 304 : 16}px)` }}
             onMouseDown={(event) => event.stopPropagation()}
           >
-            <GraphScopeChip entityId={selectedEntity.entity_id} hydrated={graph.nodes.length > 0 || !selectedEntity.components.logic?.graph_ref} />
-            <button type="button" aria-expanded={paletteOpen} onClick={() => { setPaletteOpen((open) => !open); if (window.innerWidth < 1100) setContextOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Nós</button>
-            <button type="button" aria-expanded={contextOpen} data-testid="nodegraph-toggle-context" onClick={() => { setContextOpen((open) => !open); if (window.innerWidth < 1100) setPaletteOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Comportamentos</button>
-            <button type="button" data-testid="nodegraph-undo" onClick={undoGraph} disabled={history.past.length === 0}
+            <GraphScopeChip entityId={selectedEntity.entity_id} hydrated={!referencePending} />
+            <button type="button" aria-expanded={paletteOpen} onClick={() => { setPaletteOpen((open) => !open); if (window.innerWidth < 1100) setContextOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Catálogo de nós</button>
+            <button type="button" aria-expanded={contextOpen} data-testid="nodegraph-toggle-context" disabled={fixedRound} title={fixedRound ? "O round possui comportamento fixo." : undefined} onClick={() => { setContextOpen((open) => !open); if (window.innerWidth < 1100) setPaletteOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Comportamentos</button>
+            <button type="button" data-testid="nodegraph-open-composer" aria-disabled={!!composerBlock}
+              title={composerBlock ?? undefined} data-tool-hint={composerBlock ?? undefined}
+              className="rounded px-2 py-1 text-[#cdd6f4] aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
+                onClick={() => {
+                  if (composerBlock) return;
+                  if (window.innerWidth < 1100) setPaletteOpen(false);
+                  requestAnimationFrame(() => {
+                    const panel = eventComposerRef.current;
+                    if (!panel) return;
+                    panel.open = true;
+                    panel.querySelector("summary")?.focus();
+                    panel.scrollIntoView?.({ block: "nearest" });
+                  });
+                }}>Compositor</button>
+            <button type="button" data-testid="nodegraph-undo" aria-label="Desfazer" data-tool-hint="Desfazer no grafo (Ctrl+Z)" onClick={undoGraph} disabled={fixedRound ? !roundUndo : history.past.length === 0}
               title={history.past.length ? `Desfazer: ${history.past[history.past.length - 1].label} (Ctrl+Z)` : "Nada para desfazer"}
               className="flex items-center gap-1 rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
-              <Icon name="undo" size={14} /> Desfazer
+              <Icon name="undo" size={16} /><span className="sr-only">Desfazer</span>
             </button>
-            <button type="button" data-testid="nodegraph-redo" onClick={redoGraph} disabled={history.future.length === 0}
+            <button type="button" data-testid="nodegraph-redo" aria-label="Refazer" data-tool-hint="Refazer no grafo (Ctrl+Y)" onClick={redoGraph} disabled={fixedRound ? !roundRedo : history.future.length === 0}
               title={history.future.length ? `Refazer: ${history.future[0].label} (Ctrl+Y)` : "Nada para refazer"}
               className="flex items-center gap-1 rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
-              <Icon name="redo" size={14} /> Refazer
+              <Icon name="redo" size={16} /><span className="sr-only">Refazer</span>
             </button>
             <button type="button" data-testid="nodegraph-fit-view" onClick={() => fitViewTo(graph.nodes.filter((node) => !hiddenNodeIds.has(node.id)))} disabled={graph.nodes.length === 0}
               title="Mostra o grafo inteiro. Escolha um nó para voltar à escala de edição."
@@ -3831,18 +4163,18 @@ export default function NodeGraphEditor() {
             <button type="button" aria-expanded={minimapOpen} aria-pressed={minimapOpen} data-testid="nodegraph-toggle-minimap" onClick={() => setMinimapOpen((open) => !open)}
               title={minimapOpen ? "Recolher o minimapa (preferência lembrada)" : "Mostrar o minimapa do grafo (preferência lembrada)"}
               className={`rounded px-2 py-1 hover:bg-[#313244] ${minimapOpen ? "bg-[#313244] text-[#89b4fa]" : "text-[#cdd6f4]"}`}>Minimapa</button>
+            <button type="button" data-testid="nodegraph-organize-all" onClick={() => organizeGraph("all")} disabled={fixedRound || graph.nodes.length === 0}
+              aria-label="Organizar tudo" data-tool-hint="Organizar o grafo pelas conexões" title="Organizar visualmente: so muda posicoes, segue as conexoes e nunca cria ou remove ligacoes. Nos fixados ficam parados."
+              className="flex items-center gap-1 rounded border border-[#89b4fa]/40 bg-[#89b4fa]/10 px-2 py-1 font-semibold text-[#89b4fa] hover:bg-[#89b4fa]/20 disabled:opacity-40">
+              <Icon name="organize" size={14} /> <span className="sr-only">Organizar tudo</span>
+            </button>
             <button type="button" data-testid="nodegraph-more-actions" popoverTarget="nodegraph-visual-tools" className="rounded border border-[#45475a] px-2 py-1 text-[#cdd6f4]">Mais ações</button>
             <div id="nodegraph-visual-tools" data-testid="nodegraph-visual-tools" popover="auto"
               className="fixed left-4 top-24 m-0 max-h-[calc(100vh-120px)] w-[min(480px,calc(100vw-32px))] overflow-y-auto rounded-lg border border-[#313244] bg-[var(--rds-surface-panel)] p-3 text-xs text-[var(--rds-text-primary)] shadow-xl"
-              onClick={(event) => { if ((event.target as Element).closest("button")) event.currentTarget.hidePopover?.(); }}
+              onClick={(event) => { if ((event.target as Element).closest("button:not([data-nudge])")) event.currentTarget.hidePopover?.(); }}
               onWheel={(event) => event.stopPropagation()}>
             <div className="flex flex-wrap items-center gap-2 [&>button]:min-h-8">
-            <button type="button" data-testid="nodegraph-organize-all" onClick={() => organizeGraph("all")} disabled={graph.nodes.length === 0}
-              title="Organizar visualmente: so muda posicoes, segue as conexoes e nunca cria ou remove ligacoes. Nos fixados ficam parados."
-              className="flex items-center gap-1 rounded border border-[#89b4fa]/40 bg-[#89b4fa]/10 px-2 py-1 font-semibold text-[#89b4fa] hover:bg-[#89b4fa]/20 disabled:opacity-40">
-              <Icon name="organize" size={14} /> Organizar tudo
-            </button>
-            <button type="button" data-testid="nodegraph-organize-selection" onClick={() => organizeGraph("selection")} disabled={selectionIds.length === 0}
+            <button type="button" data-testid="nodegraph-organize-selection" onClick={() => organizeGraph("selection")} disabled={fixedRound || selectionIds.length === 0}
               title="Organiza so os nos selecionados; o resto nao se move."
               className="rounded border border-[#89b4fa]/40 px-2 py-1 text-[#89b4fa] hover:bg-[#89b4fa]/20 disabled:opacity-40">
               Organizar selecao
@@ -3852,17 +4184,31 @@ export default function NodeGraphEditor() {
               className="rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
               Selecionar comportamento
             </button>
-            <button type="button" data-testid="nodegraph-pin-selection" onClick={togglePinSelection} disabled={selectionIds.length === 0}
+            <button type="button" data-testid="nodegraph-pin-selection" onClick={togglePinSelection} disabled={fixedRound || selectionIds.length === 0}
               title="Fixar: Organizar nao move estes nos."
               className="flex items-center gap-1 rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
               <Icon name="pin" size={13} />
               {selectionIds.length > 0 && selectionIds.every((id) => graph.nodes.find((node) => node.id === id)?.pinned) ? "Soltar" : "Fixar"}
             </button>
-            <button type="button" data-testid="nodegraph-group-selection" onClick={groupSelection} disabled={selectionIds.length === 0}
+            <button type="button" data-testid="nodegraph-group-selection" onClick={groupSelection} disabled={fixedRound || selectionIds.length === 0}
               title="Cria um grupo nomeavel com a selecao (so visual)."
               className="flex items-center gap-1 rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
               <Icon name="group" size={13} /> Agrupar
             </button>
+            {selectedNode && !fixedRound && !referencePending && (
+              <div role="group" aria-label="Mover seleção no grafo" className="flex flex-wrap items-center gap-1">
+                <span role="status" className="text-xs">X {selectedNode.x} · Y {selectedNode.y}</span>
+                {([["esquerda", "←", -1, 0], ["direita", "→", 1, 0], ["cima", "↑", 0, -1], ["baixo", "↓", 0, 1]] as const)
+                  .map(([name, arrow, dx, dy]) => (
+                    <button type="button" key={name} data-nudge data-testid={`nodegraph-move-${name}`}
+                      aria-label={`Mover seleção para ${name}`} data-tool-hint="Mover 1 px ou 8 px com Shift"
+                      className="size-8 rounded border border-[var(--rds-border-default)]"
+                      onClick={event => nudgeNodes(selectedNode.id, dx * (event.shiftKey ? 8 : 1), dy * (event.shiftKey ? 8 : 1))}>
+                      {arrow}
+                    </button>
+                  ))}
+              </div>
+            )}
             <span data-testid="nodegraph-selection-count" className="px-1 text-[10px] text-[#6c7086]">
               {selectionIds.length > 0 ? `${selectionIds.length} selecionado(s)` : "Shift+clique seleciona varios"} · {Math.round(view.zoom * 100)}%
             </span>
@@ -3903,8 +4249,8 @@ export default function NodeGraphEditor() {
         {selectedEntity && (
           <aside
             data-testid="nodegraph-context-rail"
-            hidden={!contextOpen}
-            className={`absolute inset-y-0 right-0 z-20 ${contextOpen ? "flex" : "hidden"} w-72 flex-col overflow-hidden border-l border-[#313244] bg-[#181825]/95 shadow-[-18px_0_40px_rgba(0,0,0,0.24)] backdrop-blur-sm`}
+            hidden={fixedRound || !contextOpen}
+            className={`absolute inset-y-0 right-0 z-20 ${!fixedRound && contextOpen ? "flex" : "hidden"} w-72 flex-col overflow-hidden border-l border-[#313244] bg-[#181825]/95 shadow-[-18px_0_40px_rgba(0,0,0,0.24)] backdrop-blur-sm`}
             onMouseDown={(event) => event.stopPropagation()}
             onWheel={(event) => event.stopPropagation()}
           >
@@ -4051,8 +4397,8 @@ export default function NodeGraphEditor() {
                 className="rounded border border-[#f38ba8]/35 bg-[#f38ba8]/10 px-2 py-1.5 text-[10px] leading-snug text-[#f9e2af]"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#f38ba8]">
-                    Import Gaps
+                  <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#f38ba8]" title="Import Gaps">
+                    Lacunas da importação
                   </p>
                   <span className="font-mono text-[9px] text-[#f9e2af]">
                     {visibleImportGaps.length}/{importGaps.length}
@@ -4060,10 +4406,11 @@ export default function NodeGraphEditor() {
                 </div>
                 <input
                   data-testid="nodegraph-gap-filter"
+                  aria-label="Filtrar lacunas da importação"
                   value={gapFilter}
                   onChange={(event) => setGapFilter(event.target.value)}
                   className="mt-1 w-full rounded border border-[#45475a] bg-[#11111b] px-2 py-1 text-[10px] text-[#cdd6f4] outline-none focus:border-[#f38ba8]"
-                  placeholder="Filtrar gaps..."
+                  placeholder="Filtrar lacunas..."
                 />
                 <ul className="mt-1 max-h-24 space-y-1 overflow-auto">
                   {visibleImportGaps.map((gap) => (
@@ -4462,20 +4809,12 @@ export default function NodeGraphEditor() {
                   Atalhos construtivos
                 </p>
                 <p className="mt-1 text-[#94a3b8]">
-                  Anexe um bloco coerente com o papel atual sem substituir o grafo que ja esta em edicao.
+                  Acrescente um modelo sem substituir os nós atuais.
                 </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {orderedQuickActionTemplates.slice(0, 3).map((template) => (
-                    <button
-                      key={template.id}
-                      type="button"
-                      data-testid={`nodegraph-append-template-${template.id}`}
-                      onClick={() => appendQuickActionTemplate(template)}
-                      className="rounded border border-[#a6e3a1]/40 bg-[#a6e3a1]/10 px-2 py-1 font-semibold text-[#a6e3a1] transition-colors hover:bg-[#a6e3a1]/20"
-                      title={template.summary}
-                    >
-                      + {template.actionLabel}
-                    </button>
+                    <TemplateCard key={template.id} template={template} context={quickActionContext}
+                      block={templateBlock} onInsert={appendQuickActionTemplate} append />
                   ))}
                 </div>
               </div>
@@ -4678,7 +5017,9 @@ export default function NodeGraphEditor() {
               ) + 18 * view.zoom;
               const hovered = hoveredEdgeId === edge.id;
               const active = activeEdgeId === edge.id;
-              const color = active ? "#f9e2af" : PORT_VISUAL_COLORS[kind];
+              const selectedConnection = edge.fromNode === selectedId || edge.toNode === selectedId;
+              const color = active ? "var(--rds-status-warning)"
+                : selectedConnection && kind === "exec" ? "var(--rds-status-success)" : PORT_VISUAL_COLORS[kind];
               return (
                 <g key={edge.id}>
                   <path
@@ -4698,7 +5039,7 @@ export default function NodeGraphEditor() {
                     d={routeEdgePath(a, b, detour)}
                     fill="none"
                     stroke={color}
-                    strokeWidth={hovered || active ? 3 : kind === "data" ? 1.5 : 2}
+                    strokeWidth={hovered || active || selectedConnection ? 3 : kind === "data" ? 1.5 : 2}
                     strokeDasharray={kind === "data" ? "5 4" : undefined}
                     strokeOpacity={hovered || active ? 0.95 : 0.8}
                     style={{ pointerEvents: "stroke" }}
@@ -4815,6 +5156,7 @@ export default function NodeGraphEditor() {
                 const owner = behaviorOwnerOfNode(graph, node.id);
                 return owner ? { label: owner.label, edited: owner.generated[node.id] !== undefined && owner.generated[node.id] !== nodeSignature(node) } : undefined;
               })()}
+              fixedRound={fixedRound}
               screenX={node.x * view.zoom + view.x}
               screenY={node.y * view.zoom + view.y}
               zoom={view.zoom}
@@ -4825,13 +5167,13 @@ export default function NodeGraphEditor() {
               sfx={sceneSfx}
               detailsOpen={openDetails.has(node.id)}
               snapPortKey={snapTarget?.nodeId === node.id ? `in:${snapTarget.portId}` : null}
-              compatiblePortIds={
-                pendingEdge
-                  ? new Set(node.inputs.filter((port) => checkConnection(graph, pendingEdge.fromNode, pendingEdge.fromPort, node.id, port.id).ok).map((port) => port.id))
-                  : null
-              }
-              onMouseDown={(e) => onNodeMouseDown(e, node.id)}
-              onPortMouseDown={(e, portId, isOutput) => onPortMouseDown(e, node.id, portId, isOutput)}
+              title={actionTitle(graph, node, names, schedule.get(node.id) ?? [])}
+              usedOutputs={usedPorts.get(node.id) ?? new Set()}
+              onActivate={() => selectStep(node.id)}
+              onNudge={(dx, dy) => nudgeNodes(node.id, dx, dy)}
+              portChecks={pendingEdge ? new Map(node.inputs.map(port => [port.id, checkConnection(graph, pendingEdge.fromNode, pendingEdge.fromPort, node.id, port.id)])) : null}
+              onMouseDown={(e) => { if (fixedRound) setSelectedId(node.id); else onNodeMouseDown(e, node.id); }}
+              onPortMouseDown={(e, portId, isOutput) => !fixedRound && onPortMouseDown(e, node.id, portId, isOutput)}
               onPortMouseUp={(e, portId, isOutput) => onPortMouseUp(e, node.id, portId, isOutput)}
               onParamChange={onParamChange}
               onToggleDetails={toggleDetails}
@@ -4840,6 +5182,24 @@ export default function NodeGraphEditor() {
           )
         )}
 
+        {selectedEntity && visibleRoles.size > 0 && (
+          <aside aria-label="Legenda dos nós" data-testid="nodegraph-legend"
+            className="absolute bottom-2 left-2 z-10 flex items-center gap-2 overflow-x-auto whitespace-nowrap rounded-lg border border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)] px-2 py-1 text-[11px] text-[var(--rds-text-primary)] shadow-sm"
+            style={{ maxWidth: `max(64px, calc(100% - ${(contextOpen ? 288 : 0) + (minimapOpen ? 200 : 0) + 16}px))` }}
+            onMouseDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
+            <button type="button" aria-expanded={legendOpen} onClick={() => setLegendOpen(open => !open)} className="flex shrink-0 items-center gap-1 font-semibold">
+              <Icon name="layers" size={13} />Legenda
+            </button>
+            {legendOpen && Array.from(visibleRoles, key => {
+              const role = GRAPH_ROLES[key];
+              return <span key={key} className="flex items-center gap-1">
+                <span className="grid h-4 w-4 place-items-center rounded" style={{ backgroundColor: role.color, color: "white" }}>
+                  <Icon name={role.icon} size={12} />
+                </span>{role.label}
+              </span>;
+            })}
+          </aside>
+        )}
         {selectedEntity && graph.nodes.length > 0 && (
           <div
             data-testid="nodegraph-minimap"
@@ -4917,10 +5277,15 @@ export default function NodeGraphEditor() {
         {/* Empty state */}
         {selectedEntity && graph.nodes.length === 0 && (
           <EmptyStateOverlay
+            onAddEvent={() => addNode("event_update")}
             onApplyTemplate={applyQuickActionTemplate}
             selectedEntityLabel={quickActionContext.selectedEntityLabel}
             templates={orderedQuickActionTemplates}
+            context={quickActionContext}
+            block={templateBlock}
+            eventBlock={insertionBlock("event_update")}
             roleHint={importedSemantics?.entity_role?.trim() || null}
+            contextOpen={contextOpen}
           />
         )}
         {!selectedEntity && graph.nodes.length === 0 && (
@@ -4935,6 +5300,63 @@ export default function NodeGraphEditor() {
             Grafo sem conexoes: arraste de uma saida para uma entrada para ligar o fluxo.
           </div>
         )}
+      </div>
+            {selectedEntity && !composerBlock && (
+              <EventSequencePanel key={selectionKey} onOpen={sequence => fitRule(sequence.id)} panelRef={eventComposerRef} graph={graph} palettes={activeScene?.palettes ?? []} selected={selectedNode} selectedSteps={selectedSteps}
+                targets={(activeScene?.entities ?? []).filter((entity) => entity.components.sprite)
+                  .map((entity) => ({ id: entity.entity_id, name: getEntityDisplayName(entity),
+                    animations: Object.keys(entity.components.sprite?.animations ?? {}).sort() }))}
+                onSelectNode={selectStep}
+                onCreate={(trigger, port) => {
+                  if (!canEditGraphNode(trigger)) return;
+                  const node = makeNode("timeline_sequence", trigger.x + 270, trigger.y);
+                  node.id = "resposta_" + Date.now().toString(36) + "_" + node.id;
+                  node.params = { ...node.params, run_mode: "event", slot_0_delay: 0, slot_1_delay: 2, slot_2_delay: 4, slot_3_delay: 6 };
+                  setGraph((current) => current.edges.some((edge) => edge.fromNode === trigger.id && edge.fromPort === port)
+                    ? current : { ...current, nodes: [...current.nodes, node], edges: [...current.edges, makeEdge(trigger, port, node, "exec")] },
+                  "Criar resposta a eventos");
+                  setSelectedId(node.id);
+                  setSelectedIds(new Set([node.id]));
+                }}
+                onParam={(id, key, value) => setGraph((current) => {
+                  const node = current.nodes.find((item) => item.id === id);
+                  if (!node || !canEditGraphNode(node) || node.params[key] === value) return current;
+                  const outputs = node.type !== "timeline_sequence" || node.outputs.some((port) => port.id === "slot_3")
+                    ? node.outputs : clonePorts(NODE_DEFS.timeline_sequence.outputs);
+                  const params = { ...node.params, [key]: value };
+                  if (node.type === "set_animation_state" && key === "target") {
+                    const target = activeScene?.entities.find((entity) => entity.entity_id === value);
+                    const animations = Object.keys(target?.components.sprite?.animations ?? {}).sort();
+                    if (animations.length === 0) return current;
+                    if (!animations.includes(String(params.state))) params.state = animations[0];
+                  }
+                  return { ...current, nodes: current.nodes.map((item) => item.id === id
+                    ? { ...item, outputs, params } : item) };
+                }, "Editar resposta a eventos")}
+                onAddAction={(sequence, slot, type) => {
+                  if (!canEditGraphNode(sequence)) return;
+                  const node = makeNode(type, sequence.x + 265, sequence.y + 170 * slot);
+                  if (type === "palette_swap") {
+                    node.label = "Brilho por paleta";
+                    node.params = { ...node.params, trigger_mode: "flow", target: "self" };
+                  }
+                  if (type === "set_animation_state") {
+                    const state = Object.keys(selectedEntity.components.sprite?.animations ?? {}).sort()[0];
+                    node.label = "Trocar animação";
+                    node.params = { ...node.params, target: state ? selectedEntity.entity_id : "", state: state ?? "" };
+                  }
+                  const port = "slot_" + slot;
+                  node.id = sequence.id + "_" + port + "_" + Date.now().toString(36) + "_" + node.id;
+                  setGraph((current) => {
+                    if (current.edges.some((edge) => edge.fromNode === sequence.id && edge.fromPort === port)) return current;
+                    return { ...current,
+                      nodes: [...current.nodes.map((item) => item.id === sequence.id && !item.outputs.some((output) => output.id === port)
+                        ? { ...item, outputs: clonePorts(NODE_DEFS.timeline_sequence.outputs) } : item), node],
+                      edges: [...current.edges, { ...makeEdge(sequence, port, node, "exec"), id: node.id + "_link" }],
+                    };
+                  }, "Adicionar ação à resposta");
+                }} />
+            )}
       </div>
     </div>
   );

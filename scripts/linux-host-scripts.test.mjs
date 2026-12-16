@@ -26,6 +26,43 @@ function createExecutable(target, body) {
 }
 
 linuxDescribe("Linux host scripts", () => {
+  it("passes the SMS build plan literally through the admitted systemd scope", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "rds-sms-"));
+    try {
+      const work = path.join(dir, "Duelo Aurora");
+      mkdirSync(work);
+      const plan = path.join(dir, "build-plan.bin");
+      const args = ["printf", "%s\\n", "two words", "$HOME", "&&"];
+      writeFileSync(plan, [...args, "", "false", "", "touch", "after-failure", "", ""].join("\0"));
+      const folego = path.join(dir, "folego");
+      createExecutable(folego, `#!/bin/bash
+set -eu
+[[ $1 == session ]]
+if [[ $2 == capacity ]]; then touch "$PROBE/admitted"; exit; fi
+[[ $2 == run && -f $PROBE/admitted ]]
+while [[ $1 != -- ]]; do shift; done
+shift
+exec "$@"
+`);
+      createExecutable(path.join(dir, "systemd-run"), `#!/bin/bash
+set -eu
+if [[ $1 == --help ]]; then echo --expand-environment=BOOL; exit; fi
+[[ " $* " == *" --scope "* && " $* " == *" --expand-environment=no "* ]] || exit 76
+while [[ $1 != bash ]]; do shift; done
+exec "$@"
+`);
+      const result = runBash([path.join(repoRoot, "scripts", "smsforge-build.sh"), dir, work, plan], {
+        PATH: dir + path.delimiter + process.env.PATH, PROBE: dir, FOLEGO_BIN: folego,
+      });
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("two words\n$HOME\n&&\n");
+      expect(result.stdout).toMatch(/\[host\] false \d+s exit=1/);
+      expect(existsSync(path.join(work, "after-failure"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("keeps Linux shell scripts executable", () => {
     expect((statSync(bootstrapScript).mode & 0o111) !== 0).toBe(true);
     expect((statSync(validateScript).mode & 0o111) !== 0).toBe(true);

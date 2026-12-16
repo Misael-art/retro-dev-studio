@@ -346,7 +346,9 @@ describe("NodeGraphEditor helpers", () => {
       ],
     };
 
-    const appended = appendQuickActionGraph(GRAPH_FIXTURE, quickAction, 160);
+    const groups = [{ id: "g", label: "Grupo inicial", nodeIds: ["entry_node", "move_node"] }];
+    const appended = appendQuickActionGraph({ ...GRAPH_FIXTURE, groups }, quickAction, 160);
+    expect(appended.graph.groups).toEqual(groups);
 
     expect(appended.graph.nodes).toHaveLength(5);
     expect(appended.graph.edges).toHaveLength(2);
@@ -936,6 +938,93 @@ describe("NodeGraphEditor", () => {
     container.remove();
   });
 
+  it("UX09 previews the real contact nodes and blocks unsupported models without replacing the graph", async () => {
+    const scene = buildSceneWithGraph(EMPTY_GRAPH, [
+      buildLogicEntity("hero", "Hero", EMPTY_GRAPH),
+      buildLogicEntity("sentinel", "Sentinela", EMPTY_GRAPH),
+    ]);
+    await act(async () => {
+      useEditorStore.setState({ activeScene: scene, activeSceneSource: scene, activeTarget: "sms" });
+      await flush();
+      await flush();
+    });
+    const button = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid='nodegraph-template-${id}']`)!;
+    expect(button("enemy_logic").disabled).toBe(true);
+    expect(button("timer_event").title).toContain("Master System");
+    expect(button("camera_rig").title).toContain("paralaxe");
+    expect(button("player_controller").disabled).toBe(false);
+    expect(container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-open-composer']")?.getAttribute("aria-disabled")).toBe("true");
+    const preview = container.querySelector("[data-testid='nodegraph-preview-enemy_logic']")!;
+    expect(preview.textContent).toContain("hero");
+    expect(preview.textContent).toContain("sentinel");
+    expect(preview.textContent).toContain("Objetos se encostam?");
+    expect(preview.querySelectorAll("li")).toHaveLength(5);
+    await act(async () => { button("enemy_logic").click(); await flush(); });
+    expect(container.querySelectorAll("[data-testid^='node-card-']")).toHaveLength(0);
+    await act(async () => { useEditorStore.setState({ activeTarget: "megadrive" }); await flush(); });
+    expect(button("enemy_logic").disabled).toBe(false);
+    await act(async () => { button("enemy_logic").click(); await flush(); });
+    expect(container.querySelectorAll("[data-testid^='node-card-']")).toHaveLength(5);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 680)); });
+    const raw = useEditorStore.getState().activeScene?.entities[0].components.logic?.graph;
+    const saved = (typeof raw === "string" ? JSON.parse(raw) : raw) as NodeGraph;
+    const id = (type: string) => saved.nodes.find(node => node.type === type)?.id;
+    expect(saved.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fromNode: id("event_update"), toNode: id("condition_overlap") }),
+      expect.objectContaining({ fromNode: id("condition_overlap"), fromPort: "true", toNode: id("action_sound") }),
+    ]));
+    await act(async () => { useEditorStore.setState({ activeTarget: "sms" }); await flush(); });
+    const append = container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-append-template-enemy_logic']");
+    expect(append?.disabled).toBe(true);
+  });
+
+  it("UX10 moves the focused node using arrows and restores its coordinates in one undo", async () => {
+    const search = container.querySelector<HTMLInputElement>('input[placeholder="Buscar nó..."]')!;
+    expect(search.getAttribute("aria-label")).toBe("Buscar nó no catálogo");
+    const heading = container.querySelector<HTMLButtonElement>("[data-testid='node-heading-entry_node']")!;
+    const point = (id: string) => {
+      const { x, y } = container.querySelector<HTMLElement>(`[data-testid='node-card-${id}']`)!.dataset;
+      return [Number(x), Number(y)];
+    };
+    const start = point("entry_node");
+    const other = point("move_node");
+    heading.focus();
+    const send = (key: string, shiftKey = false) => act(() => {
+      heading.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key, shiftKey, cancelable: true }));
+    });
+    send("ArrowRight");
+    send("ArrowUp", true);
+    expect(point("entry_node")).toEqual([start[0] + 1, start[1] - 8]);
+    expect(point("move_node")).toEqual(other);
+    expect(document.activeElement).toBe(heading);
+    act(() => container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-undo']")!.click());
+    expect(point("entry_node")).toEqual(start);
+  });
+
+  it("UX09 preserves imported references on Delete and Backspace while editable nodes remain removable", async () => {
+    const graph: NodeGraph = {
+      nodes: GRAPH_FIXTURE.nodes.slice(0, 2).map((node, i) => i ? node :
+        { ...node, params: { ...node.params, read_only: "true", source_path: "src/player.c" } }),
+      edges: [],
+    };
+    const scene = buildSceneWithGraph(graph);
+    await act(async () => {
+      useEditorStore.setState({ activeScene: scene, activeSceneSource: scene });
+      await flush();
+      await flush();
+    });
+    const heading = (i: number) => container.querySelector<HTMLButtonElement>(`[data-testid='node-heading-${graph.nodes[i].id}']`);
+    for (const i of [0, 1]) {
+      await act(async () => { heading(i)!.click(); await flush(); });
+      expect(heading(i)?.getAttribute("aria-pressed")).toBe("true");
+      for (const key of ["Delete", "Backspace"]) {
+        await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key })); await flush(); });
+        expect(heading(0)).toBeTruthy();
+      }
+    }
+    expect(heading(1)).toBeNull();
+  });
+
   it("renders overview/minimap context and focuses the entry node without mutating saved positions", async () => {
     const canvas = container.querySelector("[data-testid='nodegraph-canvas']") as HTMLDivElement | null;
     if (!canvas) {
@@ -973,6 +1062,43 @@ describe("NodeGraphEditor", () => {
     expect(useEditorStore.getState().activeScene?.entities[0].components.logic?.graph).toBe(
       serializeNodeGraph(GRAPH_FIXTURE)
     );
+  });
+
+  it("keeps the minus sign while typing sprite_move.dy and commits -2 as one undo", async () => {
+    const field = () => container.querySelector("[data-testid='node-param-move_node-dy']") as HTMLInputElement;
+    const set = (value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), value);
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    expect(field().value).toBe("0");
+    const rules = container.querySelector("[data-testid='rule-edit-move_node-dy']") as HTMLInputElement | null;
+    expect(rules?.value).toBe("0");
+    await act(async () => {
+      set("-");
+      await flush();
+    });
+    expect(field().value).toBe("-");
+    field().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(field().value).toBe("-");
+    await act(async () => {
+      set("-2");
+      await flush();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    });
+    expect(field().value).toBe("-2");
+    const readDy = () => {
+      const raw = useEditorStore.getState().activeScene?.entities.find((entity) => entity.entity_id === "hero")?.components.logic?.graph;
+      const saved = (typeof raw === "string" ? JSON.parse(raw) : raw) as NodeGraph;
+      return saved.nodes.find((node) => node.id === "move_node")?.params.dy;
+    };
+    expect(readDy()).toBe(-2);
+    await act(async () => {
+      (container.querySelector("[data-testid='nodegraph-undo']") as HTMLButtonElement).click();
+      await flush();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    });
+    expect(readDy()).toBe(0);
+    expect(field().value).toBe("0");
   });
 
   it("keeps the minimap in the main toolbar, collapsible and remembered across visits", async () => {
@@ -1352,7 +1478,34 @@ describe("NodeGraphEditor", () => {
 
     expect(mocks.resolveScenePrefabs).toHaveBeenCalled();
     expect(container.querySelector("[data-testid='node-card-entry_node']")).toBeInstanceOf(HTMLDivElement);
-    expect(container.textContent).toContain("Origem do grafo: importado do graph_ref");
+    expect(container.textContent).toContain("Origem do grafo: importado de arquivo");
+  });
+
+  it("lets an empty external graph receive its first nodes but protects a broken reference", async () => {
+    const hero: Entity = {
+      entity_id: "hero", display_name: "Hero", prefab: null, transform: { x: 16, y: 24 },
+      components: { logic: { graph_ref: "hero.json", graph_origin: "user_edited_ref" } },
+    };
+    const openReference = async (graph: string) => {
+      const source = buildSceneWithGraph(EMPTY_GRAPH, [hero]);
+      const resolved = buildSceneWithGraph(EMPTY_GRAPH, [
+        { ...hero, components: { logic: { ...hero.components.logic, graph } } },
+      ]);
+      mocks.resolveScenePrefabs.mockResolvedValue({ ok: true, scene_json: JSON.stringify(resolved) });
+      await act(async () => {
+        useEditorStore.setState({ activeScene: source, activeSceneSource: source, selectedEntityId: "hero" });
+        await flush();
+      });
+      return container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-template-player_controller']")!;
+    };
+
+    expect((await openReference("{")).disabled).toBe(true);
+    expect((await openReference('{"nodes":[{}],"edges":[]}')).disabled).toBe(true);
+    const insert = await openReference(serializeNodeGraph(EMPTY_GRAPH));
+    expect(insert.disabled).toBe(false);
+    expect(container.querySelector("[data-testid='nodegraph-scope']")?.getAttribute("data-scope")).toBe("shared_file");
+    await act(async () => { insert.click(); await flush(); });
+    expect(container.querySelectorAll("[data-testid^='node-card-']")).toHaveLength(3);
   });
 
   it("does not let a graph_ref re-hydration overwrite unsaved local edits", async () => {
@@ -1785,6 +1938,7 @@ describe("NodeGraphEditor", () => {
 
     const filter = container.querySelector("[data-testid='nodegraph-gap-filter']") as HTMLInputElement | null;
     expect(filter).toBeInstanceOf(HTMLInputElement);
+    expect(filter?.getAttribute("aria-label")).toBe("Filtrar lacunas da importação");
 
     await act(async () => {
       const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;

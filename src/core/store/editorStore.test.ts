@@ -910,6 +910,32 @@ function makeTilemapEntity(
 }
 
 describe("paintTilemapCell", () => {
+  it("updates terrain corners in the canonical cells, leaves the control and undoes the whole gesture", () => {
+    const initial = [0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0];
+    const map = makeTilemapEntity("tm1", 4, 3, initial);
+    const scene = { ...EMPTY_SCENE, entities: [map] };
+    useEditorStore.setState({ activeScene: scene, activeSceneSource: scene });
+    const brush = { firstTile: 17, tileset: map.components.tilemap!.tileset, remove: false };
+    const state = useEditorStore.getState();
+    state.beginHistoryCapture();
+    state.paintTilemapCell("tm1", 1, 1, 17, brush);
+    state.paintTilemapCell("tm1", 2, 1, 17, brush);
+    state.paintTilemapCell("tm1", 2, 0, 17, brush);
+    state.commitHistoryCapture();
+    const painted = [0, 0, 21, 12, 0, 19, 26, 0, 0, 0, 0, 0];
+    const cells = () => useEditorStore.getState().activeSceneSource!.entities[0].components.tilemap!.cells;
+    expect(cells()).toEqual(painted);
+    expect(useEditorStore.getState().undoStack.length).toBe(state.undoStack.length + 1);
+    state.undo();
+    expect(cells()).toEqual(initial);
+    state.redo();
+    expect(cells()).toEqual(painted);
+    state.paintTilemapCell("tm1", 3, 0, 17, { ...brush, remove: true });
+    expect(cells()).toEqual(painted);
+    state.paintTilemapCell("tm1", 2, 1, 17, { ...brush, remove: true });
+    expect(cells()).toEqual([0, 0, 17, 12, 0, 17, 0, 0, 0, 0, 0, 0]);
+  });
+
   it("materializa cells[] sob demanda e pinta a célula correta (row-major)", () => {
     const tm = makeTilemapEntity("tm1", 4, 3);
     useEditorStore.setState({
@@ -1370,5 +1396,25 @@ describe("updateEntity on prefab instances", () => {
     useEditorStore.getState().undo();
     expect(useEditorStore.getState().activeSceneSource!.entities[0].components.sprite ?? null).toBeNull();
     expect(useEditorStore.getState().activeScene!.entities[0].components.sprite!.animations!.idle.fps).toBe(4);
+  });
+});
+
+describe("tilemap tool scope", () => {
+  it("keeps erase on cells, preserves the sample and refuses to target a missing map", () => {
+    const map = makeTilemapEntity("chao");
+    const scene = { ...EMPTY_SCENE, entities: [map, makeEntity("plataforma")] };
+    const { getState, setState, getInitialState } = useEditorStore;
+    setState({ ...getInitialState(), activeScene: scene, activeSceneSource: scene });
+    getState().setActiveBrush({ kind: "tile", id: "tile:3", tileIndex: 3, assetPath: "other.png" });
+    getState().activateTilemapTool("chao", "eraser");
+    expect(getState()).toMatchObject({ activeTilemapId: "chao", editorMode: "paint", tilePaintTool: "eraser",
+      activeBrush: { assetPath: "assets/tilesets/bg.png", tileIndex: 1 } });
+    getState().activateTilemapTool("chao", "pencil", { tileIndex: 2, tilesetTileCount: 8 });
+    getState().activateTilemapTool("chao", "rect");
+    getState().activateTilemapTool("plataforma", "eraser");
+    expect(getState()).toMatchObject({ activeTilemapId: "chao", tilePaintTool: "rect",
+      activeBrush: { tileIndex: 2, tilesetTileCount: 8 }, undoStack: [] });
+    expect(getState().activeScene).toBe(scene);
+    setState(getInitialState());
   });
 });

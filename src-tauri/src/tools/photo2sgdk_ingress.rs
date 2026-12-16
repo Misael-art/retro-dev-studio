@@ -7,6 +7,9 @@ use std::io::{Cursor, Read};
 use std::net::{IpAddr, ToSocketAddrs};
 use std::time::Duration;
 
+#[path = "photo2sgdk_sheet.rs"]
+pub mod sheet;
+
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
 const MAX_FRAMES: usize = 256;
@@ -30,6 +33,7 @@ pub struct PreparedArt {
     suggested_role: String,
     background_mode: String,
     warnings: Vec<String>,
+    sheet_hint: bool,
     /// Native PixelEditor document, with ALL GIF frames and their original delays.
     doc_json: Option<String>,
 }
@@ -480,6 +484,7 @@ fn ingest_with_method(
     } else {
         "background"
     };
+    let mut sheet_hint = false;
     let (doc_json, preview_base64, background_mode, warnings) = if let Some(role) = role {
         let (doc, png, mode, warnings) = convert_frames_with_method(
             &frames,
@@ -495,6 +500,7 @@ fn ingest_with_method(
         (Some(document.to_string()), png, mode, warnings)
     } else {
         let thumb = image::imageops::thumbnail(first, 320, 224);
+        sheet_hint = frames.len() == 1 && sheet::likely_sheet(&thumb);
         (
             None,
             encode_preview_png(&thumb)?,
@@ -512,6 +518,7 @@ fn ingest_with_method(
         suggested_role: hint.into(),
         background_mode,
         warnings,
+        sheet_hint,
         doc_json,
     })
 }
@@ -535,6 +542,155 @@ pub async fn art_ingest_input(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+pub struct PreparedSheet {
+    #[serde(flatten)]
+    analysis: sheet::Analysis,
+    original_base64: String,
+    preview_base64: String,
+}
+
+fn read_staged_sheet(project_root: &Path, source: &str) -> Result<RgbaImage, String> {
+    if !source.starts_with(".rds/art-sources/") {
+        return Err("A folha deve vir da entrada de imagens do projeto.".into());
+    }
+    let root = project_root.canonicalize().map_err(|e| e.to_string())?;
+    let path = root
+        .join(source)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    if path.parent() != Some(root.join(".rds/art-sources").as_path()) {
+        return Err("A folha original está fora da pasta de originais do projeto.".into());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    let (mut frames, _, _) = decode_frames(&bytes)?;
+    if frames.len() != 1 {
+        return Err("A imagem já traz os quadros e a ordem da animação.".into());
+    }
+    frames.pop().ok_or_else(|| "Folha vazia.".into())
+}
+
+// Prevent overlapping analyses when a dialog is canceled or reopened mid-scan.
+static SHEET_SCAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[tauri::command]
+pub async fn art_detect_sheet(
+    project_root: String,
+    source: String,
+    background: sheet::Background,
+) -> Result<PreparedSheet, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = SHEET_SCAN
+            .try_lock()
+            .map_err(|_| "Outra folha está em análise. Tente novamente ao concluir.".to_owned())?;
+        let image = read_staged_sheet(Path::new(&project_root), &source)?;
+        let (analysis, preview) = sheet::analyze(&image, background, true);
+        let original = image::imageops::resize(
+            &image,
+            preview.width(),
+            preview.height(),
+            image::imageops::FilterType::Nearest,
+        );
+        Ok(PreparedSheet {
+            analysis,
+            original_base64: encode_preview_png(&original)?,
+            preview_base64: encode_preview_png(&preview)?,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn art_convert_sheet(
+    project_root: String,
+    source: String,
+    name: String,
+    selection: sheet::Selection,
+    conversion: String,
+) -> Result<PreparedArt, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = SHEET_SCAN
+            .try_lock()
+            .map_err(|_| "Outra folha está em análise. Tente novamente ao concluir.".to_owned())?;
+        let image = read_staged_sheet(Path::new(&project_root), &source)?;
+        let (frames, delays) = sheet::materialize(&image, &selection)?;
+        let name = sanitize_sprite_name(&name)
+            .chars()
+            .take(96)
+            .collect::<String>();
+        let (document, preview_base64, background_mode, warnings) =
+            convert_frames_with_method(&frames, &delays, &name, "sprite", "keep", &conversion)?;
+        let doc_json = sheet_document(&document, &source, &selection.clips)?;
+        Ok(PreparedArt {
+            source_relative: source,
+            name,
+            source_width: image.width(),
+            source_height: image.height(),
+            frame_count: frames.len(),
+            preview_base64,
+            suggested_role: "sprite".into(),
+            background_mode,
+            warnings,
+            sheet_hint: false,
+            doc_json: Some(doc_json),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn sheet_document(document: &str, source: &str, clips: &[sheet::Clip]) -> Result<String, String> {
+    let mut document: serde_json::Value =
+        serde_json::from_str(document).map_err(|e| e.to_string())?;
+    let mut index = 0;
+    let mut seen = std::collections::HashSet::new();
+    let mut definitions = Vec::new();
+    for clip in clips {
+        let label = clip.name.trim();
+        // Stable names also need to remain distinct after C identifier sanitization.
+        let key = label
+            .chars()
+            .map(|ch| if ch.is_alphanumeric() { ch } else { '_' })
+            .collect::<String>()
+            .to_lowercase();
+        if matches!(
+            label,
+            "__proto__"
+                | "constructor"
+                | "prototype"
+                | "toString"
+                | "valueOf"
+                | "hasOwnProperty"
+                | "toLocaleString"
+                | "isPrototypeOf"
+                | "propertyIsEnumerable"
+                | "__defineGetter__"
+                | "__defineSetter__"
+                | "__lookupGetter__"
+                | "__lookupSetter__"
+        ) || !seen.insert(key)
+        {
+            return Err(format!(
+                "Dois clipes têm o mesmo nome no jogo. Renomeie «{label}»."
+            ));
+        }
+        let frame_ids: Vec<_> = (index..index + clip.frames.len())
+            .map(|i| format!("frame_{i}"))
+            .collect();
+        index += clip.frames.len();
+        definitions.push(serde_json::json!({ "name": label, "frameIds": frame_ids, "fps": clip.fps, "loop": clip.looping }));
+    }
+    document["originalSource"] = source.into();
+    document["spriteSheetClips"] = definitions.into();
+    Ok(document.to_string())
 }
 
 fn clipboard_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
@@ -647,11 +803,24 @@ pub fn pixel_asset_authoring(
     let plane = document["target"] == "plane";
     result.resource_name = name.to_owned();
     let layout = || -> Option<crate::ugdm::components::SpriteComponent> {
-        if document["schema"] != "retrodev.pixel/v1" || !(plane || document["target"] == "sprite") {
+        if !matches!(
+            document["schema"].as_str(),
+            Some("retrodev.pixel/v1" | "retrodev.pixel/v2")
+        ) || !(plane || document["target"] == "sprite")
+        {
             return None;
         }
         let width = u32::try_from(document["width"].as_u64()?).ok()?;
-        let height = u32::try_from(document["height"].as_u64()?).ok()?;
+        let stored_height = u32::try_from(document["height"].as_u64()?).ok()?;
+        let fields = !plane && document["spriteFields"] == true;
+        if fields && !stored_height.is_multiple_of(16) {
+            return None;
+        }
+        let height = if fields {
+            stored_height / 2
+        } else {
+            stored_height
+        };
         let frames = document["frames"].as_array()?;
         if frames.is_empty()
             || frames.len() > 255
@@ -664,29 +833,78 @@ pub fn pixel_asset_authoring(
         {
             return None;
         }
+        let sprite_limit = if fields { 128 } else { 64 };
         if plane && (frames.len() != 1 || width > 320 || height > 224)
-            || !plane && (width > 64 || height > 64)
+            || !plane && (width > sprite_limit || height > sprite_limit)
         {
             return None;
         }
-        let mut indices = Vec::new();
-        let mut durations = Vec::new();
-        for (index, frame) in frames.iter().enumerate() {
-            let ms = frame["durationMs"].as_u64()?;
-            if ms == 0 || ms > 600_000 {
+        let timed = |order: &[usize],
+                     fps: u64,
+                     looping: bool,
+                     named: bool|
+         -> Option<serde_json::Value> {
+            if order.is_empty() || !(1..=60).contains(&fps) {
                 return None;
             }
-            let mut ticks = ((ms * 60 + 500) / 1000).max(1);
-            while ticks > 0 {
-                indices.push(index);
-                durations.push(ticks.min(255));
-                ticks = ticks.saturating_sub(255);
-                if indices.len() > 255 {
+            let mut indices = Vec::new();
+            let mut durations = Vec::new();
+            for &index in order {
+                let frame = frames.get(index)?;
+                let ms = frame["durationMs"].as_u64()?;
+                if ms == 0 || ms > 600_000 {
+                    return None;
+                }
+                let mut ticks = ((ms * 60 + 500) / 1000).max(1);
+                while ticks > 0 {
+                    indices.push(index);
+                    durations.push(ticks.min(255));
+                    ticks = ticks.saturating_sub(255);
+                    if indices.len() > 255 {
+                        return None;
+                    }
+                }
+            }
+            let mut definition = serde_json::json!({"frames":indices,"fps":fps,"loop":looping,"frame_durations":durations});
+            if named {
+                definition["occurrence_ids"] = (1..=indices.len())
+                    .map(|i| format!("o{i}"))
+                    .collect::<Vec<_>>()
+                    .into();
+            }
+            Some(definition)
+        };
+        let mut animations = serde_json::Map::new();
+        if let Some(clips) = document["spriteSheetClips"]
+            .as_array()
+            .filter(|clips| !clips.is_empty())
+        {
+            let index: std::collections::HashMap<_, _> = frames
+                .iter()
+                .enumerate()
+                .map(|(i, frame)| Some((frame["id"].as_str()?, i)))
+                .collect::<Option<_>>()?;
+            if index.len() != frames.len() || clips.len() > 255 {
+                return None;
+            }
+            for clip in clips {
+                let name = clip["name"].as_str()?.trim();
+                let order: Vec<_> = clip["frameIds"]
+                    .as_array()?
+                    .iter()
+                    .map(|id| index.get(id.as_str()?).copied())
+                    .collect::<Option<_>>()?;
+                let definition =
+                    timed(&order, clip["fps"].as_u64()?, clip["loop"].as_bool()?, true)?;
+                if name.is_empty() || animations.insert(name.to_owned(), definition).is_some() {
                     return None;
                 }
             }
+        } else {
+            let order: Vec<_> = (0..frames.len()).collect();
+            animations.insert("idle".into(), timed(&order, 10, true, false)?);
         }
-        serde_json::from_value(serde_json::json!({"asset":relative,"frame_width":width,"frame_height":height,"meta_sprite":width>32||height>32,"palette_slot":0,"priority":"foreground","animations":{"idle":{"frames":indices,"fps":10,"loop":true,"frame_durations":durations}}})).ok()
+        serde_json::from_value(serde_json::json!({"asset":relative,"frame_width":width,"frame_height":height,"meta_sprite":width>32||height>32,"palette_slot":0,"priority":"foreground","animations":animations})).ok()
     };
     let sprite = layout();
     if plane && sprite.is_some() {
@@ -845,6 +1063,20 @@ mod tests {
         assert_eq!(sprite.frame_width, 16);
         assert_eq!(sprite.animations["idle"].frames, vec![0, 1]);
         assert_eq!(sprite.animations["idle"].frame_durations, Some(vec![2, 9]));
+        let mut grouped: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        grouped["schema"] = "retrodev.pixel/v2".into();
+        grouped["layerGroups"] = serde_json::json!([{"id":"actor","name":"Ator","visible":true}]);
+        grouped["layers"][0]["groupId"] = "actor".into();
+        fs::write(&document, grouped.to_string()).unwrap();
+        let grouped_sprite = pixel_asset_authoring(&dir, relative, Some(32), Some(16))
+            .unwrap()
+            .sprite
+            .unwrap();
+        assert_eq!(grouped_sprite.animations["idle"].frames, vec![0, 1]);
+        assert_eq!(
+            grouped_sprite.animations["idle"].frame_durations,
+            Some(vec![2, 9])
+        );
         assert!(pixel_asset_authoring(&dir, relative, Some(16), Some(16))
             .unwrap()
             .sprite

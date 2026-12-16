@@ -53,7 +53,20 @@ fn native_c_hw_status(project: &crate::ugdm::entities::Project) -> Option<HwStat
 }
 
 pub fn validate_scene_draft(project_dir: &Path, scene_json: &str) -> DraftValidationResult {
-    let project = match load_project(project_dir) {
+    validate_for_target(project_dir, scene_json, None)
+}
+
+/// A target preview uses the same settings as an explicit switch, only in memory.
+pub fn validate_for_target(
+    project_dir: &Path,
+    scene_json: &str,
+    preview_target: Option<&str>,
+) -> DraftValidationResult {
+    let loaded = match preview_target {
+        Some(target) => super::project_mgr::project_for_target(project_dir, target),
+        None => load_project(project_dir),
+    };
+    let project = match loaded {
         Ok(project) => project,
         Err(error) => return DraftValidationResult::failure(error.to_string()),
     };
@@ -86,12 +99,32 @@ pub fn validate_scene_draft(project_dir: &Path, scene_json: &str) -> DraftValida
         .as_ref()
         .map(|meta| meta.source_kind.as_str());
 
-    match constraint_engine::hw_status_for_target_with_source_kind(
-        &project.target,
+    match constraint_engine::hw_status_for_project(
+        project_dir,
+        &project,
         &resolved_scene,
         source_kind,
     ) {
-        Ok(hw_status) => DraftValidationResult::success(hw_status),
+        Ok(mut hw_status) => {
+            if let Some(target) = preview_target {
+                let issues = crate::compiler::platform_support::scene_support_issues(
+                    target,
+                    &resolved_scene,
+                );
+                hw_status.errors.extend(issues.into_iter().map(|issue| {
+                    format!(
+                        "{} · {} · {}",
+                        issue.entity_id, issue.node_type, issue.reason
+                    )
+                }));
+                if target == "sms" {
+                    if let Err(errors) = crate::compiler::sms_emitter::flat_floor(&resolved_scene) {
+                        hw_status.errors.extend(errors);
+                    }
+                }
+            }
+            DraftValidationResult::success(hw_status)
+        }
         Err(error) => DraftValidationResult::failure(error),
     }
 }
@@ -109,11 +142,7 @@ pub fn authoritative_hw_status(project_dir: &Path) -> Result<HwStatus, String> {
         .as_ref()
         .map(|meta| meta.source_kind.as_str());
 
-    constraint_engine::hw_status_for_target_with_source_kind(
-        &project.target,
-        &resolved_scene,
-        source_kind,
-    )
+    constraint_engine::hw_status_for_project(project_dir, &project, &resolved_scene, source_kind)
 }
 
 #[cfg(test)]
@@ -128,6 +157,31 @@ mod tests {
             .join("fixtures")
             .join("projects")
             .join(name)
+    }
+
+    #[test]
+    fn compares_a_draft_against_sms_without_changing_the_project_or_filling_a_gap() {
+        let dir = fixture_dir("megadrive_dummy");
+        let before = fs::read(dir.join("project.rds")).unwrap();
+        let mut scene = load_scene(&dir, "scenes/main.json").unwrap();
+        let mut data = vec![0; 32 * 24];
+        data[23 * 32..].fill(1);
+        data[23 * 32 + 9] = 0;
+        scene.collision_map = Some(crate::ugdm::entities::CollisionMap {
+            width: 32,
+            height: 24,
+            tile_width: 8,
+            tile_height: 8,
+            data,
+            materials: vec![],
+        });
+        let json = serde_json::to_string(&scene).unwrap();
+        let preview = validate_for_target(&dir, &json, Some("sms"));
+        assert!(preview.ok, "{}", preview.error);
+        assert_eq!(preview.hw_status.sprite_limit, 64);
+        assert!(preview.hw_status.errors.iter().any(|e| e.contains("vãos")));
+        assert!(!validate_for_target(&dir, &json, Some("unknown")).ok);
+        assert_eq!(fs::read(dir.join("project.rds")).unwrap(), before);
     }
 
     #[test]

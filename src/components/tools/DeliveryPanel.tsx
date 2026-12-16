@@ -2,11 +2,13 @@ import { usePalettePlanStore } from "../../core/palettePlanStore";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Dialog from "../common/Dialog";
+import Icon from "../common/Icon";
 
-import { describeBuildFreshness } from "../../core/buildFreshness";
+import { buildScopeIssue, describeBuildFreshness } from "../../core/buildFreshness";
+import { mdHudGrid } from "../../core/hudText";
 import { inspectRomMastering } from "../../core/ipc/projectCapabilityService";
 import type { RomMasteringReport } from "../../core/projectCapability";
-import { reviewProject, type AuditedReference, type ReviewItem } from "../../core/projectReview";
+import { reviewHardwareBudget, reviewProject, type AuditedReference, type ReviewItem } from "../../core/projectReview";
 import { auditProjectPaths } from "../../core/projectFileOps";
 import { useEditorStore } from "../../core/store/editorStore";
 
@@ -16,7 +18,13 @@ type ExportResult = { path: string; sha256: string; report: RomMasteringReport }
  * Entrega (Experimental): revisa o projeto com problemas navegáveis, confere a ROM do último build
  * no destino (mastering) e exporta só quando não há erro real e a ROM é a da revisão atual.
  */
-export default function DeliveryPanel({ onClose }: { onClose: () => void }) {
+interface DeliveryProps {
+  onClose: () => void;
+  onBuild?: () => void;
+}
+
+export default function DeliveryPanel({ onClose, onBuild }: DeliveryProps) {
+  const scopeIssue = useEditorStore(buildScopeIssue);
   const project = useEditorStore((s) => s.activeProjectDir);
   const session = useEditorStore((s) => s.projectSessionId);
   const revision = useEditorStore((s) => s.sceneRevision);
@@ -25,11 +33,15 @@ export default function DeliveryPanel({ onClose }: { onClose: () => void }) {
   const builtArtifact = useEditorStore((s) => s.lastBuildArtifact);
   const codeRevision = useEditorStore((s) => s.nativeCodeRevision);
   // Remount synchronously: a new build/revision can never reuse an old verification.
-  const identity = JSON.stringify([project, session, revision, target, artifact?.path, artifact?.sha256, builtArtifact, codeRevision]);
-  return <DeliveryReview key={identity} onClose={onClose} />;
+  const identity = JSON.stringify([project, session, revision, target, scopeIssue, artifact?.path, artifact?.sha256, builtArtifact, codeRevision]);
+  return <DeliveryReview key={identity} onClose={onClose} onBuild={onBuild} />;
 }
 
-function DeliveryReview({ onClose }: { onClose: () => void }) {
+function DeliveryReview({ onClose, onBuild }: DeliveryProps) {
+  const scopeIssue = useEditorStore(buildScopeIssue);
+  const status = useEditorStore(state => state.hwStatus);
+  const current = useEditorStore(state => state.hwValidationState === "fresh" && state.hwValidatedRevision === state.sceneRevision);
+  const budget = reviewHardwareBudget(status, current);
   const activeScene = useEditorStore((state) => state.activeScene);
   const activeProjectDir = useEditorStore((state) => state.activeProjectDir);
   const sceneRevision = useEditorStore((state) => state.sceneRevision);
@@ -41,6 +53,8 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
   const runningRom = useEditorStore((state) => state.emulatorRomIdentity?.sha256 ?? null);
   const testedBuild = useEditorStore((state) => state.lastBuildTest);
   const activeTarget = useEditorStore((state) => state.activeTarget);
+  const megadriveVideoWidth = useEditorStore((state) => state.megadriveVideoWidth);
+  const megadriveVideoHeight = useEditorStore((state) => state.megadriveVideoHeight);
   const openStudioEditor = useEditorStore((state) => state.openStudioEditor);
   const logMessage = useEditorStore((state) => state.logMessage);
   const [reviewSeq, setReviewSeq] = useState(0);
@@ -78,7 +92,9 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
   }, [activeScene, refreshPalettePlan]);
   const review = useMemo(() => nativeBuild
     ? { errors: 0, warnings: 0, passed: 0, items: [] }
-    : reviewProject(activeScene, references, palettePlan), [activeScene, references, palettePlan, nativeBuild]);
+    : reviewProject(activeScene, references, palettePlan,
+      activeTarget === "megadrive" ? mdHudGrid(megadriveVideoWidth, megadriveVideoHeight) : undefined),
+  [activeScene, references, palettePlan, nativeBuild, activeTarget, megadriveVideoWidth, megadriveVideoHeight]);
   const [mastering, setMastering] = useState<RomMasteringReport | null>(null);
   const [exported, setExported] = useState<ExportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +103,7 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
   const romPath = builtArtifact?.path ?? sourceMap?.artifact.path ?? null;
   const romSha = builtArtifact?.sha256 ?? sourceMap?.artifact.sha256 ?? null;
   const freshness = describeBuildFreshness({
+    scopeIssue,
     sceneRevision,
     lastBuildSceneRevision,
     builtRomSha256: romSha,
@@ -95,12 +112,13 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
     nativeCode: nativeBuild ? { revision: codeRevision, builtRevision: builtArtifact.nativeCodeRevision! } : null,
   });
   // A ROM só representa o projeto se foi gerada a partir da revisão atual da cena.
-  const stale = nativeBuild ? codeRevision !== builtArtifact.nativeCodeRevision
-    : lastBuildSceneRevision === null || sceneRevision !== lastBuildSceneRevision;
+  const stale = !!scopeIssue || (nativeBuild ? codeRevision !== builtArtifact.nativeCodeRevision
+    : lastBuildSceneRevision === null || sceneRevision !== lastBuildSceneRevision);
   const exportBlockedReason =
     !activeProjectDir ? "Abra um projeto para exportar"
     : busy ? "Aguarde a operação atual"
     : auditStatus !== "ready" ? "Verifique os arquivos do projeto antes de exportar"
+    : scopeIssue ? scopeIssue
     : review.errors > 0
       ? `Resolva ${review.errors} erro(s) para exportar`
       : stale || !romPath || !romSha
@@ -128,7 +146,7 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
   }
 
   async function verifyRom() {
-    if (!romPath || !romSha || operationRef.current) return;
+    if (!romPath || !romSha || stale || operationRef.current) return;
     operationRef.current = true;
     setBusy("verify");
     setError(null);
@@ -176,11 +194,29 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
       className="!w-[min(768px,calc(100vw-24px))] text-[11px] text-[#cdd6f4]">
       <div className="flex flex-col">
         <header className="flex items-center gap-2 border-b border-[#313244] px-4 py-2">
+          <strong>ROM desta revisão</strong>
+          {onBuild && <button type="button" className="rds-authoring-button" data-testid="delivery-build"
+            disabled={!!busy} onClick={() => { onClose(); onBuild(); }}>Compilar e testar</button>}
           <span data-testid="delivery-freshness" data-kind={freshness.kind} data-tested-rom-sha={testedBuild?.romSha256 ?? ""}
             data-tested-revision={testedBuild?.sceneRevision ?? ""} className="ml-auto text-[10px] text-[#fbbf24]">
             {freshness.label}
           </span>
         </header>
+        {!nativeBuild && <section aria-label="Orçamento estimado" data-testid="delivery-budget" className="px-4 py-2">
+          <strong>Orçamento estimado · perfil de hardware</strong>
+          {budget ? <>
+            <p>{budget.dma}</p>
+            {budget.advice && <p className="text-[#fbbf24]">{budget.advice}</p>}
+            {(budget.errors.length + budget.warnings.length > 0) && <details>
+              <summary>{budget.errors.length} bloqueio(s) de compilação · {budget.warnings.length} aviso(s) de hardware</summary>
+              <ul className="max-h-24 overflow-auto">
+                {budget.errors.map((message, i) => <li key={i}>Bloqueio · {message}</li>)}
+                {budget.warnings.map((message, i) => <li key={i}>Aviso · {message}</li>)}
+              </ul>
+            </details>}
+          </> : <p>Sem estimativa atual para esta revisão.</p>}
+        </section>}
+        <h3 className="px-4 font-semibold">Arquivos e referências</h3>
         <p role="status" data-testid="delivery-audit-status" className="px-4 py-2 text-[#a6adc8]">
           {auditStatus === "pending" ? "Verificando arquivos do projeto…" : auditStatus === "failed" ? "Falha ao verificar arquivos. Use Verificar novamente para tentar de novo." : "Arquivos do projeto verificados."}
         </p>
@@ -190,15 +226,24 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
         </p> : null}
         <div className="grid grid-cols-3 gap-2 px-4 py-3">
           <div data-testid="delivery-errors" data-count={review.errors} className={`rounded border p-2 ${review.errors > 0 ? "border-[#f38ba8]/50" : "border-[#a6e3a1]/50"}`}>
-            <p className={`text-base font-semibold ${review.errors > 0 ? "text-[#f38ba8]" : "text-[#a6e3a1]"}`}>{review.errors > 0 ? "✖" : "✓"} {review.errors} erro(s)</p>
+            <p className={`flex items-center gap-1.5 text-base font-semibold ${review.errors > 0 ? "text-[#f38ba8]" : "text-[#a6e3a1]"}`}>
+              <Icon name={review.errors > 0 ? "close" : "check-circle"} size={16} />
+              <span>{review.errors} erro(s)</span>
+            </p>
             <p className="text-[#a6adc8]">Impedem a exportação</p>
           </div>
           <div data-testid="delivery-warnings" data-count={review.warnings} className="rounded border border-[#fbbf24]/50 p-2">
-            <p className="text-base font-semibold text-[#fbbf24]">⚠ {review.warnings} aviso(s)</p>
+            <p className="flex items-center gap-1.5 text-base font-semibold text-[#fbbf24]">
+              <Icon name="warning-triangle" size={16} />
+              <span>{review.warnings} aviso(s)</span>
+            </p>
             <p className="text-[#a6adc8]">Recomendado corrigir</p>
           </div>
           <div data-testid="delivery-passed" data-count={review.passed} className="rounded border border-[#a6e3a1]/50 p-2">
-            <p className="text-base font-semibold text-[#a6e3a1]">✓ {review.passed} verificação(ões) OK</p>
+            <p className="flex items-center gap-1.5 text-base font-semibold text-[#a6e3a1]">
+              <Icon name="check-circle" size={16} />
+              <span>{review.passed} verificação(ões) OK</span>
+            </p>
           </div>
         </div>
         <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4" data-testid="delivery-items">
@@ -210,7 +255,11 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
               className={`rounded border p-2 ${item.severity === "error" ? "border-[#f38ba8]/60" : "border-[#fbbf24]/60"}`}
             >
               <div className="flex items-start gap-2">
-                <span aria-hidden="true">{item.severity === "error" ? "✖" : "⚠"}</span>
+                <Icon
+                  name={item.severity === "error" ? "close" : "warning-triangle"}
+                  size={15}
+                  className={`mt-0.5 ${item.severity === "error" ? "text-[#f38ba8]" : "text-[#fbbf24]"}`}
+                />
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold">
                     <span className="sr-only">{item.severity === "error" ? "Erro: " : "Aviso: "}</span>
@@ -241,7 +290,7 @@ function DeliveryReview({ onClose }: { onClose: () => void }) {
         </ul>
         <footer className="space-y-1 border-t border-[#313244] px-4 py-2">
           <p className="text-[#a6adc8]">
-            Destino: {activeTarget === "snes" ? "SNES (ROM PVSnesLib)" : "Mega Drive (ROM SGDK)"} · Revisão {lastBuildSceneRevision ?? "—"} · ROM do último build:{" "}
+            Destino: {activeTarget === "sms" ? "Master System (ROM SDCC)" : activeTarget === "snes" ? "SNES (ROM PVSnesLib)" : "Mega Drive (ROM SGDK)"} · Revisão {lastBuildSceneRevision ?? "—"} · ROM do último build:{" "}
             <span className="font-mono" data-testid="delivery-rom-sha" title={romSha ?? undefined}>{romSha ? `${romSha.slice(0, 12)}…` : "nenhuma"}</span>
             {mastering ? (
               <span data-testid="delivery-mastering" data-blockers={mastering.blockers.length}>

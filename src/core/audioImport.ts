@@ -23,8 +23,15 @@ export async function chooseAndImportAudio(projectDir: string): Promise<Imported
 }
 
 /** Nome de ação de SFX a partir do arquivo (identificador do driver). */
-export function sfxActionFromPath(relativePath: string): string {
+export function sfxActionFromPath(relativePath: string, existing: readonly Record<string, string>[] = []): string {
   const stem = relativePath.split("/").pop()?.replace(/\.wav$/i, "") ?? "som";
   const id = stem.toLowerCase().replace(/[^a-z0-9_]/g, "_");
-  return /^[a-z_]/.test(id) ? id : `s_${id}`;
+  const base = /^[a-z_]/.test(id) ? id : `s_${id}`;
+  // Action identifiers are shared by all instances, including events authored earlier.
+  const taken = new Set(existing.flatMap(registry => Object.entries(registry)
+    .filter(([, path]) => path !== relativePath)
+    .map(([name]) => name.toLowerCase())));
+  let free = base;
+  for (let suffix = 2; taken.has(free); suffix++) free = `${base}_${suffix}`;
+  return free;
 }

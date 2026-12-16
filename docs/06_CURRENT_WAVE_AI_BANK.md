@@ -1,3 +1,27 @@
+**Autoria 2D · 15/12/2026 · Experimental.** A [matriz UX01–13](studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#matriz-1512) consolida os avanços posteriores a `2ee9b2b5`, incluindo [mapa e animação](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#ux07-ux08-mapa-tempo), [lógica](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#ux09-logica) e [acessibilidade](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#ux10-acesso). Seguir a [ordem de retomada](studio_grafico/DIAGNOSTICO_UX_2D_2026-12-13.md#prioridades) e manter as provas antigas por revisão.
+
+**Autoria 2D · Provas em duas plataformas de desktop · 14/12/2026 · Experimental.** [Resultados de `2ee9b2b5`](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#ux0113--resultados-da-revisão-2ee9b2b5-e-launcher-do-duelo-aurora). Passaram as matrizes Windows e 48 retornos nas quatro configurações do KDE virtual. O Saci do Vento compilou e teve salto e coletas observados em SMS, MD e SNES. O Duelo Aurora encontrou um erro de expansão no systemd. `42d64795` corrige o launcher. Confirmar o novo executável no Tauri e manter separados os limites físicos e humanos.
+
+**Pixels e execução no core · 14/12/2026 · Experimental.** Em `e51e0acd`, o Tauri Windows do PR e a autoria passaram, incluindo Fantasma em movimento com controle de outra instância. Falharam partes da autoria avançada e da repetição na branch. A proteção de leitura e Ctrl+S entrou em `697b048d` e a prova ampliada em `83575d88`. [Resultados e pendências](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#ux01-e-ux0812--carga-de-pixels-e-provas-de-e51e0acd).
+
+**Atualização de autoria 2D · 14/12/2026 · Experimental.** [Provas e retomada](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#provas-de-ff83fe23-e-correção-de-acesso-à-arte-vinculada). Em `ff83fe23` passaram CI e Desktop padrão, inclusive a pintura, os dois usos do atlas e o cancelamento de comparação. As matrizes de autoria com comparação visual revelaram falhas adicionais em Pixels e na navegação. `f0edeee6` recupera o seletor de arte vinculada e permite comparar em fundo uniforme preservando o quadriculado. Roteiro em `6ae9b3ac`. Conferir os novos recibos de desktop e repetir no Deck quando o launcher admitir o build.
+
+### Autoria 2D · 14/12/2026 · Experimental
+
+[Checkpoint de UX01–13](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#checkpoint-de-14122026--experimental), código até `8b3de37c`, roteiro corrigido em `8b8685f9` e ampliado em `dee54a55`. O diálogo compara o orçamento do mesmo rascunho em dois perfis sem gravar o destino e informa a recusa do vão no SMS. Reproduzido o retorno incorreto do atlas compartilhado no Tauri de referência. Há correções e regressões automatizadas por incremento. Em `1f0bcc34` o retorno passou nas quatro combinações de sala e janela no Tauri Windows. Conferir a pintura do mapa (`663da845`), a comparação de consoles, a troca de bancada e o novo binário no Deck. A prova de hardware, a avaliação humana e as capacidades condicionadas ao roadmap permanecem abertas.
+
+### Abertura do atalho KDE — 2026-12-09
+
+O atalho de desenvolvimento ganhou uma tela nativa com a etapa da abertura. Os casos de atualização, reaproveitamento, recusa e ocultação estão no [registro do Deck](06_AI_MEMORY_BANK.md#abertura-kde-deck).
+
+### Publicação 2026-12-06 — `d91f197f`
+
+PR #113 recebeu `4133694c` (bancada FRAME, Experimental), `3919916d` (plano SMS com SDCC/devkitSMS no lock; aceite de reconstruir as ROMs aberto) e `d91f197f` (histórico de salvamento do emulador). Binário local não compilado: RAM livre cerca de 4,4 GiB. Em seguida, TPL-13: o campo numérico do grafo preserva o `-` e grava `-2` com um Undo. PROD23: o painel de hardware prevê as linhas com flicker a partir da cena. PROD13: sprite fora da janela da câmera, mais 32 px, não entra nessa previsão. PROD06: o quadro vira células de hardware e a previsão conta essas células; um 40×16 fica em 2 contra 10 no corte de 8×8. Vitest focado: 15 testes. O core não confirmou. Sem Tauri nem ROM. Detalhe no [Memory Bank](06_AI_MEMORY_BANK.md).
+
+### Bancada de frame data — registro 2026-12-05
+
+Diagnóstico do operador, inspirado no Anim Debug 2.0, registrado no [Memory Bank](06_AI_MEMORY_BANK.md) e em [FRAME01–FRAME06](03_ROADMAP_MVP.md#bancada-frame-data). Em 2026-12-05 a bancada foi implementada nos owners existentes e permanece Experimental. A fase e a caixa de ataque ainda não foram provadas no C emitido nem no quadro do emulador. Os registros abaixo continuam históricos.
+
 ### Continuidade UX — revisão de 2026-11-07
 
 Estado atualizado no [Memory Bank](06_AI_MEMORY_BANK.md) e na [revisão RC01–RC12](studio_grafico/JORNADA_MEGA_DRIVE_2026-11-05.md#revisao-retomada-2026-11-07). Implementação parcial R3/T6/R5 em `5dbf2826`; barra integrada e demais R6/R7 pendentes. Revisão sem alteração de produto/build novo: detectou defeitos de trajetos/planos/escopo e FAIL Rust histórico mascarado pelo resumo do wrapper. Launcher global continua bloqueado por trava vazia preservada; não houve nova captura Tauri. Retomada por [este prompt](handoffs/PROMPT_IMPLEMENTACAO_UX_CONTEXTUAL_R3_2026-11-05.md#retomada-segura-2026-11-07), com um núcleo, memória limitada, preservação de WIP/owner e provas por candidato. Registros abaixo são históricos, não autorização para encerrar processos nem claims do HEAD atual.

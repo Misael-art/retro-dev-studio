@@ -99,6 +99,17 @@
       "source_kind": "external_sgdk",
       "recommended_target": "megadrive",
       "experimental": true
+    },
+    {
+      "id": "saci_do_vento",
+      "name": "Saci do Vento",
+      "description": "Plataforma original de uma tela no Master System. O Saci corre, pula e coleta redemoinhos. Arte kawaii própria. Experimental.",
+      "genre": "platformer",
+      "difficulty": "beginner",
+      "features": ["sprite", "physics", "input", "logic"],
+      "source_kind": "builtin",
+      "recommended_target": "sms",
+      "experimental": true
     }
   ]
 }

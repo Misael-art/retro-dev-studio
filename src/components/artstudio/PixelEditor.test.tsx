@@ -1,4 +1,4 @@
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -14,12 +14,23 @@ vi.mock("../../core/ipc/artStudioService", () => ({
 }));
 vi.mock("../../core/pixelEditor", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../core/pixelEditor")>();
-  return { ...actual, zlibCompress: async () => new Uint8Array([1]), exportSheetPng: async () => ({ png: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), line: 0, width: 32, height: 32 }) };
+  return {
+    ...actual,
+    exportPixelAsset: async (doc: import("../../core/pixelEditor").PixelDoc) => ({
+      png: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+      line: 0,
+      width: doc.width,
+      height: actual.pixelFrameHeight(doc),
+      document: actual.serializePixelDoc(doc),
+    }),
+  };
 });
 
 import PixelEditor from "./PixelEditor";
 import { useEditorStore } from "../../core/store/editorStore";
 import { createPixelDoc, serializePixelDoc } from "../../core/pixelEditor";
+import { validateImageBinding } from "../../core/imageIngress";
+import type { Scene } from "../../core/ipc/sceneService";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -60,6 +71,108 @@ function render(projectDir: string | null = "/proj") {
 }
 
 describe("PixelEditor", () => {
+  it("UX10 chooses a secondary ink without a right click and identifies both indices", () => {
+    render();
+    act(() => q("pixel-task-colors").click());
+    act(() => q("pixel-ink-secondary").click());
+    act(() => q("pixel-slot-0-3").click());
+    expect(q("pixel-slot-0-3").getAttribute("aria-label")).toContain("secundária");
+    expect(q("pixel-slot-0-1").getAttribute("aria-label")).toContain("primária");
+    expect(q("pixel-ink-secondary").textContent).toContain("3");
+    act(() => q("pixel-ink-primary").click());
+    act(() => q("pixel-slot-0-4").click());
+    expect(q("pixel-slot-0-4").getAttribute("aria-label")).toContain("primária");
+    act(() => { q("pixel-slot-0-5").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })); });
+    expect(q("pixel-slot-0-5").getAttribute("aria-label")).toContain("secundária");
+    act(() => { q("pixel-slot-0-5").dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true })); });
+    expect(document.activeElement).toBe(q("pixel-color-R"));
+    act(() => { q("pixel-color-R").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    expect(document.activeElement).toBe(q("pixel-slot-0-5"));
+    expect(q("pixel-color-editor")).toBeNull();
+    expect(saveMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps navigation available before the asset arrives and can retry a failed load in StrictMode", async () => {
+    const props = { projectDir: "/proj", log: vi.fn(), onSaved: vi.fn(), workspaceSwitcher: <button>Animar</button> };
+    await act(async () => root.render(<PixelEditor {...props} pendingSource="Carregando fox.png…" source={null} />));
+    expect(q("pixel-tools").textContent).toContain("Animar");
+    expect(q("pixel-save-state").textContent).toContain("fox.png");
+    expect(useEditorStore.getState().pixelEditorSessions).toEqual({});
+    loadMock.mockRejectedValue(new Error("Imagem indisponível"));
+    await act(async () => root.render(<StrictMode><PixelEditor {...props}
+      source={{ url: "", sourcePath: "/proj/assets/sprites/pixel/fox.png", name: "fox", frameWidth: 16,
+        frameHeight: 16, frames: [0], autoOpen: true, sessionKey: "fox" }} /></StrictMode>));
+    expect(q("pixel-save-state").textContent).toContain("Imagem indisponível");
+    expect(useEditorStore.getState().pixelEditorSessions).toEqual({});
+    loadMock.mockResolvedValue(serializePixelDoc(createPixelDoc(16, 16, { name: "fox" })));
+    await act(async () => q("pixel-save-state").querySelector("button")!.click());
+    expect((q("pixel-doc-name") as HTMLInputElement).value).toBe("fox");
+    expect((q("pixel-save") as HTMLButtonElement).disabled).toBe(false);
+    expect((q("pixel-doc-target") as HTMLSelectElement).disabled).toBe(true);
+  });
+
+  it("does not edit or save a temporary document while opening the selected sheet", async () => {
+    const original = createPixelDoc(16, 16, { name: "fox", frames: 5 });
+    let finish!: (value: string) => void;
+    loadMock.mockReturnValue(new Promise<string>(resolve => { finish = resolve; }));
+    await act(async () => root.render(<PixelEditor projectDir="/proj"
+      source={{ url: "fox.png", sourcePath: "/proj/assets/sprites/pixel/fox.png", name: "fox",
+        frameWidth: 16, frameHeight: 16, frames: [0, 1, 2, 3, 4], initialFrame: 1, openAsCopy: true }}
+      log={vi.fn()} onSaved={vi.fn()} />));
+    const target = q("pixel-doc-target") as HTMLSelectElement;
+    await act(async () => { target.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true })); });
+    expect(saveMock).not.toHaveBeenCalled();
+    expect(target.disabled).toBe(true);
+    expect(q("pixel-save-state").textContent).toContain("Carregando");
+    expect(useEditorStore.getState().pixelEditorSessions).toEqual({});
+    await act(async () => finish(serializePixelDoc(original)));
+    expect(target.disabled).toBe(false);
+    act(() => { target.value = "plane"; target.dispatchEvent(new Event("change", { bubbles: true })); });
+    const [session] = Object.values(useEditorStore.getState().pixelEditorSessions);
+    expect(session.doc.frames).toHaveLength(5);
+    expect(session.frameIndex).toBe(1);
+    expect(session.doc.target).toBe("plane");
+    expect(session.past[session.past.length - 1]?.target).toBe("sprite");
+  });
+
+  it("restores manual zoom when returning to the same project and lets the user fit again", () => {
+    render();
+    const initialZoom = Number.parseInt(q("pixel-zoom").textContent ?? "", 10);
+    const increase = container.querySelector<HTMLButtonElement>('button[aria-label="Aumentar zoom"]')!;
+    act(() => increase.click());
+    expect(q("pixel-zoom").textContent).toBe(`${initialZoom + 1}×`);
+    act(() => root.render(null));
+    render();
+    expect(q("pixel-zoom").textContent).toBe(`${initialZoom + 1}×`);
+    const fit = q("pixel-auto-zoom");
+    act(() => fit.click());
+    expect(useEditorStore.getState().pixelEditorSessions["/proj"].manualZoom).toBeUndefined();
+  });
+
+  it("only writes preview FPS on explicit apply and undoes all document frame times together", async () => {
+    const original = createPixelDoc(16, 16, { name: "tempo", frames: 2 });
+    original.frames[1].durationMs = 150;
+    loadMock.mockResolvedValue(serializePixelDoc(original));
+    await act(async () => root.render(<PixelEditor projectDir="/proj" source={{ url: "", name: "tempo",
+      sourcePath: "/proj/assets/sprites/pixel/tempo.png", frameWidth: 16, frameHeight: 16, frames: [0, 1],
+      autoOpen: true }} log={vi.fn()} onSaved={vi.fn()} />));
+    const session = () => useEditorStore.getState().pixelEditorSessions["/proj"];
+    const before = session();
+    const speed = q("pixel-preview-fps") as HTMLInputElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(speed, "20");
+      speed.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(session().doc).toBe(before.doc);
+    expect(session().past).toHaveLength(before.past.length);
+    act(() => q("pixel-apply-fps").click());
+    expect(session().doc.frames.map(frame => frame.durationMs)).toEqual([50, 50]);
+    expect(session().past).toHaveLength(before.past.length + 1);
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Desfazer"]')!.click());
+    expect(session().doc.frames).toEqual(before.doc.frames);
+    expect(saveMock).not.toHaveBeenCalled();
+  });
+
   it("distinguishes the shared resource from a resized copy and preserves animation", async () => {
     const original = createPixelDoc(16, 16, { name: "shared", frames: 3 });
     original.frames.forEach((frame, i) => { frame.durationMs = 70 + i * 20; frame.cels[0][0] = 1; });
@@ -77,12 +190,58 @@ describe("PixelEditor", () => {
     const existing = createPixelDoc(16, 16, { name: "library_image", frames: 4 });
     existing.frames[2].durationMs = 170;
     loadMock.mockResolvedValue(serializePixelDoc(existing));
-    await act(async () => root.render(<PixelEditor projectDir="/proj" source={{ url: "", sourcePath: "/proj/assets/sprites/pixel/library_image.png", name: "library_image", frameWidth: 16, frameHeight: 16, frames: [0, 1, 2, 3] }} log={vi.fn()} onSaved={vi.fn()} />));
+    const asset = "assets/sprites/pixel/library_image.png";
+    await act(async () => root.render(<PixelEditor projectDir="/proj"
+      source={{ url: "", sourcePath: `/proj/${asset}`, projectAsset: asset, name: "library_image", frameWidth: 16, frameHeight: 16, frames: [0, 1, 2, 3] }}
+      log={vi.fn()} onSaved={vi.fn()} />));
+    expect(q("pixel-edit-context").dataset.sourceAsset).toBe(asset);
+    expect(q("pixel-edit-context").querySelector("p")?.title).toBe(asset);
     expect(q("pixel-import-art").textContent).toBe("Recuperar imagem salva");
     await act(async () => q("pixel-import-art").click());
     expect(q("pixel-edit-context").textContent).toContain("Editando recurso compartilhado: library_image");
     expect(useEditorStore.getState().pixelEditorSessions["/proj"].doc.frames).toEqual(existing.frames);
     expect(saveMock).not.toHaveBeenCalled();
+  });
+  it("holds a linked atlas edit before writing files when an authored pose still uses its removed frame", async () => {
+    const original = createPixelDoc(16, 16, { name: "bound", frames: 2 });
+    const asset = "assets/sprites/pixel/bound.png";
+    const scene: Scene = {
+      scene_id: "room", background_layers: [], entities: [{
+        entity_id: "edited", transform: { x: 0, y: 0 }, components: { sprite: {
+          asset, frame_width: 16, frame_height: 16,
+          animations: { idle: { frames: [0, 1], fps: 12, loop: true, occurrence_ids: ["a", "b"] } },
+        } },
+      }],
+    };
+    const onSaved = vi.fn();
+    loadMock.mockResolvedValue(serializePixelDoc(original));
+    await act(async () => root.render(<PixelEditor projectDir="/proj"
+      source={{ url: "", sourcePath: `/proj/${asset}`, name: "bound", frameWidth: 16, frameHeight: 16, frames: [0, 1], autoOpen: true }}
+      log={vi.fn()} beforeSave={(doc, previous) => validateImageBinding(scene, "edited", doc, previous)} onSaved={onSaved} />));
+    act(() => q("pixel-frame-1").click());
+    act(() => q("pixel-frame-remove").click());
+    await act(async () => q("pixel-save").click());
+    expect(q("pixel-status").textContent).toContain("O quadro 2");
+    expect(saveMock).not.toHaveBeenCalled();
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+  it("returns the writer's logical paths even when Windows adds a long-path prefix to the absolute path", async () => {
+    const original = createPixelDoc(16, 16, { name: "bound", frames: 2 });
+    const projectDir = String.raw`D:\Projects\Demo`;
+    const asset = "assets/sprites/pixel/bound.png";
+    const saved = {
+      png_absolute: String.raw`\\?\D:\Projects\Demo\assets\sprites\pixel\bound_copy.png`,
+      png_relative: "assets/sprites/pixel/bound_copy.png",
+      doc_relative: "assets/sprites/pixel/bound_copy.rdspixel.json",
+    };
+    const onSaved = vi.fn();
+    loadMock.mockResolvedValue(serializePixelDoc(original));
+    saveMock.mockResolvedValueOnce(saved);
+    await act(async () => root.render(<PixelEditor projectDir={projectDir}
+      source={{ url: "", sourcePath: `${projectDir}/${asset}`, name: "bound", frameWidth: 16, frameHeight: 16, frames: [0, 1], autoOpen: true }}
+      log={vi.fn()} onSaved={onSaved} />));
+    await act(async () => q("pixel-save-copy").click());
+    expect(onSaved).toHaveBeenCalledWith(saved.png_absolute, expect.objectContaining({ frames: expect.any(Array) }), original, saved);
   });
   it("starts without motion ghosts, exposes one bank, and restores all frames after successive frame sizes", async () => {
     const gif = createPixelDoc(64, 56, { name: "moving", frames: 53 });
@@ -222,6 +381,19 @@ describe("PixelEditor", () => {
     options.scrollTop = 300; act(() => q("pixel-task-colors").click()); expect(options.scrollTop).toBe(0);
   });
 
+  it("keeps the direct effects catalog and all drawing tools under the workspace switcher", () => {
+    act(() => root.render(<PixelEditor projectDir="/proj" source={null} log={vi.fn()} onSaved={vi.fn()}
+      workspaceSwitcher={<nav aria-label="Bancadas de edição">Cena · Pixels · Animar</nav>} />));
+    const rail = q("pixel-tools");
+    expect(rail.firstElementChild?.textContent).toBe("Cena · Pixels · Animar");
+    expect(rail.querySelectorAll('[data-testid^="pixel-tool-"]')).toHaveLength(14);
+    act(() => q("pixel-task-colors").click());
+    const catalog = q("pixel-effect-catalog");
+    expect(catalog.querySelectorAll('button[data-testid^="pixel-filter-"]')).toHaveLength(13);
+    expect(catalog.textContent).toContain("Desfoque gaussiano");
+    expect((q("pixel-color-adjustments") as HTMLDetailsElement).open).toBe(false);
+  });
+
   it("previews, cancels and applies an image filter as one undoable edit", () => {
     render();
     act(() => { pointer("pointerdown", 5, 5); pointer("pointerup", 5, 5); });
@@ -229,6 +401,15 @@ describe("PixelEditor", () => {
     act(() => q("pixel-task-colors").click());
     act(() => q("pixel-filter-invert").click());
     expect(q("pixel-image-proposal")).not.toBeNull();
+    const board = container.querySelector<HTMLElement>(".rds-pixel-comparison")!;
+    expect(board.dataset.solid).toBe("false");
+    act(() => q("pixel-compare-solid").click());
+    expect(board.dataset.solid).toBe("true");
+    expect(board.querySelector("figure")?.style.backgroundColor).toBe("rgb(24, 32, 43)");
+    act(() => q("pixel-compare-light").click());
+    expect(board.querySelector("figure")?.style.backgroundColor).toBe("rgb(234, 223, 207)");
+    act(() => q("pixel-compare-solid").click());
+    expect(board.querySelector("figure")?.style.backgroundColor).toBe("");
     expect((q("pixel-save") as HTMLButtonElement).disabled).toBe(true);
     expect(serializePixelDoc(useEditorStore.getState().pixelEditorSessions["/proj"].doc)).toBe(before);
     act(() => q("pixel-cancel-image").click());
@@ -238,6 +419,85 @@ describe("PixelEditor", () => {
     expect(serializePixelDoc(useEditorStore.getState().pixelEditorSessions["/proj"].doc)).not.toBe(before);
     key("z");
     expect(serializePixelDoc(useEditorStore.getState().pixelEditorSessions["/proj"].doc)).toBe(before);
+  });
+
+  it("generates depth stages in the effects panel and commits the manual level through Undo", async () => {
+    const original = createPixelDoc(32, 32, { name: "fox", frames: 2 });
+    original.frames.forEach((frame, i) => frame.cels[0].fill(i + 1));
+    loadMock.mockResolvedValue(serializePixelDoc(original));
+    await act(async () => root.render(<PixelEditor projectDir="/proj" source={{
+      url: "", sourcePath: "/proj/assets/sprites/pixel/fox.png", name: "fox", frameWidth: 32, frameHeight: 32, frames: [0, 1], autoOpen: true,
+    }} log={vi.fn()} onSaved={vi.fn()} />));
+    act(() => q("pixel-task-colors").click());
+    await act(async () => {
+      (q("pixel-depth-zoom") as HTMLDetailsElement).open = true;
+      q("pixel-depth-zoom").dispatchEvent(new Event("toggle", { bubbles: true }));
+    });
+    act(() => q("pixel-depth-generate").click());
+    expect(q("pixel-depth-zoom").textContent).toContain("4 estágios · 2 quadros");
+    act(() => q("pixel-depth-next").click());
+    expect(q("pixel-image-proposal").textContent).toContain("Pseudo-zoom −1 · 29×29");
+    act(() => q("pixel-apply-image").click());
+    const doc = useEditorStore.getState().pixelEditorSessions["/proj"].doc;
+    expect(doc.depthZoom?.[doc.layers[0].id].sourceFrames[0].level).toBe(1);
+    expect(doc.frames[0].cels[0].filter(Boolean)).toHaveLength(29 * 29);
+    expect(doc.frames[1].cels[0]).toEqual(original.frames[1].cels[0]);
+    key("z");
+    expect(useEditorStore.getState().pixelEditorSessions["/proj"].doc.frames).toEqual(original.frames);
+  });
+
+  it("previews palette steps without changing the atlas and adds baked frames via the existing proposal", async () => {
+    const original = createPixelDoc(32, 32, { name: "fx_test", frames: 2 });
+    original.frames.forEach((frame, i) => { frame.cels[0][20 * 32 + 14 + i] = 9; });
+    loadMock.mockResolvedValue(serializePixelDoc(original));
+    await act(async () => root.render(<PixelEditor projectDir="/proj" source={{
+      url: "", sourcePath: "/proj/assets/sprites/pixel/fx_test.png", name: "fx_test", frameWidth: 32, frameHeight: 32, frames: [0, 1], autoOpen: true,
+    }} log={vi.fn()} onSaved={vi.fn()} />));
+    act(() => q("pixel-task-colors").click());
+    expect((q("pixel-classic-effect") as HTMLSelectElement).options).toHaveLength(11);
+    act(() => q("pixel-classic-generate").click());
+    expect(q("pixel-image-proposal").textContent).toContain("Ciclagem de paleta");
+    expect(q("pixel-classic-tile-cost").textContent).toContain("0 extras");
+    expect(q("pixel-apply-image")).toBeNull();
+    act(() => q("pixel-cancel-image").click());
+    expect(useEditorStore.getState().pixelEditorSessions["/proj"].doc.frames).toEqual(original.frames);
+    act(() => {
+      const select = q("pixel-classic-effect") as HTMLSelectElement;
+      select.value = "wave"; select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    act(() => q("pixel-classic-generate").click());
+    expect(q("pixel-apply-image").textContent).toBe("Adicionar clipe ao atlas");
+    act(() => q("pixel-apply-image").click());
+    const appended = useEditorStore.getState().pixelEditorSessions["/proj"].doc;
+    expect(appended.frames).toHaveLength(10);
+    expect(appended.frames.slice(2).every(frame => frame.generatedClip?.name === "fx_wave")).toBe(true);
+    expect(saveMock).not.toHaveBeenCalled();
+    key("z");
+    expect(useEditorStore.getState().pixelEditorSessions["/proj"].doc.frames).toEqual(original.frames);
+  });
+
+  it("previews border overflow in composition and cleans pixels in the tile inspector", async () => {
+    const original = createPixelDoc(32, 32, { name: "bordas" });
+    original.frames[0].cels[0][0] = 3;
+    loadMock.mockResolvedValue(serializePixelDoc(original));
+    await act(async () => root.render(<PixelEditor projectDir="/proj" source={{
+      url: "", sourcePath: "/proj/assets/sprites/pixel/bordas.png", name: "bordas", frameWidth: 32, frameHeight: 32, frames: [0], autoOpen: true,
+    }} log={vi.fn()} onSaved={vi.fn()} />));
+    act(() => q("pixel-task-compose").click());
+    const finishes = q("pixel-finishes") as HTMLDetailsElement;
+    act(() => { finishes.open = true; q("pixel-add-outline").click(); });
+    expect(q("pixel-image-message").textContent).toContain("2 pixels ficaram fora do quadro");
+    expect(q("pixel-image-proposal").textContent).toContain("Prévia · Contorno");
+    act(() => q("pixel-cancel-image").click());
+    expect(q("pixel-cleanup")).toBeNull();
+    act(() => q("pixel-task-tiles").click());
+    expect(q("pixel-finishes")).toBeNull();
+    act(() => { (q("pixel-cleanup") as HTMLDetailsElement).open = true; q("pixel-preview-cleanup").click(); });
+    expect(q("pixel-image-proposal").textContent).toContain("Limpeza de pixels e furos");
+    act(() => q("pixel-apply-image").click());
+    expect(useEditorStore.getState().pixelEditorSessions["/proj"].doc.frames[0].cels[0][0]).toBe(0);
+    key("z");
+    expect(useEditorStore.getState().pixelEditorSessions["/proj"].doc.frames[0].cels[0][0]).toBe(3);
   });
 
   it("color isolation protects other colors and transparent pixels while drawing", () => {
@@ -259,6 +519,30 @@ describe("PixelEditor", () => {
     act(() => q("pixel-layer-merge").click());
     expect(useEditorStore.getState().pixelEditorSessions["/proj"].doc.layers).toHaveLength(1);
     key("z"); expect(useEditorStore.getState().pixelEditorSessions["/proj"].doc.layers).toHaveLength(2);
+  });
+
+  it("keeps artwork protected when a group is collapsed and restores editing after undo", () => {
+    render();
+    act(() => q("pixel-task-layers").click());
+    const action = (text: string) => [...container.querySelectorAll("button")].find(button => button.textContent === text)!;
+    const named = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    const current = () => useEditorStore.getState().pixelEditorSessions["/proj"].doc;
+    const draw = () => { pointer("pointerdown", 5, 5); pointer("pointerup", 5, 5); };
+
+    act(() => action("Criar grupo").click());
+    const group = current().layerGroups![0];
+    act(() => action("+ Sombra").click());
+    expect(current().layers[1].groupId).toBe(group.id);
+    act(() => named(`Recolher ${group.name}`).click());
+    expect(q("pixel-layer-select-1")).toBeNull();
+    act(() => named(`Bloquear ${group.name}`).click());
+    act(draw);
+    expect(current().frames[0].cels[1][0]).toBe(0);
+    key("z");
+    act(() => named(`Expandir ${group.name}`).click());
+    expect(q("pixel-layer-select-1").getAttribute("aria-pressed")).toBe("true");
+    act(draw);
+    expect(current().frames[0].cels[1][0]).toBe(1);
   });
 
   it("rejects a delayed collage when the user has continued editing", async () => {

@@ -21,6 +21,7 @@ import ArtStudioPanel, {
   getSuggestedFrameIndex,
   moveArtStudioSequenceFrame,
   removeArtStudioSequenceFrame,
+  setArtStudioOccurrenceDuration,
   resolveArtStudioSpriteAssetPath,
   type SpriteSequence,
 } from "./ArtStudioPanel";
@@ -204,6 +205,55 @@ describe("ArtStudioPanel helpers", () => {
     expect(removed.frames).toEqual([0, 2]);
     expect(removed.frameDurations).toEqual({ 0: 4, 2: 8 });
     expect(removed.hitboxes).toEqual([]);
+  });
+
+  it("reapplies the same atlas without flattening occurrence-owned metadata", () => {
+    const event = { id: "som", occurrence: "o2", tick: 3, sound: "passo", kind: "sound" as const };
+    const box = { frame: 1, occurrence_id: "o2", kind: "attack" as const, x: 2, y: 3, width: 10, height: 12 };
+    const passo = {
+      frames: [0, 1, 2, 1], fps: 12, loop: true,
+      occurrence_ids: ["o1", "o2", "o3", "o4"], frame_durations: [5, 4, 7, 2],
+      frame_events: [event], hitboxes: [box],
+      pose_alignment: { o2: { anchor: { x: 13, y: 26 }, offset: { x: 1, y: 1 } } },
+      pose_code_drafts: { o2: "static const u8 ticks = " },
+    };
+    const sequences = buildArtStudioSequencesFromSpriteMetadata({ animations: { passo } });
+    expect(buildArtStudioAnimations(sequences).animations.passo).toEqual(passo);
+    const selected = sequences.find((sequence) => sequence.name === "Passo")!;
+    const moved = moveArtStudioSequenceFrame(selected, 1, 3);
+    const duplicate = duplicateArtStudioSequenceFrame(moved, 3);
+    const edited = buildArtStudioAnimations([duplicate]).animations.passo;
+    expect(edited.frames).toEqual([0, 2, 1, 1, 1]);
+    expect(edited.occurrence_ids).toEqual(["o1", "o3", "o4", "o2", expect.stringMatching(/^pose-/)]);
+    expect(edited.frame_durations).toEqual([5, 7, 2, 4, 4]);
+    expect(edited.frame_events).toEqual([event]);
+    expect(edited.hitboxes).toEqual([box]);
+    const removed = buildArtStudioAnimations([removeArtStudioSequenceFrame(duplicate, 3)]).animations.passo;
+    expect(removed.frame_events).toEqual([]);
+    expect(removed.hitboxes).toEqual([]);
+    expect(removed.pose_alignment).toEqual({});
+    expect(removed.pose_code_drafts).toEqual({});
+  });
+
+  it("keeps combat phases on the occurrence and retimes only the selected frame", () => {
+    const passo = {
+      frames: [0, 1, 2],
+      fps: 12,
+      loop: false,
+      occurrence_ids: ["o1", "o2", "o3"],
+      occurrence_phases: ["startup", "active", "recovery"],
+      frame_durations: [2, 3, 4],
+    };
+    const sequences = buildArtStudioSequencesFromSpriteMetadata({ animations: { passo } });
+    const selected = sequences.find((sequence) => sequence.name === "Passo")!;
+    const moved = moveArtStudioSequenceFrame(selected, 0, 2);
+    expect(buildArtStudioAnimations([moved]).animations.passo.occurrence_phases).toEqual(["active", "recovery", "startup"]);
+    const duplicated = duplicateArtStudioSequenceFrame(selected, 1);
+    expect(buildArtStudioAnimations([duplicated]).animations.passo.occurrence_phases).toEqual(["startup", "active", "", "recovery"]);
+    const retimed = setArtStudioOccurrenceDuration(selected, 2, 9, 60);
+    expect(retimed.error).toBeNull();
+    expect(retimed.sequence.sourceAnimation?.frame_durations).toEqual([2, 3, 9]);
+    expect(selected.sourceAnimation?.frame_durations).toEqual([2, 3, 4]);
   });
 
   it("builds sprite command bindings against animation keys without dropping unsupported tokens", () => {
@@ -415,6 +465,11 @@ describe("ArtStudioPanel helpers", () => {
       scrollLeft: 16,
       scrollTop: 18,
     });
+  });
+
+  it("uses the current video mode for the bank inventory", () => {
+    expect(buildArtStudioPaletteManager([], "sms").slots.map(bank => bank.slot)).toEqual([0, 1]);
+    expect(buildArtStudioPaletteManager([], "snes").slots.map(bank => bank.slot)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
   });
 
   it("groups Mega Drive palettes into 4 slots and flags conflicts with merge suggestions", () => {
@@ -1199,6 +1254,44 @@ describe("ArtStudioPanel import flow", () => {
 
     expect(container.textContent).toContain("Falha ao decodificar imagem");
     expect(findButton(container, /Aplicar/).disabled).toBe(true);
+  });
+
+  it("opens linked scene art from a working copy by entity without changing the scene", async () => {
+    const previous = useEditorStore.getState();
+    const asset = "assets/tilesets/pixel/agua.png";
+    const scene = { scene_id: "main", background_layers: [], entities: [
+      { entity_id: "copy", transform: { x: 0, y: 0 }, components: {} },
+      { entity_id: "water", transform: { x: 0, y: 0 }, components: {
+        tilemap: { tileset: asset, map_width: 1, map_height: 1 },
+        logic: { logic_hints: ["pixel_art:document=assets/tilesets/pixel/agua.rdspixel.json"] },
+      } },
+    ] };
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const observer = globalThis.ResizeObserver;
+    globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+    try {
+      await act(async () => {
+        useEditorStore.setState({ activeScene: scene, activeSceneSource: scene, selectedEntityId: "copy" });
+        previous.openStudioEditor({ focus: { task: "pixels", entityId: "copy" } });
+        await flush();
+      });
+      const select = container.querySelector<HTMLSelectElement>('select[aria-label="Abrir arte vinculada da cena"]')!;
+      expect(select).not.toBeNull();
+      expect(Array.from(select.options, option => option.value)).toEqual(["", "water"]);
+      await act(async () => {
+        select.value = "water";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        await flush();
+      });
+      expect(useEditorStore.getState().selectedEntityId).toBe("water");
+      expect(container.querySelector('[data-testid="pixel-edit-context"]')?.getAttribute("data-source-asset")).toBe(asset);
+      expect(useEditorStore.getState().activeScene).toBe(scene);
+      expect(useEditorStore.getState().undoStack).toBe(previous.undoStack);
+    } finally {
+      act(() => useEditorStore.setState(previous, true));
+      canvas.mockRestore();
+      globalThis.ResizeObserver = observer;
+    }
   });
 
   it("returns from no-sprite context to Scene preserving tilemap authoring focus", async () => {

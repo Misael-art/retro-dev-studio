@@ -2,11 +2,11 @@
 // Session coordinator only. host-manager.mjs remains the installer/readiness authority.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { acquireOperationLock, detectHost, diagnose, isSupportedHost, nativeCacheBase, readManifest, repoRoot } from "./host-manager.mjs";
+import { acquireOperationLock, detectHost, diagnose, isSupportedHost, nativeCacheBase, readManifest, repoRoot, spawnHostCommand } from "./host-manager.mjs";
 
 const GiB = 1024 ** 3;
 const hash = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
@@ -56,7 +56,7 @@ export function createPlan({ env = process.env, root = repoRoot, host = detectHo
   return {
     schema: "rds-development-session/v1", supported: isSupportedHost(manifest, host), host,
     pins: { node, npm: manifest.pins.npm, rust }, lock_digest: lockDigest,
-    repo: checkout, cache, work, target: path.join(cache, lockDigest, "cargo-target"),
+    repo: checkout, cache, work, target: path.join(cache, "cargo-target"),
     tmp: path.join(work, "tmp"), sessions: path.join(work, "sessions"),
     jobs, minimum_free_bytes: minimum * GiB,
     installed_by: "scripts/bootstrap.{sh,ps1} -> scripts/host-manager.mjs",
@@ -108,11 +108,9 @@ export function stagesFor(options, platform = process.platform) {
 }
 
 function execute(program, args, { env, root, log }) {
-  const windowsShim = process.platform === "win32" && /\.(cmd|bat)$/i.test(program);
-  if (windowsShim && args.some((arg) => /[\r\n"&|<>^%!]/.test(arg))) throw new Error("unsafe_windows_shell_argument");
   const fd = openSync(log, "a");
   try {
-    const result = spawnSync(program, args, { cwd: root, env, stdio: ["inherit", fd, fd], shell: windowsShim });
+    const result = spawnHostCommand(program, args, { cwd: root, env, stdio: ["inherit", fd, fd] });
     return { exit_code: result.status, signal: result.signal, error: result.error?.message ?? null };
   } finally { closeSync(fd); }
 }
@@ -144,16 +142,54 @@ function linuxBootId() {
   try { return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(); } catch { return null; }
 }
 
-/** Recover only a lease proven to belong to another boot. A dead coordinator
- * in this boot can still have a running child; preserve such leases for review.
- * Reuse the host-manager mutex so competing launchers cannot archive a new owner. */
-export function acquireDevelopmentLease(plan, receiptPath, { bootId = linuxBootId() } = {}) {
+const cgroupRoot = "/sys/fs/cgroup";
+const managedScopePath = /^\/user\.slice\/user-(\d+)\.slice\/user@\1\.service\/app\.slice\/rds-dev-(?:desktop-\d+-\d+|build-\d+)\.scope$/;
+
+function validManagedScope(scope) {
+  return scope && typeof scope.path === "string" && managedScopePath.test(scope.path) &&
+    /^pid:\[\d+\]$/.test(scope.pid_namespace) && /^cgroup:\[\d+\]$/.test(scope.cgroup_namespace);
+}
+
+function linuxManagedScope() {
+  if (process.platform !== "linux") return null;
+  try {
+    if (statfsSync(cgroupRoot).type !== 0x63677270) return null; // cgroup v2
+    const scope = {
+      path: /^0::(.+)$/m.exec(readFileSync("/proc/self/cgroup", "utf8"))?.[1],
+      pid_namespace: readlinkSync("/proc/self/ns/pid"),
+      cgroup_namespace: readlinkSync("/proc/self/ns/cgroup"),
+    };
+    if (!validManagedScope(scope) || Number(managedScopePath.exec(scope.path)[1]) !== process.getuid()) return null;
+    // A partial or differently mounted cgroup view is insufficient for recovery.
+    const members = readFileSync(path.join(cgroupRoot, scope.path, "cgroup.procs"), "utf8").trim().split(/\s+/);
+    return members.includes(String(process.pid)) ? scope : null;
+  } catch { return null; }
+}
+
+function coordinatorGone(pid) {
+  try { process.kill(pid, 0); return false; } catch (error) { return error.code === "ESRCH"; }
+}
+
+function managedScopeEmpty(scopePath) {
+  const directory = path.join(cgroupRoot, scopePath);
+  try {
+    if (!lstatSync(directory, { throwIfNoEntry: false })) return true;
+    return /^populated 0$/m.test(readFileSync(path.join(directory, "cgroup.events"), "utf8"));
+  } catch { return false; }
+}
+
+/** Recover previous-boot leases, or a same-boot managed scope proven empty.
+ * An absent coordinator alone is insufficient because a child may still be live. */
+export function acquireDevelopmentLease(plan, receiptPath, {
+  bootId = linuxBootId(), scope = linuxManagedScope(), ownerGone = coordinatorGone, scopeEmpty = managedScopeEmpty,
+} = {}) {
   const guard = acquireOperationLock(path.join(plan.work, "development-lease-guard"));
   if (!guard) throw new Error("development_session_busy: outra abertura está em andamento; tente novamente em instantes");
   const lockPath = path.join(plan.work, "development-operation.lock");
   const validBoot = (id) => typeof id === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
   const schema = "rds-development-lease/v1";
-  const owner = JSON.stringify({ schema, pid: process.pid, receipt: receiptPath, boot_id: validBoot(bootId) ? bootId : null });
+  const owner = JSON.stringify({ schema, pid: process.pid, receipt: receiptPath, boot_id: validBoot(bootId) ? bootId : null,
+    ...(validManagedScope(scope) ? { managed_scope: scope } : {}) });
   const recovered = [];
   try {
     const previousStat = lstatSync(lockPath, { throwIfNoEntry: false });
@@ -167,12 +203,20 @@ export function acquireDevelopmentLease(plan, receiptPath, { bootId = linuxBootI
           || typeof previous.receipt !== "string" || !previous.receipt.trim()) throw new Error("invalid_lease_owner");
       }
       catch { throw new Error(`development_lock_unreadable: trava preservada para inspeção: ${lockPath}`); }
-      if (!validBoot(bootId) || !validBoot(previous.boot_id) || previous.boot_id.toLowerCase() === bootId.toLowerCase())
+      const knownBoot = validBoot(bootId) && validBoot(previous.boot_id);
+      const previousBoot = knownBoot && previous.boot_id.toLowerCase() !== bootId.toLowerCase();
+      const priorScope = previous.managed_scope;
+      const closedScope = knownBoot && !previousBoot && previous.schema === schema && validManagedScope(scope) &&
+        validManagedScope(priorScope) && priorScope.path !== scope.path &&
+        priorScope.pid_namespace === scope.pid_namespace && priorScope.cgroup_namespace === scope.cgroup_namespace &&
+        managedScopePath.exec(priorScope.path)[1] === managedScopePath.exec(scope.path)[1] &&
+        ownerGone(previous.pid) && scopeEmpty(priorScope.path);
+      if (!previousBoot && !closedScope)
         throw new Error(`development_session_busy: sessão anterior preservada (PID ${previous.pid ?? "desconhecido"}); feche o RetroDev normalmente ou confira o recibo ${previous.receipt ?? lockPath}`);
-      const preserved = path.join(path.dirname(receiptPath), "previous-boot-development-operation.lock");
+      const preserved = path.join(path.dirname(receiptPath), previousBoot ? "previous-boot-development-operation.lock" : "closed-scope-development-operation.lock");
       if (existsSync(preserved)) throw new Error(`recovery_evidence_already_exists:${preserved}`);
       renameSync(lockPath, preserved);
-      recovered.push({ reason: "previous_boot", owner: previous, preserved, sha256: hash(preserved) });
+      recovered.push({ reason: previousBoot ? "previous_boot" : "empty_managed_scope", owner: previous, preserved, sha256: hash(preserved) });
     }
     // Stage on the same filesystem inside our mutex. link publishes all bytes
     // at once and refuses to overwrite a competing owner, even after a crash.
@@ -238,7 +282,7 @@ export function main(args = process.argv.slice(2)) {
     const env = sessionEnvironment(plan, initialEnv, initial.context.pathEnv);
     const versions = [[process.execPath, ["--version"], `v${plan.pins.node}`], [plan.host.platform === "win32" ? "npm.cmd" : "npm", ["--version"], plan.pins.npm]];
     for (const [program, commandArgs, expected] of versions) {
-      const actual = spawnSync(program, commandArgs, { cwd: plan.repo, env, encoding: "utf8", shell: plan.host.platform === "win32" && program.endsWith(".cmd") });
+      const actual = spawnHostCommand(program, commandArgs, { cwd: plan.repo, env, encoding: "utf8" });
       if (actual.status !== 0 || actual.stdout.trim() !== expected) throw new Error(`version_mismatch:${program}:expected_${expected}`);
     }
     performStages(stagesFor(options), { receipt, persist, space, runner: (program, commandArgs, log) => execute(program, commandArgs, { env, root: plan.repo, log }) });

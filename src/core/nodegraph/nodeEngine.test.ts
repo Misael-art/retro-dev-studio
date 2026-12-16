@@ -375,14 +375,33 @@ describe("validateNodeGraph sound references", () => {
     expect(ok.errors.filter((issue) => issue.code === "missing_sfx")).toEqual([]);
   });
 
+  it.each(["event_hblank", "effect_raster", "effect_parallax", "code_block", "action_sound", "action_music"] as const)(
+    "retains imported %s for inspection and refuses its SMS translation", type => {
+      const graph = { nodes: [{ ...eventStartNode("imported"), type }], edges: [] };
+      const before = serializeNodeGraph(graph);
+      const result = validateNodeGraph(graph, { target: "sms" });
+      const error = result.errors.find(issue => issue.code === "unsupported_on_platform");
+      expect(error?.nodeId).toBe("imported");
+      expect(error?.message).toContain(type);
+      expect(error?.message).toContain("Master System");
+      expect(serializeNodeGraph(graph)).toBe(before);
+      expect(validateNodeGraph(graph, { target: "megadrive" }).errors.some(issue => issue.code === "unsupported_on_platform")).toBe(false);
+    }
+  );
+
   it("flags nodes unsupported on the project platform before the build", async () => {
     const { validateNodeGraph } = await import("./nodeEngine");
-    const graph = {
+    const ground = {
       nodes: [{ id: "g", type: "condition_on_ground" as const, label: "Chao", x: 0, y: 0, inputs: [], outputs: [], params: { target: "hero" } }],
       edges: [],
     };
-    const codes = (target: string) => validateNodeGraph(graph, { target }).errors.map((issue) => issue.code);
-    expect(codes("snes")).toContain("unsupported_on_platform");
-    expect(codes("megadrive")).not.toContain("unsupported_on_platform");
+    const crushed = {
+      nodes: [{ id: "c", type: "condition_crushed" as const, label: "Esmagado", x: 0, y: 0, inputs: [], outputs: [], params: { target: "hero" } }],
+      edges: [],
+    };
+    const codes = (graph: typeof ground | typeof crushed, target: string) => validateNodeGraph(graph, { target }).errors.map((issue) => issue.code);
+    expect(codes(ground, "snes")).not.toContain("unsupported_on_platform");
+    expect(codes(ground, "megadrive")).not.toContain("unsupported_on_platform");
+    expect(codes(crushed, "snes")).toContain("unsupported_on_platform");
   });
 });

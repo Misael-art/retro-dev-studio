@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hudBand } from "./hudText";
+import { hudBand, hudProblems, mdHudGrid } from "./hudText";
 import type { Scene } from "./ipc/sceneService";
 import { reviewProject } from "./projectReview";
 import { BEHAVIOR_LIBRARY, buildBehaviorSceneContext } from "./nodegraph/behaviorLibrary";
@@ -18,6 +18,14 @@ describe("hudBand (política de composição do texto)", () => {
   it("with camera the band goes from the top to the last row, or from the first row to the bottom", () => {
     expect(hudBand(scene(camera, hud("vida", 4)))).toMatchObject({ plane: "WINDOW", rows: [0, 4], split: false });
     expect(hudBand(scene(camera, hud("vida", 24)))).toMatchObject({ rows: [24, 27] });
+  });
+
+  it("uses all thirty rows and the H32 width in the PAL profile", () => {
+    const video = mdHudGrid(256, 240);
+    expect(hudBand(scene(camera, hud("vida", 29)), video)).toMatchObject({ rows: [29, 29] });
+    const map = scene(camera, hud("vida", 29));
+    expect(reviewProject(map, [], null, video).errors).toBe(0);
+    expect(hudProblems({ column: 31, row: 29, label: "HP" }, map, video)[0]).toContain("32×30");
   });
 
   it("text in both halves is refused before the build; a plane-A tilemap under the band is warned", () => {

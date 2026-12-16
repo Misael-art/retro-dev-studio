@@ -1,5 +1,8 @@
 pub mod constraint_engine;
 pub mod md_profile;
+pub mod sms_art;
+pub mod sms_color;
+pub mod sms_profile;
 pub mod snes_profile;
 
 use serde::Serialize;

@@ -1,3 +1,4 @@
+import { path as pathReasons } from "../../data/nodegraph_authoring/platform_support.json";
 import type { Entity, PathComponent, PathPoint } from "./ipc/sceneService";
 
 /** R5 limits — must match `path_issue` in src-tauri/src/ugdm/components.rs. */
@@ -7,9 +8,9 @@ export const PATH_MAX_OFFSET = 2048;
 
 /** Availability mirrors platform_support::path_support_issues, before any authored mutation. */
 export function pathBlockedReason(target: string, entity: Entity | null | undefined): string | null {
-  if (target !== "megadrive") return "Trajetos ainda não têm execução nesta plataforma. Disponíveis no Mega Drive (Experimental).";
-  if (!entity?.components.sprite) return "Selecione um objeto com sprite para desenhar seu trajeto.";
-  if (entity.components.physics || entity.components.input) return "Este objeto tem física/entrada, que também movem a posição; remova esse conflito antes de editar o trajeto.";
+  if (target !== "megadrive") return pathReasons.unsupported;
+  if (!entity?.components.sprite) return pathReasons.sprite;
+  if (entity.components.physics || entity.components.input) return pathReasons.conflict;
   return null;
 }
 

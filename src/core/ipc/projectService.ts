@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SgdkImportSummary } from "../sgdkLogicDiagnostics";
+import type { StudioVideoTarget } from "../studioVideoMode";
 
 export interface OpenProjectResult {
+  platform?: string;
   selected: boolean;
   path: string;
   name: string;
@@ -43,7 +45,7 @@ export interface ProjectTemplateSummary {
   difficulty: string;
   features: string[];
   source_kind: string;
-  recommended_target: "megadrive" | "snes";
+  recommended_target: StudioVideoTarget;
   experimental: boolean;
   mega_drive_only?: boolean;
   available: boolean;
@@ -73,9 +75,12 @@ export interface SaveRamConfig {
 export interface ProjectSettingsSnapshot {
   /** Effective project clock, also used by camera preview; optional for older desktop builds. */
   fps?: number;
-  target: "megadrive" | "snes";
+  target: StudioVideoTarget;
   region: string;
   video_standard: string;
+  video_width?: number | null;
+  video_height?: number | null;
+  video_interlace?: number | null;
   internal_rom_name: string;
   sram: SaveRamConfig;
   save_slots: number;
@@ -120,7 +125,7 @@ export function previewProjectDestination(
 
 export function createOnboardingProject(
   projectName: string,
-  target: "megadrive" | "snes",
+  target: StudioVideoTarget,
   baseDir: string
 ): Promise<OpenProjectResult> {
   return invoke("create_onboarding_project", { projectName, target, baseDir });
@@ -136,7 +141,7 @@ export function listExternalImportProfiles(): Promise<ExternalImportProfileSumma
 
 export function createProjectFromTemplate(
   projectName: string,
-  target: "megadrive" | "snes",
+  target: StudioVideoTarget,
   baseDir: string,
   templateId: string,
   donorPath?: string
@@ -202,7 +207,7 @@ export function importLegacySgdkProject(
 
 export function setProjectTarget(
   projectDir: string,
-  target: "megadrive" | "snes"
+  target: StudioVideoTarget
 ): Promise<{ ok: boolean; message: string }> {
   return invoke("set_project_target", { projectDir, target });
 }

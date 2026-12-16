@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CameraConfigurator from "./CameraConfigurator";
 import { useEditorStore } from "../../core/store/editorStore";
-import { cameraPreset } from "../../core/cameraWorkflow";
+import { cameraPreset, requestCameraConfiguration } from "../../core/cameraWorkflow";
 import type { Scene } from "../../core/ipc/sceneService";
 import { getProjectSettings } from "../../core/ipc/projectService";
 
@@ -20,6 +20,19 @@ const sceneFixture=():Scene=>({scene_id:"main",background_layers:[],entities:[
 beforeEach(()=>{vi.resetAllMocks();Object.defineProperty(HTMLElement.prototype,"scrollIntoView",{configurable:true,value:vi.fn()});container=document.createElement("div");document.body.append(container);root=createRoot(container);useEditorStore.setState({activeProjectDir:"",activeScene:sceneFixture(),activeSceneSource:sceneFixture(),activeTarget:"megadrive",sceneRevision:1,undoStack:[],redoStack:[],pendingHistorySnapshot:null});});
 afterEach(async()=>{await act(async()=>root.unmount());container.remove();Reflect.deleteProperty(HTMLElement.prototype,"scrollIntoView");});
 describe("camera configuration transaction",()=>{
+  it("keeps the camera command disabled for the fixed Master System round", async () => {
+    useEditorStore.getState().setProjectSourceKind("sms_fighter");
+    try {
+      await act(async () => root.render(<CameraConfigurator />));
+      const command = container.querySelector<HTMLButtonElement>('[data-testid="configure-camera"]')!;
+      expect(command.disabled).toBe(true);
+      expect(command.title).toContain("enquadramento fixo");
+      await act(async () => { requestCameraConfiguration(); });
+      expect(document.querySelector('[data-testid="camera-configurator"]')).toBeNull();
+    } finally {
+      await act(async () => useEditorStore.getState().setProjectSourceKind(""));
+    }
+  });
   it("keeps incomplete signed input local and recovers a complete negative edit with undo/redo",async()=>{
     await act(async()=>root.render(<CameraConfigurator/>));await click("Configurar câmera");
     await act(async()=>(document.querySelector('[data-testid="camera-pattern-auto_horizontal"]') as HTMLButtonElement).click());

@@ -1158,7 +1158,7 @@ describe("ToolsPanel Asset Browser", () => {
     });
 
     await act(async () => {
-      findButton(container, "Build All Targets").click();
+      findButton(container, "Compilar MD e SNES").click();
       await flush();
       await flush();
     });
