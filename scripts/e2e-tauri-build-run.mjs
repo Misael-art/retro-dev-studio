@@ -13563,8 +13563,8 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
   addReportArtifact(report, twoPassageMainPath, "main.c com duas passagens");
   runtimeSymbols = parseElf32Symbols(await readFile(elfPath));
   const twoSymbols = runtimeSymbols;
-  const readS16 = async (name) => {
-    const address = twoSymbols.get(name);
+  const readS16 = async (name, symbols = twoSymbols) => {
+    const address = symbols.get(name);
     if (!Number.isInteger(address)) fail(`Simbolo ${name} ausente na ROM de duas passagens.`);
     const memory = await invokeCore("emulator_read_memory", { region: 2, offset: address & 0xffff, length: 2 });
     const word = memory.value.data[0] | (memory.value.data[1] << 8);
@@ -13707,7 +13707,59 @@ async function runReferencePlatformerScenario(sessionId, timeoutMs, onProjectCre
   const wideMain = await readFile(path.join(createdState.activeProjectDir, "build", "megadrive", "src", "main.c"), "utf8");
   if (!wideMain.includes("VDP_setVerticalScrollTile(BG_B, 0, retro_vscroll_table, 20, DMA)")
     || !wideMain.includes("#define RDS_CAMERA_MAX_X 320")) fail("A ROM não recebeu as colunas e o limite da nova tela.");
-  addReportStep(report, "level_and_columns_to_rom", "passed", { width: 640, cameraWidth: 320, plane: "BG_B", rom: wide.rom_path });
+  // Play through the original two passages again. Measure world coordinates in
+  // this build's RAM, independently of the editor zoom and the generated C.
+  const loadedWide = await callAutomationApi(sessionId, "loadRomForEmulation", [wide.rom_path, { startPaused: true }]);
+  if (!loadedWide) fail("A ROM da fase ampliada não carregou.");
+  await waitFor(async () => {
+    const s = await readAutomationState(sessionId);
+    return s?.emulatorLoaded && s.emulPaused;
+  }, 15000, "A fase ampliada não ficou pausada.", 100);
+  const wideSymbols = parseElf32Symbols(await readFile(elfPath));
+  const epoch = (await invokeCore("emulator_get_core_epoch")).value;
+  const drive = (input) => invokeCore("emulator_send_input", { joypad: { ...neutralGoalInput, ...input }, sessionEpoch: epoch });
+  await drive({});
+  await invokeCore("emulator_run_frames", { frames: 120 });
+  const beforeColumns = (await invokeCore("emulator_observe")).value;
+  await invokeCore("emulator_run_frames", { frames: 5 });
+  const afterColumns = (await invokeCore("emulator_observe")).value;
+  // The sky also moves left. Check both axes in regions away from the split and sprite edges.
+  for (const [left, dy] of [[32, -5], [192, 5]]) {
+    const patch = regionHash(beforeColumns, left, 16, 96, 80);
+    const moved = regionHash(afterColumns, left - 5, 16 + dy, 96, 80);
+    const still = regionHash(afterColumns, left - 5, 16, 96, 80);
+    if (patch !== moved || moved === still) fail("Deslocamento divergente na coluna que começa em " + left);
+  }
+  const pathSamples = [];
+  const sample = async () => pathSamples.push({
+    x: await readS16("spr_player_x", wideSymbols),
+    camera: await readS16("rds_camera_x", wideSymbols),
+  });
+  await sample();
+  // Replay the measured jump pulses, batching consecutive frames of identical input.
+  const inputs = timeline.map((previous, index) => index > 0 && timeline[index - 1].y >= 184);
+  for (let start = 0; start < inputs.length;) {
+    let end = start + 1;
+    while (end < inputs.length && inputs[end] === inputs[start]) end++;
+    await drive({ right: true, y: inputs[start] });
+    await invokeCore("emulator_run_frames", { frames: end - start });
+    start = end;
+  }
+  await sample();
+  await drive({ right: true });
+  for (let i = 0; i < 6; i++) {
+    await invokeCore("emulator_run_frames", { frames: 26 });
+    await sample();
+  }
+  await drive({});
+  console.log("Fase ampliada na ROM", JSON.stringify(pathSamples));
+  if (pathSamples[0].camera !== 0 || !pathSamples.some(p => p.x > 320 && p.camera > 0 && p.camera < 320)
+    || pathSamples.some(p => p.camera < 0 || p.camera > 320) || pathSamples.at(-1).camera !== 320) {
+    fail("A câmera não acompanhou o jogador até a segunda tela.");
+  }
+  addReportStep(report, "level_and_columns_to_rom", "passed", {
+    width: 640, cameraWidth: 320, plane: "BG_B", rom: wide.rom_path, pathSamples, columnShiftAtFiveFrames: [-5, 5],
+  });
   const savedReport = await writeCreateGameReport(report, reportPath);
   console.log("OK: Desktop Tauri reference-platformer E2E passou.");
   console.log(`Projeto criado: ${generatedProjectName}`);

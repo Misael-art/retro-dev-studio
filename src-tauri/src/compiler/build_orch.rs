@@ -192,6 +192,7 @@ fn is_sgdk_compatibility_source(source_kind: Option<&str>) -> bool {
 }
 
 fn build_sgdk_compatibility_profile(
+    project_dir: &Path,
     scene: &Scene,
     source_kind: Option<&str>,
     video: md_profile::MdVideoProfile,
@@ -238,11 +239,15 @@ fn build_sgdk_compatibility_profile(
                 active_sprite_count: sprite_profile.active_sprite_count,
                 culled_sprite_count: sprite_profile.culled_sprite_count,
             };
-            let fatal_count =
-                md_profile::validate_scene_with_video(&candidate.scene, source_kind, video)
-                    .into_iter()
-                    .filter(|error| error.is_fatal)
-                    .count();
+            let fatal_count = md_profile::validate_scene_with_video(
+                &candidate.scene,
+                source_kind,
+                video,
+                Some(project_dir),
+            )
+            .into_iter()
+            .filter(|error| error.is_fatal)
+            .count();
             if fatal_count == 0 {
                 return Some(candidate);
             }
@@ -955,7 +960,12 @@ where
         .map(|metadata| metadata.source_kind.as_str());
     let md_video = md_profile::MdVideoProfile::for_project(project);
     if target.target == "megadrive" {
-        let md_status = md_profile::hw_status_with_video(&resolved_scene, source_kind, md_video);
+        let md_status = md_profile::hw_status_with_video(
+            &resolved_scene,
+            source_kind,
+            md_video,
+            Some(project_dir),
+        );
         let managed_tail = if md_status.analysis_mode == "sgdk_managed" {
             format!(
                 " banks={}/{} cells={}/{}",
@@ -990,12 +1000,15 @@ where
     let mut scene_for_build = resolved_scene.clone();
     let mut compatibility_profile_applied = false;
     let mut hw_errors = match target.target {
-        "megadrive" => {
-            md_profile::validate_scene_with_video(&scene_for_build, source_kind, md_video)
-                .into_iter()
-                .map(|error| (error.message, error.is_fatal))
-                .collect::<Vec<_>>()
-        }
+        "megadrive" => md_profile::validate_scene_with_video(
+            &scene_for_build,
+            source_kind,
+            md_video,
+            Some(project_dir),
+        )
+        .into_iter()
+        .map(|error| (error.message, error.is_fatal))
+        .collect::<Vec<_>>(),
         "snes" => snes_profile::validate_scene_with_source_kind(&resolved_scene, source_kind)
             .into_iter()
             .map(|error| (error.message, error.is_fatal))
@@ -1012,13 +1025,17 @@ where
         && is_sgdk_compatibility_source(source_kind)
     {
         if let Some(profile) =
-            build_sgdk_compatibility_profile(&resolved_scene, source_kind, md_video)
+            build_sgdk_compatibility_profile(project_dir, &resolved_scene, source_kind, md_video)
         {
-            let compat_errors =
-                md_profile::validate_scene_with_video(&profile.scene, source_kind, md_video)
-                    .into_iter()
-                    .map(|error| (error.message, error.is_fatal))
-                    .collect::<Vec<_>>();
+            let compat_errors = md_profile::validate_scene_with_video(
+                &profile.scene,
+                source_kind,
+                md_video,
+                Some(project_dir),
+            )
+            .into_iter()
+            .map(|error| (error.message, error.is_fatal))
+            .collect::<Vec<_>>();
             if compat_errors.iter().any(|(_, is_fatal)| *is_fatal) {
                 emit!(
                     "warn",
@@ -1041,8 +1058,12 @@ where
                         profile.active_sprite_count, profile.culled_sprite_count, original_blockers
                     )
                 );
-                let compat_status =
-                    md_profile::hw_status_with_video(&profile.scene, source_kind, md_video);
+                let compat_status = md_profile::hw_status_with_video(
+                    &profile.scene,
+                    source_kind,
+                    md_video,
+                    Some(project_dir),
+                );
                 emit!(
                     "info",
                     format!(

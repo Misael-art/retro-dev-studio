@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use crate::hardware::HwStatus;
 use crate::ugdm::entities::{Entity, Scene};
 
@@ -265,7 +267,23 @@ fn md_entity_hud_overlay_hint(entity: &Entity) -> bool {
     false
 }
 
-fn tilemap_entity_resident_bytes(entity: &Entity, mode2: bool) -> u32 {
+// The name table can grow without enlarging the source image. Read its header
+// from the project, never a size supplied by a draft or a path outside assets.
+fn base_image_slots(root: &Path, tileset: &str) -> Option<u32> {
+    let relative = crate::normalize_project_asset_path(tileset).ok()?;
+    let root = root.canonicalize().ok()?;
+    let file = root.join(relative).canonicalize().ok()?;
+    if !file.starts_with(root.join("assets")) || !file.is_file() {
+        return None;
+    }
+    let (width, height) = image::image_dimensions(file).ok()?;
+    width
+        .div_ceil(8)
+        .checked_mul(height.div_ceil(8))
+        .filter(|&n| n > 0)
+}
+
+fn tilemap_entity_resident_bytes(entity: &Entity, mode2: bool, project_dir: Option<&Path>) -> u32 {
     let Some(tilemap) = entity.components.tilemap.as_ref() else {
         return 0;
     };
@@ -320,7 +338,11 @@ fn tilemap_entity_resident_bytes(entity: &Entity, mode2: bool) -> u32 {
         ) {
             0
         } else {
-            total_cells
+            // Sparse overrides follow VDP_drawImageEx. A missing source keeps
+            // the conservative per-cell estimate until the asset is available.
+            project_dir
+                .and_then(|dir| base_image_slots(dir, &tilemap.tileset))
+                .unwrap_or(total_cells)
         };
         base_tiles
             .saturating_add(unique_overlay.len() as u32)
@@ -331,11 +353,15 @@ fn tilemap_entity_resident_bytes(entity: &Entity, mode2: bool) -> u32 {
 }
 
 /// Retorna `(total_tilemap_resident, hud_tilemap_resident)` com HUD derivado de `md_entity_hud_overlay_hint`.
-fn estimate_tilemap_resident_bytes_split(scene: &Scene, mode2: bool) -> (u32, u32) {
+fn estimate_tilemap_resident_bytes_split(
+    scene: &Scene,
+    mode2: bool,
+    project_dir: Option<&Path>,
+) -> (u32, u32) {
     let mut total: u32 = 0;
     let mut hud: u32 = 0;
     for entity in &scene.entities {
-        let bytes = tilemap_entity_resident_bytes(entity, mode2);
+        let bytes = tilemap_entity_resident_bytes(entity, mode2, project_dir);
         if bytes == 0 {
             continue;
         }
@@ -351,6 +377,7 @@ fn analyze_md_vram(
     scene: &Scene,
     source_kind: Option<&str>,
     video: MdVideoProfile,
+    project_dir: Option<&Path>,
 ) -> MdVramAnalysis {
     #[derive(Debug, Clone, Copy)]
     struct SpriteBankCandidate {
@@ -497,7 +524,7 @@ fn analyze_md_vram(
     }
 
     let (tilemap_resident_bytes, hud_tilemap_resident_bytes) =
-        estimate_tilemap_resident_bytes_split(scene, video.interlace == 2);
+        estimate_tilemap_resident_bytes_split(scene, video.interlace == 2, project_dir);
     let hud_resident_bytes = hud_sprite_resident_bytes.saturating_add(hud_tilemap_resident_bytes);
     let project_asset_bytes = project_sprite_bytes.saturating_add(tilemap_resident_bytes);
     let resident_vram_bytes = resident_sprite_bytes.saturating_add(tilemap_resident_bytes);
@@ -564,13 +591,24 @@ pub fn validate_scene_with_source_kind(
     scene: &Scene,
     source_kind: Option<&str>,
 ) -> Vec<ValidationError> {
-    validate_scene_with_video(scene, source_kind, MdVideoProfile::default())
+    validate_scene_with_video(scene, source_kind, MdVideoProfile::default(), None)
 }
 
 pub fn validate_scene_with_video(
     scene: &Scene,
     source_kind: Option<&str>,
     video: MdVideoProfile,
+    project_dir: Option<&Path>,
+) -> Vec<ValidationError> {
+    let analysis = analyze_md_vram(scene, source_kind, video, project_dir);
+    validate_with_analysis(scene, source_kind, video, &analysis)
+}
+
+fn validate_with_analysis(
+    scene: &Scene,
+    source_kind: Option<&str>,
+    video: MdVideoProfile,
+    analysis: &MdVramAnalysis,
 ) -> Vec<ValidationError> {
     let mut errors: Vec<ValidationError> = Vec::new();
     let is_sgdk = is_sgdk_managed_source(source_kind);
@@ -658,7 +696,6 @@ pub fn validate_scene_with_video(
         )));
     }
 
-    let analysis = analyze_md_vram(scene, source_kind, video);
     if is_sgdk {
         errors.push(ValidationError::warning(format!(
             "[SGDK Gerenciado] VRAM Analysis: mode={} asset_total={}KB resident={}KB streamable={}KB dma_est/frame={}KB | spr_res={}KB tile={}KB hud={}KB strm_spr={}KB anim_sw={}KB | banks={}/{} cells={}/{} (limites: vram={}KB dma={}KB).",
@@ -847,13 +884,14 @@ pub fn hw_status(scene: &Scene) -> HwStatus {
 
 /// Calcula o `HwStatus` com contexto de `source_kind` para projetos importados.
 pub fn hw_status_with_source_kind(scene: &Scene, source_kind: Option<&str>) -> HwStatus {
-    hw_status_with_video(scene, source_kind, MdVideoProfile::default())
+    hw_status_with_video(scene, source_kind, MdVideoProfile::default(), None)
 }
 
 pub fn hw_status_with_video(
     scene: &Scene,
     source_kind: Option<&str>,
     video: MdVideoProfile,
+    project_dir: Option<&Path>,
 ) -> HwStatus {
     let sprite_count = scene
         .entities
@@ -861,9 +899,9 @@ pub fn hw_status_with_video(
         .filter(|entity| entity.components.sprite.is_some())
         .count() as u32;
 
-    let analysis = analyze_md_vram(scene, source_kind, video);
+    let analysis = analyze_md_vram(scene, source_kind, video, project_dir);
 
-    let validation = validate_scene_with_video(scene, source_kind, video);
+    let validation = validate_with_analysis(scene, source_kind, video, &analysis);
     let errors: Vec<String> = validation
         .iter()
         .filter(|error| error.is_fatal)
@@ -1500,7 +1538,7 @@ mod tests {
         let map = 40 * 28 * 2;
         let mounted: Vec<u32> = (1..=1120).collect();
         assert_eq!(
-            tilemap_entity_resident_bytes(&layer(mounted.clone()), false),
+            tilemap_entity_resident_bytes(&layer(mounted.clone()), false, None),
             map + 1120 * MD_TILE_BYTES
         );
         let mut painted = vec![0u32; 1120];
@@ -1508,9 +1546,28 @@ mod tests {
         painted[1] = 3;
         painted[2] = u32::MAX; // celula vazia explicita nao carrega tile
         assert_eq!(
-            tilemap_entity_resident_bytes(&layer(painted), false),
+            tilemap_entity_resident_bytes(&layer(painted), false, None),
             map + (1120 + 1) * MD_TILE_BYTES
         );
+        // Extend a 40×28 image into an 80×28 level with 28 distinct edge tiles.
+        let root = std::env::temp_dir().join(format!("rds_level_{}", std::process::id()));
+        std::fs::create_dir_all(root.join("assets/tilesets")).unwrap();
+        image::RgbImage::new(320, 224)
+            .save(root.join("assets/tilesets/ceu.png"))
+            .unwrap();
+        let mut wide = layer(vec![0; 2240]);
+        let tm = wide.components.tilemap.as_mut().unwrap();
+        tm.map_width = 80;
+        for (i, row) in tm.cells.chunks_mut(80).enumerate() {
+            row[40..].fill((i as u32 + 1) * 40);
+        }
+        assert!(tilemap_entity_resident_bytes(&wide, false, None) > MD_VRAM_BYTES);
+        assert_eq!(
+            tilemap_entity_resident_bytes(&wide, false, Some(&root)),
+            2240 * 2 + (1120 + 28) * MD_TILE_BYTES
+        );
+        assert_eq!(base_image_slots(&root, "assets/../outside.png"), None);
+        std::fs::remove_dir_all(root).unwrap();
         // duas camadas montadas de tela inteira passam do orcamento e sao sinalizadas
         let mut scene = empty_scene();
         scene.entities.push(layer(mounted.clone()));

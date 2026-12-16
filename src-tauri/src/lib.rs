@@ -419,20 +419,20 @@ fn generate_c_code(project_dir: String) -> GenerateResult {
             }
         }
     };
-    let hw_status = match constraint_engine::hw_status_for_project(&project, &resolved_scene, None)
-    {
-        Ok(status) => status,
-        Err(error) => {
-            return GenerateResult {
-                ok: false,
-                main_c: String::new(),
-                resources_res: String::new(),
-                errors: vec![error],
-                warnings: vec![],
-                build_source_map: None,
+    let hw_status =
+        match constraint_engine::hw_status_for_project(&dir, &project, &resolved_scene, None) {
+            Ok(status) => status,
+            Err(error) => {
+                return GenerateResult {
+                    ok: false,
+                    main_c: String::new(),
+                    resources_res: String::new(),
+                    errors: vec![error],
+                    warnings: vec![],
+                    build_source_map: None,
+                }
             }
-        }
-    };
+        };
 
     let errors = hw_status.errors;
     let warnings = hw_status.warnings;

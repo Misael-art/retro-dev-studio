@@ -3,6 +3,7 @@ use crate::ugdm::entities::{Project, Scene};
 use super::{md_profile, sms_profile, snes_profile, HwStatus};
 
 pub fn hw_status_for_project(
+    project_dir: &std::path::Path,
     project: &Project,
     scene: &Scene,
     source_kind: Option<&str>,
@@ -12,6 +13,7 @@ pub fn hw_status_for_project(
             scene,
             source_kind,
             md_profile::MdVideoProfile::for_project(project),
+            Some(project_dir),
         ));
     }
     hw_status_for_target_with_source_kind(&project.target, scene, source_kind)

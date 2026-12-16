@@ -99,7 +99,12 @@ pub fn validate_for_target(
         .as_ref()
         .map(|meta| meta.source_kind.as_str());
 
-    match constraint_engine::hw_status_for_project(&project, &resolved_scene, source_kind) {
+    match constraint_engine::hw_status_for_project(
+        project_dir,
+        &project,
+        &resolved_scene,
+        source_kind,
+    ) {
         Ok(mut hw_status) => {
             if let Some(target) = preview_target {
                 let issues = crate::compiler::platform_support::scene_support_issues(
@@ -137,7 +142,7 @@ pub fn authoritative_hw_status(project_dir: &Path) -> Result<HwStatus, String> {
         .as_ref()
         .map(|meta| meta.source_kind.as_str());
 
-    constraint_engine::hw_status_for_project(&project, &resolved_scene, source_kind)
+    constraint_engine::hw_status_for_project(project_dir, &project, &resolved_scene, source_kind)
 }
 
 #[cfg(test)]
