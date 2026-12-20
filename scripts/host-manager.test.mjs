@@ -67,6 +67,25 @@ afterEach(() => {
 });
 
 describe("host requirements contract", () => {
+  it("builds both Windows SMS libraries with the pinned Z80 compiler", () => {
+    const { manifest } = readManifest(defaultManifestPath);
+    const get = id => manifest.requirements.find(item => item.id === id);
+    expect(get("sdcc").probe.required_by_platform.win32).toContain("bin/cc1");
+    const sdk = get("devkitsms");
+    const recipe = sdk.install_by_platform.win32;
+    expect(recipe.kind).toBe("source_build");
+    expect(recipe.depends_on).toContain("sdcc");
+    expect(recipe.env.COMPILER_PATH).toBe(recipe.path_prepend[0]);
+    for (const lib of ["SMSlib", "PSGlib"]) {
+      expect(recipe.steps.find(step => step.label === lib.toLowerCase()).args).toContain(lib + ".lib");
+      expect(sdk.probe.required_by_platform.win32).toContain(lib + "/src/" + lib + ".lib");
+    }
+    const context = { manifest, host: { platform: "win32", arch: "x64" } };
+    const original = sourceBuildIdentity(sdk, context);
+    manifest.artifacts.find(item => item.id === "sdcc-win32-x64").sha256 = "1".repeat(64);
+    expect(sourceBuildIdentity(sdk, context)).not.toBe(original);
+  });
+
   it("accepts the tracked immutable lock", () => {
     const { manifest, lockDigest } = readManifest(defaultManifestPath);
 

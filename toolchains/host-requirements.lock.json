@@ -1105,6 +1105,7 @@
           "win32": [
             "bin/sdcc.exe",
             "bin/sdcpp.exe",
+            "bin/cc1",
             "bin/sdasz80.exe",
             "bin/sdldz80.exe",
             "bin/sdar.exe",
@@ -1158,7 +1159,9 @@
             "crt0/crt0_sms.rel",
             "SMSlib/src/SMSlib.h",
             "PSGlib/src/PSGlib.h",
-            "makesms/Windows/makesms.exe"
+            "makesms/Windows/makesms.exe",
+            "SMSlib/src/SMSlib.lib",
+            "PSGlib/src/PSGlib.lib"
           ]
         }
       },
@@ -1229,8 +1232,64 @@
           "target": "${hostCache}/toolchains/devkitsms"
         },
         "win32": {
-          "kind": "artifact",
-          "artifact": "devkitsms-source",
+          "kind": "source_build",
+          "minimum_free_bytes": 268435456,
+          "artifacts": [
+            "devkitsms-source"
+          ],
+          "depends_on": [
+            "sdcc",
+            "sgdk"
+          ],
+          "path_prepend": [
+            "${hostCache}/toolchains/sdcc/bin"
+          ],
+          "env": {
+            "GCC_EXEC_PREFIX": "${hostCache}/toolchains/sdcc/bin/",
+            "COMPILER_PATH": "${hostCache}/toolchains/sdcc/bin"
+          },
+          "steps": [
+            {
+              "label": "smslib",
+              "program": "${hostCache}/toolchains/sgdk/bin/make.exe",
+              "args": [
+                "-B",
+                "-j1",
+                "SMSlib.lib"
+              ],
+              "cwd": "${source}/SMSlib/src"
+            },
+            {
+              "label": "install-smslib",
+              "program": "node",
+              "args": [
+                "-e",
+                "require('node:fs').copyFileSync(process.argv[1],process.argv[2])",
+                "SMSlib/src/SMSlib.lib",
+                "SMSlib/SMSlib.lib"
+              ]
+            },
+            {
+              "label": "psglib",
+              "program": "${hostCache}/toolchains/sgdk/bin/make.exe",
+              "args": [
+                "-B",
+                "-j1",
+                "PSGlib.lib"
+              ],
+              "cwd": "${source}/PSGlib/src"
+            },
+            {
+              "label": "install-psglib",
+              "program": "node",
+              "args": [
+                "-e",
+                "require('node:fs').copyFileSync(process.argv[1],process.argv[2])",
+                "PSGlib/src/PSGlib.lib",
+                "PSGlib/PSGlib.lib"
+              ]
+            }
+          ],
           "target": "${hostCache}/toolchains/devkitsms"
         }
       }
