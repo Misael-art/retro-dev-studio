@@ -21762,7 +21762,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         const stats = await readFramebufferStats(sessionId);
         return stats?.rom_sha256 === sha256 && stats.rendered_frames >= 60
           && stats.non_black_pixels > 0 && stats;
-      }, 30000, "O jogo SMS não apareceu no canvas para a ROM carregada.", 200);
+      }, 30000, "O jogo não apareceu no canvas para a ROM carregada.", 200);
       await shot(label);
       return video;
     };
@@ -21773,7 +21773,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         const s = await state();
         const hash = s?.emulatorRomIdentity?.sha256;
         return s?.emulatorLoaded && hash !== previous && hash;
-      }, timeout, "Build SMS sem ROM no core.", 350, async () => {
+      }, timeout, "Build sem ROM no núcleo.", 350, async () => {
         const entries = (await state()).consoleEntries.slice(start);
         return entries.find(e => e.level === "error")?.message;
       });
@@ -21840,8 +21840,8 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
       if (trigger === "held") {
         // Keep X fixed. Movement across the scenery must not count as a new pose.
         const regions = {
-          saci: [56, 128, 32, 48, 8], waterfall: [67, 96, 8, 32, 3],
-          bird: [115, 55, 16, 16, 4], light: [133, 135, 16, 16, 3],
+          saci: [56, 128, 32, 48, 9], waterfall: [67, 96, 8, 32, 4],
+          bird: [115, 55, 16, 16, 4], light: [133, 135, 16, 16, 4],
           wind: [112, 160, 16, 16, 4], sky: [99, 20, 16, 16, 1],
         };
         const seen = new Map(Object.keys(regions).map(key => [key, new Set()]));
@@ -21865,7 +21865,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         }
         trial.poses = Object.fromEntries([...seen].map(([key, hashes]) => [key, hashes.size]));
         for (const [key, region] of Object.entries(regions)) {
-          if (trial.poses[key] < region[4] || (key === "sky" && trial.poses[key] !== 1))
+          if (trial.poses[key] !== region[4])
             fail("Cadência visual SMS divergente em " + key + ": " + trial.poses[key]);
         }
         addReportStep(report, "serra_animation", "passed");
@@ -21933,6 +21933,96 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
       15000, "O histórico alterou o grafo salvo.", 200);
     await shot("reaberto");
     addReportStep(report, "reopen_edit_undo", "passed");
+    // Change the emitter on the same authored scene. The selector requires
+    // reviewing the destination first. Verify the persisted source each time.
+    const sourceScene = JSON.parse(await readFile(path.join(dir, "scenes/main.json"), "utf8"));
+    report.ports = {};
+    for (const target of ["megadrive", "snes"]) {
+      const port = report.ports[target] = {};
+      try {
+        await click("workspace-rail-scene");
+        await selectOptionByTestIdNative(sessionId, "studio-build-target", target, {
+          afterSelect: () => executeScript(sessionId, 'return !!document.querySelector("[data-testid=port-save]");'),
+        });
+        await click("port-save");
+        await waitFor(async () => {
+          const s = await state();
+          return s.activeTarget === target && !s.emulatorLoaded && !s.building;
+        }, 15000, "Troca de console incompleta em " + target, 200);
+        const hash = await buildAndWait();
+        port.video = await visibleGame(hash, target);
+        const loaded = await invokeCoreObserve(sessionId);
+        if (!loaded?.disk_matches_loaded || loaded.rom_sha256 !== hash) fail("ROM divergente em " + target);
+        port.sha256 = hash;
+        port.core = loaded.core_label;
+        const ok = await executeAsyncScript(sessionId, `
+          const done = arguments[arguments.length-1];
+          window.__RDS_E2E__.loadRomForEmulation(arguments[0], {startPaused:true}).then(done).catch(() => done(false));
+        `, [loaded.rom_path]);
+        if (!ok || !(await state()).emulPaused) fail("Recarga pausada falhou em " + target);
+        const sessionEpoch = await invokeCoreObserveEpoch(sessionId);
+        const advance = async (frames, label, input = {}) => {
+          const joypad = { a:false, b:false, x:false, y:false, up:false, down:false, left:false, right:false,
+            start:false, select:false, l:false, r:false, ...input };
+          if (!(await invokeCoreObserveCommand(sessionId, "emulator_send_input", { joypad, sessionEpoch }))?.ok
+            || !(await invokeCoreObserveCommand(sessionId, "emulator_run_frames", { frames }))?.ok)
+            fail("Controle por quadro indisponível em " + target);
+          if (!label) return;
+          const f = await invokeCoreObserve(sessionId);
+          if (!f?.ok || !f.disk_matches_loaded || f.rom_sha256 !== hash || !f.non_black_pixels)
+            fail("Vídeo sem prova de origem em " + target);
+          await writeFile(path.join(validationDir, prefix + "-" + target + "-" + label + ".ppm"),
+            ppmFromRgba({ bytes: f.framebuffer_rgba, width: f.framebuffer_width }));
+          return f;
+        };
+        const region = (f, x, y, w, h) => {
+          const result = createHash("sha256");
+          for (let row = y; row < y + h; row++) {
+            const start = (row * f.framebuffer_width + x) * 4;
+            result.update(Buffer.from(f.framebuffer_rgba.slice(start, start + w * 4)));
+          }
+          return result.digest("hex");
+        };
+        const capTop = f => {
+          for (let y = 90; y < 155; y++) for (let x = 32; x < 64; x++) {
+            const offset = (y * f.framebuffer_width + x) * 4;
+            const [r,g,b] = f.framebuffer_rgba.slice(offset, offset + 3);
+            if (r > 110 && g < 42 && b < 42) return y;
+          }
+          fail("Carapuça ausente em " + target);
+        };
+        const still = await advance(85, "ground");
+        const poses = [still];
+        for (let i = 0; i < 16; i++) poses.push(await advance(3, "pose-" + String(i).padStart(2,"0")));
+        const areas = { saci:[32,128,32,48], water:[67,96,8,32], light:[133,135,16,16],
+          bird:[115,55,16,16], wind:[112,160,16,16] };
+        port.poses = Object.fromEntries(Object.entries(areas).map(([key, box]) =>
+          [key, new Set(poses.map(f => region(f, ...box))).size]));
+        await advance(1, null, { b:true });
+        const apex = await advance(4, "jump");
+        const land = await advance(30, "land");
+        port.capTop = [still, apex, land].map(capTop);
+        await advance(34, null, { right:true });
+        const mid = await advance(9, "first");
+        await advance(28, null, { right:true });
+        const end = await advance(9, "second");
+        const settled = await advance(7, "settled");
+        const item = (f, x) => region(f, x, 160, 16, 16);
+        port.collected = [112,196].map((x, i) => item(i ? mid : still, x) !== item(end, x)
+          && item(i ? end : mid, x) === item(settled, x));
+        if (!isDeepStrictEqual(sourceScene, JSON.parse(await readFile(path.join(dir, "scenes/main.json"), "utf8"))))
+          fail("A troca de console alterou a origem.");
+        if (port.capTop[1] + 7 >= Math.min(port.capTop[0], port.capTop[2])
+          || Object.values(port.poses).some(n => n < 2) || !port.collected.every(Boolean))
+          fail("Falha no salto, nos ciclos ou na coleta em " + target);
+        addReportStep(report, "serra_" + target, "passed");
+      } catch (error) {
+        port.error = String(error);
+        await shot("erro-" + target).catch(() => {});
+        addReportStep(report, "serra_" + target, "failed");
+      }
+    }
+    if (Object.values(report.ports).some(port => port.error)) fail(JSON.stringify(report.ports));
     report.status = "passed";
   } catch (error) {
     report.status = "failed";

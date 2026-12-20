@@ -1487,7 +1487,9 @@ fn assemble(
             source.push_str("    }\n");
         }
     }
-    source.push_str("    SMS_copySpritestoSAT();\n    SMS_waitForVBlank();\n  }\n}\n");
+    // The SAT is live during active display. Copying it then can mix two
+    // poses on one line, even when the sprite budget is respected.
+    source.push_str("    SMS_waitForVBlank();\n    SMS_copySpritestoSAT();\n  }\n}\n");
     Ok(source)
 }
 
@@ -1649,6 +1651,7 @@ mod tests {
             let code = emit_c(root, &ast, &room, &bank).unwrap();
             assert!(code.contains("spr_saci_order[2 +"));
             assert!(code.contains("spr_andorinha_ticks"));
+            assert!(code.contains("SMS_waitForVBlank();\n    SMS_copySpritestoSAT();"));
             let map = authored_background(root, &ast, &palette_bytes(&room, 1, [0; 16]).unwrap())
                 .unwrap()
                 .unwrap();
