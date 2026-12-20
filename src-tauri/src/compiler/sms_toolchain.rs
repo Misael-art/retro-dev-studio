@@ -388,13 +388,40 @@ pub fn plan(
     })
 }
 
+// O instalador Windows 4.6.0 extraído pelo host-manager guarda cc1 sem
+// extensão ao lado de sdcpp.exe. Um cc1 de outro GCC rejeita --obj-ext=.rel.
+// Limitar a busca ao filho evita contaminar os builds SGDK e PVSnesLib.
+fn windows_sdcc_environment(command: &mut std::process::Command, bin: &Path) -> Result<(), String> {
+    if !bin.is_absolute() || !bin.join("cc1").is_file() {
+        return Err(format!(
+            "Pré-processador do SDCC ausente em {}. Rode npm run host:ensure.",
+            bin.join("cc1").display()
+        ));
+    }
+    command
+        .env("GCC_EXEC_PREFIX", bin.join(""))
+        .env("COMPILER_PATH", bin)
+        .env("PATH", bin);
+    Ok(())
+}
+
+pub(super) fn build_command(program: &std::ffi::OsStr) -> Result<std::process::Command, String> {
+    let mut command = std::process::Command::new(program);
+    let path = Path::new(program);
+    if cfg!(windows) && path.file_name() == Some(std::ffi::OsStr::new("sdcc.exe")) {
+        let bin = path.parent().ok_or("SDCC sem diretório.")?;
+        windows_sdcc_environment(&mut command, bin)?;
+    }
+    Ok(command)
+}
+
 /// Roda o plano com argv puro, sem shell. O chamador cria `obj/` e `rom/`.
 pub fn execute(plan: &SmsBuildPlan) -> Result<(), String> {
     for command in &plan.commands {
         let (program, args) = command
             .split_first()
             .ok_or_else(|| "Comando vazio.".to_string())?;
-        let output = std::process::Command::new(program)
+        let output = build_command(program)?
             .args(args)
             .current_dir(&plan.workdir)
             .output()
@@ -515,6 +542,28 @@ mod tests {
             devkitsms: PathBuf::from("/sdk/devkitsms"),
         };
         (root, toolchain)
+    }
+
+    #[test]
+    fn windows_preprocessor_is_private_to_the_sdcc_child() {
+        let (root, _) = fixture();
+        let bin = root.join("SDCC 4.6/bin");
+        fs::create_dir_all(&bin).unwrap();
+        let mut child = std::process::Command::new(bin.join("sdcc.exe"));
+        assert!(windows_sdcc_environment(&mut child, &bin).is_err());
+        fs::write(bin.join("cc1"), []).unwrap();
+        windows_sdcc_environment(&mut child, &bin).unwrap();
+        let vars: std::collections::HashMap<_, _> = child.get_envs().collect();
+        for key in ["COMPILER_PATH", "PATH"] {
+            assert_eq!(vars[std::ffi::OsStr::new(key)], Some(bin.as_os_str()));
+        }
+        assert_eq!(
+            vars[std::ffi::OsStr::new("GCC_EXEC_PREFIX")],
+            Some(bin.join("").as_os_str())
+        );
+        let pack = build_command(root.join("makesms.exe").as_os_str()).unwrap();
+        assert_eq!(pack.get_envs().count(), 0);
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn manifest() -> Value {

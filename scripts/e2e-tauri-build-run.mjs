@@ -21750,8 +21750,25 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
     await shot("depois");
     await setSessionWindowRect(sessionId, 1920, 1080);
     await click("logic-view-both");
+    await waitFor(() => executeScript(sessionId, `
+      const field = document.querySelector('[data-testid="node-param-move_r-dx"]');
+      return field?.getBoundingClientRect().width > 0 && field.value === "3";
+    `), 15000, "O valor em Nós não acompanhou o bloco.", 150);
     await shot("dupla");
     addReportStep(report, "edit", "passed");
+    const heldGraph = await readGraph();
+    const buildAndWait = async (previous) => {
+      const start = (await state()).consoleEntries.length;
+      await click("toolbar-build-run");
+      return waitFor(async () => {
+        const s = await state();
+        const hash = s?.emulatorRomIdentity?.sha256;
+        return s?.emulatorLoaded && hash !== previous && hash;
+      }, timeout, "Build SMS sem ROM no core.", 350, async () => {
+        const entries = (await state()).consoleEntries.slice(start);
+        return entries.find(e => e.level === "error")?.message;
+      });
+    };
     let previous;
     for (const trigger of ["held", "pressed"]) {
       if (trigger === "pressed") {
@@ -21766,11 +21783,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
       }
       const trial = {};
       report[trigger] = trial;
-      await click("toolbar-build-run");
-      const loaded = await waitFor(async () => {
-        const s = await state();
-        return s?.emulatorLoaded && s.emulatorRomIdentity?.sha256 !== previous && s.emulatorRomIdentity?.sha256;
-      }, timeout, "Build SMS sem ROM no core.", 350);
+      const loaded = await buildAndWait(previous);
       const build = path.join(dir, "build/sms");
       const file = (directory, ext) => path.join(directory, readdirSync(directory).find(f => f.endsWith(ext)));
       const rom = file(path.join(build, "rom"), ".sms");
@@ -21810,6 +21823,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
 
     // A fixture-only operation without SMS translation must never replace the loaded ROM.
     await click("workspace-rail-scene");
+    const beforeFailure = await invokeCoreObserveEpoch(sessionId);
     const invalid = await readGraph();
     invalid.nodes.push({ id: "door", type: "load_scene", label: "Trocar cena", params: { scene: "main" }, x: 600, y: 0 });
     invalid.edges.push({ id: "e8", fromNode: "move_r", fromPort: "exec", toNode: "door", toPort: "exec" });
@@ -21825,8 +21839,24 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
     const current = await state();
     if (!current.emulatorLoaded || current.emulatorRomIdentity?.sha256 !== previous)
       fail("A recusa não preservou a ROM anterior.");
+    if (beforeFailure == null || await invokeCoreObserveEpoch(sessionId) !== beforeFailure)
+      fail("A recusa substituiu a sessão do núcleo.");
     await shot("recusa");
-    addReportStep(report, "previous_rom", "passed");
+    addReportStep(report, "previous_rom", "passed", { sha256: previous, epoch: beforeFailure });
+    // Remove the injected invalid fixture and rebuild the original held variant.
+    await closeVisibleConsoleDrawer(sessionId, "recuperação SMS");
+    await click("workspace-rail-scene");
+    await callAutomationApi(sessionId, "setEntityLogicGraph", ["saci", JSON.stringify(heldGraph)]);
+    await clickTopBarMenuAction(sessionId, "Salvar");
+    await waitFor(async () => isDeepStrictEqual(await readGraph(), heldGraph),
+      15000, "A revisão válida não foi restaurada.", 200);
+    const recovered = await buildAndWait(previous);
+    if (recovered !== report.held.sha256) fail("A revisão restaurada não reproduziu a primeira ROM.");
+    await waitFor(() => executeScript(sessionId, `
+      return document.querySelector('[data-testid="studio-build-freshness"]')?.dataset.kind === "confirmed";
+    `), 10000, "O aviso anterior não foi substituído pela revisão confirmada.", 150);
+    await shot("recuperado");
+    addReportStep(report, "recovered", "passed", { sha256: recovered });
     report.status = "passed";
   } catch (error) {
     report.status = "failed";

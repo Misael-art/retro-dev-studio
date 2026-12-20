@@ -316,7 +316,7 @@ fn run_plan(
     let mut last = None;
     for command in &plan.commands {
         let (program, arguments) = command.split_first().ok_or("Comando de build vazio.")?;
-        let status = Command::new(program)
+        let status = sms_toolchain::build_command(program)?
             .args(arguments)
             .current_dir(&plan.workdir)
             .stdout(output.try_clone().map_err(|e| e.to_string())?)
