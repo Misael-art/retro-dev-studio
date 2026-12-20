@@ -119,6 +119,20 @@ Estender esses responsáveis em pequenos incrementos. Preservar o editor univers
 <a id="inicio"></a>
 ## N00 a N03 · Construir e entender uma regra
 
+<a id="execucao-n00-n01"></a>
+### Execução de 19/12/2026 · N00 e N01 em andamento
+
+A revisão `c4b5e864` inicia a implementação sobre `e4854c21`. O [registro de continuidade](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#nos-n00-n01) separa a prova no executável anterior dos testes do código novo.
+
+| Verificação | Resultado ou critério de retomada |
+|---|---|
+| N00 · Início vazio | No Tauri Linux de referência, o assistente criou uma cena SMS vazia a 256 × 192 e 60 Hz, sem depender do SMSForge. A orientação antiga apontava para uma árvore recolhida. O novo roteiro de desktop exige criar, fechar e reabrir em cada alvo e conferir a cena em disco. |
+| N01 · Contrato | O [contrato de tradução](../../data/nodegraph_authoring/platform_support.json) distingue a recusa com motivo (`nodes`) da autorização para continuar as verificações (`conditional`). A soma deve cobrir cada definição uma vez por alvo. Uma combinação desconhecida bloqueia a geração. A lista condicional inclui operações sujeitas a parâmetros, perfis e validação posterior. Nenhuma entrada comprova execução na ROM. |
+| N01 · Edição | Conferir o motivo no catálogo e no cartão, o foco de **Ir à regra**, a proteção do original quando a leitura seria parcial e a recusa de comportamentos que expandem para operações indisponíveis. Em uma primeira imagem no SMS, verificar os dois ramos do movimento horizontal. A receita fixa do Duelo Aurora continua separada. |
+| N01 · Tradução | Conferir no compilador a recusa de ação sem tradução, ligação perdida, saída de execução ambígua e controle de início indisponível. Testar uma ROM boa seguida da falha. Permanecem abertas a verificação exaustiva das portas, das configurações e das operações geradas e a prova no emulador. |
+
+**Ensaio sintético comum.** Usar dois atores originais de 16 × 16, Lua e Sol, sobre um fundo com marcas a cada 8 pixels. A origem é o canto superior esquerdo. No SMS, começar em (48, 128) e (176, 128), sem gravidade. Cada ator tem 100 de vida, pose de repouso, estado livre e contador zero. O quadro 0 é a primeira apresentação estável após a carga. Nos quadros 1 a 4, manter direita em P1 e esquerda em P2, dois pixels por atualização. Esperar X igual a 56 e 168 no quadro 4. Soltar P1, manter P2 por mais dois quadros e esperar 56 e 164 no quadro 6. Soltar ambos no quadro 7. Conservar Y e vida. O contador de movimento de cada ator deve marcar 4 e 6, respectivamente, quando N02 for integrado. A pose de caminhada só deve aparecer durante o deslocamento quando N04 e N05 estiverem integrados. Este é um resultado esperado para o teste. Registrar separadamente as observações reais por alvo e a cadência do modo selecionado.
+
 ### N00 · Fixar os testes antes de editar o produto
 
 1. Identificar SHA do Studio, binário Tauri, lock da toolchain, perfil de vídeo, core e SHA-256 do cartucho de referência. Distinguir a versão oficial de mixagens, pilotos e recompilações. Registrar separadamente observação no emulador, especificação, defeito conhecido e hipótese.
