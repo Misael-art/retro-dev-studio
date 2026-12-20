@@ -17,6 +17,8 @@ describe("native desktop regression gates", () => {
   });
 
   it("checks each console independently and reports failed, absent or cancelled steps", () => {
+    expect(verifyDesktopScenarios("sms", outcomes(["blocks_sms"]))).toBe(1);
+    expect(() => verifyDesktopScenarios("sms", {})).toThrow("blocks_sms=ausente");
     expect(verifyDesktopScenarios("snes", outcomes(snes))).toBe(8);
     expect(verifyDesktopScenarios("megadrive", outcomes(md))).toBe(18);
     const missing = outcomes(snes.filter(name => name !== "smoke_snes"));

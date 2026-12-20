@@ -58,7 +58,7 @@ export default function BlockRules({graph, entity, objects, choose, fps, name, s
       <div onFocus={()=>select(node.id)} className={`my-1 flex flex-wrap items-center gap-2 border px-3 py-2 ${action ? "rounded-lg border-[#94e2d5]/60 bg-[#94e2d5]/10" : "rounded-full border-[#cba6f7]/60 bg-[#cba6f7]/10"} ${selected===node.id?"ring-1 ring-[#89b4fa]":""}`}>
         <strong>{action ? "" : index===1 ? "Se " : "e "}{!node.type.startsWith("input_") && choices[node.type as BlockKind]}</strong>
         {node.type.startsWith("input_") ? <>
-          <select className={button} aria-label="Disparo" value={node.type} onChange={e=>{
+          <select className={button} data-testid={`block-trigger-${node.id}`} aria-label="Disparo" value={node.type} onChange={e=>{
             const type = e.target.value === "input_held" ? "input_held" : "input_pressed";
             if (!blocked(type)) apply({...graph,nodes:graph.nodes.map(n=>n===node?{...n,type}:n)},node.id);
           }}>
@@ -83,7 +83,13 @@ export default function BlockRules({graph, entity, objects, choose, fps, name, s
     </div>;
   }
   return <section aria-label="Blocos experimentais" className="h-full min-w-0 flex-1 overflow-auto bg-[#11111b] p-3 text-xs text-[#cdd6f4]"
-    onKeyDown={e=>{if(e.key==="Escape" && pending) {e.stopPropagation();pick(null);}}}>
+    onKeyDownCapture={event => {
+      if (event.key !== "Escape" || !pending) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.querySelector<HTMLButtonElement>(`[data-testid="block-pick-${pending}"]`)?.focus();
+      pick(null);
+    }}>
     <div className="flex flex-wrap items-center gap-2">
       <label className="flex min-w-0 max-w-full items-center gap-2">
         Objeto

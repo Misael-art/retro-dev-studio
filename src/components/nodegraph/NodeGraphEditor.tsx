@@ -2456,7 +2456,7 @@ export default function NodeGraphEditor() {
   }, [fixedRound, readIssue]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectionKey = logicSelectionKey(activeProjectDir, activeScenePath, selectedEntityId);
-  const requestedNode = useCodeFocusStore(s => s.graphNode?.key === selectionKey ? s.graphNode.nodeId : null);
+  const requestedNode = useCodeFocusStore(s => s.requestedNode);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [dragging, setDragging] = useState<{
     nodeIds: string[];
@@ -2833,9 +2833,14 @@ export default function NodeGraphEditor() {
   }, [canvasSize, fitRule, graph, selectionKey]);
 
   useEffect(() => {
-    if (!showBlocks || !requestedNode || graph !== currentGraphRef.current || !initialFocusPendingRef.current) return;
-    if (graph.nodes.some(node => node.id === requestedNode)) setSelectedId(requestedNode);
-  }, [showBlocks, requestedNode, graph]);
+    if (!showBlocks || !requestedNode || graph !== currentGraphRef.current) return;
+    const focus = useCodeFocusStore.getState();
+    if (focus.requestedNode !== requestedNode) return;
+    focus.requestNode(null);
+    if (requestedNode.key !== selectionKey || !graph.nodes.some(node => node.id === requestedNode.nodeId)) return;
+    setSelectedId(requestedNode.nodeId);
+    setSelectedIds(new Set([requestedNode.nodeId]));
+  }, [showBlocks, requestedNode, graph, selectionKey]);
 
   const onCardMeasure = useCallback((nodeId: string, metrics: NodeCardMetrics) => {
     setCardMetrics((current) => {

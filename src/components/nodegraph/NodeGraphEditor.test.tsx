@@ -1,4 +1,4 @@
-import { useCodeFocusStore } from "../../core/codeFocusStore";
+import { logicSelectionKey, useCodeFocusStore } from "../../core/codeFocusStore";
 import { buildDirectionalMovement } from "../../core/nodegraph/nodeDefinitions";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -957,6 +957,16 @@ describe("NodeGraphEditor", () => {
       };
       await click("Andar à direita");
       await click("+ Mover");
+      expect(container.querySelector("[data-testid=block-insert-1]")).toBeNull();
+      await act(async () => {
+        const field = container.querySelector<HTMLInputElement>("[data-blocks] input[inputmode=numeric]")!;
+        field.focus();
+        field.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+        await flush();
+      });
+      expect(document.activeElement).toBe(container.querySelector("[data-testid=block-pick-sprite_move]"));
+      expect(container.querySelector("[data-testid=block-insert-2]")).toBeNull();
+      await click("+ Mover");
       await click("Cancelar");
       expect(container.querySelectorAll("[data-blocks] [aria-label='Mover antes']")).toHaveLength(1);
       await click("+ Mover");
@@ -968,6 +978,45 @@ describe("NodeGraphEditor", () => {
       expect(container.querySelectorAll("[data-blocks] [aria-label='Mover antes']")).toHaveLength(1);
     } finally {
       await act(async()=>{view("nodes");});
+    }
+  });
+
+  it("consumes guided focus only once and keeps equal local IDs scoped to the selected actor", async () => {
+    const hero = buildDirectionalMovement("hero");
+    const other = buildDirectionalMovement("other");
+    other.nodes[5].params.dx = 7;
+    const scene = buildSceneWithGraph(hero, [
+      buildLogicEntity("hero", "Gêmeo", hero), buildLogicEntity("other", "Gêmeo", other),
+    ]);
+    const focus = useCodeFocusStore.getState();
+    const { activeProjectDir, activeScenePath } = useEditorStore.getState();
+    const request = { key: logicSelectionKey(activeProjectDir, activeScenePath, "hero"), nodeId: hero.nodes[5].id };
+    const right = () => container.querySelector<HTMLInputElement>(`[data-testid="block-edit-${request.nodeId}-dx"]`);
+    try {
+      await act(async () => {
+        useEditorStore.setState({activeScene: scene, activeSceneSource: scene});
+        focus.setLogicView("blocks");
+        focus.requestNode(request);
+        await flush();
+      });
+      expect(right()?.value).toBe("2");
+      expect(useCodeFocusStore.getState().requestedNode).toBeNull();
+      await act(async () => {
+        const selector = container.querySelector<HTMLSelectElement>("[data-testid=block-entity-switch]")!;
+        selector.value = "other";
+        selector.dispatchEvent(new Event("change", {bubbles:true}));
+        await flush();
+      });
+      expect(useEditorStore.getState().selectedEntityId).toBe("other");
+      await act(async () => { focus.requestNode(request); await flush(); });
+      expect(right()).toBeNull();
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(`[data-rule-id="${other.nodes[3].id}"]`)!.click();
+        await flush();
+      });
+      expect(right()?.value).toBe("7");
+    } finally {
+      await act(async () => { focus.requestNode(null); focus.setLogicView("nodes"); });
     }
   });
 

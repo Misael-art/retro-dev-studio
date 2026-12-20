@@ -6797,7 +6797,7 @@ function GuidedStepBar({
     const state = useEditorStore.getState();
     const focus = useCodeFocusStore.getState();
     focus.setLogicView("blocks");
-    if (right) focus.setGraphNode(key,right.id);
+    if (right) focus.requestNode({ key, nodeId: right.id });
     if (activeWorkspace !== "logic") state.openStudioEditor({focus:{task:"actions",entityId:selectedEntityId}});
   };
   const back = () => {
@@ -6819,7 +6819,7 @@ function GuidedStepBar({
     if (!right) {useCodeFocusStore.getState().setLogicView("nodes");return;}
     const input = document.querySelector<HTMLInputElement>(`[data-blocks] [data-testid="block-edit-${CSS.escape(right.id)}-dx"]`);
     if (!input) {
-      useCodeFocusStore.getState().setGraphNode(key,right.id);
+      useCodeFocusStore.getState().requestNode({ key, nodeId: right.id });
       return;
     }
     if (changed && input.value === "3") {

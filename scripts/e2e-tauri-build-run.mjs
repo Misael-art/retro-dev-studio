@@ -505,6 +505,7 @@ function parseArgs(argv) {
           "draft-recovery",
           "studio-appearance",
           "nodegraph-authoring",
+          "blocks-sms",
           "code-draft-roundtrip",
           "pose-cadence",
           "code-instance-scope",
@@ -21562,7 +21563,6 @@ async function runCodeInstanceScope(sessionId, projectDir, appPath) {
   };
   const openInstanceCode = async (entityId) => {
     // Guided mode opens Blocks. The Nodes rail stays mounted for history but is hidden.
-    if (await read("block-entity-switch", "tagName")) await click("logic-view-nodes");
     const listItem = `nodegraph-object-${entityId}`;
     const entry = await waitFor(async () => {
       if (await read(listItem, "tagName")) return "list";
@@ -21620,6 +21620,7 @@ async function runCodeInstanceScope(sessionId, projectDir, appPath) {
     await click("shell-persona-guiado");
     await click("guided-step-regras");
     await closeVisibleConsoleDrawer(sessionId, "antes da vista Código");
+    await click("logic-view-nodes");
     await openInstanceCode("scope_a");
 
     await waitValue(7);
@@ -21696,6 +21697,145 @@ async function runCodeInstanceScope(sessionId, projectDir, appPath) {
     report.generatedAt = new Date().toISOString();
     await ensureValidationDir();
     await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+  }
+}
+
+async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
+  const scenario = "blocks-sms";
+  const prefix = scenario + "-" + artifactTimestamp();
+  const report = { scenario, steps: [], testedApplication: {
+    sha256: createHash("sha256").update(await readFile(appPath)).digest("hex"),
+  }};
+  const shot = name => captureScreenshot(sessionId, prefix + "-" + name + ".png");
+  const click = id => clickButtonByTestIdNativeWhenReady(sessionId, id);
+  const state = () => readAutomationState(sessionId);
+  try {
+    await setSessionWindowRect(sessionId, 1280, 800);
+    await prepareWizardHome(sessionId);
+    await click("wizard-intent-template");
+    await click("wizard-target-sms");
+    await click("template-card-saci_do_vento");
+    const name = "BlocksSms_" + Date.now();
+    await fillInputBySelector(sessionId, 'input[placeholder="Nome do projeto"]', name);
+    await click("wizard-create-project");
+    const dir = await waitFor(async () => {
+      const s = await state();
+      return s?.activeProjectName === name && s.activeTarget === "sms" && s.activeProjectDir;
+    }, 60000, "Projeto SMS não abriu.", 250);
+    onProjectCreated(dir);
+    const readGraph = async () => {
+      const scene = JSON.parse(await readFile(path.join(dir, "scenes/main.json"), "utf8"));
+      return JSON.parse(scene.entities.find(e => e.entity_id === "saci").components.logic.graph);
+    };
+    const before = await readGraph();
+    if (before.nodes.length !== 10 || before.edges.length !== 7) fail("Modelo do Saci divergente.");
+    await shot("cena");
+    await click("workspace-rail-logic");
+    await click("logic-view-blocks");
+    await selectOptionByTestIdNative(sessionId, "block-entity-switch", "saci");
+    const selector = '[data-rule-id="run_r"]';
+    await waitFor(() => executeScript(sessionId, "return !!document.querySelector(arguments[0])", [selector]),
+      15000, "Regra direita ausente.", 100);
+    await clickElement(sessionId, await findElement(sessionId, selector));
+    await shot("antes");
+    await setInputByTestIdNative(sessionId, "block-edit-move_r-dx", "3");
+    await clickTopBarMenuAction(sessionId, "Salvar");
+    await waitFor(async () => {
+      const graph = await readGraph();
+      const node = id => graph.nodes.find(n => n.id === id);
+      return graph.nodes.length === 10 && node("move_r")?.params.dx === 3 &&
+        node("move_l")?.params.dx === -2 && node("ground")?.type === "condition_on_ground" &&
+        JSON.stringify(graph.edges) === JSON.stringify(before.edges);
+    }, 15000, "O passo 3 não foi salvo com as conexões originais.", 200);
+    await shot("depois");
+    await setSessionWindowRect(sessionId, 1920, 1080);
+    await click("logic-view-both");
+    await shot("dupla");
+    addReportStep(report, "edit", "passed");
+    let previous;
+    for (const trigger of ["held", "pressed"]) {
+      if (trigger === "pressed") {
+        await click("workspace-rail-logic");
+        await click("logic-view-blocks");
+        await selectOptionByTestIdNative(sessionId, "block-entity-switch", "saci");
+        await clickElement(sessionId, await findElement(sessionId, selector));
+        await selectOptionByTestIdNative(sessionId, "block-trigger-hold_r", "input_pressed");
+        await clickTopBarMenuAction(sessionId, "Salvar");
+        await waitFor(async () => (await readGraph()).nodes.find(n => n.id === "hold_r")?.type === "input_pressed",
+          15000, "O disparo ao apertar não persistiu.", 200);
+      }
+      const trial = {};
+      report[trigger] = trial;
+      await click("toolbar-build-run");
+      const loaded = await waitFor(async () => {
+        const s = await state();
+        return s?.emulatorLoaded && s.emulatorRomIdentity?.sha256 !== previous && s.emulatorRomIdentity?.sha256;
+      }, timeout, "Build SMS sem ROM no core.", 350);
+      const build = path.join(dir, "build/sms");
+      const file = (directory, ext) => path.join(directory, readdirSync(directory).find(f => f.endsWith(ext)));
+      const rom = file(path.join(build, "rom"), ".sms");
+      trial.sha256 = createHash("sha256").update(await readFile(rom)).digest("hex");
+      if (loaded !== trial.sha256) fail("Identidade da ROM SMS divergente.");
+      await shot("rom-" + trigger);
+      addReportStep(report, "build_rom_core_" + trigger, "passed");
+      const paused = await executeAsyncScript(sessionId, `
+        const done = arguments[arguments.length-1];
+        window.__RDS_E2E__.loadRomForEmulation(arguments[0], {startPaused:true}).then(done).catch(() => done(false));
+      `, [rom]);
+      if (paused !== true || !(await state()).emulPaused) fail("Core não pausou.");
+      const obj = path.join(build, "obj");
+      const map = await readFile(file(obj, ".map"), "utf8");
+      const sym = await readFile(path.join(obj, "main.sym"), "utf8");
+      const offset = parseInt(/([a-f0-9]+)\s+s__INITIALIZED\b/i.exec(map)?.[1], 16)
+        + parseInt(/\b_spr_saci_x\s+([a-f0-9]+)/i.exec(sym)?.[1], 16) - 0xc000;
+      if (!Number.isInteger(offset) || offset < 0 || offset >= 8191) fail("Símbolo X sem endereço na RAM SMS.");
+      trial.offset = offset;
+      const sessionEpoch = await invokeCoreObserveEpoch(sessionId);
+      const sample = async (frames, right) => {
+        const joypad = { a:false, b:false, x:false, y:false, up:false, down:false, left:false, right,
+          start:false, select:false, l:false, r:false };
+        const sent = await invokeCoreObserveCommand(sessionId, "emulator_send_input", { joypad, sessionEpoch });
+        if (!sent?.ok || !(await invokeCoreObserveCommand(sessionId, "emulator_run_frames", { frames }))?.ok)
+          fail("Core recusou o controle por quadro.");
+        const memory = await readEmulatorMemory(sessionId, 2, offset, 2);
+        if (!memory.ok || memory.data?.length !== 2) fail("RAM SMS indisponível.");
+        return memory.data[0] + 256 * memory.data[1];
+      };
+      trial.x = [await sample(85, false)];
+      for (let i = 0; i < 8; i++) trial.x.push(await sample(1, true));
+      if (trial.x.some((x, i) => x !== 32 + (trigger === "held" ? i : Math.min(i, 1)) * 3)) fail("Trajetória SMS divergente: " + trial.x);
+      addReportStep(report, trigger + "_right", "passed");
+      previous = trial.sha256;
+    }
+
+    // A fixture-only operation without SMS translation must never replace the loaded ROM.
+    await click("workspace-rail-scene");
+    const invalid = await readGraph();
+    invalid.nodes.push({ id: "door", type: "load_scene", label: "Trocar cena", params: { scene: "main" }, x: 600, y: 0 });
+    invalid.edges.push({ id: "e8", fromNode: "move_r", fromPort: "exec", toNode: "door", toPort: "exec" });
+    await callAutomationApi(sessionId, "setEntityLogicGraph", ["saci", JSON.stringify(invalid)]);
+    await clickTopBarMenuAction(sessionId, "Salvar");
+    await waitFor(async () => (await readGraph()).nodes.some(n => n.id === "door"),
+      15000, "O caso de recusa não foi gravado.", 200);
+    await click("toolbar-build-run");
+    report.notice = await waitFor(() => executeScript(sessionId, `
+      const text = document.querySelector('[data-testid="studio-build-freshness"]')?.textContent;
+      return text?.includes("ROM anterior") && text;
+    `), 30000, "Sem indicação da ROM anterior após recusa.", 250);
+    const current = await state();
+    if (!current.emulatorLoaded || current.emulatorRomIdentity?.sha256 !== previous)
+      fail("A recusa não preservou a ROM anterior.");
+    await shot("recusa");
+    addReportStep(report, "previous_rom", "passed");
+    report.status = "passed";
+  } catch (error) {
+    report.status = "failed";
+    report.error = String(error);
+    await shot("falha").catch(() => {});
+    throw error;
+  } finally {
+    await ensureValidationDir();
+    await writeFile(path.join(validationDir, prefix + "-report.json"), JSON.stringify(report, null, 2));
   }
 }
 
@@ -31677,6 +31817,7 @@ async function main() {
     options.scenario !== "draft-recovery" &&
     options.scenario !== "studio-appearance" &&
     options.scenario !== "nodegraph-authoring" &&
+    options.scenario !== "blocks-sms" &&
     options.scenario !== "code-draft-roundtrip" &&
     options.scenario !== "behaviors-independence" &&
     options.scenario !== "collect-goal" &&
@@ -33508,6 +33649,14 @@ async function main() {
 
     if (options.scenario === "pose-cadence") {
       await runPoseCadenceScenario(sessionId, options.project, options.app, emulatorActivationTimeoutMs);
+      return;
+    }
+
+    if (options.scenario === "blocks-sms") {
+      await runBlocksSms(sessionId, options.app, emulatorActivationTimeoutMs, (projectDir) => {
+        temporaryProjectDir = projectDir;
+        currentE2eRunContext.project = projectDir;
+      });
       return;
     }
 

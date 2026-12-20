@@ -12,6 +12,7 @@ on:
           - all
           - megadrive
           - snes
+          - sms
           - authoring
           - hud
           - guides
@@ -301,6 +302,14 @@ jobs:
           npm run test:e2e:desktop:live-stale:snes -- --skip-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Add-Content -Path (Join-Path $env:RUNNER_TEMP 'desktop-e2e-passed.txt') -Value 'live_stale_snes'
+
+      - name: Edit Saci in Blocks and measure eight updates on Master System
+        id: blocks_sms
+        if: ${{ !cancelled() && steps.build_debug.outcome == 'success' && env.RDS_E2E_TARGET == 'sms' }}
+        run: |
+          node scripts/e2e-tauri-build-run.mjs --skip-build --scenario blocks-sms
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -Path $env:RDS_E2E_LEDGER -Value 'blocks_sms'
 
       - name: Restore a C draft and observe its applied revision in the Mega Drive core
         id: code_draft
@@ -638,6 +647,7 @@ jobs:
             "- Native floating panels: ${{ steps.floating_panels.outcome }}",
             "- Pillar, aperture and control pixel comparison: ${{ steps.point_occlusion.outcome }}",
             "- Linked atlas copy, reordering and control comparison: ${{ steps.linked_atlas.outcome }}",
+            "- Blocks SMS: ${{ steps.blocks_sms.outcome }}",
             "- Smoke SNES: ${{ steps.smoke_snes.outcome }}",
             "- Live overflow MD: ${{ steps.live_overflow_md.outcome }}",
             "- Live overflow SNES: ${{ steps.live_overflow_snes.outcome }}",
@@ -758,3 +768,26 @@ jobs:
           path: ${{ runner.temp }}/retrodevstudio-linux-x64.tar.gz
           if-no-files-found: error
           retention-days: 7
+
+      # Record independent results for the same source as the native candidate.
+      # The security and dependency gates in CI remain mandatory.
+      - name: Check candidate structure
+        run: npm run check:tree
+      - name: Lint candidate
+        if: ${{ !cancelled() }}
+        run: npm run lint
+      - name: Typecheck candidate
+        if: ${{ !cancelled() }}
+        run: npx tsc --noEmit
+      - name: Test candidate frontend
+        if: ${{ !cancelled() }}
+        run: npm test -- --maxWorkers=1
+      - name: Check candidate Rust formatting
+        if: ${{ !cancelled() }}
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+      - name: Lint candidate Rust
+        if: ${{ !cancelled() }}
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
+      - name: Test candidate Rust
+        if: ${{ !cancelled() }}
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture --test-threads=1
