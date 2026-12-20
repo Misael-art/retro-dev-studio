@@ -733,6 +733,8 @@ Ferramentas exercitadas: PixelEditor → recurso/sprite/instâncias → paleta c
 
 <a id="autoria-sms-nos"></a>
 
+**19/12/2026 · N01 e provas iniciais de N02 · Experimental.** Em `d8c21cda`, [o contrato de ligações](studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md#execucao-n00-n01) identifica portas de execução, dados e prévia. O ensaio de aritmética local prepara N02. O aceite segue em N00 e N01 até verificar o desktop atualizado e a geração por alvo. Arte própria de sprite em SMS permanece em N04.
+
 **19/12/2026 · Início de N00 e N01 · Experimental.** [Primeiro incremento](studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md#execucao-n00-n01) em `c4b5e864`. Abertura de projeto vazio observada no binário anterior. Revalidar o caminho completo no desktop atualizado, incluindo as recusas de geração e o efeito das edições. N02 depende da aprovação de N01.
 
 **19/12/2026 · Plano de autoria SMS por Nós.** O [plano de implementação e aceite N00–N14](studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md) detalha a criação a partir do modelo vazio. Primeiro, alinhar a validação do editor ao que o emissor realmente publica. O primeiro marco jogável é um duelo com dois controles e dano editável comprovado na ROM. A V005 de Master of Fighters é referência privada de cobertura. A importação S4 continua em trilha própria. Esta proposta não altera a fase do MVP nem promove o suporte SMS.

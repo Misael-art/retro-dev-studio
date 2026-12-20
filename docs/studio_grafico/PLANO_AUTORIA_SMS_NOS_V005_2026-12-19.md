@@ -122,6 +122,10 @@ Estender esses responsáveis em pequenos incrementos. Preservar o editor univers
 <a id="execucao-n00-n01"></a>
 ### Execução de 19/12/2026 · N00 e N01 em andamento
 
+**Segundo incremento · `d8c21cda`.** O [contrato compartilhado](../../data/nodegraph_authoring/platform_support.json) registra as 146 portas das 59 definições atuais. Uma nova plataforma deve classificar as operações e validar no seu emissor quais portas consome. Ligações de movimento, câmera ou rolagem marcadas como prévia não podem chegar à ROM como literais ignorando o fio. A mesma variável pode alimentar duas entradas. Uma entrada de valor só aceita uma fonte. Ações de uma etapa ordenada continuam permitidas.
+
+A [matriz local](../../src/core/nodegraph/nodeEngine.test.ts) cruza nove regras seguidas por deslocamento com três plataformas. O teste distingue recusa de tradução e recurso ausente. Um caso sem erro de tradução ainda precisa da geração e da observação no console correspondente. No SMS, as folhas embutidas têm identidade própria. Renomear um ator não deve trocar a arte. Para N04, converter a recusa de uma folha autoral em prova positiva só depois de observar o pixel modificado na ROM. Para N02, a prévia já verifica reuso de operandos, divisão inteira em direção a zero e diagnóstico da entrada `b`. Continuam pendentes escopos, ciclos de atualização e execução equivalente no alvo.
+
 A revisão `c4b5e864` inicia a implementação sobre `e4854c21`. O [registro de continuidade](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#nos-n00-n01) separa a prova no executável anterior dos testes do código novo.
 
 | Verificação | Resultado ou critério de retomada |
