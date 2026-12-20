@@ -1,3 +1,5 @@
+import EntityThumbnail from "../common/EntityThumbnail";
+import { summarizeRules } from "../../core/nodegraph/ruleSummary";
 import { limitFighterX, type Positions } from "../../core/smsFightScene";
 import { pathBlockedReason } from "../../core/objectPath";
 import { describeEntityEditLock, entityEditLock, entityLockScopeKey, resolvedTilemapPlanes } from "../../core/sceneComposition";
@@ -884,6 +886,14 @@ export default function InspectorPanel({ round }: {
     ? activeScene?.background_layers.find((item) => `layer::${item.layer_id}` === selectedEntityId) ?? null
     : null;
   const nativeAnimations = nativeAnimationNames(entity?.components.sprite, activeTarget, projectSourceKind);
+  const ruleLabel = useMemo(() => {
+    const logic = entity?.components.logic;
+    const graph = deserializeNodeGraph(logic?.graph);
+    const count = summarizeRules(graph).filter(rule =>
+      graph.nodes.some(node => node.id === rule.id && node.type.startsWith("event_"))).length;
+    if (count) return `Ver regras (${count})`;
+    return logic?.graph_ref || graph.nodes.length ? "Ver lógica" : "Adicionar comportamento";
+  }, [entity?.components.logic]);
   const entityLogicSummary = useMemo(() => {
     const logic = entity?.components.logic;
     if (!logic) {
@@ -1396,20 +1406,12 @@ export default function InspectorPanel({ round }: {
         ) : entity ? (
           <>
             {/* Entity header badge */}
-            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-b border-[#313244] bg-[#181825] px-3 py-2">
-              <span
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[#cba6f7]/40 bg-[#cba6f7]/10 text-[9px] font-bold text-[#cba6f7]"
-                aria-hidden
-              >
-                {entity.components.camera
-                  ? "CAM"
-                  : entity.components.tilemap
-                    ? "TM"
-                    : entity.components.sprite
-                      ? "SP"
-                      : "OBJ"}
-              </span>
-              <div className="col-span-2 row-start-2 min-w-0">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2 border-b border-[#313244] bg-[#181825] px-3 py-2">
+              <EntityThumbnail projectDir={activeProjectDir} entity={{
+                label:getEntityDisplayName(entity), spriteAsset:entity.components.sprite?.asset ?? null,
+                frameWidth:entity.components.sprite?.frame_width ?? 16, frameHeight:entity.components.sprite?.frame_height ?? 16,
+              }} />
+              <div className="min-w-0">
                 <p className="truncate font-mono text-[11px] font-semibold text-[#cdd6f4]" title={getEntityDisplayName(entity)}>
                   {getEntityDisplayName(entity)}
                 </p>
@@ -1422,6 +1424,7 @@ export default function InspectorPanel({ round }: {
                   </p>
                 )}
                 <EditScopeBadge entityId={entity.entity_id} />
+                {!entity.components.sprite && <button type="button" className="text-xs text-[#89b4fa]" onClick={handleOpenLogicWorkspace}>{ruleLabel}</button>}
                 {entity.components.sprite ? (
                   <div className="mt-1 flex flex-wrap gap-1">
                     <button
@@ -1434,8 +1437,10 @@ export default function InspectorPanel({ round }: {
                       className="rounded border border-[#89b4fa]/50 px-2 py-0.5 text-[9px] text-[#89b4fa] hover:bg-[#89b4fa]/10"
                       title="Editar o sprite e as animações deste objeto na Arte"
                     >
-                      Abrir na Arte
+                      {nativeAnimations.length ? "Abrir na Arte" : "Animar"}
                     </button>
+                    <button type="button" className="rounded border border-[#89b4fa]/50 px-2 py-1 text-xs text-[#89b4fa]"
+                      onClick={() => openStudioEditor({ focus: { task: "pixels", entityId: entity.entity_id } })}>Editar em Pixels</button>
                     {nativeAnimations.length > 0 ? (
                       <button type="button" data-testid="inspector-open-animation"
                         onClick={() => openStudioEditor({ focus: { task: "character", entityId: entity.entity_id,
@@ -1450,9 +1455,9 @@ export default function InspectorPanel({ round }: {
                       data-testid="inspector-open-actions"
                       onClick={() => openStudioEditor({ focus: { task: "actions", entityId: entity.entity_id } })}
                       className="rounded border border-[#a6e3a1]/50 px-2 py-0.5 text-[9px] text-[#a6e3a1] hover:bg-[#a6e3a1]/10"
-                      title="Editar o comportamento deste objeto em nodes"
+                      title="Ver comportamentos desta instância"
                     >
-                      Editar lógica (nodes)
+                      {ruleLabel}
                     </button>
                   </div>
                 ) : null}
@@ -1824,7 +1829,7 @@ export default function InspectorPanel({ round }: {
                       onClick={handleOpenLogicWorkspace}
                       className="rounded border border-[#89b4fa]/35 bg-[#89b4fa]/10 px-2 py-1 text-[9px] font-semibold text-[#89b4fa] transition-colors hover:bg-[#89b4fa]/20"
                     >
-                      Objeto -&gt; Logica
+                      Abrir Lógica
                     </button>
                     <button
                       type="button"
@@ -2261,7 +2266,7 @@ export default function InspectorPanel({ round }: {
                       onClick={handleOpenLogicWorkspace}
                       className="rounded border border-[#89b4fa]/35 bg-[#89b4fa]/10 px-2 py-1 text-[9px] font-semibold text-[#89b4fa] transition-colors hover:bg-[#89b4fa]/20"
                     >
-                      Objeto -&gt; Logica
+                      Abrir Lógica
                     </button>
                     <button
                       type="button"
@@ -2314,7 +2319,7 @@ export default function InspectorPanel({ round }: {
               </details>
             ) : null}
             {entity.components.logic ? (
-              <InspectorSection sectionId="logic" title="Logic">
+              <InspectorSection sectionId="logic" title="Lógica">
                 <BuildProvenancePanel
                   sourceMap={lastBuildSourceMap}
                   serializedGraph={entity.components.logic.graph}

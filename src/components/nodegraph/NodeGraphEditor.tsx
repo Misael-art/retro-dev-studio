@@ -1,3 +1,4 @@
+import BlockRules from "./BlockRules";
 import { isRecoveredRegionGraph } from "../../core/nodegraph/profileGraphBridge";
 import { smsRoundField, smsRoundFields } from "../../core/smsFightScene";
 import { useId, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, type CSSProperties } from "react";
@@ -108,7 +109,7 @@ import { valueParam } from "../../core/nodegraph/profileGraphBridge";
 import ProfileGraphBridgePanel from "./ProfileGraphBridgePanel";
 import RomValueInput, { IntegerParamInput } from "./RomValueInput";
 import { behaviorOwnerOfNode, buildBehaviorSceneContext, needsManualConversion, nodeSignature } from "../../core/nodegraph/behaviorLibrary";
-import AssetPreview from "../common/AssetPreview";
+import EntityThumbnail from "../common/EntityThumbnail";
 
 // Modelo de dados canonico e serializacao v1 vivem em src/core/nodegraph/
 // (nodeTypes.ts + nodeDefinitions.ts); este componente e apresentacao e
@@ -1484,36 +1485,6 @@ interface NodeCardProps {
   onMeasure: (nodeId: string, metrics: NodeCardMetrics) => void;
 }
 
-function EntityThumbnail({ entity, projectDir }: { entity: NodeCardEntity; projectDir: string | null }) {
-  const box = 22;
-  if (!entity.spriteAsset || !projectDir) {
-    return <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded bg-[#313244] text-[9px] text-[#a6adc8]">{entity.label.slice(0, 1).toUpperCase()}</span>;
-  }
-  // Mostra so o primeiro quadro (canto superior esquerdo da folha), escalado para caber.
-  const scale = box / Math.max(1, entity.frameWidth, entity.frameHeight);
-  return (
-    <span
-      data-testid="node-entity-thumbnail"
-      data-asset={entity.spriteAsset}
-      className="relative block shrink-0 overflow-hidden rounded bg-[#11111b]"
-      style={{ width: Math.round(entity.frameWidth * scale), height: Math.round(entity.frameHeight * scale) }}
-      title={`${entity.label} — ${entity.spriteAsset}`}
-    >
-      <span className="absolute left-0 top-0 block" style={{ transform: `scale(${scale})`, transformOrigin: "0 0" }}>
-        <AssetPreview
-          alt={entity.label}
-          projectDir={projectDir}
-          relativePath={entity.spriteAsset}
-          imageClassName="max-w-none"
-          fallbackClassName="h-4 w-4"
-          fallbackLabel=""
-          pixelated
-        />
-      </span>
-    </span>
-  );
-}
-
 function NodeCard({
   node,
   screenX,
@@ -2139,11 +2110,13 @@ function SoundPanel({
 /** Campos editaveis de um item de regra; edita o proprio no do grafo (mesma fonte da verdade). */
 function RuleItemEditor({
   node,
+  platform,
   sfxNames,
   onParamChange,
   onSoundChange,
 }: {
   node: GraphNode;
+  platform?: string;
   sfxNames: string[];
   onParamChange: (nodeId: string, key: string, value: string | number) => void;
   onSoundChange: (nodeId: string, sfx: string) => void;
@@ -2166,6 +2139,9 @@ function RuleItemEditor({
       </select>
     );
   }
+  const buttons = platform === "sms" ? MEGADRIVE_INPUT_BUTTONS.filter(b => b !== "BUTTON_C" && b !== "BUTTON_START")
+    : platform === "snes" ? MEGADRIVE_INPUT_BUTTONS.filter(b => b !== "BUTTON_C").concat("BUTTON_Y","BUTTON_X")
+    : MEGADRIVE_INPUT_BUTTONS;
   const keys = Object.keys(node.params).filter((key) => isCardEditableParam(node, key));
   if (keys.length === 0) return null;
   return (
@@ -2181,11 +2157,16 @@ function RuleItemEditor({
             onChange={(event) => onParamChange(node.id, key, event.target.value)}
             className="rounded border border-[#89b4fa]/50 bg-[#11111b] px-1 text-[10px]"
           >
-            {MEGADRIVE_INPUT_BUTTONS.map((button) => {
+            {!buttons.includes(String(node.params[key])) && <option>{node.params[key]}</option>}
+            {buttons.map((button) => {
               const described = describeInputButton(button);
+              const sms = platform === "sms" && (button==="BUTTON_B" || button==="BUTTON_A");
+              const label = sms ? button==="BUTTON_B" ? "Botão 1" : "Botão 2" :
+                button==="BUTTON_Y" ? "Botão Y" : button==="BUTTON_X" ? "Botão X" : described.padLabel;
+              const keyboard = node.params.pad === "JOY_2" ? null : button==="BUTTON_Y" ? "C" : described.keyLabel;
               return (
                 <option key={button} value={button}>
-                  {described.padLabel}{described.keyLabel ? ` · tecla ${described.keyLabel}` : ""}
+                  {label}{keyboard ? ` · tecla ${keyboard}` : ""}
                 </option>
               );
             })}
@@ -2251,7 +2232,7 @@ function RulesPanel({
       <ol className="mt-1 space-y-1.5">
         {rules.map((rule) => (
           <li key={rule.id} data-testid={`rule-${rule.id}`} data-advanced={rule.advanced ? "true" : "false"} className="rounded px-1 py-0.5 hover:bg-[#313244]/40">
-            <div>
+            {rule.advanced ? <button type="button" className="underline" onClick={()=>onFocusNode(rule.id)}>{rule.when} · Ver em Nós</button> : <div>
               <span className="font-semibold text-[#a6e3a1]">Quando</span> {rule.when}
               {rule.conditionItems.length > 0 && (
                 <>
@@ -2263,7 +2244,7 @@ function RulesPanel({
               )}
               {" "}· <span className="font-semibold text-[#89b4fa]">Fazer</span>{" "}
               {rule.actionItems.length > 0 ? rule.actionItems.map((entry, index) => <span key={entry.nodeId}>{index > 0 ? ", " : ""}{item(entry)}</span>) : "nada"}
-            </div>
+            </div>}
             {rule.elseBranches.map((branch) => (
               <div key={branch.conditionNodeId} data-testid={`rule-else-${branch.conditionNodeId}`} className="pl-3 text-[10px]">
                 <span className="font-semibold text-[#f38ba8]">Senão</span> (não {branch.condition}):{" "}
@@ -2271,7 +2252,7 @@ function RulesPanel({
               </div>
             ))}
             {rule.advanced && (
-              <p className="pl-1 text-[10px] text-[#fab387]">Regra avançada: {rule.advanced}. Edite esse trecho no grafo; aqui aparecem os caminhos com forma simples.</p>
+              <p className="pl-1 text-[10px] text-[#fab387]">Regra avançada: {rule.advanced}. Edite esse trecho no grafo.</p>
             )}
           </li>
         ))}
@@ -2405,6 +2386,10 @@ function EmptyStateOverlay({
 // ── Main NodeGraph Editor ─────────────────────────────────────────────────────
 
 export default function NodeGraphEditor() {
+  const projectFps = useEditorStore(state => state.projectFps);
+  const projectSessionId = useEditorStore(state => state.projectSessionId);
+  const viewMode = useCodeFocusStore(state => state.logicView);
+  const showBlocks = viewMode === "blocks" || viewMode === "both";
   const fixedRound = useEditorStore(state => state.projectSourceKind === "sms_fighter");
   const roundUndo = useEditorStore(state => fixedRound && state.undoStack.length > 0);
   const roundRedo = useEditorStore(state => fixedRound && state.redoStack.length > 0);
@@ -2471,6 +2456,7 @@ export default function NodeGraphEditor() {
   }, [fixedRound, readIssue]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectionKey = logicSelectionKey(activeProjectDir, activeScenePath, selectedEntityId);
+  const requestedNode = useCodeFocusStore(s => s.graphNode?.key === selectionKey ? s.graphNode.nodeId : null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [dragging, setDragging] = useState<{
     nodeIds: string[];
@@ -2762,7 +2748,7 @@ export default function NodeGraphEditor() {
         (item) => item.entity_id === selectedEntity.entity_id
       );
       // So grava o grafo que ainda e o atual desta entidade (nunca um estado obsoleto).
-      if (!entity || lastPersistedGraphRef.current === serializedGraph || serializeNodeGraph(currentGraphRef.current) !== serializedGraph) {
+      if (latestState.projectSessionId !== projectSessionId || latestState.activeProjectDir !== activeProjectDir || latestState.activeScenePath !== activeScenePath || !entity || lastPersistedGraphRef.current === serializedGraph || serializeNodeGraph(currentGraphRef.current) !== serializedGraph) {
         return;
       }
 
@@ -2788,7 +2774,7 @@ export default function NodeGraphEditor() {
         saveTimerRef.current = null;
       }
     };
-  }, [activeProjectDir, graph, readIssue, selectedEntity, updateEntity]);
+  }, [activeProjectDir, projectSessionId, activeScenePath, graph, readIssue, selectedEntity, updateEntity]);
 
   // ── Coordenadas ────────────────────────────────────────────────────────────
   const clientToWorld = useCallback((clientX: number, clientY: number) => {
@@ -2845,6 +2831,11 @@ export default function NodeGraphEditor() {
     setSelectedId(first.id);
     fitRule(first.id);
   }, [canvasSize, fitRule, graph, selectionKey]);
+
+  useEffect(() => {
+    if (!showBlocks || !requestedNode || graph !== currentGraphRef.current || !initialFocusPendingRef.current) return;
+    if (graph.nodes.some(node => node.id === requestedNode)) setSelectedId(requestedNode);
+  }, [showBlocks, requestedNode, graph]);
 
   const onCardMeasure = useCallback((nodeId: string, metrics: NodeCardMetrics) => {
     setCardMetrics((current) => {
@@ -3463,6 +3454,8 @@ export default function NodeGraphEditor() {
   // ── Delete selected node ───────────────────────────────────────────────────
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (viewMode === "blocks" || viewMode === "code" ||
+        (e.target instanceof Element && e.target.closest("[data-blocks]"))) return;
       const target = e.target instanceof HTMLElement ? e.target : null;
       // Backspace/Delete dentro de um campo edita o texto; nunca apaga o no.
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
@@ -3488,7 +3481,7 @@ export default function NodeGraphEditor() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedId, selectedIds, setGraph]);
+  }, [selectedId, selectedIds, setGraph, viewMode]);
 
   // ── Edge SVG path ─────────────────────────────────────────────────────────
   // Ancorado no centro real das portas (medido no DOM, sem zoom) e convertido para a tela.
@@ -4025,7 +4018,31 @@ export default function NodeGraphEditor() {
   }
 
   return (
-    <div className="flex h-full w-full overflow-hidden bg-[#11111b]">
+    <div className="flex h-full w-full flex-col overflow-hidden 2xl:flex-row">
+      {showBlocks && <div data-blocks className="min-h-0 min-w-0 flex-1">
+        <BlockRules key={selectionKey} fps={projectFps} graph={graph} selected={selectedId}
+          entity={selectedEntity?.entity_id ?? ""} name={selectedEntity ? getEntityDisplayName(selectedEntity) : "Escolha um objeto na cena"}
+          lock={selectedEntity?.components.logic?.graph_ref ?
+            describeGraphScope(resolveGraphScope(activeSceneSource,activeScene,selectedEntity.entity_id,!referencePending)) + " · confira o alcance em Nós" :
+            selectedEntity?.prefab ? "Prefab · confira o alcance em Nós" :
+            graph.nodes.some(n => !canEditGraphNode(n)) ? "Referência somente leitura" : insertionBlock("event_update")}
+          blocked={insertionBlock} commit={setGraph}
+          select={id=>{setSelectedId(id);setSelectedIds(new Set([id]));}}
+          reveal={id=>{
+            useCodeFocusStore.getState().setLogicView("nodes");
+            if (id) requestAnimationFrame(()=>revealNode(id));
+            else requestAnimationFrame(()=>document.getElementById("logic-view-tab-nodes")?.focus());
+          }}
+          fields={node=><RuleItemEditor platform={activeTarget} node={node} sfxNames={[]} onParamChange={onParamChange} onSoundChange={()=>{}} />}
+          history={<>
+            <button disabled={!history.past.length || fixedRound} className="p-1 disabled:opacity-50" onClick={undoGraph}>↶ Desfazer</button>
+            <button disabled={!history.future.length || fixedRound} className="p-1 disabled:opacity-50" onClick={redoGraph}>↷ Refazer</button>
+          </>}
+          preview={localRun.status==="success" ? localRun.trace.steps.map((step,index)=><p key={index}>{step.label} · {step.detail}</p>)
+            : localRun.errors.map((error,index)=><p key={index}>{error.message}</p>)}
+        />
+      </div>}
+      <div className={`${viewMode==="blocks" || viewMode==="code" ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 overflow-hidden bg-[#11111b]`}>
 
       {/* ── Palette sidebar ── */}
       <div
@@ -5407,6 +5424,7 @@ export default function NodeGraphEditor() {
                   }, "Adicionar ação à resposta");
                 }} />
             )}
+      </div>
       </div>
     </div>
   );

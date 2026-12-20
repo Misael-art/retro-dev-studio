@@ -18,7 +18,7 @@ const FLOW_STEPS: { task: StudioTask; testId: string; label: string; hint: strin
     hint: "Editar o sprite, os quadros e as animações deste objeto",
     when: (e) => Boolean(e.components.sprite),
   },
-  { task: "actions", testId: "actions", label: "Lógica (nodes)", hint: "Editar o comportamento deste objeto em nodes", when: () => true },
+  { task: "actions", testId: "actions", label: "Lógica", hint: "Editar o comportamento em Blocos ou Nós", when: () => true },
   { task: "interface", testId: "interface", label: "Interface", hint: "Editar este texto de HUD", when: (e) => Boolean(e.components.hud) },
 ];
 
@@ -185,7 +185,7 @@ export function StudioContextBar({ compact = false, buildFreshness, fileBreadcru
           onClick={handleReturn}
           className="min-h-6 rounded border border-[#334155] px-2 py-0.5 text-[11px] text-[#93c5fd] hover:bg-[#1e293b] focus:outline focus:outline-2 focus:outline-[#60a5fa]"
         >
-          ← {origin.label}
+          ← {origin.workspace === "scene" && activeWorkspace === "logic" ? "Voltar à cena" : origin.label}
         </button>
       ) : null}
     </nav>

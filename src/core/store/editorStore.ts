@@ -139,6 +139,7 @@ export interface ConsoleEntry {
   message: string;
   timestamp: string;
   diagnostic?: ActionableDiagnostic;
+  revisionKey?: string;
 }
 
 export interface Tab {
@@ -1034,7 +1035,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           timestamp: new Date().toLocaleTimeString(),
         },
       ],
-      consoleVisible: level === "error" ? true : state.consoleVisible,
+      consoleVisible: state.consoleVisible || (level === "error" && (typeof window === "undefined" || window.innerWidth > 1280 || window.innerHeight > 800)),
     })),
   logDiagnostic: (diagnostic) =>
     set((state) => {
@@ -1050,12 +1051,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           {
             id: ++_entryCounter,
             level,
+            revisionKey: JSON.stringify([state.projectSessionId, state.activeScenePath, state.activeTarget, state.sceneRevision, state.nativeCodeRevision]),
             message: diagnosticConsoleMessage(diagnostic),
             timestamp: new Date().toLocaleTimeString(),
             diagnostic,
           },
         ],
-        consoleVisible: level === "error" ? true : state.consoleVisible,
+        consoleVisible: state.consoleVisible || (level === "error" && (typeof window === "undefined" || window.innerWidth > 1280 || window.innerHeight > 800)),
       };
     }),
   clearConsole: () => set({ consoleEntries: [] }),

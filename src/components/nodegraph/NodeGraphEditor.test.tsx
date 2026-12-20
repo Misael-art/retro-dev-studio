@@ -1,3 +1,5 @@
+import { useCodeFocusStore } from "../../core/codeFocusStore";
+import { buildDirectionalMovement } from "../../core/nodegraph/nodeDefinitions";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -936,6 +938,37 @@ describe("NodeGraphEditor", () => {
       await flush();
     });
     container.remove();
+  });
+
+  it("keeps the same graph and undo stack in Blocks and Nodes", async () => {
+    const scene = buildSceneWithGraph(buildDirectionalMovement("hero"));
+    const view = useCodeFocusStore.getState().setLogicView;
+    try {
+      await act(async () => {
+        useEditorStore.setState({activeScene:scene,activeSceneSource:scene, activeTarget:"sms"});
+        view("blocks");
+        await flush();
+      });
+      const click = async (text:string) => {
+        const target = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-blocks] button"))
+          .find(button=>button.textContent?.includes(text));
+        expect(target).toBeTruthy();
+        await act(async()=>{target!.click();await flush();});
+      };
+      await click("Andar à direita");
+      await click("+ Mover");
+      await click("Cancelar");
+      expect(container.querySelectorAll("[data-blocks] [aria-label='Mover antes']")).toHaveLength(1);
+      await click("+ Mover");
+      await click("Inserir aqui");
+      expect(container.querySelectorAll("[data-blocks] [aria-label='Mover antes']")).toHaveLength(2);
+      await act(async()=>{view("nodes");await flush();});
+      await act(async()=>{container.querySelector<HTMLButtonElement>("[data-testid=nodegraph-undo]")!.click();await flush();});
+      await act(async()=>{view("both");await flush();});
+      expect(container.querySelectorAll("[data-blocks] [aria-label='Mover antes']")).toHaveLength(1);
+    } finally {
+      await act(async()=>{view("nodes");});
+    }
   });
 
   it("UX09 previews the real contact nodes and blocks unsupported models without replacing the graph", async () => {

@@ -80,12 +80,29 @@ export default function Console({ variant = "drawer" }: ConsoleProps) {
     },
     [areaFilter, consoleEntries, severityFilter]
   );
+  const [allRecords, setAllRecords] = useState(false);
+  const { rows, repeats } = useMemo(() => {
+    const groups = new Map<string, number>();
+    const repeats = new Map<number, number>();
+    const rows = filteredEntries.filter(entry => {
+      if (allRecords || !entry.revisionKey || !entry.diagnostic) return true;
+      const key = JSON.stringify([entry.revisionKey, entry.diagnostic]);
+      const first = groups.get(key);
+      if (first === undefined) {
+        groups.set(key, entry.id);
+        return true;
+      }
+      repeats.set(first, (repeats.get(first) ?? 1) + 1);
+      return false;
+    });
+    return { rows, repeats };
+  }, [allRecords, filteredEntries]);
   const selectedEntry = useMemo(
     () =>
-      filteredEntries.find((entry) => entry.id === selectedEntryId) ??
-      filteredEntries.find((entry) => entry.diagnostic) ??
+      rows.find((entry) => entry.id === selectedEntryId) ??
+      rows.find((entry) => entry.diagnostic) ??
       null,
-    [filteredEntries, selectedEntryId]
+    [rows, selectedEntryId]
   );
 
   if (variant === "drawer" && !consoleVisible) {
@@ -148,7 +165,10 @@ export default function Console({ variant = "drawer" }: ConsoleProps) {
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {diagnosticEntries.length > 0 ? (
             <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[#1f2937] px-3 py-2 text-[10px]">
-              <span className="font-semibold uppercase text-[#6c7086]">Severity</span>
+              {(allRecords || repeats.size > 0) && <button type="button" className="rounded border border-[#89b4fa] px-2 py-1" onClick={()=>setAllRecords(!allRecords)}>
+                {allRecords ? "Agrupar repetições" : "Todos os registros"}
+              </button>}
+              <span className="font-semibold uppercase text-[#6c7086]">Gravidade</span>
               <button
                 type="button"
                 data-testid="console-filter-severity-all"
@@ -168,7 +188,7 @@ export default function Console({ variant = "drawer" }: ConsoleProps) {
                   {DIAGNOSTIC_SEVERITY_LABELS[severity]}
                 </button>
               ))}
-              <span className="ml-2 font-semibold uppercase text-[#6c7086]">Area</span>
+              <span className="ml-2 font-semibold uppercase text-[#6c7086]">Área</span>
               <button
                 type="button"
                 data-testid="console-filter-area-all"
@@ -201,7 +221,7 @@ export default function Console({ variant = "drawer" }: ConsoleProps) {
               {filteredEntries.length === 0 ? (
                 <span className="text-[#45475a] italic">Nenhuma saída para os filtros.</span>
               ) : (
-                filteredEntries.map((entry, index) => {
+                rows.map((entry, index) => {
                   const entryContent = (
                     <>
                       <span className="shrink-0 text-[#45475a]">{entry.timestamp}</span>
@@ -210,6 +230,7 @@ export default function Console({ variant = "drawer" }: ConsoleProps) {
                       </span>
                       <span className="min-w-0 break-all text-left text-[#cdd6f4]">
                         {entry.message}
+                        {repeats.has(entry.id) && <strong> ×{repeats.get(entry.id)}</strong>}
                       </span>
                     </>
                   );

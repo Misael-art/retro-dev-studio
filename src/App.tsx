@@ -1,3 +1,7 @@
+import { useCodeFocusStore, logicSelectionKey } from "./core/codeFocusStore";
+import { deserializeNodeGraph } from "./core/nodegraph/nodeDefinitions";
+import { summarizeRules } from "./core/nodegraph/ruleSummary";
+import { inspectRule } from "./core/nodegraph/blockRules";
 import WorkspaceActivityBar, { WORKSPACE_ITEMS } from "./components/common/WorkspaceActivityBar";
 import PlatformPortDialog from "./components/common/PlatformPortDialog";
 import { useSmsProject, type SmsMode } from "./components/common/SmsForgeProject";
@@ -4290,6 +4294,18 @@ export default function App() {
         return;
       }
 
+      const savedScene = useEditorStore.getState().activeScene;
+      for (const actor of savedScene?.entities ?? []) {
+        const logic = actor.components.logic;
+        if (!logic?.graph || logic.graph_ref) continue;
+        const graph = deserializeNodeGraph(logic.graph);
+        const unfinished = summarizeRules(graph).find(rule =>
+          !rule.actions.length && !inspectRule(graph, rule).reason);
+        if (unfinished) {
+          logMessage("warn", `[Lógica] ${getEntityDisplayName(actor)} · regra ${unfinished.id} sem ação. Complete em Blocos ou Nós.`);
+        }
+      }
+
       const hwStatus = await getHwStatus(activeProjectDir);
       if (!isBuildContextCurrent()) return;
       if (buildRevision !== useEditorStore.getState().sceneRevision) {
@@ -6757,6 +6773,63 @@ function GuidedStepBar({
 }) {
   const scene = useEditorStore((state) => state.activeScene);
   const selectedEntityId = useEditorStore((state) => state.selectedEntityId);
+  const target = useEditorStore(s => s.activeTarget);
+  const view = useCodeFocusStore(s => s.logicView);
+  const [guide, setGuide] = useState(false);
+  const [checked, setChecked] = useState<string | null>(null);
+  const selected = scene?.entities.find(e => e.entity_id === selectedEntityId);
+  const logic = selected?.components.logic;
+  const right = useMemo(() => {
+    if (!selectedEntityId || logic?.graph_ref) return null;
+    const graph = deserializeNodeGraph(logic?.graph);
+    for (const rule of summarizeRules(graph)) {
+      const {steps,reason} = inspectRule(graph,rule);
+      if (!reason && steps.length===3 && steps[1].type==="input_held" && steps[1].params.button==="BUTTON_RIGHT"
+        && steps[2].type==="sprite_move" && steps[2].params.target===selectedEntityId && steps[2].params.dy===0
+        && Number(steps[2].params.dx)>0) return steps[2];
+    }
+    return null;
+  },[logic,selectedEntityId]);
+  const scenePath = useEditorStore(s => s.activeScenePath);
+  const project = useEditorStore(s => s.activeProjectDir);
+  const key = logicSelectionKey(project,scenePath,selectedEntityId);
+  const openRules = () => {
+    const state = useEditorStore.getState();
+    const focus = useCodeFocusStore.getState();
+    focus.setLogicView("blocks");
+    if (right) focus.setGraphNode(key,right.id);
+    if (activeWorkspace !== "logic") state.openStudioEditor({focus:{task:"actions",entityId:selectedEntityId}});
+  };
+  const back = () => {
+    const state = useEditorStore.getState();
+    if (state.studio.returnStack.slice(-1)[0]?.workspace === "scene" && state.returnToStudioOrigin().ok) return;
+    onOpenWorkspace("scene");
+  };
+  const changed = right?.params.dx === 3;
+  const reviewed = changed && checked === key && view === "nodes";
+  const instruction = !selected ? "Selecione um personagem na cena" :
+    reviewed ? activeWorkspace==="scene" ? "Testar projeto" : "Voltar à cena" :
+    activeWorkspace!=="logic" || view!=="blocks" ? right ? "Abrir Andar à direita" : "Abrir Blocos" :
+    !right ? "Monte uma regra ou abra um trecho avançado em Nós" :
+    changed ? "Conferir em Nós" : "Altere o deslocamento X para 3 px/quadro";
+  const advance = () => {
+    if (!selected) {onOpenWorkspace("scene");return;}
+    if (reviewed) {if(activeWorkspace==="scene") onTest(); else back();return;}
+    if (activeWorkspace!=="logic" || view!=="blocks") {openRules();return;}
+    if (!right) {useCodeFocusStore.getState().setLogicView("nodes");return;}
+    const input = document.querySelector<HTMLInputElement>(`[data-blocks] [data-testid="rule-edit-${CSS.escape(right.id)}-dx"]`);
+    if (!input) {
+      useCodeFocusStore.getState().setGraphNode(key,right.id);
+      return;
+    }
+    if (changed && input.value === "3") {
+      setChecked(key);
+      document.querySelector<HTMLButtonElement>(`[data-blocks] [data-reveal-node="${CSS.escape(right.id)}"]`)?.click();
+      return;
+    }
+    input?.focus();
+    input?.select();
+  };
   const [lastStep, setLastStep] = useState<GuidedStepId | null>(null);
   const entities = scene?.entities ?? [];
   const tilemapId = entities.find((entity) => entity.components.tilemap)?.entity_id ?? null;
@@ -6806,8 +6879,7 @@ function GuidedStepBar({
       label: "Regras",
       hint: "Quando → Se → Fazer, passagens e condições de vitória",
       run: () => {
-        select(playerId);
-        onOpenWorkspace("logic");
+        openRules();
       },
     },
     {
@@ -6816,7 +6888,7 @@ function GuidedStepBar({
       label: "Sons",
       hint: "Associar efeitos sonoros aos eventos",
       run: () => {
-        select(playerId);
+        if (!selectedEntityId) select(playerId);
         onOpenWorkspace("logic");
         window.setTimeout(() => document.querySelector("[data-testid='nodegraph-sounds']")?.scrollIntoView({ block: "center" }), 50);
       },
@@ -6837,7 +6909,9 @@ function GuidedStepBar({
             : null;
   return (
     <nav aria-label="Etapas do modo guiado" data-testid="guided-steps" className="mx-4 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[#313244] bg-[#0b1020] px-3 py-1.5">
-      {steps.map((step, index) => (
+      <button className="rounded border border-[#89b4fa] px-2 py-1 text-xs text-[#89b4fa]" onClick={()=>setGuide(!guide)}>{guide?"Sair do guia":"Guia de movimento"}</button>
+      {guide && <button aria-live="polite" className="rounded border-2 border-[#f9e2af] px-2 py-1 text-xs text-[#f9e2af]" onClick={advance}>{instruction}</button>}
+      {steps.filter(step=>step.id!=="sons" || target!=="sms").map((step, index) => (
         <button
           key={step.id}
           type="button"

@@ -126,19 +126,25 @@ function describeAction(graph: NodeGraph, node: GraphNode): string | null {
 
 export function summarizeRules(graph: NodeGraph): RuleSummary[] {
   const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+  const outgoing = new Map<string, typeof graph.edges>();
+  for (const edge of graph.edges) {
+    const edges = outgoing.get(edge.fromNode);
+    if (edges) edges.push(edge);
+    else outgoing.set(edge.fromNode, [edge]);
+  }
   const execFrom = (nodeId: string, port: string) =>
-    graph.edges.filter((edge) => edge.fromNode === nodeId && edge.fromPort === port);
+    (outgoing.get(nodeId) ?? []).filter(edge => edge.fromPort === port);
   const rules: RuleSummary[] = [];
-  for (const event of graph.nodes.filter((node) => node.type in EVENT_LABELS)) {
+  for (const event of graph.nodes.filter((node) => node.type.startsWith("event_"))) {
     const rule: RuleSummary = {
       id: event.id,
-      when: EVENT_LABELS[event.type],
+      when: EVENT_LABELS[event.type] ?? event.label,
       conditions: [],
       actions: [],
       conditionItems: [],
       actionItems: [],
       elseBranches: [],
-      advanced: null,
+      advanced: EVENT_LABELS[event.type] ? null : "evento avançado",
       nodeIds: [event.id],
     };
     const visited = new Set<string>([event.id]);
@@ -189,6 +195,7 @@ export function summarizeRules(graph: NodeGraph): RuleSummary[] {
       rule.nodeIds.push(node.id);
       const condition = describeCondition(graph, node);
       if (condition !== null) {
+        if (rule.actionItems.length) rule.advanced ??= "ação antes de uma condição";
         const onTrue = execFrom(node.id, "true").concat(execFrom(node.id, "exec"));
         const onFalse = execFrom(node.id, "false");
         if (onTrue.length === 0 && onFalse.length > 0) {
@@ -210,6 +217,21 @@ export function summarizeRules(graph: NodeGraph): RuleSummary[] {
     for (const branch of pendingElse) followElse(branch.nodeId, branch.condition, branch.nodeId);
     rule.actions = rule.actionItems.map((item) => item.text);
     rules.push(rule);
+  }
+  const covered = new Set<string>();
+  for (const rule of rules) {
+    for (const id of rule.nodeIds) {
+      if (covered.has(id)) {
+        for (const owner of rules) if (owner.nodeIds.includes(id)) owner.advanced ??= "trecho compartilhado";
+      }
+      covered.add(id);
+    }
+  }
+  for (const node of graph.nodes) {
+    if (!covered.has(node.id)) rules.push({
+      id: node.id, when: node.label, nodeIds: [node.id], advanced: "trecho fora do fluxo simples",
+      conditions: [], actions: [], conditionItems: [], actionItems: [], elseBranches: [],
+    });
   }
   return rules;
 }

@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import type { CodeEditScope } from "./codeDocument";
 
-export type LogicView = "nodes" | "code" | "split";
+export type LogicView = "blocks" | "both" | "nodes" | "code" | "split";
 
 export function logicSelectionKey(project: string, scene: string, entity: string | null): string {
   return JSON.stringify([project, scene, entity]);

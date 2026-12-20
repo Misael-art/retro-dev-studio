@@ -24,9 +24,11 @@ import { useEditorStore } from "../../core/store/editorStore";
 import WorkspaceTabs from "../common/WorkspaceTabs";
 
 const VIEWS = [
+  ["blocks", "Blocos (Experimental)"],
   ["nodes", "Nós"],
   ["code", "Código (Experimental)"],
-  ["split", "Dividido"],
+  ["both", "Dividido · Blocos + Nós"],
+  ["split", "Dividido · Nós + Código"],
 ] as const;
 
 export function LogicViewTabs() {
@@ -124,6 +126,7 @@ function RegionEditor({
 }
 
 export function InstanceCodeView() {
+  const target = useEditorStore(s => s.activeTarget);
   const activeProjectDir = useEditorStore((s) => s.activeProjectDir);
   const activeScenePath = useEditorStore((s) => s.activeScenePath);
   const activeScene = useEditorStore((s) => s.activeScene);
@@ -139,6 +142,7 @@ export function InstanceCodeView() {
   const [message, setMessage] = useState("");
 
   useEffect(() => {
+    if (target !== "megadrive") return;
     let active = true;
     const timer = window.setTimeout(() => {
       loadCodeDocument().then(
@@ -147,7 +151,7 @@ export function InstanceCodeView() {
       );
     }, 200);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [activeProjectDir, activeScenePath, sceneRevision, activeScene?.scene_id]);
+  }, [activeProjectDir, activeScenePath, sceneRevision, activeScene?.scene_id, target]);
 
   const entity = activeScene?.entities.find((item) => item.entity_id === selectedEntityId) ?? null;
   useEffect(() => { setMessage(""); }, [key]);
@@ -175,6 +179,9 @@ export function InstanceCodeView() {
     instance_id === selectedEntityId && instance_id === studioFocus.entityId
     && pose.animation === studioFocus.animation && pose.occurrence_id === studioFocus.occurrenceId);
 
+  if (target !== "megadrive") return <p className="p-3 text-sm">
+    A edição de C por instância está disponível no Mega Drive com SGDK. Use Blocos ou Nós neste alvo.
+  </p>;
   return (
     <div data-testid="instance-code-view" className="flex h-full w-full flex-col overflow-hidden bg-[#11111b] text-xs text-[#cdd6f4]">
       <header className="flex shrink-0 flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-[#313244] px-3 py-1">
