@@ -22063,7 +22063,9 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
           }
           fail("Carapuça ausente em " + target);
         };
-        const still = await advance(85, "ground");
+        // Let ROM initialization and the first landing finish before counting
+        // idle drawings. A landing has two poses of its own on the new sheet.
+        const still = await advance(155, "ground");
         const poses = [still];
         for (let i = 0; i < 48; i++) poses.push(await advance(2, "pose-" + String(i).padStart(2,"0")));
         const areas = { saci:[32,128,32,48], water:[64,96,16,32], light:[133,128,16,16], foam:[80,112,16,16], fern:[20,144,8,16], cloud:[68,14,140,16], butterfly:[97,128,35,16],
@@ -22084,16 +22086,19 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
           && item(i ? end : mid, x) === item(settled, x));
         if (!isDeepStrictEqual(sourceScene, JSON.parse(await readFile(path.join(dir, "scenes/main.json"), "utf8"))))
           fail("A troca de console alterou a origem.");
-        if (port.capTop[1] + 7 >= Math.min(port.capTop[0], port.capTop[2])
+        const sceneFailed = port.capTop[1] + 7 >= Math.min(port.capTop[0], port.capTop[2])
           || port.poses.saci < 8 || port.poses.saci > 9 || port.poses.wind !== 4
           || port.poses.bird !== 4 || port.poses.light !== 4 || port.poses.water !== 6 || port.poses.foam !== 5
           || port.poses.fern !== 4 || port.poses.cloud < 12 || port.poses.butterfly < 12
-          || !port.collected.every(Boolean))
-          fail("Falha no salto, nos ciclos ou na coleta em " + target);
-        addReportStep(report, "serra_" + target, "passed");
-        await advance(81, null, {left:true});
+          || !port.collected.every(Boolean);
+        addReportStep(report, "serra_" + target, sceneFailed ? "failed" : "passed");
+        // The left rule moves 2 px, the edited right rule 3 px. From X=218
+        // finish at X=56 facing right like SMS, before timing the first rush.
+        await advance(84, null, {left:true});
+        await advance(2, null, {right:true});
         await advance(10, null);
         await windTrace(target, hash, sessionEpoch, port);
+        if (sceneFailed) port.error = ["Falha no salto, nos ciclos ou na coleta em " + target, port.error].filter(Boolean).join(" / ");
       } catch (error) {
         port.error = String(error);
         await shot("erro-" + target).catch(() => {});

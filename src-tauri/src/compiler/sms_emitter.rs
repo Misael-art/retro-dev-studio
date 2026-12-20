@@ -1852,6 +1852,17 @@ mod tests {
             assert_eq!(code.matches("SMS_addFourAdjoiningSprites(").count(), 3);
             assert!(code.contains("static void draw_spr_saci(void)"));
             assert!(output.main_c.contains("wind_upload()"));
+            assert_eq!(output.main_c.matches("] = spr_saci_x").count(), 24);
+            assert_eq!(output.main_c.matches("] = spr_saci_y").count(), 24);
+            assert_eq!(
+                output
+                    .main_c
+                    .lines()
+                    .filter(|line| line.contains("oamSet(")
+                        && line.contains(", spr_saci_x, spr_saci_y, "))
+                    .count(),
+                1
+            );
             assert!(output.main_c.contains("saci_page6_til"));
             assert!(output.main_c.contains("wind_step((padsCurrent(0)"));
             assert!(

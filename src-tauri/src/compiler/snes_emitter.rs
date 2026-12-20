@@ -102,6 +102,7 @@ struct TilemapDraw {
 
 #[derive(Debug, Default)]
 struct SnesContext {
+    wind: bool,
     spawns: Vec<SpawnedSprite>,
     animations: Vec<AnimationState>,
     tilemaps: Vec<TilemapDraw>,
@@ -329,7 +330,7 @@ fn build_main_c_with_collision(
         ));
     }
 
-    let wind = wind_runtime::enabled(ast);
+    let wind = context.wind;
     let streamed = ast.sprite_assets.iter().find(|a| a.asset_path == WIND_HERO);
     let mut upload = String::new();
     if wind {
@@ -644,6 +645,13 @@ fn build_main_c_with_collision(
                         } else if !wind_runtime::DRIFT.contains(&var) {
                             continue;
                         }
+                        if visual_camera.is_some() {
+                            continue; // The camera already places every cell below.
+                        }
+                        if var == "spr_saci" && (0..=224).contains(&spawn.initial_x) {
+                            render_wind_position(&mut out, spawn);
+                            continue;
+                        }
                         let tile = current_tile_expression(&context, var);
                         render_entity_oam(
                             &mut out,
@@ -725,7 +733,10 @@ fn build_context(
     ast: &AstOutput,
     tile_base_lookup: &std::collections::HashMap<String, u16>,
 ) -> SnesContext {
-    let mut context = SnesContext::default();
+    let mut context = SnesContext {
+        wind: wind_runtime::enabled(ast),
+        ..Default::default()
+    };
     let mut spawn_lookup: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     let mut next_sprite_index = 0u16;
@@ -1058,6 +1069,11 @@ fn render_apply_physics(out: &mut String, context: &SnesContext, physics: &Physi
         ));
     }
 
+    // The wind track applies contact and recoil after physics and input.
+    // Publish only its final coordinates, once per frame.
+    if context.wind && physics.var_name == "spr_saci" {
+        return;
+    }
     let tile = current_tile_expression(context, &physics.var_name);
     render_entity_oam(out, "        ", spawn.oam_layout(), &x_var, &y_var, &tile);
 }
@@ -1389,6 +1405,9 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], context: &SnesContext, in
                     target = target_var,
                     dy = dy
                 ));
+                if context.wind && target_var == "spr_saci" {
+                    continue;
+                }
                 let tile = current_tile_expression(context, target_var);
                 render_entity_oam(
                     out,
@@ -2519,6 +2538,24 @@ fn offset_expr(base: &str, delta: i32) -> String {
         std::cmp::Ordering::Greater => format!("{base} + {delta}"),
         std::cmp::Ordering::Less => format!("{base} - {}", -delta),
     }
+}
+
+// The 32x48 pose is streamed to fixed tiles. The initial oamSet established
+// palette, priority, tile indices and the ninth X bit. wind_step clamps X to
+// 0..224, so none of the 24 cells can change that bit. Write only XY in the
+// SDK shadow and leave the transfer to its VBlank handler.
+fn render_wind_position(out: &mut String, spawn: &SpawnedSprite) {
+    out.push_str("        if (spr_saci_visible) {\n");
+    for cell in &spawn.cells {
+        let index = spawn.sprite_index + cell.index_offset;
+        let x = offset_expr("spr_saci_x", cell.dx);
+        let y = offset_expr("spr_saci_y", cell.dy);
+        out.push_str(&format!(
+            "            oamMemory[{index}] = {x}; oamMemory[{}] = {y};\n",
+            index + 1
+        ));
+    }
+    out.push_str("        }\n");
 }
 
 fn render_entity_oam(
