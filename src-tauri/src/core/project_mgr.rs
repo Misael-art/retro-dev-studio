@@ -1222,7 +1222,9 @@ pub(crate) const SERRA_CYCLE: &[u32] = &[
 ];
 
 fn seed_saci_do_vento_template(project_dir: &Path) -> Result<Scene, LoadError> {
-    let project = load_project(project_dir)?;
+    let mut project = load_project(project_dir)?;
+    // H32 keeps the 32-column framing when switching from SMS to Mega Drive.
+    project.settings.video_width.get_or_insert(256);
     let mut scene = saci_do_vento_scene();
     add_saci_portable_stage(&mut scene)?;
     for (asset, bytes) in SERRA_SHEETS {
@@ -1238,6 +1240,7 @@ fn seed_saci_do_vento_template(project_dir: &Path) -> Result<Scene, LoadError> {
     for actor in &mut scene.entities {
         if let Some(map) = &mut actor.components.tilemap {
             map.tileset = SERRA_STAGE.into();
+            map.map_height = 28;
         }
         if let Some(sprite) = &mut actor.components.sprite {
             let (asset, name, motion) = match saci_sheet(&sprite.asset) {
@@ -1313,6 +1316,7 @@ fn seed_saci_do_vento_template(project_dir: &Path) -> Result<Scene, LoadError> {
         scene.entities.push(actor);
     }
     validate_scene(&scene)?;
+    save_project(project_dir, &project)?;
     save_scene(project_dir, &project.entry_scene, &scene)?;
     Ok(scene)
 }

@@ -331,6 +331,23 @@ fn build_main_c_with_collision(
     out.push_str("    consoleInit();\n");
     out.push_str("    oamInit();\n");
 
+    // PVSnesLib uploads the debug text map at word 0x6800 by default.
+    // OBJ starts at 0x6000, so tile 128 would be overwritten by that DMA.
+    // Keep the last 0x400 words for the text map when the atlas reaches it.
+    let obj_tiles = ast
+        .sprite_assets
+        .iter()
+        .map(|a| u32::from(tile_count(a)))
+        .sum::<u32>();
+    if (129..=448).contains(&obj_tiles)
+        && ast
+            .nodes
+            .iter()
+            .any(|n| matches!(n, AstNode::DrawText { .. }))
+    {
+        out.push_str("    consoleSetTextMapPtr(0x7C00);\n");
+    }
+
     for tilemap in &context.tilemaps {
         let Some(asset) = tilemap_assets
             .iter()

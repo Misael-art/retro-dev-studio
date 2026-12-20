@@ -151,6 +151,16 @@ pub fn validate_scene(scene: &Scene) -> Vec<ValidationError> {
             "Master System: o modo 4 não usa padrões de 8 × 16 nos planos. Selecione uma biblioteca de 8 × 8.",
         ));
     }
+    if scene
+        .entities
+        .iter()
+        .filter_map(|e| e.components.tilemap.as_ref())
+        .any(|map| map.map_width == 32 && map.map_height == 28 && map.cells.is_empty())
+    {
+        errors.push(ValidationError::warning(
+            "Master System exibe as primeiras 192 linhas do cenário. As 32 linhas inferiores ficam preservadas para telas de 224 linhas.".to_string(),
+        ));
+    }
     let sprites = sprite_count(scene);
     if sprites > SMS_SPRITES_PER_SCREEN {
         errors.push(ValidationError::fatal(format!(

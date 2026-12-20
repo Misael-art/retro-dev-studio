@@ -683,10 +683,10 @@ fn authored_background(
     let maps = collect_tilemap_assets(ast);
     let map = match maps.as_slice() {
         [] => return Ok(None),
-        [map] if (map.map_width, map.map_height) == (32, 24) && map.cells.is_empty() => map,
+        [map] if map.map_width == 32 && matches!(map.map_height, 24 | 28) && map.cells.is_empty() => map,
         _ => {
             return Err(vec![
-                "Master System: use um único cenário de 32 × 24 células com imagem composta."
+                "Master System: use um único cenário de 32 × 24 ou 32 × 28 células com imagem composta."
                     .into(),
             ])
         }
@@ -713,11 +713,14 @@ fn authored_background(
             )]
         })?
         .to_rgb8();
-    if image.dimensions() != (256, 192) {
-        return Err(vec![
-            "Master System: a imagem do cenário precisa ter 256 × 192 pixels.".into(),
-        ]);
+    if image.dimensions() != (256, map.map_height * 8) {
+        return Err(vec![format!(
+            "Master System: a imagem do cenário precisa ter 256 × {} pixels.",
+            map.map_height * 8
+        )]);
     }
+    // Only the visible 24 rows enter Mode 4 VRAM. Keep the full authored
+    // artwork on disk for targets with 224 active scanlines.
     let mut tiles = Vec::new();
     let mut names = Vec::new();
     let mut indexes = BTreeMap::new();
@@ -1628,9 +1631,46 @@ mod tests {
     fn serra_resident_art_and_authored_cycles_fit_the_vdp() {
         use crate::core::project_mgr::{create_project_skeleton, seed_project_template};
         with_pixel_root(|root| {
-            let project = create_project_skeleton(root, "Serra", "sms").unwrap();
+            create_project_skeleton(root, "Serra", "sms").unwrap();
             let room = seed_project_template(root, "saci_do_vento", "sms", None).unwrap();
-            assert!(sms_profile::validate_scene(&room).is_empty());
+            let project = crate::core::project_mgr::stamp_project_template_metadata(
+                root,
+                "saci_do_vento",
+                None,
+            )
+            .unwrap();
+            let mut md =
+                crate::core::project_mgr::update_project_target(root, "megadrive").unwrap();
+            assert_eq!(md.resolution.width, 256);
+            let title = |project: &Project| {
+                generate_ast(project, &room)
+                    .nodes
+                    .iter()
+                    .any(|n| matches!(n, AstNode::DrawText { .. }))
+            };
+            assert!(!title(&md));
+            let plan = crate::compiler::palette_plan::plan_megadrive(
+                root,
+                &room,
+                &generate_ast(&md, &room),
+            );
+            assert!(!plan.has_errors(), "{:?}", plan.diagnostics);
+            for id in ["andorinha", "queda_alta", "reflexo", "redemoinho_1"] {
+                assert_eq!(plan.entity_banks[id], plan.entity_banks["saci"]);
+            }
+            let mut snes = crate::core::project_mgr::update_project_target(root, "snes").unwrap();
+            snes.settings.debug_overlay = true;
+            let output =
+                crate::compiler::snes_emitter::emit_snes(&generate_ast(&snes, &room), "Serra");
+            assert!(output.main_c.contains("consoleSetTextMapPtr(0x7C00)"));
+            md.settings.debug_overlay = true;
+            assert!(title(&md));
+            crate::core::project_mgr::update_project_target(root, "sms").unwrap();
+            assert_eq!(project.settings.video_width, Some(256));
+            let warnings = sms_profile::validate_scene(&room);
+            assert_eq!(warnings.len(), 1);
+            assert!(!warnings[0].is_fatal && warnings[0].message.contains("192"));
+
             assert!(
                 crate::compiler::platform_support::scene_support_issues("sms", &room).is_empty()
             );

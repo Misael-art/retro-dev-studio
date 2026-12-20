@@ -825,12 +825,24 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
     };
 
     nodes.push(AstNode::SpriteSystemInit);
-    nodes.push(AstNode::DrawText {
-        x: 1,
-        y: 1,
-        text: format!("{} - {}", project.name, scene.scene_id),
-        palette_slot: 0,
-    });
+    // Keep the diagnostic title opt-in on the Saci demo. Authored HUD
+    // operations and the startup text of other templates remain unchanged.
+    let saci_demo =
+        project.template_metadata.as_ref().is_some_and(|meta| {
+            meta.source_kind == "builtin" && meta.template_id == "saci_do_vento"
+        }) && scene
+            .entities
+            .iter()
+            .filter_map(|e| e.components.sprite.as_ref())
+            .any(|sprite| sprite.asset == crate::core::project_mgr::SERRA_HERO);
+    if !saci_demo || project.settings.debug_overlay {
+        nodes.push(AstNode::DrawText {
+            x: 1,
+            y: 1,
+            text: format!("{} - {}", project.name, scene.scene_id),
+            palette_slot: 0,
+        });
+    }
 
     for entity in &scene.entities {
         if let Some(collision) = &entity.components.collision {
