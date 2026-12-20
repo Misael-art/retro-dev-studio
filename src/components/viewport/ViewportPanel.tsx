@@ -6638,7 +6638,7 @@ export default function ViewportPanel({
                   width={MD_WIDTH}
                   height={MD_HEIGHT}
                   data-testid="viewport-game-canvas"
-                  className="border border-[#45475a] bg-black shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
+                  className="bg-black ring-1 ring-[#45475a] shadow-[0_16px_40px_rgba(0,0,0,0.35)]"
                   style={{
                     imageRendering: "pixelated",
                     width: gameFrameSize.width * gameViewportScale,
