@@ -1657,7 +1657,8 @@ mod tests {
                 .unwrap();
             assert_eq!(map.tiles.len() / 32, 232);
             let mut oversized = map;
-            oversized.tiles.resize(449 * 32, 0);
+            // The five sheets use 212 resident patterns after interning.
+            oversized.tiles.resize((448 - 212) * 32, 0);
             let state = EmitState {
                 errors: vec![],
                 sprites: vec![],
@@ -1666,6 +1667,9 @@ mod tests {
                 frame: String::new(),
                 sheets: BTreeMap::new(),
             };
+            assemble(&state, &[0; 16], &[0; 16], oversized.clone(), true, &bank)
+                .expect("last pattern below the name table");
+            oversized.tiles.extend_from_slice(&[0; 32]);
             assert!(
                 assemble(&state, &[0; 16], &[0; 16], oversized, true, &bank).unwrap_err()[0]
                     .contains("447")
@@ -1744,7 +1748,10 @@ mod tests {
             room.entities = vec![authored_actor("wide", "wide.png", 64)];
             let code = emit_c(root, &generate_ast(&project(), &room), &room, &bank).unwrap();
             assert_eq!(code.matches("SMS_addSpriteClipping(").count(), 8);
-            assert_eq!(code.matches("spr_wide_y + 0, 2);").count(), 8);
+            // Eight identical 8×16 pieces share pair 0/1. The blank map
+            // must reference pattern 2 instead of drawing the actor as a tile.
+            assert_eq!(code.matches("spr_wide_y + 0, 0);").count(), 8);
+            assert!(code.contains(&c_words("sms_names", &[2; 32 * 24])));
             room.entities.push(authored_actor("extra", "extra.png", 8));
             let error = emit_c(root, &generate_ast(&project(), &room), &room, &bank)
                 .unwrap_err()
