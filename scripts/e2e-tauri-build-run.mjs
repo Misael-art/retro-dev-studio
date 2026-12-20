@@ -21757,6 +21757,15 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
     await shot("dupla");
     addReportStep(report, "edit", "passed");
     const heldGraph = await readGraph();
+    const visibleGame = async (sha256, label) => {
+      const video = await waitFor(async () => {
+        const stats = await readFramebufferStats(sessionId);
+        return stats?.rom_sha256 === sha256 && stats.rendered_frames >= 60
+          && stats.non_black_pixels > 0 && stats;
+      }, 30000, "O jogo SMS não apareceu no canvas para a ROM carregada.", 200);
+      await shot(label);
+      return video;
+    };
     const buildAndWait = async (previous) => {
       const start = (await state()).consoleEntries.length;
       await click("toolbar-build-run");
@@ -21789,7 +21798,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
       const rom = file(path.join(build, "rom"), ".sms");
       trial.sha256 = createHash("sha256").update(await readFile(rom)).digest("hex");
       if (loaded !== trial.sha256) fail("Identidade da ROM SMS divergente.");
-      await shot("rom-" + trigger);
+      trial.video = await visibleGame(loaded, "rom-" + trigger);
       addReportStep(report, "build_rom_core_" + trigger, "passed");
       const paused = await executeAsyncScript(sessionId, `
         const done = arguments[arguments.length-1];
@@ -21817,6 +21826,16 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
       trial.x = [await sample(85, false)];
       for (let i = 0; i < 8; i++) trial.x.push(await sample(1, true));
       if (trial.x.some((x, i) => x !== 32 + (trigger === "held" ? i : Math.min(i, 1)) * 3)) fail("Trajetória SMS divergente: " + trial.x);
+      const frame = await invokeCoreObserve(sessionId);
+      if (!frame?.ok || frame.rom_sha256 !== loaded || !frame.disk_matches_loaded
+        || !frame.non_black_pixels || frame.frames_run !== 93)
+        fail("A observação do quadro 93 não corresponde à ROM SMS medida.");
+      trial.core = frame.core_label;
+      trial.frame = frame.frames_run;
+      trial.frameSha256 = frame.framebuffer_sha256;
+      trial.screen = prefix + "-" + trigger + "-frame93.ppm";
+      await writeFile(path.join(validationDir, trial.screen),
+        ppmFromRgba({ bytes: frame.framebuffer_rgba, width: frame.framebuffer_width }));
       addReportStep(report, trigger + "_right", "passed");
       previous = trial.sha256;
     }
@@ -21841,8 +21860,10 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
       fail("A recusa não preservou a ROM anterior.");
     if (beforeFailure == null || await invokeCoreObserveEpoch(sessionId) !== beforeFailure)
       fail("A recusa substituiu a sessão do núcleo.");
+    const preserved = await invokeCoreObserve(sessionId);
+    if (!preserved?.ok || preserved.rom_sha256 !== previous) fail("O núcleo perdeu a ROM após a recusa.");
     await shot("recusa");
-    addReportStep(report, "previous_rom", "passed", { sha256: previous, epoch: beforeFailure });
+    addReportStep(report, "previous_rom", "passed", { sha256: preserved.rom_sha256, epoch: beforeFailure });
     // Remove the injected invalid fixture and rebuild the original held variant.
     await closeVisibleConsoleDrawer(sessionId, "recuperação SMS");
     await click("workspace-rail-scene");
@@ -21855,8 +21876,30 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
     await waitFor(() => executeScript(sessionId, `
       return document.querySelector('[data-testid="studio-build-freshness"]')?.dataset.kind === "confirmed";
     `), 10000, "O aviso anterior não foi substituído pela revisão confirmada.", 150);
-    await shot("recuperado");
+    report.recoveryVideo = await visibleGame(recovered, "recuperado");
     addReportStep(report, "recovered", "passed", { sha256: recovered });
+
+    await clickTopBarMenuAction(sessionId, "Fechar");
+    await openSavedProjectWizard(sessionId, dir);
+    await waitFor(async () => (await state())?.activeProjectDir === dir,
+      30000, "Projeto SMS não reabriu.", 200);
+    await click("workspace-rail-logic");
+    await click("logic-view-blocks");
+    await selectOptionByTestIdNative(sessionId, "block-entity-switch", "saci");
+    await clickElement(sessionId, await findElement(sessionId, selector));
+    const rightValue = () => executeScript(sessionId,
+      `return document.querySelector('[data-testid="block-edit-move_r-dx"]')?.value;`);
+    await waitFor(async () => await rightValue() === "3", 10000, "Passo ausente após reabrir.", 100);
+    await click("logic-view-both");
+    await setInputByTestIdNative(sessionId, "node-param-move_r-dx", "4");
+    await waitFor(async () => await rightValue() === "4", 10000, "Blocos não recebeu o valor de Nós.", 100);
+    await click("nodegraph-undo");
+    await waitFor(async () => await rightValue() === "3", 10000, "Histórico não restaurou o passo.", 100);
+    await clickTopBarMenuAction(sessionId, "Salvar");
+    await waitFor(async () => isDeepStrictEqual(await readGraph(), heldGraph),
+      15000, "O histórico alterou o grafo salvo.", 200);
+    await shot("reaberto");
+    addReportStep(report, "reopen_edit_undo", "passed");
     report.status = "passed";
   } catch (error) {
     report.status = "failed";
