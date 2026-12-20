@@ -2358,18 +2358,29 @@ fn compile_fsm_transitions(
             &mut output.raster_lines,
         );
 
-        let mut unmatched_visited = std::collections::HashSet::new();
-        let if_unmatched = compile_logic_chain(
-            graph,
-            &node.id,
-            "next",
-            runtime_entities,
-            &mut unmatched_visited,
-            &mut output.setup_nodes,
-            &mut output.runtime_nodes,
-            &mut output.parallax_layers,
-            &mut output.raster_lines,
-        );
+        // A transition on "next" is the next ordered condition (else if).
+        // Only a final action chain belongs to the unmatched branch (else).
+        next_transition_id = next_exec_target(graph, &node.id, "next");
+        let follows_transition = next_transition_id.as_ref().is_some_and(|id| {
+            graph
+                .nodes
+                .iter()
+                .any(|n| &n.id == id && n.node_type == "fsm_transition")
+        });
+        let if_unmatched = if follows_transition {
+            Vec::new()
+        } else {
+            compile_logic_path(
+                graph,
+                next_transition_id.take(),
+                runtime_entities,
+                std::collections::HashSet::new(),
+                &mut output.setup_nodes,
+                &mut output.runtime_nodes,
+                &mut output.parallax_layers,
+                &mut output.raster_lines,
+            )
+        };
 
         transitions.push(LogicFsmTransition {
             condition,
@@ -2378,8 +2389,6 @@ fn compile_fsm_transitions(
             if_matched,
             if_unmatched,
         });
-
-        next_transition_id = next_exec_target(graph, &node.id, "next");
     }
 
     transitions
@@ -8142,6 +8151,49 @@ mod tests {
             crate::compiler::sgdk_emitter::emit_sgdk(&ast, "math_probe").main_c,
             crate::compiler::snes_emitter::emit_snes(&ast, "math_probe").main_c,
         )
+    }
+
+    #[test]
+    fn ordered_transitions_compile_once_and_keep_the_final_fallback() {
+        let mut graph = json!({
+            "nodes":[
+                {"id":"state","type":"fsm_state","params":{"state_name":"idle","initial":1}},
+                {"id":"first","type":"fsm_transition","params":{"target_state":"idle"}},
+                {"id":"second","type":"fsm_transition","params":{"target_state":"idle"}},
+                {"id":"fallback","type":"var_set","params":{"var_name":"miss","value":7}}
+            ],
+            "edges":[
+                {"fromNode":"state","fromPort":"transitions","toNode":"first","toPort":"exec"},
+                {"fromNode":"first","fromPort":"next","toNode":"second","toPort":"exec"},
+                {"fromNode":"second","fromPort":"next","toNode":"fallback","toPort":"exec"}
+            ]
+        });
+        let compile = |graph| super::generate_ast(&math_probe_project(), &math_probe_scene(graph));
+        let ast = compile(graph.clone());
+        let LogicOp::StateMachine { states, .. } = &ast.logic_scripts[0].ops[0] else {
+            panic!("expected a state machine");
+        };
+        let rules = &states[0].transitions;
+        assert_eq!(rules.len(), 2);
+        assert!(rules[0].if_unmatched.is_empty());
+        assert_eq!(rules[1].if_unmatched.len(), 1);
+        assert!(
+            matches!(semantic_op(&rules[1].if_unmatched[0]), LogicOp::SetVar { var_name, .. } if var_name == "miss")
+        );
+        for c in [
+            crate::compiler::sgdk_emitter::emit_sgdk(&ast, "states").main_c,
+            crate::compiler::snes_emitter::emit_snes(&ast, "states").main_c,
+        ] {
+            assert!(!c.contains("#error"));
+            assert_eq!(c.matches("logic_var_miss = 7;").count(), 1);
+        }
+        graph["nodes"][3]["type"] = json!("missing_action");
+        let invalid = compile(graph);
+        assert!(
+            crate::compiler::sgdk_emitter::emit_sgdk(&invalid, "invalid")
+                .main_c
+                .contains("#error")
+        );
     }
 
     #[test]

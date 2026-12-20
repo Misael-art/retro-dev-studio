@@ -19,10 +19,8 @@ import {
 } from "../../core/ipc/sceneService";
 import { hydrateSceneResult, persistActiveScene } from "../../core/scenePersistence";
 import { listProjectAssets } from "../../core/ipc/toolsService";
-import {
-  createSpriteEntityFromAsset,
-  pickDefaultSpriteAsset,
-} from "../../core/editorEntityFactory";
+import { pickDefaultSpriteAsset } from "../../core/editorEntityFactory";
+import { classifyImageAssetInstantiation, createEntityFromProjectAsset } from "../../core/assetInstantiation";
 import { getEntityDisplayName } from "../../core/entityDisplay";
 import { resolveImportedEntityContext } from "../../core/importedEntityContext";
 import {
@@ -407,15 +405,6 @@ export default function HierarchyPanel({
     });
   }
 
-  async function resolveDefaultSpriteAsset(): Promise<string | null> {
-    if (!activeProjectDir) {
-      return null;
-    }
-
-    const assets = await listProjectAssets(activeProjectDir);
-    return pickDefaultSpriteAsset(assets);
-  }
-
   async function handleAddStarterSprite() {
     const { activeScene: currentScene } = useEditorStore.getState();
     if (!activeProjectDir || !currentScene || isAdding) return;
@@ -423,21 +412,21 @@ export default function HierarchyPanel({
     setIsAdding(true);
     try {
       setStarterNotice("");
-      const assetPath = await resolveDefaultSpriteAsset();
+      const assets = await listProjectAssets(activeProjectDir);
       if (useEditorStore.getState().activeScene !== currentScene) return;
-      if (!assetPath) {
+      const candidates = assets.filter(asset => asset.kind === "image"
+        && asset.sgdk_resource?.resource_kind !== "PALETTE"
+        && classifyImageAssetInstantiation({ asset, projectSourceKind, sceneEntities: currentScene.entities }).kind === "sprite");
+      const assetPath = pickDefaultSpriteAsset(candidates);
+      const asset = candidates.find(candidate => candidate.relative_path === assetPath);
+      if (!asset) {
         setStarterNotice("O projeto ainda não tem imagens. Desenhe e salve uma imagem em Pixels e tente de novo.");
         logMessage("warn", "[Hierarchy] Nenhum asset de imagem encontrado em assets/ para instanciar na cena.");
         return;
       }
 
-      const entity = createSpriteEntityFromAsset({
-        assetPath,
-        target: activeTarget,
-        existingEntityIds: currentScene.entities.map((candidate) => candidate.entity_id),
-        includeStarterLogic:
-          currentScene.entities.length === 0 && currentScene.background_layers.length === 0,
-      });
+      // Reuse the catalog layout, editable pixel document and occurrence times.
+      const entity = createEntityFromProjectAsset({ asset, target: activeTarget, projectSourceKind, scene: currentScene });
 
       addEntity(entity);
       setSelectedEntityId(entity.entity_id);

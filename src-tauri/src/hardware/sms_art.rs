@@ -406,7 +406,11 @@ pub fn frame_from_rows(spec: &[Vec<u8>]) -> SpriteFrame {
                     for col in 0..8 {
                         let source_y = (y + tile_row * 8 + row) as usize;
                         let source_x = (x + col) as usize;
-                        pixels[row as usize][col as usize] = spec[source_y][source_x];
+                        // An 8px-high drawing also uses the global 8x16 sprite
+                        // mode. Its unused lower half must stay transparent.
+                        if source_y < spec.len() {
+                            pixels[row as usize][col as usize] = spec[source_y][source_x];
+                        }
                     }
                 }
                 tiles.extend_from_slice(&pack_tile(&pixels));
@@ -450,7 +454,7 @@ pub fn whirl_frames() -> Vec<SpriteFrame> {
     vec![whirl_frame(), frame_from_rows(&whirl_spin_rows())]
 }
 
-fn intern_cell(
+pub(crate) fn intern_cell(
     tiles: &mut Vec<u8>,
     seen: &mut BTreeMap<[u8; 64], u16>,
     frame: &SpriteFrame,

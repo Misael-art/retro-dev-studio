@@ -1142,8 +1142,13 @@ export function packIndexedScanlines(indices: Uint8Array, width: number, height:
   return raw;
 }
 
+/** Projection for the exported sheet only. The editable palette stays intact. */
+export function rgb222Channels(color: MdColor): number[] {
+  return color.map(channel => Math.round(mdLevelTo8(channel) / 85) * 85);
+}
+
 /** PNG indexado de 4 bits (16 cores, indice 0 transparente) — o formato que o rescomp le. */
-export function encodeIndexedPng(width: number, height: number, palette: MdColor[], zlibData: Uint8Array): Uint8Array {
+export function encodeIndexedPng(width: number, height: number, palette: MdColor[], zlibData: Uint8Array, output?: "rgb222"): Uint8Array {
   const ihdr = new Uint8Array(13);
   const view = new DataView(ihdr.buffer);
   view.setUint32(0, width);
@@ -1152,9 +1157,7 @@ export function encodeIndexedPng(width: number, height: number, palette: MdColor
   ihdr[9] = 3;
   const plte = new Uint8Array(LINE_SIZE * 3);
   palette.slice(0, LINE_SIZE).forEach((color, i) => {
-    plte[i * 3] = mdLevelTo8(color[0]);
-    plte[i * 3 + 1] = mdLevelTo8(color[1]);
-    plte[i * 3 + 2] = mdLevelTo8(color[2]);
+    plte.set(output === "rgb222" ? rgb222Channels(color) : color.map(mdLevelTo8), i * 3);
   });
   const trns = new Uint8Array([0]);
   const parts = [
@@ -1197,16 +1200,17 @@ function validatedSheetIndices(doc: PixelDoc) {
   return sheet;
 }
 
-async function encodePixelSheet(doc: PixelDoc, sheet: ReturnType<typeof buildSheetIndices>) {
+async function encodePixelSheet(doc: PixelDoc, sheet: ReturnType<typeof buildSheetIndices>, output?: "rgb222") {
   const zlib = await zlibCompress(packIndexedScanlines(sheet.indices, sheet.width, sheet.height));
-  return { png: encodeIndexedPng(sheet.width, sheet.height, doc.palettes[sheet.line], zlib), line: sheet.line, width: sheet.width, height: sheet.height };
+  return { png: encodeIndexedPng(sheet.width, sheet.height, doc.palettes[sheet.line], zlib, output), line: sheet.line, width: sheet.width, height: sheet.height };
 }
 
 /** Keep the scene PNG at logical size. The authoring file carries both native fields. */
-export async function exportPixelAsset(doc: PixelDoc) {
+export async function exportPixelAsset(doc: PixelDoc, output?: "rgb222") {
+  if (output && doc.spriteFields) throw new Error("Os dois campos entrelaçados exigem o modo de vídeo do Mega Drive.");
   const sheet = validatedSheetIndices(doc);
   const serialized = serializePixelDoc(doc);
-  if (!doc.spriteFields) return { ...await encodePixelSheet(doc, sheet), document: serialized };
+  if (!doc.spriteFields) return { ...await encodePixelSheet(doc, sheet, output), document: serialized };
   const even = readSpriteField(sheet.indices, sheet.width, 0);
   const odd = readSpriteField(sheet.indices, sheet.width, 1);
   const projection = even.map((value, i) => value || odd[i]);

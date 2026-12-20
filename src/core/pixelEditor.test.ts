@@ -45,6 +45,20 @@ import {
 import { applyPixelEffect, cropPixelDoc, erasePixelRegion, fitPixelDoc, mergePixelLayerDown } from "./pixelImageOps";
 
 describe("pixelEditor", () => {
+  it("N04 projects the PNG to RGB222 only on request and preserves editable colors", async () => {
+    const doc = createPixelDoc(8, 8);
+    doc.palettes[0][1] = [2, 4, 7];
+    doc.frames[0].cels[0].fill(1);
+    const original = await exportPixelAsset(doc);
+    const sms = await exportPixelAsset(doc, "rgb222");
+    // PNG signature + IHDR + length/type of PLTE, then transparent slot 0.
+    expect(Array.from(original.png.slice(44, 47))).toEqual([73, 146, 255]);
+    expect(Array.from(sms.png.slice(44, 47))).toEqual([85, 170, 255]);
+    expect(sms.document).toEqual(original.document);
+    expect((await exportPixelAsset(deserializePixelDoc(sms.document))).png).toEqual(original.png);
+    await expect(exportPixelAsset(enableSpriteFields(doc), "rgb222")).rejects.toThrow("entrelaçados");
+  });
+
   it("persists independently edited sprite fields and keeps the scene PNG at logical size", async () => {
     const original = createPixelDoc(8, 8, { frames: 2 });
     original.frames[0].cels[0].fill(1);

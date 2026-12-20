@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const saveMock = vi.fn();
+const projectColors = vi.fn();
 const loadMock = vi.fn();
 const prepareMock = vi.fn();
 const chooseMock = vi.fn();
@@ -16,13 +17,16 @@ vi.mock("../../core/pixelEditor", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../core/pixelEditor")>();
   return {
     ...actual,
-    exportPixelAsset: async (doc: import("../../core/pixelEditor").PixelDoc) => ({
-      png: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
-      line: 0,
-      width: doc.width,
-      height: actual.pixelFrameHeight(doc),
-      document: actual.serializePixelDoc(doc),
-    }),
+    exportPixelAsset: async (doc: import("../../core/pixelEditor").PixelDoc, output?: "rgb222") => {
+      projectColors(output);
+      return {
+        png: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+        line: 0,
+        width: doc.width,
+        height: actual.pixelFrameHeight(doc),
+        document: actual.serializePixelDoc(doc),
+      };
+    },
   };
 });
 
@@ -71,6 +75,25 @@ function render(projectDir: string | null = "/proj") {
 }
 
 describe("PixelEditor", () => {
+  it("N04 previews SMS colors and exports an adapted PNG only for the chosen save", async () => {
+    const original = useEditorStore.getState().activeTarget;
+    try {
+      useEditorStore.setState({ activeTarget: "sms" });
+      saveMock.mockResolvedValue({ png_absolute: "/proj/a.png", png_relative: "a.png" });
+      render();
+      act(() => q("pixel-task-colors").click());
+      expect(q("sms-palette-preview").textContent).toContain("15 cores opacas");
+      await act(async () => q("pixel-save-rgb222").click());
+      expect(projectColors).toHaveBeenLastCalledWith("rgb222");
+      expect(q("pixel-status").textContent).toContain("cores originais");
+      await act(async () => q("pixel-save").click());
+      expect(projectColors).toHaveBeenLastCalledWith(undefined);
+      expect(saveMock.mock.calls[1][3]).toEqual(saveMock.mock.calls[0][3]);
+    } finally {
+      act(() => useEditorStore.setState({ activeTarget: original }));
+    }
+  });
+
   it("UX10 chooses a secondary ink without a right click and identifies both indices", () => {
     render();
     act(() => q("pixel-task-colors").click());

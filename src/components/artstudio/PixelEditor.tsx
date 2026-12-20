@@ -36,6 +36,7 @@ import {
   pixelLine,
   pixelMaskBounds,
   pixelPaletteUsage,
+  rgb222Channels,
   pixelTileHeight,
   quantizeRgba,
   readSpriteField,
@@ -208,6 +209,7 @@ export async function importFramesFromSheet(source: PixelEditorSource, line: num
 
 export default function PixelEditor({ projectDir, source, pendingSource, binding, log, beforeSave, onSaved, workspaceSwitcher, linkedArtPicker, onOpenLibrary, onOpenPalettes, onOpenPrepare, onOpenLogic }: PixelEditorProps) {
   const projectFps = useEditorStore(state => state.projectFps);
+  const sms = useEditorStore(state => state.activeTarget === "sms");
   const mode2 = useEditorStore(state => state.activeTarget === "megadrive" && state.megadriveVideoInterlace === 2);
   const managedSource = Boolean(source?.autoOpen || source?.openAsCopy);
   const resourceIdentity = source?.sessionKey ?? (source?.openAsCopy ? source.sourcePath : null);
@@ -932,7 +934,7 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
     } catch(e) { if (stillCurrent()) setStatus(e instanceof Error ? e.message : String(e)); }
   };
 
-  const save = async () => {
+  const save = async (output?: "rgb222") => {
     if (!sourceReady) return;
     if (imagePreview) { setStatus("Aplique ou cancele a prévia antes de salvar."); return; }
     if (savingRef.current) return;
@@ -960,7 +962,7 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
         commit(snapshot);
       }
       const snapshotSource = serializePixelDoc(snapshot);
-      const sheet = await exportPixelAsset(snapshot);
+      const sheet = await exportPixelAsset(snapshot, output);
       if (!stillCurrent()) return;
       beforeSave?.(snapshot, previous);
       const saved = await savePixelArtAsset(projectDir, snapshot.name, sheet.png, sheet.document);
@@ -970,7 +972,7 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
         else await onSaved(saved.png_absolute, snapshot);
         if (!stillCurrent()) return;
         if (source?.autoOpen) boundDocumentRef.current = { source: autoSourceIdentity, doc: snapshot };
-        setStatus(null);
+        setStatus(output ? "PNG salvo em RGB222. O documento mantém as cores originais." : null);
       } else setStatus("A versão anterior foi salva. Há novas alterações de pixels pendentes.");
       setSavedPath(saved.png_relative);
       setSavedSource(snapshotSource);
@@ -1366,6 +1368,23 @@ export default function PixelEditor({ projectDir, source, pendingSource, binding
           </Section>
 
           <Section title="Paleta do recurso" priority={task === "colors"}>
+            {sms && doc.target === "sprite" && <details className="my-2 rounded border border-[#45475a] p-2" data-testid="sms-palette-preview">
+              <summary className="cursor-pointer text-[#89b4fa]">Cores na ROM · Master System</summary>
+              <p className="my-1">O banco de sprites divide 15 cores opacas entre os objetos. A conversão pode juntar tons. Confira cada cor usada antes de salvar.</p>
+              {paletteUsage.flatMap((slots, line) => [...slots].filter(slot => slot !== 0).map(slot => {
+                const color = doc.palettes[line][slot];
+                const projected = "#" + rgb222Channels(color).map(c => c.toString(16).padStart(2, "0")).join("");
+                return <div className="flex items-center gap-1 font-mono" key={line + "-" + slot}>
+                  PAL{line}[{slot}]
+                  <span className="h-3 w-3 border" style={{ background: mdColorToCss(color) }} />{mdColorToCss(color)}
+                  {" → "}<span className="h-3 w-3 border" style={{ background: projected }} />{projected}
+                </div>;
+              }))}
+              <p className="my-1">{doc.spriteFields ? "Esta arte usa campos entrelaçados do Mega Drive." : "O PNG compartilhado será atualizado. O documento conserva a paleta original. Salvar normalmente volta a gerar o PNG nas cores do documento."}</p>
+              <button type="button" className="rds-authoring-button" data-testid="pixel-save-rgb222"
+                disabled={!sourceReady || saving || imagePreview !== null || !!doc.spriteFields}
+                onClick={() => void save("rgb222")}>Salvar com PNG em RGB222</button>
+            </details>}
             <p className="mb-1 text-[#a6adc8]">{paletteLines.length} paleta(s) neste recurso · contagem de todos os quadros e camadas. A posição 0 é transparente. Os outros quadrados são cores disponíveis para pintar; a contagem mostra apenas as usadas.</p>
             <div className="my-2 flex flex-wrap gap-1" role="group" aria-label="Cor a escolher na paleta">
               {[primary, secondary].map((value, index) => (

@@ -34,9 +34,143 @@ pub struct SmsBuildOutput {
     pub diagnostics: Vec<crate::core::diagnostics::ActionableDiagnostic>,
 }
 
+// The editor owns the sheet and occurrence order. Mode 4 shares one sprite
+// palette and one resident pattern bank across all actors in the scene.
+#[derive(Default)]
+struct PixelBank {
+    sheets: BTreeMap<String, Vec<sms_art::SpriteFrame>>,
+    colors: Vec<u8>,
+    fixed_palette: bool,
+}
+
+impl PixelBank {
+    fn register(
+        &mut self,
+        root: &Path,
+        sprite: &crate::ugdm::components::SpriteComponent,
+    ) -> Result<(), String> {
+        let asset = &sprite.asset;
+        let (w, h) = (sprite.frame_width, sprite.frame_height);
+        if sprite.palette_slot != 0 {
+            return Err("selecione PAL0, o banco compartilhado dos sprites SMS".into());
+        }
+        if sprite.pivot.is_some() || !sprite.commands.is_empty() || sprite.priority != "foreground"
+        {
+            return Err("esta integração aceita origem no canto superior esquerdo, prioridade frontal e nenhum comando de sprite".into());
+        }
+        if sprite.animations.len() > 1 {
+            return Err("a prévia de ROM SMS aceita uma sequência por folha. Escolha uma sequência em Animar".into());
+        }
+        if let Some(clip) = sprite.animations.values().next() {
+            if clip.mugen_frames.is_some()
+                || !clip.pose_alignment.is_empty()
+                || !clip.pose_sockets.is_empty()
+                || !clip.frame_events.is_empty()
+                || !clip.hitboxes.is_empty()
+                || clip.occurrence_phases.is_some()
+                || clip.loop_start.unwrap_or(0) != 0
+            {
+                return Err("esta sequência usa alinhamento, eventos, caixas ou repetição parcial ainda sem tradução SMS".into());
+            }
+            if clip.frames.is_empty()
+                || clip.frames.len() > 255
+                || clip.fps == 0
+                || clip.frame_durations.as_ref().is_some_and(|times| {
+                    times.len() != clip.frames.len() || times.iter().any(|t| !(1..=255).contains(t))
+                })
+            {
+                return Err("use 1 a 255 ocorrências, FPS positivo e duração de 1 a 255 atualizações por ocorrência".into());
+            }
+        }
+        if sms_profile::sprite_columns(w, h).is_none() {
+            return Err(format!("quadro {w}×{h} inválido para as peças do modo 4"));
+        }
+        if !self.sheets.contains_key(asset) {
+            let rel = super::build_orch::sanitize_relative_asset_path(asset)?;
+            let path = root
+                .join(rel)
+                .canonicalize()
+                .map_err(|_| "arquivo ausente. Vincule a folha em Cena")?;
+            if !path.starts_with(root.canonicalize().map_err(|e| e.to_string())?) || !path.is_file()
+            {
+                return Err("a imagem precisa estar dentro do projeto".into());
+            }
+            let mut reader = image::ImageReader::open(path).map_err(|e| e.to_string())?;
+            reader.set_format(image::ImageFormat::Png);
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(w * 255);
+            limits.max_image_height = Some(h);
+            limits.max_alloc = Some(16 * 1024 * 1024);
+            reader.limits(limits);
+            let img = reader
+                .decode()
+                .map_err(|_| format!("use um PNG horizontal com até 255 quadros de {w}×{h}"))?
+                .into_rgba8();
+            if img.height() != h || img.width() % w != 0 {
+                return Err(format!("a imagem tem {}×{}. Ajuste o quadro {w}×{h} no Inspetor para uma folha horizontal",img.width(),img.height()));
+            }
+            let mut frames = Vec::new();
+            for frame in 0..img.width() / w {
+                let mut rows = vec![vec![0u8; w as usize]; h as usize];
+                for y in 0..h {
+                    for x in 0..w {
+                        let [r, g, b, a] = img.get_pixel(frame * w + x, y).0;
+                        if a == 0 {
+                            continue;
+                        }
+                        let color = rgb888_to_sms(r, g, b);
+                        if a != 255 || crate::hardware::sms_color::sms_to_rgb888(color) != (r, g, b)
+                        {
+                            return Err(format!("quadro {frame}, pixel ({x}, {y}): use transparência total ou cor RGB222 opaca. Em Pixels → Paleta do recurso, confira Cores na ROM e salve com PNG em RGB222"));
+                        }
+                        let index = if let Some(i) = self.colors.iter().position(|c| *c == color) {
+                            i
+                        } else if self.fixed_palette || self.colors.len() >= 15 {
+                            return Err(format!("quadro {frame}, pixel ({x}, {y}): inclua #{r:02X}{g:02X}{b:02X} nas 15 cores opacas de PAL0"));
+                        } else {
+                            self.colors.push(color);
+                            self.colors.len() - 1
+                        };
+                        rows[y as usize][x as usize] = (index + 1) as u8;
+                    }
+                }
+                let mut packed = sms_art::frame_from_rows(&rows);
+                packed.cells.retain(|cell| {
+                    let start = cell.tile_offset as usize * 32;
+                    packed.tiles[start..start + 64].iter().any(|b| *b != 0)
+                });
+                frames.push(packed);
+            }
+            self.sheets.insert(asset.clone(), frames);
+        }
+        let frames = &self.sheets[asset];
+        if frames[0].width != w as i32 || frames[0].height != h as i32 {
+            return Err("esta folha já está vinculada com outro tamanho de quadro".into());
+        }
+        if let Some(clip) = sprite.animations.values().next() {
+            if let Some(index) = clip.frames.iter().find(|&&id| id as usize >= frames.len()) {
+                return Err(format!(
+                    "o quadro {index} não existe nesta folha de {} quadros",
+                    frames.len()
+                ));
+            }
+        } else if frames.len() != 1 {
+            return Err("a folha tem vários quadros. Defina a ordem em Animar".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, PartialEq)]
+enum Sheet {
+    Model(SaciSheet),
+    Pixels(String),
+}
+
 struct SpriteRec {
     var_name: String,
-    sheet: SaciSheet,
+    sheet: Sheet,
+    clip: Option<super::ast_generator::SpriteAnimation>,
     x: i32,
     y: i32,
     width: i32,
@@ -59,7 +193,7 @@ struct EmitState {
     physics: Vec<PhysicsRec>,
     notes: Vec<String>,
     frame: String,
-    sheets: BTreeMap<String, (SaciSheet, i32, i32)>,
+    sheets: BTreeMap<String, (Sheet, i32, i32)>,
 }
 
 /// Compila o projeto `sms` para um `.sms`. Não passa pelo SGDK.
@@ -81,22 +215,54 @@ pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
     };
 
     let mut issues = super::platform_support::scene_support_issues("sms", &resolved);
+    let builtin = resolved
+        .entities
+        .iter()
+        .filter_map(|e| e.components.sprite.as_ref())
+        .any(|s| saci_sheet(&s.asset).is_some());
+    let mut pixels = PixelBank::default();
+    if !resolved.palettes.is_empty() || builtin {
+        pixels.fixed_palette = true;
+        if let Ok(pal) = palette_bytes(&resolved, 0, sms_art::saci_sprite_palette()) {
+            let end = resolved
+                .palettes
+                .iter()
+                .find(|p| p.slot == 0)
+                .map_or(16, |p| p.colors.len());
+            pixels.colors.extend(pal.iter().take(end).skip(1));
+        }
+    }
     let mut verified = BTreeMap::new();
+    let mut layouts = BTreeMap::new();
     for entity in &resolved.entities {
         let Some(sprite) = &entity.components.sprite else {
             continue;
         };
         let asset = sprite.asset.as_str();
-        if !*verified
-            .entry(asset)
-            .or_insert_with(|| crate::core::project_mgr::matches_saci_sheet(project_dir, asset))
+        let check = if saci_sheet(asset).is_some() {
+            if *verified
+                .entry(asset)
+                .or_insert_with(|| crate::core::project_mgr::matches_saci_sheet(project_dir, asset))
+            {
+                Ok(())
+            } else {
+                Err("a folha original do modelo foi alterada ou está ausente. Salve a edição como PNG em outro recurso para preservá-la".into())
+            }
+        } else if layouts
+            .insert(asset, &sprite.animations)
+            .is_some_and(|previous| previous != &sprite.animations)
         {
+            Err("duas instâncias usam sequências diferentes para a mesma folha. Neste emissor, vincule uma folha independente para preservar as duas durações".into())
+        } else {
+            pixels.register(project_dir, sprite)
+        };
+        if let Err(reason) = check {
             issues.push(super::platform_support::LogicSupportIssue {
                 platform: "sms".into(),
                 entity_id: entity.entity_id.clone(),
                 node_id: "sprite.asset".into(),
                 node_type: "sprite".into(),
-                reason: format!("a folha '{asset}' não corresponde à arte embutida. Neste emissor SMS, use uma folha original do Saci do Vento para testar na ROM. Sua edição está preservada no projeto"),
+                reason: format!("folha '{asset}' · {reason}"),
             });
         }
     }
@@ -163,7 +329,7 @@ pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
         }
     }
     let ast = generate_ast(project, &resolved);
-    let source = match emit_c(project_dir, &ast, &resolved) {
+    let source = match emit_c(project_dir, &ast, &resolved, &pixels) {
         Ok(source) => source,
         Err(errors) => {
             let text = error_source(&errors);
@@ -258,12 +424,25 @@ pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
 }
 
 /// Traduz a AST. Erro em vez de aproximar um nó que o hardware não faz.
-fn emit_c(project_dir: &Path, ast: &AstOutput, scene: &Scene) -> Result<String, Vec<String>> {
-    let sprite_palette = palette_bytes(scene, 0, sms_art::saci_sprite_palette())?;
-    let background_palette = palette_bytes(scene, 1, sms_art::saci_background_palette())?;
+fn emit_c(
+    project_dir: &Path,
+    ast: &AstOutput,
+    scene: &Scene,
+    pixels: &PixelBank,
+) -> Result<String, Vec<String>> {
+    let mut sprite_palette = palette_bytes(scene, 0, sms_art::saci_sprite_palette())?;
+    if !pixels.sheets.is_empty() && !pixels.fixed_palette {
+        sprite_palette = [0; 16];
+        sprite_palette[1..1 + pixels.colors.len()].copy_from_slice(&pixels.colors);
+    }
+    let mut background_palette = palette_bytes(scene, 1, sms_art::saci_background_palette())?;
     let background = authored_background(project_dir, ast, &background_palette)?;
+    if !pixels.sheets.is_empty() && background.is_none() && scene.palettes.is_empty() {
+        background_palette[0] = rgb888_to_sms(85, 85, 85);
+    }
     let floor_y = flat_floor(scene)?;
-    let authored_stage = background.is_some() || scene.collision_map.is_some();
+    let authored_stage =
+        !pixels.sheets.is_empty() || background.is_some() || scene.collision_map.is_some();
     let mut state = EmitState {
         errors: Vec::new(),
         sprites: Vec::new(),
@@ -290,9 +469,24 @@ fn emit_c(project_dir: &Path, ast: &AstOutput, scene: &Scene) -> Result<String, 
                 asset_path,
                 ..
             } => {
+                if state.sheets.contains_key(resource_name) {
+                    state.errors.push(format!("Duas folhas usam o mesmo identificador de recurso '{resource_name}'. Renomeie um dos objetos."));
+                    continue;
+                }
+                if pixels.sheets.contains_key(asset_path) {
+                    state.sheets.insert(
+                        resource_name.clone(),
+                        (
+                            Sheet::Pixels(asset_path.clone()),
+                            *frame_width as i32,
+                            *frame_height as i32,
+                        ),
+                    );
+                    continue;
+                }
                 let Some(sheet) = saci_sheet(asset_path) else {
                     state.errors.push(format!(
-                        "Cena '{}' · recurso '{resource_name}' · sprite.asset '{asset_path}' · a ROM SMS ainda usa apenas as folhas do modelo Saci do Vento. A arte própria permanece disponível no editor.",
+                        "Cena '{}' · recurso '{resource_name}' · sprite.asset '{asset_path}' · folha ausente ou sem conversão válida. Confira o PNG em Pixels.",
                         scene.scene_id
                     ));
                     continue;
@@ -308,7 +502,7 @@ fn emit_c(project_dir: &Path, ast: &AstOutput, scene: &Scene) -> Result<String, 
                 }
                 state
                     .sheets
-                    .insert(resource_name.clone(), (sheet, width, height));
+                    .insert(resource_name.clone(), (Sheet::Model(sheet), width, height));
             }
             AstNode::SpawnSprite {
                 var_name,
@@ -318,7 +512,7 @@ fn emit_c(project_dir: &Path, ast: &AstOutput, scene: &Scene) -> Result<String, 
                 ..
             } => {
                 require_ident(&mut state, var_name);
-                let Some(&(sheet, width, height)) = state.sheets.get(resource_name) else {
+                let Some((sheet, width, height)) = state.sheets.get(resource_name).cloned() else {
                     state.errors.push(format!(
                         "Sprite '{var_name}' sem folha utilizável em '{resource_name}'."
                     ));
@@ -327,6 +521,7 @@ fn emit_c(project_dir: &Path, ast: &AstOutput, scene: &Scene) -> Result<String, 
                 state.sprites.push(SpriteRec {
                     var_name: var_name.clone(),
                     sheet,
+                    clip: None,
                     x: *x,
                     y: *y,
                     width,
@@ -385,10 +580,36 @@ fn emit_c(project_dir: &Path, ast: &AstOutput, scene: &Scene) -> Result<String, 
                 };
                 state.errors.push(kind);
             }
-            AstNode::SetAnimation { .. } => {
-                state
-                    .errors
-                    .push("animação de sprite ainda não é emitida".into());
+            AstNode::SetAnimation {
+                var_name,
+                resource_name,
+                anim_index,
+                frames,
+                looping,
+                ..
+            } => {
+                let clip = ast
+                    .sprite_assets
+                    .iter()
+                    .find(|a| a.resource_name == *resource_name)
+                    .and_then(|a| a.default_animation.as_ref());
+                match (
+                    state.sprites.iter_mut().find(|s| s.var_name == *var_name),
+                    clip,
+                ) {
+                    (Some(sprite), Some(animation))
+                        if matches!(sprite.sheet, Sheet::Pixels(_))
+                            && sprite.clip.is_none()
+                            && *anim_index == 0
+                            && *frames == animation.frames
+                            && *looping == animation.looping =>
+                    {
+                        sprite.clip = Some(animation.clone());
+                    }
+                    _ => state.errors.push(format!(
+                        "{var_name}: troca de animação de sprite ainda não é emitida"
+                    )),
+                }
             }
             other => state.errors.push(refusal(other)),
         }
@@ -417,8 +638,18 @@ fn emit_c(project_dir: &Path, ast: &AstOutput, scene: &Scene) -> Result<String, 
         &state,
         &sprite_palette,
         &background_palette,
-        background.unwrap_or_else(sms_art::background),
+        background.unwrap_or_else(|| {
+            if pixels.sheets.is_empty() {
+                sms_art::background()
+            } else {
+                sms_art::Background {
+                    tiles: vec![0; 32],
+                    names: vec![0; 32 * 24],
+                }
+            }
+        }),
         authored_stage,
+        pixels,
     )
 }
 
@@ -971,11 +1202,70 @@ fn assemble(
     background_palette: &[u8; 16],
     scene: sms_art::Background,
     authored_stage: bool,
+    pixels: &PixelBank,
 ) -> Result<String, Vec<String>> {
     let mut tiles = scene.tiles;
     // O modo alto ignora o bit 0. append_sprite_tiles alinha o par 8×16
     // e devolve o índice absoluto. Células iguais compartilham o par.
-    let (saci_frames, whirl_frames) = sms_art::append_sprite_tiles(&mut tiles);
+    let models = state
+        .sprites
+        .iter()
+        .any(|s| matches!(s.sheet, Sheet::Model(_)));
+    let (saci_frames, whirl_frames) = if models {
+        sms_art::append_sprite_tiles(&mut tiles)
+    } else {
+        (vec![], vec![])
+    };
+    let mut seen = BTreeMap::new();
+    let mut authored = BTreeMap::new();
+    for (asset, frames) in &pixels.sheets {
+        let mut layout = Vec::new();
+        for (index, frame) in frames.iter().enumerate() {
+            let cells: Vec<_> = frame
+                .cells
+                .iter()
+                .map(|c| sms_art::intern_cell(&mut tiles, &mut seen, frame, c))
+                .collect();
+            if tiles.len() / 32 > 256 {
+                return Err(vec![format!("Master System: '{asset}', quadro {index} excede o banco residente de 256 padrões com o cenário ({} padrões). Reduza a folha ou o fundo.",tiles.len()/32)]);
+            }
+            layout.push(cells);
+        }
+        authored.insert(asset, layout);
+    }
+    // Worst visible pose per actor at the initial position. Later movement
+    // cannot be predicted here and still needs an emulator trace.
+    let mut lines = [0u32; 192];
+    for sprite in &state.sprites {
+        let frames = match &sprite.sheet {
+            Sheet::Model(SaciSheet::Whirl) => &whirl_frames,
+            Sheet::Model(SaciSheet::Saci) => &saci_frames,
+            Sheet::Pixels(path) => &authored[path],
+        };
+        let mut peak = [(0u32, 0usize); 192];
+        for (index, frame) in frames.iter().enumerate() {
+            let mut cost = [0u32; 192];
+            for cell in frame {
+                let y = sprite.y.saturating_add(cell.dy);
+                for n in
+                    &mut cost[y.clamp(0, 192) as usize..y.saturating_add(16).clamp(0, 192) as usize]
+                {
+                    *n += 1;
+                }
+            }
+            for (best, count) in peak.iter_mut().zip(cost) {
+                if count > best.0 {
+                    *best = (count, index);
+                }
+            }
+        }
+        for (line, (sum, (count, pose))) in lines.iter_mut().zip(peak).enumerate() {
+            *sum += count;
+            if *sum > sms_profile::SMS_SPRITES_PER_SCANLINE {
+                return Err(vec![format!("Master System: '{}' · quadro {pose} · linha {line} pode usar {sum} peças na posição inicial. Limite de {} por linha. Separe os objetos na vertical ou reduza a largura.",sprite.var_name,sms_profile::SMS_SPRITES_PER_SCANLINE)]);
+            }
+        }
+    }
     if tiles.len() / 32 > 256 {
         return Err(vec![format!(
             "Master System: cenário e sprites pedem {} tiles do banco de 256.",
@@ -983,7 +1273,7 @@ fn assemble(
         )]);
     }
     let mut source = String::from(
-        "/* Saci do Vento — Master System, Experimental. */\n\
+        "/* RetroDev Studio — Master System, Experimental. */\n\
          #include \"SMSlib.h\"\n\
          /* Cabeçalho de exportação em 0x7FF0. O nibble alto 4 é o Master System\n\
             que o Studio já reconhece em has_master_system_header. O makesms\n\
@@ -997,13 +1287,27 @@ fn assemble(
     source.push_str("static unsigned int sms_pressed;\nstatic unsigned int sms_held;\n");
     source.push_str("static unsigned char sms_anim_tick;\nstatic unsigned char sms_whirl_anim;\n");
     for sprite in &state.sprites {
-        if sprite.sheet == SaciSheet::Whirl {
+        if sprite.sheet == Sheet::Model(SaciSheet::Whirl) {
             continue;
         }
-        source.push_str(&format!(
-            "static unsigned char {v}_anim;\n",
-            v = sprite.var_name
-        ));
+        let v = &sprite.var_name;
+        if let Some(clip) = &sprite.clip {
+            let order = clip.frames.iter().map(|&n| n as u8).collect::<Vec<_>>();
+            let times = clip
+                .frame_times
+                .clone()
+                .unwrap_or_else(|| vec![clip.frame_time; order.len()]);
+            if times.len() != order.len() || times.iter().any(|t| !(1..=255).contains(t)) {
+                return Err(vec![format!(
+                    "{v}: duração fora de 1 a 255 atualizações por ocorrência"
+                )]);
+            }
+            let ticks = times.into_iter().map(|t| t as u8).collect::<Vec<_>>();
+            source.push_str(&c_bytes(&format!("{v}_order"), &order));
+            source.push_str(&c_bytes(&format!("{v}_ticks"), &ticks));
+            source.push_str(&format!("static unsigned char {v}_occ, {v}_elapsed;\n"));
+        }
+        source.push_str(&format!("static unsigned char {v}_anim;\n"));
     }
     for sprite in &state.sprites {
         source.push_str(&format!(
@@ -1110,7 +1414,7 @@ fn assemble(
         else {
             continue;
         };
-        if sprite.sheet == SaciSheet::Whirl {
+        if sprite.sheet != Sheet::Model(SaciSheet::Saci) {
             continue;
         }
         let var_name = &body.var_name;
@@ -1120,13 +1424,23 @@ fn assemble(
     }
     source.push_str("    SMS_initSprites();\n");
     for sprite in &state.sprites {
-        let whirl = sprite.sheet == SaciSheet::Whirl;
-        let frames = if whirl { &whirl_frames } else { &saci_frames };
-        let anim = if whirl {
-            "sms_whirl_anim".to_string()
-        } else {
-            format!("{}_anim", sprite.var_name)
+        let v = &sprite.var_name;
+        let (frames, anim) = match &sprite.sheet {
+            Sheet::Model(SaciSheet::Whirl) => (&whirl_frames, "sms_whirl_anim".to_owned()),
+            Sheet::Model(SaciSheet::Saci) => (&saci_frames, format!("{v}_anim")),
+            Sheet::Pixels(path) => (&authored[path], format!("{v}_anim")),
         };
+        if let Some(clip) = &sprite.clip {
+            let last = clip.frames.len() - 1;
+            let restart = if clip.looping {
+                format!(" else {v}_occ = 0;")
+            } else {
+                String::new()
+            };
+            source.push_str(&format!(
+                "    {v}_anim = {v}_order[{v}_occ];\n    if (++{v}_elapsed >= {v}_ticks[{v}_occ]) {{ {v}_elapsed = 0; if ({v}_occ < {last}) {v}_occ++;{restart} }}\n"
+            ));
+        }
         for (index, cells) in frames.iter().enumerate() {
             for cell in cells {
                 source.push_str(&format!(
@@ -1248,7 +1562,155 @@ mod tests {
     }
 
     fn emit(scene: &Scene) -> Result<String, Vec<String>> {
-        emit_c(Path::new("."), &generate_ast(&project(), scene), scene)
+        emit_c(
+            Path::new("."),
+            &generate_ast(&project(), scene),
+            scene,
+            &PixelBank::default(),
+        )
+    }
+
+    fn with_pixel_root(test: impl FnOnce(&Path)) {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("rds-sms-pixels-{}-{nonce}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        test(&root);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn authored_actor(id: &str, asset: &str, width: u32) -> Entity {
+        let mut entity = sprite(id, asset, 16, 32, false, None);
+        let drawing = entity.components.sprite.as_mut().unwrap();
+        drawing.frame_width = width;
+        drawing.frame_height = 16;
+        entity
+    }
+
+    #[test]
+    fn pixel_sheets_keep_full_path_and_per_occurrence_ticks() {
+        with_pixel_root(|root| {
+            let mut room = scene(-6);
+            room.entities.clear();
+            let mut bank = PixelBank::default();
+            for (actor, color, ticks) in
+                [("lua", [255, 0, 0, 255], 2), ("sol", [0, 85, 255, 255], 5)]
+            {
+                fs::create_dir(root.join(actor)).unwrap();
+                let asset = format!("{actor}/pose.png");
+                let mut img = image::RgbaImage::new(32, 16);
+                img.put_pixel(0, 0, image::Rgba(color));
+                img.put_pixel(24, 15, image::Rgba(color));
+                img.save(root.join(&asset)).unwrap();
+                let mut entity = authored_actor(actor, &asset, 16);
+                let drawing = entity.components.sprite.as_mut().unwrap();
+                drawing.animations.insert(
+                    "idle".into(),
+                    serde_json::from_value(serde_json::json!({
+                        "frames":[0,1,0],"loop":true,"fps":10,"frame_durations":[3,ticks,7]
+                    }))
+                    .unwrap(),
+                );
+                bank.register(root, drawing).unwrap();
+                room.entities.push(entity);
+            }
+            assert_eq!(bank.colors, vec![3, 52]);
+            let status = sms_profile::hw_status_with_source_kind(&room, None);
+            assert_eq!(status.resident_vram_bytes, 2 * 2 * 4 * 32);
+            let code = emit_c(root, &generate_ast(&project(), &room), &room, &bank).unwrap();
+            assert!(code.contains("spr_lua_ticks[] = {\n  0x03,0x02,0x07,"));
+            assert!(code.contains("spr_sol_ticks[] = {\n  0x03,0x05,0x07,"));
+            assert!(code.contains("spr_sol_order[] = {\n  0x00,0x01,0x00,"));
+            assert!(code.contains("SMS_addSpriteClipping(spr_sol_x + 8, spr_sol_y + 0,"));
+            let before = bank.sheets["lua/pose.png"].clone();
+            let mut img = image::open(root.join("sol/pose.png")).unwrap().into_rgba8();
+            img.put_pixel(25, 15, image::Rgba([255, 0, 0, 255]));
+            img.save(root.join("sol/pose.png")).unwrap();
+            let mut edited = PixelBank::default();
+            for e in &room.entities {
+                edited
+                    .register(root, e.components.sprite.as_ref().unwrap())
+                    .unwrap();
+            }
+            assert_eq!(edited.sheets["lua/pose.png"], before);
+            assert_ne!(edited.sheets["sol/pose.png"], bank.sheets["sol/pose.png"]);
+            assert_ne!(
+                code,
+                emit_c(root, &generate_ast(&project(), &room), &room, &edited).unwrap()
+            );
+        });
+    }
+
+    #[test]
+    fn eight_tall_pieces_fit_and_ninth_names_the_actor_and_line() {
+        with_pixel_root(|root| {
+            let mut room = scene(-6);
+            let mut bank = PixelBank::default();
+            for (name, width) in [("wide", 64), ("extra", 8)] {
+                let asset = format!("{name}.png");
+                image::RgbaImage::from_pixel(width, 16, image::Rgba([0, 0, 0, 255]))
+                    .save(root.join(&asset))
+                    .unwrap();
+                let entity = authored_actor(name, &asset, width);
+                bank.register(root, entity.components.sprite.as_ref().unwrap())
+                    .unwrap();
+            }
+            room.entities = vec![authored_actor("wide", "wide.png", 64)];
+            let code = emit_c(root, &generate_ast(&project(), &room), &room, &bank).unwrap();
+            assert_eq!(code.matches("SMS_addSpriteClipping(").count(), 8);
+            assert_eq!(code.matches("spr_wide_y + 0, 2);").count(), 8);
+            room.entities.push(authored_actor("extra", "extra.png", 8));
+            let error = emit_c(root, &generate_ast(&project(), &room), &room, &bank)
+                .unwrap_err()
+                .join(" ");
+            assert!(
+                error.contains("extra") && error.contains("linha 32") && error.contains("9 peças"),
+                "{error}"
+            );
+        });
+    }
+
+    #[test]
+    fn pixel_art_rejects_unrepresentable_sources_and_bad_geometry() {
+        with_pixel_root(|root| {
+            let entity = authored_actor("sol", "pose.png", 8);
+            let drawing = entity.components.sprite.as_ref().unwrap();
+            let path = root.join(&drawing.asset);
+            for bad in [[255, 255, 255, 90], [10, 0, 255, 255]] {
+                image::RgbaImage::from_pixel(8, 16, image::Rgba(bad))
+                    .save(&path)
+                    .unwrap();
+                assert!(PixelBank::default()
+                    .register(root, drawing)
+                    .unwrap_err()
+                    .contains("pixel (0, 0)"));
+            }
+            image::RgbaImage::from_fn(8, 16, |x, y| {
+                let (r, g, b) = crate::hardware::sms_color::sms_to_rgb888((x + y * 8) as u8);
+                image::Rgba([r, g, b, 255])
+            })
+            .save(&path)
+            .unwrap();
+            assert!(PixelBank::default()
+                .register(root, drawing)
+                .unwrap_err()
+                .contains("15 cores"));
+            image::RgbaImage::new(32, 32).save(&path).unwrap();
+            assert!(PixelBank::default().register(root, drawing).is_err());
+            let mut short = drawing.clone();
+            short.frame_height = 8;
+            image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 255, 255, 255]))
+                .save(&path)
+                .unwrap();
+            let mut bank = PixelBank::default();
+            bank.register(root, &short).unwrap();
+            assert!(bank.sheets["pose.png"][0].tiles[32..]
+                .iter()
+                .all(|&b| b == 0));
+        });
     }
 
     #[test]
@@ -1374,7 +1836,8 @@ mod tests {
             priority_high: false,
             priority_regions: Vec::new(),
         });
-        let errors = emit_c(Path::new("."), &ast, &scene(-6)).expect_err("BG_B");
+        let errors =
+            emit_c(Path::new("."), &ast, &scene(-6), &PixelBank::default()).expect_err("BG_B");
         assert!(
             errors.iter().any(|error| error.contains("BG_B")),
             "{errors:?}"

@@ -42,7 +42,7 @@ impl ValidationError {
 }
 
 /// Colunas de 8 px. `None` quando o quadro não fecha em células de 8×8 ou 8×16.
-fn sprite_columns(width: u32, height: u32) -> Option<u32> {
+pub(crate) fn sprite_columns(width: u32, height: u32) -> Option<u32> {
     if width == 0 || height == 0 || !width.is_multiple_of(8) || width > 64 {
         return None;
     }
@@ -91,7 +91,7 @@ fn scanline_peak(scene: &Scene) -> u32 {
             continue;
         };
         let top = entity.transform.y;
-        let bottom = top + sprite.frame_height.max(1) as i32;
+        let bottom = top.saturating_add(sprite.frame_height.max(16) as i32);
         events.push((top, columns as i32));
         events.push((bottom, -(columns as i32)));
     }
@@ -107,6 +107,9 @@ fn scanline_peak(scene: &Scene) -> u32 {
 
 fn vram_bytes(scene: &Scene) -> u32 {
     let mut bytes = 0u32;
+    // Reusing a pose (or the same sheet on another actor) doesn't reload
+    // patterns. The emitter also interns identical pairs between sheets.
+    let mut resident = std::collections::BTreeSet::new();
     for entity in &scene.entities {
         let Some(sprite) = &entity.components.sprite else {
             continue;
@@ -115,14 +118,22 @@ fn vram_bytes(scene: &Scene) -> u32 {
             continue;
         }
         let tiles_w = (sprite.frame_width / 8).max(1);
-        let tiles_h = (sprite.frame_height / 8).max(1);
-        let frames = sprite
+        let tiles_h = (sprite.frame_height / 8).max(2);
+        let mut frames = sprite
             .animations
             .values()
-            .map(|animation| animation.frames.len() as u32)
-            .sum::<u32>()
-            .max(1);
-        bytes = bytes.saturating_add(tiles_w * tiles_h * frames * SMS_TILE_BYTES);
+            .flat_map(|animation| animation.frames.iter().copied())
+            .peekable();
+        let fallback = frames.peek().is_none().then_some(0);
+        for index in frames.chain(fallback) {
+            if resident.insert((&sprite.asset, tiles_w, tiles_h, index)) {
+                bytes = bytes.saturating_add(
+                    tiles_w
+                        .saturating_mul(tiles_h)
+                        .saturating_mul(SMS_TILE_BYTES),
+                );
+            }
+        }
     }
     bytes
 }
