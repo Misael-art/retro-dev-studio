@@ -1,3 +1,4 @@
+use super::wind_runtime;
 use crate::compiler::ast_generator::{
     collect_bgm_tracks, collect_collision_checks, collect_logic_sound_names,
     collect_parallax_layers, collect_physics_applications, collect_raster_lines,
@@ -10,6 +11,7 @@ use crate::compiler::ast_generator::{
 use crate::compiler::build_provenance::{begin_marker, end_marker};
 use crate::compiler::sgdk_emitter::script_uses_overlap;
 use crate::core::input_commands::parse_command_notation;
+use crate::core::project_mgr::WIND_HERO;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug)]
@@ -189,8 +191,8 @@ fn build_main_c_with_collision(
     for asset in &tilemap_assets {
         out.push_str(&format!("#include \"{}.inc\"\n", asset.resource_name));
     }
-    for asset in &ast.sprite_assets {
-        out.push_str(&format!("#include \"{}.inc\"\n", asset.resource_name));
+    for name in ast.sprite_assets.iter().flat_map(wind_runtime::snes_pages) {
+        out.push_str(&format!("#include \"{name}.inc\"\n"));
     }
     out.push('\n');
     render_sound_id_macros(&mut out, ast);
@@ -327,6 +329,38 @@ fn build_main_c_with_collision(
         ));
     }
 
+    let wind = wind_runtime::enabled(ast);
+    let streamed = ast.sprite_assets.iter().find(|a| a.asset_path == WIND_HERO);
+    let mut upload = String::new();
+    if wind {
+        out.push_str(wind_runtime::CODE);
+    }
+    if let Some(asset) = streamed {
+        let var = format!("spr_{}", asset.resource_name);
+        let address = 0x6000 + 16 * tile_base_lookup[&asset.resource_name];
+        let mut order = vec![0];
+        if let Some(clip) = &asset.default_animation {
+            order.clone_from(&clip.frames);
+        }
+        let frames = order
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        out.push_str(&format!("static const u8 wind_order[] = {{{frames}}};\nstatic u8 wind_loaded = 255, wind_next;\nstatic u16 wind_offset;\nstatic void wind_upload(void) {{\n"));
+        let cursor = if wind {
+            "wind_pose".to_owned()
+        } else if order.len() > 1 {
+            format!("{var}_anim_cursor")
+        } else {
+            "0".into()
+        };
+        for (page, name) in wind_runtime::snes_pages(asset).enumerate() {
+            out.push_str(&format!("    if ((wind_next >> 4) == {page}) dmaCopyVram((u8 *)&{name}_til + wind_offset, 0x{address:04X}, 768);\n"));
+        }
+        out.push_str("}\n");
+        upload = format!("        wind_next = wind_order[{cursor}];\n        wind_offset = (wind_next & 15) * 768;\n");
+    }
     out.push_str("int main(void)\n{\n");
     out.push_str("    consoleInit();\n");
     out.push_str("    oamInit();\n");
@@ -391,8 +425,13 @@ fn build_main_c_with_collision(
             .get(&asset.resource_name)
             .copied()
             .unwrap_or(default_size_config);
+        let size = if asset.asset_path == WIND_HERO {
+            "768".into()
+        } else {
+            format!("(&{0}_tilend - &{0}_til)", asset.resource_name)
+        };
         out.push_str(&format!(
-            "    oamInitGfxSet(&{name}_til, (&{name}_tilend - &{name}_til), &{name}_pal, (&{name}_palend - &{name}_pal), {palette}, 0x{address:04X}, {oam_size});\n",
+            "    oamInitGfxSet(&{name}_til, {size}, &{name}_pal, (&{name}_palend - &{name}_pal), {palette}, 0x{address:04X}, {oam_size});\n",
             name = asset.resource_name,
             palette = asset.palette_slot,
             address = vram_address,
@@ -583,14 +622,40 @@ fn build_main_c_with_collision(
                 out.push_str("    while (1)\n    {\n");
             }
             AstNode::SpriteUpdate => {
+                if wind {
+                    out.push_str(wind_runtime::SNAPSHOT);
+                }
                 if !input_commands.is_empty() {
                     out.push_str("        rds_input_push_frame(padsCurrent(0));\n");
                 }
                 render_logic_scripts(&mut out, &ast.logic_scripts, &context, 8);
                 render_retrofx_frame(&mut out, &parallax_layers, &raster_lines, 8);
                 for animation in &context.animations {
-                    render_animation_update(&mut out, animation);
+                    if !wind || wind_runtime::pose(&animation.var_name).is_none() {
+                        render_animation_update(&mut out, animation);
+                    }
                 }
+                if wind {
+                    out.push_str(&wind_runtime::tick("padsCurrent(0) & (KEY_DOWN | KEY_A)"));
+                    for spawn in &context.spawns {
+                        let var = spawn.var_name.as_str();
+                        if let Some(pose) = wind_runtime::pose(var) {
+                            out.push_str(&format!("        {var}_anim_cursor = {pose};\n"));
+                        } else if !wind_runtime::CLOUDS.contains(&var) {
+                            continue;
+                        }
+                        let tile = current_tile_expression(&context, var);
+                        render_entity_oam(
+                            &mut out,
+                            "        ",
+                            spawn.oam_layout(),
+                            &format!("{var}_x"),
+                            &format!("{var}_y"),
+                            &tile,
+                        );
+                    }
+                }
+                out.push_str(&upload);
                 if visual_camera.is_some() {
                     out.push_str("        rds_visual_camera_tick();\n");
                     if context.tilemaps.is_empty() {
@@ -620,6 +685,9 @@ fn build_main_c_with_collision(
                     // Keep arithmetic outside VBlank; write only PPU scroll registers
                     // afterward. SNES BG scanlines start at 1, unlike sprite origins.
                     out.push_str("        WaitForVBlank();\n");
+                    if streamed.is_some() {
+                        out.push_str("        if (wind_loaded != wind_next) { wind_upload(); wind_loaded = wind_next; }\n");
+                    }
                     if context.tilemaps.is_empty() {
                         out.push_str("        bgSetScroll(0, rds_camera_scroll_x[0], rds_camera_scroll_y[0]);\n");
                     }
@@ -633,6 +701,9 @@ fn build_main_c_with_collision(
                 // DMA during active scanout mixes poses and drops cells.
                 if visual_camera.is_none() {
                     out.push_str("        WaitForVBlank();\n");
+                    if streamed.is_some() {
+                        out.push_str("        if (wind_loaded != wind_next) { wind_upload(); wind_loaded = wind_next; }\n");
+                    }
                 }
             }
             AstNode::GameLoopEnd => {
@@ -741,6 +812,9 @@ fn build_context(
                 let frame_tiles = normalized_animation_frames(frames)
                     .into_iter()
                     .map(|frame| {
+                        if asset.asset_path == WIND_HERO {
+                            return spawn.tile_base;
+                        }
                         spawn
                             .tile_base
                             .saturating_add(frame.saturating_mul(tiles_per_frame(asset)))
@@ -2534,6 +2608,9 @@ fn tiles_per_frame(asset: &SpriteAsset) -> u16 {
 }
 
 fn tile_count(asset: &SpriteAsset) -> u16 {
+    if asset.asset_path == WIND_HERO {
+        return tiles_per_frame(asset);
+    }
     let frame_count = asset.animation_count.max(1);
     (u32::from(tiles_per_frame(asset)) * frame_count).min(u16::MAX as u32) as u16
 }

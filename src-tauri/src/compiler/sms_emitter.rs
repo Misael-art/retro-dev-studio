@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::wind_runtime;
 use crate::compiler::ast_generator::{
     collect_tilemap_assets, generate_ast, AstNode, AstOutput, HardwareEventKind, LogicBoolExpr,
     LogicCollisionTarget, LogicMathExpr, LogicOp, LogicPositionSource, LogicScript,
@@ -18,6 +19,7 @@ use crate::compiler::sms_toolchain::{self, SmsToolchain};
 use crate::core::project_mgr::{
     load_scene, resolve_prefabs, saci_preview_animations, saci_sheet, SaciSheet,
 };
+use crate::core::project_mgr::{WIND_HERO, WIND_POSES};
 use crate::hardware::sms_art;
 use crate::hardware::sms_color::{parse_hex_color, rgb888_to_sms};
 use crate::hardware::sms_profile;
@@ -350,7 +352,18 @@ pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
         return failed(log);
     }
     let workdir = sms_workdir(project_dir);
-    if let Err(error) = fs::write(workdir.join("manifest.json"), "{\"toolchain\":{}}\n") {
+    let manifest = if let Some(frames) = pixels.sheets.get(WIND_HERO) {
+        let data = wind_banks(frames);
+        let banks = data.len() / 16384;
+        if let Err(error) = fs::write(workdir.join("wind.bin"), data) {
+            log.push(("error".into(), format!("Bancos de animação: {error}")));
+            return failed(log);
+        }
+        serde_json::json!({"toolchain":{"makesms_extra":["-pp","-mbank",format!("wind.bin:0:{banks}:2")]}})
+    } else {
+        serde_json::json!({"toolchain":{}})
+    };
+    if let Err(error) = fs::write(workdir.join("manifest.json"), manifest.to_string()) {
         log.push(("error".into(), format!("manifesto: {error}")));
         return failed(log);
     }
@@ -366,7 +379,7 @@ pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
             return failed(log);
         }
     };
-    let manifest = serde_json::json!({ "toolchain": {} });
+
     let plan = match sms_toolchain::plan(
         &toolchain,
         &workdir,
@@ -650,6 +663,7 @@ fn emit_c(
         }),
         authored_stage,
         pixels,
+        wind_runtime::enabled(ast),
     )
 }
 
@@ -1199,6 +1213,17 @@ fn c_words(name: &str, words: &[u16]) -> String {
     out
 }
 
+// Each 16 KiB mapper page holds 21 complete 32x48 poses. A transfer
+// never spans pages and the SAT always refers to a complete previous pose.
+fn wind_banks(frames: &[sms_art::SpriteFrame]) -> Vec<u8> {
+    let mut data = vec![0u8; frames.len().div_ceil(21) * 16384];
+    for (i, frame) in frames.iter().enumerate() {
+        let at = (i / 21) * 16384 + (i % 21) * 768;
+        data[at..at + 768].copy_from_slice(&frame.tiles);
+    }
+    data
+}
+
 fn assemble(
     state: &EmitState,
     sprite_palette: &[u8; 16],
@@ -1206,10 +1231,28 @@ fn assemble(
     scene: sms_art::Background,
     authored_stage: bool,
     pixels: &PixelBank,
+    wind: bool,
 ) -> Result<String, Vec<String>> {
     // Mode 4 uses an 8-bit sprite pattern and a 9-bit name-table index.
     // Place sprites first. The name table starts at VRAM address 0x3800.
+    let streamed = pixels.sheets.contains_key(WIND_HERO);
     let mut tiles = Vec::new();
+    if let Some(frames) = pixels.sheets.get(WIND_HERO) {
+        if frames.len() != WIND_POSES as usize
+            || frames
+                .iter()
+                .any(|f| f.width != 32 || f.height != 48 || f.tiles.len() != 768)
+            || state
+                .sprites
+                .iter()
+                .filter(|s| matches!(&s.sheet, Sheet::Pixels(path) if path==WIND_HERO))
+                .count()
+                > 1
+        {
+            return Err(vec!["Master System: a troca da folha do vento aceita uma instância com 112 poses de 32 × 48.".into()]);
+        }
+        tiles.resize(48 * 32, 0);
+    }
     // O modo alto ignora o bit 0. append_sprite_tiles alinha o par 8×16
     // e devolve o índice absoluto. Células iguais compartilham o par.
     let models = state
@@ -1224,6 +1267,17 @@ fn assemble(
     let mut seen = BTreeMap::new();
     let mut authored = BTreeMap::new();
     for (asset, frames) in &pixels.sheets {
+        if asset == WIND_HERO {
+            let cells = (0..12)
+                .map(|i| sms_art::SpriteCell {
+                    dx: i % 4 * 8,
+                    dy: i / 4 * 16,
+                    tile_offset: i as u16 * 2,
+                })
+                .collect();
+            authored.insert(asset, vec![cells]);
+            continue;
+        }
         let mut layout = Vec::new();
         for (index, frame) in frames.iter().enumerate() {
             let cells: Vec<_> = frame
@@ -1345,6 +1399,25 @@ fn assemble(
         "\nstatic unsigned char sms_touch(int ax, int ay, int aw, int ah, int bx, int by, int bw, int bh) {\n\
            return (ax < bx + bw) && (bx < ax + aw) && (ay < by + bh) && (by < ay + ah);\n}\n\n",
     );
+    if streamed {
+        source.push_str(
+            r#"
+static unsigned char wind_loaded = 255, wind_buffer;
+static void load_pose(unsigned char pose) {
+    unsigned char bank = 2;
+    if (pose == wind_loaded) return;
+    wind_loaded = pose;
+    while (pose >= 21) { pose -= 21; ++bank; }
+    SMS_mapROMBank(bank);
+    wind_buffer ^= 24;
+    SMS_loadTiles((const void *)(0x8000u + ((unsigned int)pose * 768u)), wind_buffer, 768);
+}
+"#,
+        );
+    }
+    if wind {
+        source.push_str(wind_runtime::CODE);
+    }
     source.push_str("void main(void) {\n");
     source.push_str("  SMS_init();\n  SMS_useFirstHalfTilesforSprites(1);\n  SMS_setSpriteMode(SPRITEMODE_TALL);\n");
     source.push_str("  SMS_loadBGPalette(sms_pal_bg);\n  SMS_loadSpritePalette(sms_pal_sprite);\n  SMS_setBackdropColor(0);\n");
@@ -1355,6 +1428,9 @@ fn assemble(
     // input_held inclui a primeira amostra. SMS_getKeysHeld exige que o
     // botão também estivesse ativo na amostra anterior e perde um passo.
     source.push_str("  while (1) {\n    sms_pressed = SMS_getKeysPressed();\n    sms_held = SMS_getKeysStatus();\n");
+    if wind {
+        source.push_str(wind_runtime::SNAPSHOT);
+    }
     source.push_str(&state.frame);
     // Cenas autorais usam a mesma escala de velocidade do SGDK/PVSnesLib.
     let step = if authored_stage { " / 16" } else { "" };
@@ -1442,6 +1518,11 @@ fn assemble(
             "    if (!{var_name}_on_ground) {var_name}_anim = 3;\n    else if (sms_held & (PORT_A_KEY_LEFT | PORT_A_KEY_RIGHT)) {var_name}_anim = (sms_anim_tick & 8) ? 2 : 3;\n    else {var_name}_anim = ((sms_anim_tick & 63) < 8) ? 1 : 0;\n"
         ));
     }
+    if wind {
+        source.push_str(&wind_runtime::tick(
+            "sms_held & (PORT_A_KEY_DOWN | PORT_A_KEY_2)",
+        ));
+    }
     source.push_str("    SMS_initSprites();\n");
     for sprite in &state.sprites {
         let v = &sprite.var_name;
@@ -1475,6 +1556,24 @@ fn assemble(
             source.push_str(&format!(
                 "    if (!{v}_on_ground) {v}_anim = {v}_vel_y < -16 ? 5 : ({v}_vel_y > 16 ? 7 : 6);\n    else if (sms_held & (PORT_A_KEY_LEFT | PORT_A_KEY_RIGHT)) {v}_anim = {v}_order[2 + ((sms_anim_tick >> 1) & 7)];\n"
             ));
+        }
+        if wind {
+            if let Some(pose) = wind_runtime::pose(v) {
+                source.push_str(&format!("    {v}_anim = {pose};\n"));
+            }
+        }
+        if matches!(&sprite.sheet,Sheet::Pixels(path) if path==WIND_HERO) {
+            source.push_str(&format!(
+                "    if ({v}_visible) {{\n      load_pose({anim});\n"
+            ));
+            for cell in &frames[0] {
+                source.push_str(&format!(
+                    "      SMS_addSpriteClipping({v}_x + {}, {v}_y + {}, wind_buffer + {});\n",
+                    cell.dx, cell.dy, cell.tile_offset
+                ));
+            }
+            source.push_str("    }\n");
+            continue;
         }
         for (index, cells) in frames.iter().enumerate() {
             source.push_str(&format!("    if ({v}_visible && {anim} == {index}) {{\n"));
@@ -1676,7 +1775,7 @@ mod tests {
             );
             let mut bank = PixelBank {
                 fixed_palette: true,
-                colors: crate::core::project_mgr::SERRA_OBJ[1..].to_vec(),
+                colors: crate::core::project_mgr::WIND_OBJ[1..].to_vec(),
                 ..Default::default()
             };
             for drawing in room
@@ -1686,19 +1785,26 @@ mod tests {
             {
                 bank.register(root, drawing).unwrap();
             }
-            assert_eq!(bank.sheets.len(), 5);
+            assert_eq!(bank.sheets.len(), 9);
+            let pages = wind_banks(&bank.sheets[WIND_HERO]);
+            assert_eq!(pages.len(), 6 * 16384);
+            for (i, pose) in bank.sheets[WIND_HERO].iter().enumerate() {
+                let offset = i / 21 * 16384 + i % 21 * 768;
+                assert_eq!(pages[offset..offset + 768], pose.tiles);
+            }
             let ast = generate_ast(&project, &room);
             let code = emit_c(root, &ast, &room, &bank).unwrap();
-            assert!(code.contains("spr_saci_order[2 +"));
+            assert!(code.contains("spr_saci_anim = wind_pose;"));
+            assert!(code.contains("load_pose(spr_saci_anim);"));
             assert!(code.contains("spr_andorinha_ticks"));
             assert!(code.contains("SMS_waitForVBlank();\n    SMS_copySpritestoSAT();"));
             let map = authored_background(root, &ast, &palette_bytes(&room, 1, [0; 16]).unwrap())
                 .unwrap()
                 .unwrap();
-            assert_eq!(map.tiles.len() / 32, 232);
+            assert_eq!(map.tiles.len() / 32, 276);
             let mut oversized = map;
-            // The five sheets use 212 resident patterns after interning.
-            oversized.tiles.resize((448 - 212) * 32, 0);
+            // 48 pose slots + 124 patterns for the environment.
+            oversized.tiles.resize((448 - 172) * 32, 0);
             let state = EmitState {
                 errors: vec![],
                 sprites: vec![],
@@ -1707,11 +1813,19 @@ mod tests {
                 frame: String::new(),
                 sheets: BTreeMap::new(),
             };
-            assemble(&state, &[0; 16], &[0; 16], oversized.clone(), true, &bank)
-                .expect("last pattern below the name table");
+            assemble(
+                &state,
+                &[0; 16],
+                &[0; 16],
+                oversized.clone(),
+                true,
+                &bank,
+                false,
+            )
+            .expect("last pattern below the name table");
             oversized.tiles.extend_from_slice(&[0; 32]);
             assert!(
-                assemble(&state, &[0; 16], &[0; 16], oversized, true, &bank).unwrap_err()[0]
+                assemble(&state, &[0; 16], &[0; 16], oversized, true, &bank, false).unwrap_err()[0]
                     .contains("447")
             );
         });

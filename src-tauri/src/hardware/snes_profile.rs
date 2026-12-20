@@ -125,6 +125,36 @@ fn estimate_max_scanline_sprites(scene: &Scene) -> u32 {
     max_scanline_sprites.max(0) as u32
 }
 
+fn sprite_bytes(scene: &Scene) -> (u32, u32) {
+    let mut streamed = 0;
+    let mut vram_used: u32 = 0;
+    for entity in &scene.entities {
+        if let Some(sprite) = &entity.components.sprite {
+            if sprite.frame_width == 0 || sprite.frame_height == 0 {
+                continue;
+            }
+            let tiles_w = (sprite.frame_width / 8).max(1);
+            let tiles_h = (sprite.frame_height / 8).max(1);
+            let total_frames = sprite
+                .animations
+                .values()
+                .flat_map(|animation| animation.frames.iter())
+                .count() as u32;
+            let unique_frames = if sprite.asset == crate::core::project_mgr::WIND_HERO
+                && (sprite.frame_width, sprite.frame_height) == (32, 48)
+            {
+                streamed += (crate::core::project_mgr::WIND_POSES - 1) * 768;
+                1
+            } else {
+                total_frames.max(1)
+            };
+            vram_used += tiles_w * tiles_h * unique_frames * SNES_TILE_BYTES;
+        }
+    }
+
+    (vram_used, streamed)
+}
+
 #[allow(dead_code)]
 pub fn validate_scene(scene: &Scene) -> Vec<ValidationError> {
     validate_scene_with_source_kind(scene, None)
@@ -218,24 +248,7 @@ pub fn validate_scene_with_source_kind(
         )));
     }
 
-    let mut vram_used: u32 = 0;
-    for entity in &scene.entities {
-        if let Some(sprite) = &entity.components.sprite {
-            if sprite.frame_width == 0 || sprite.frame_height == 0 {
-                continue;
-            }
-            let tiles_w = (sprite.frame_width / 8).max(1);
-            let tiles_h = (sprite.frame_height / 8).max(1);
-            let total_frames = sprite
-                .animations
-                .values()
-                .flat_map(|animation| animation.frames.iter())
-                .count() as u32;
-            let unique_frames = total_frames.max(1);
-            vram_used += tiles_w * tiles_h * unique_frames * SNES_TILE_BYTES;
-        }
-    }
-
+    let (vram_used, _) = sprite_bytes(scene);
     if vram_used > SNES_VRAM_BYTES {
         if is_sgdk {
             errors.push(ValidationError::warning(format!(
@@ -377,24 +390,7 @@ pub fn hw_status(scene: &Scene) -> HwStatus {
 pub fn hw_status_with_source_kind(scene: &Scene, source_kind: Option<&str>) -> HwStatus {
     let sprite_count = hardware_sprite_total(scene);
 
-    let mut vram_used: u32 = 0;
-    for entity in &scene.entities {
-        if let Some(sprite) = &entity.components.sprite {
-            if sprite.frame_width == 0 || sprite.frame_height == 0 {
-                continue;
-            }
-            let tiles_w = (sprite.frame_width / 8).max(1);
-            let tiles_h = (sprite.frame_height / 8).max(1);
-            let total_frames = sprite
-                .animations
-                .values()
-                .flat_map(|animation| animation.frames.iter())
-                .count() as u32;
-            let unique_frames = total_frames.max(1);
-            vram_used += tiles_w * tiles_h * unique_frames * SNES_TILE_BYTES;
-        }
-    }
-
+    let (vram_used, streamed) = sprite_bytes(scene);
     let validation = validate_scene_with_source_kind(scene, source_kind);
     let errors = validation
         .iter()
@@ -411,15 +407,15 @@ pub fn hw_status_with_source_kind(scene: &Scene, source_kind: Option<&str>) -> H
         vram_used,
         vram_limit: SNES_VRAM_BYTES,
         analysis_mode: "native_static".to_string(),
-        project_asset_bytes: vram_used,
+        project_asset_bytes: vram_used + streamed,
         resident_vram_bytes: vram_used,
-        streamable_vram_bytes: 0,
+        streamable_vram_bytes: streamed,
         dma_frame_bytes: vram_used,
         sprite_resident_bytes: vram_used,
         tilemap_resident_bytes: 0,
         hud_resident_bytes: 0,
-        streamable_sprite_bytes: 0,
-        animated_swap_bytes: 0,
+        streamable_sprite_bytes: streamed,
+        animated_swap_bytes: if streamed > 0 { 768 } else { 0 },
         managed_concurrent_sprite_banks: 0,
         managed_sprite_cells_used: 0,
         managed_sprite_banks_limit: 0,

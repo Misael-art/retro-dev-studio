@@ -834,7 +834,12 @@ pub fn generate_ast(project: &Project, scene: &Scene) -> AstOutput {
             .entities
             .iter()
             .filter_map(|e| e.components.sprite.as_ref())
-            .any(|sprite| sprite.asset == crate::core::project_mgr::SERRA_HERO);
+            .any(|sprite| {
+                matches!(
+                    sprite.asset.as_str(),
+                    crate::core::project_mgr::SERRA_HERO | crate::core::project_mgr::WIND_HERO
+                )
+            });
     if !saci_demo || project.settings.debug_overlay {
         nodes.push(AstNode::DrawText {
             x: 1,

@@ -1184,7 +1184,7 @@ const WIND: &str = "assets/sprites/serra_vento.png";
 const FALL: &str = "assets/sprites/serra_agua.png";
 const LIGHT: &str = "assets/sprites/serra_luz.png";
 const BIRD: &str = "assets/sprites/serra_ave.png";
-const SERRA_STAGE: &str = "assets/tilesets/serra.png";
+const VALE_STAGE: &str = "assets/tilesets/vale.png";
 const SERRA_SHEETS: &[(&str, &[u8])] = &[
     (
         SERRA_HERO,
@@ -1221,93 +1221,191 @@ pub(crate) const SERRA_CYCLE: &[u32] = &[
     0, 0, 2, 3, 4, 5, 6, 7, 8, 2, 0, 1, 0, 0, 2, 3, 4, 5, 6, 7, 8, 2,
 ];
 
+// Distinct paths keep the first Serra edition and user edits intact on open.
+pub(crate) const WIND_HERO: &str = "assets/sprites/segredo.png";
+pub(crate) const WIND_POSES: u32 = 112;
+pub(crate) const WIND_OBJ: [u8; 16] = [36, 0, 1, 2, 3, 23, 21, 6, 27, 63, 20, 40, 61, 62, 9, 15];
+const VALE_SHEETS: &[(&str, &[u8])] = &[
+    (
+        WIND_HERO,
+        include_bytes!("../../../data/saci_do_vento/segredo.png"),
+    ),
+    (
+        "assets/sprites/vale_agua.png",
+        include_bytes!("../../../data/saci_do_vento/vale_agua.png"),
+    ),
+    (
+        "assets/sprites/vale_espuma.png",
+        include_bytes!("../../../data/saci_do_vento/vale_espuma.png"),
+    ),
+    (
+        "assets/sprites/vale_bird.png",
+        include_bytes!("../../../data/saci_do_vento/vale_bird.png"),
+    ),
+    (
+        "assets/sprites/vale_capim.png",
+        include_bytes!("../../../data/saci_do_vento/vale_capim.png"),
+    ),
+    (
+        "assets/sprites/vale_nuvem.png",
+        include_bytes!("../../../data/saci_do_vento/vale_nuvem.png"),
+    ),
+    (
+        "assets/sprites/vale_peneira.png",
+        include_bytes!("../../../data/saci_do_vento/vale_peneira.png"),
+    ),
+    (
+        "assets/sprites/vale_whirl.png",
+        include_bytes!("../../../data/saci_do_vento/vale_whirl.png"),
+    ),
+    (
+        "assets/sprites/vale_flash.png",
+        include_bytes!("../../../data/saci_do_vento/vale_flash.png"),
+    ),
+];
+
+pub(crate) fn vale_sheet(asset: &str) -> bool {
+    VALE_SHEETS.iter().any(|(path, _)| asset == *path)
+}
+
 fn seed_saci_do_vento_template(project_dir: &Path) -> Result<Scene, LoadError> {
     let mut project = load_project(project_dir)?;
     // H32 keeps the 32-column framing when switching from SMS to Mega Drive.
     project.settings.video_width.get_or_insert(256);
     let mut scene = saci_do_vento_scene();
     add_saci_portable_stage(&mut scene)?;
-    for (asset, bytes) in SERRA_SHEETS {
+    for (asset, bytes) in VALE_SHEETS {
         write_project_bytes(project_dir, asset, bytes)?;
     }
     write_project_bytes(
         project_dir,
-        SERRA_STAGE,
-        include_bytes!("../../../data/saci_do_vento/serra.png"),
+        VALE_STAGE,
+        include_bytes!("../../../data/saci_do_vento/vale.png"),
     )?;
-    scene.palettes[0].colors = sms_palette_hex(&SERRA_OBJ);
+    scene.display_name = Some("Saci — O segredo do vento".into());
+    scene.palettes[0].colors = sms_palette_hex(&WIND_OBJ);
     scene.palettes[1].colors = sms_palette_hex(&SERRA_BG);
     for actor in &mut scene.entities {
         if let Some(map) = &mut actor.components.tilemap {
-            map.tileset = SERRA_STAGE.into();
+            map.tileset = VALE_STAGE.into();
             map.map_height = 28;
         }
         if let Some(sprite) = &mut actor.components.sprite {
             let (asset, name, motion) = match saci_sheet(&sprite.asset) {
-                Some(SaciSheet::Saci) => (SERRA_HERO, "ginga", saci_motion(SERRA_CYCLE, 15)),
-                Some(SaciSheet::Whirl) => (WIND, "giro", saci_motion(&[0, 1, 2, 3], 15)),
+                Some(SaciSheet::Saci) => (
+                    WIND_HERO,
+                    "vento",
+                    saci_motion(&(0..WIND_POSES).collect::<Vec<_>>(), 30),
+                ),
+                Some(SaciSheet::Whirl) => (
+                    "assets/sprites/vale_whirl.png",
+                    "giro",
+                    saci_motion(&[0, 1, 2, 3], 15),
+                ),
                 None => continue,
             };
             sprite.asset = asset.into();
             sprite.animations = BTreeMap::from([(name.into(), motion)]);
         }
     }
-    // Keep the bottom 16 scanlines of play free for both pickups and Saci.
-    // Repeated instances share patterns. Each motif has its own rhythm.
-    for (id, label, path, x, y, width, frames, fps) in [
-        (
-            "queda_alta",
-            "Cachoeira · alto",
-            FALL,
-            67,
-            96,
-            8,
-            &[0, 1, 2, 3][..],
-            20,
-        ),
-        (
-            "queda_baixa",
-            "Cachoeira · baixo",
-            FALL,
-            67,
-            112,
-            8,
-            &[0, 1, 2, 3],
-            20,
-        ),
-        (
-            "reflexo",
-            "Reflexo no rio",
-            LIGHT,
-            133,
-            135,
-            16,
-            &[0, 1, 2, 3],
-            8,
-        ),
-        (
-            "vaga_lume",
-            "Luz na mata",
-            LIGHT,
-            33,
-            98,
-            16,
-            &[0, 1, 2, 3],
-            8,
-        ),
-        ("orvalho", "Orvalho", LIGHT, 215, 75, 16, &[0, 1, 2, 3], 8),
+    // Each 16-line band leaves four OBJ columns for the hero in flight.
+    for (id, label, motif, x, y, width, frames, fps) in [
+        ("nuvem", "Nuvem próxima", "nuvem", 81, 14, 32, &[0][..], 1),
+        ("cirro", "Nuvem distante", "nuvem", 157, 31, 32, &[0], 1),
         (
             "andorinha",
             "Andorinha",
-            BIRD,
+            "bird",
             115,
             55,
             16,
             &[0, 1, 2, 3, 2, 1, 0, 0],
             12,
         ),
+        ("orvalho", "Orvalho", "flash", 215, 75, 16, &[0, 1, 2, 3], 8),
+        (
+            "queda_alta",
+            "Cachoeira · véu",
+            "agua",
+            64,
+            96,
+            16,
+            &[0, 1, 2, 3, 4, 5],
+            30,
+        ),
+        (
+            "queda_baixa",
+            "Cachoeira · corrente",
+            "agua",
+            64,
+            112,
+            16,
+            &[0, 1, 2, 3, 4, 5],
+            30,
+        ),
+        (
+            "vaga_lume",
+            "Vaga-lume",
+            "flash",
+            33,
+            98,
+            16,
+            &[0, 1, 2, 3],
+            8,
+        ),
+        (
+            "espuma",
+            "Espuma e respingos",
+            "espuma",
+            65,
+            128,
+            16,
+            &[0, 1, 2, 3, 4],
+            20,
+        ),
+        (
+            "reflexo",
+            "Reflexo no rio",
+            "flash",
+            133,
+            128,
+            16,
+            &[0, 1, 2, 3],
+            8,
+        ),
+        (
+            "capim",
+            "Capim · sol",
+            "capim",
+            20,
+            144,
+            8,
+            &[0, 1, 2, 3, 4, 5],
+            12,
+        ),
+        (
+            "broto",
+            "Capim · sombra",
+            "capim",
+            94,
+            144,
+            8,
+            &[0, 1, 2, 3, 4, 5],
+            12,
+        ),
+        (
+            "peneira",
+            "Peneira encantada",
+            "peneira",
+            239,
+            144,
+            16,
+            &[0, 1, 2, 3, 4, 5],
+            15,
+        ),
     ] {
-        let mut actor = saci_sprite(id, label, path, x, y, width, 16);
+        let asset = format!("assets/sprites/vale_{motif}.png");
+        let mut actor = saci_sprite(id, label, &asset, x, y, width, 16);
         if let Some(sprite) = &mut actor.components.sprite {
             sprite
                 .animations

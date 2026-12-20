@@ -1,3 +1,4 @@
+use super::wind_runtime;
 use crate::compiler::ast_generator::{
     collect_bgm_tracks, collect_collision_checks, collect_logic_sound_names,
     collect_parallax_layers, collect_physics_applications, collect_raster_lines,
@@ -608,6 +609,10 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
     if let Some(camera) = visual_camera {
         out.push_str(&super::camera_runtime::render_definitions(camera));
     }
+    let wind = wind_runtime::enabled(ast);
+    if wind {
+        out.push_str(wind_runtime::CODE);
+    }
     out.push_str("int main() {\n");
     if screen_width == 256 {
         out.push_str("    VDP_setScreenWidth256();\n    DMA_setMaxTransferSize(IS_PAL_SYSTEM ? 6500 : 6000);\n");
@@ -1090,7 +1095,13 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                 out.push_str(&format!("    {finish_frame}\n"));
                 out.push_str("#endif\n");
                 if visual_camera.is_some() { out.push_str("    rds_visual_camera_init();\n"); }
+                if wind {
+                    for (var,_) in wind_runtime::TRACKS {
+                        out.push_str(&format!("    if ({var}) SPR_setAutoAnimation({var}, FALSE);\n"));
+                    }
+                }
                 out.push_str("\n    while (TRUE) {\n");
+                if wind { out.push_str(wind_runtime::SNAPSHOT); }
                 out.push_str(&super::path_runtime::render_platform_snapshots(ast, 8));
             }
             AstNode::SpriteUpdate => {
@@ -1181,6 +1192,15 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                 if visual_camera.is_some() {
                     for (var, _, _) in collect_sprite_position_vars(ast) {
                         out.push_str(&format!("        SPR_setPosition({var}, {var}_x, {var}_y);\n"));
+                    }
+                }
+                if wind {
+                    out.push_str(&wind_runtime::tick("JOY_readJoypad(JOY_1) & (BUTTON_DOWN | BUTTON_C)"));
+                    for (var,pose) in wind_runtime::TRACKS {
+                        out.push_str(&format!("        if ({var}) SPR_setFrame({var}, {pose});\n"));
+                    }
+                    for var in ["spr_saci","spr_peneira"].iter().chain(wind_runtime::CLOUDS) {
+                        out.push_str(&format!("        if ({var}) SPR_setPosition({var}, {var}_x, {var}_y);\n"));
                     }
                 }
                 super::pose_runtime::emit_positions(&mut out, ast);

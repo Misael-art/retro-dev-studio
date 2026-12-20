@@ -103,7 +103,7 @@
     {
       "id": "saci_do_vento",
       "name": "Saci do Vento",
-      "description": "Plataforma original de uma tela no Master System. O Saci corre, pula e coleta redemoinhos. Serra ao amanhecer com cachoeira, andorinha e reflexos animados. Experimental.",
+      "description": "O segredo do vento · Salte com 1/B. Segure ↓ para virar redemoinho, inverta a direção para frear e solte para pousar. Desvie da peneira ou atinja-a girando. Experimental.",
       "genre": "platformer",
       "difficulty": "beginner",
       "features": ["sprite", "physics", "input", "logic"],

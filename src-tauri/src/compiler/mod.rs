@@ -16,3 +16,4 @@ pub mod sms_emitter;
 pub mod sms_toolchain;
 pub mod smsforge;
 pub mod snes_emitter;
+mod wind_runtime;

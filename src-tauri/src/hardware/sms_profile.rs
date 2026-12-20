@@ -119,6 +119,13 @@ fn vram_bytes(scene: &Scene) -> u32 {
         }
         let tiles_w = (sprite.frame_width / 8).max(1);
         let tiles_h = (sprite.frame_height / 8).max(2);
+        if sprite.asset == crate::core::project_mgr::WIND_HERO
+            && sprite.frame_width == 32
+            && sprite.frame_height == 48
+        {
+            bytes = bytes.saturating_add(2 * 768);
+            continue;
+        }
         let mut frames = sprite
             .animations
             .values()
@@ -217,19 +224,30 @@ pub fn validate_scene(scene: &Scene) -> Vec<ValidationError> {
 pub fn hw_status_with_source_kind(scene: &Scene, _source_kind: Option<&str>) -> HwStatus {
     let validation = validate_scene(scene);
     let vram = vram_bytes(scene);
+    let swap = if scene.entities.iter().any(|e| {
+        e.components
+            .sprite
+            .as_ref()
+            .is_some_and(|s| s.asset == crate::core::project_mgr::WIND_HERO)
+    }) {
+        768
+    } else {
+        0
+    };
+    let streamed = swap * (crate::core::project_mgr::WIND_POSES - 2);
     HwStatus {
         vram_used: vram,
         vram_limit: SMS_VRAM_BYTES,
         analysis_mode: "sms_mode4".to_string(),
-        project_asset_bytes: vram,
+        project_asset_bytes: vram + streamed,
         resident_vram_bytes: vram,
-        streamable_vram_bytes: 0,
+        streamable_vram_bytes: streamed,
         dma_frame_bytes: 0,
         sprite_resident_bytes: vram,
         tilemap_resident_bytes: 0,
         hud_resident_bytes: 0,
-        streamable_sprite_bytes: 0,
-        animated_swap_bytes: 0,
+        streamable_sprite_bytes: streamed,
+        animated_swap_bytes: swap,
         managed_concurrent_sprite_banks: 0,
         managed_sprite_cells_used: 0,
         managed_sprite_banks_limit: 0,

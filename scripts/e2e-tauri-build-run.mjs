@@ -21778,6 +21778,60 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         return entries.find(e => e.level === "error")?.message;
       });
     };
+    // One pad trace on all cores. Inspect the red cap and the cyan of the
+    // vortex in the actual framebuffer, independent of CPU register layout.
+    const windTrace = async (target, hash, sessionEpoch, result) => {
+      const samples = result.windTrace = [];
+      const drive = async (count, input, phase) => {
+        const joypad = { a:false, b:false, x:false, y:false, up:false, down:false, left:false, right:false,
+          start:false, select:false, l:false, r:false, ...input };
+        if (!(await invokeCoreObserveCommand(sessionId, "emulator_send_input", { joypad, sessionEpoch }))?.ok)
+          fail("Controle do vento indisponível em " + target);
+        for (let j = 0; j < count; ++j) {
+          if (!(await invokeCoreObserveCommand(sessionId, "emulator_run_frames", { frames: 2 }))?.ok)
+            fail("Quadro do vento indisponível em " + target);
+          const f = await invokeCoreObserve(sessionId);
+          if (!f?.ok || f.rom_sha256 !== hash || !f.disk_matches_loaded || f.framebuffer_width !== 256)
+            fail("O vento perdeu a identidade da ROM em " + target);
+          const bytes = Buffer.from(f.framebuffer_rgba);
+          let left = 256, right = -1, top = 192, cyan = 0;
+          for (let y = 83; y < 172; y++) for (let x = 0; x < 256; x++) {
+            const k = (y * 256 + x) * 4;
+            const r = bytes[k], g = bytes[k+1], b = bytes[k+2];
+            if (y < 150 && r > 150 && g < 48 && b < 48) {
+              left = Math.min(x, left);
+              right = Math.max(x, right);
+              top = Math.min(y, top);
+            }
+            if (y >= 140 && g > 185 && b > 185 && r < 130) cyan++;
+          }
+          const id = String(samples.length).padStart(3,"0");
+          samples.push({ phase, top, x: Math.round((left+right)/2), cyan, frame:f.frames_run });
+          await writeFile(path.join(validationDir, prefix + "-" + target + "-vento-" + id + ".ppm"),
+            ppmFromRgba({ bytes, width: 256 }));
+        }
+      };
+      await drive(1, {b:true}, "takeoff");
+      await drive(16, {}, "land");
+      await drive(25, {down:true}, "rise");
+      await drive(9, {down:true,right:true}, "rush");
+      await drive(12, {down:true,left:true}, "brake");
+      await drive(28, {down:true,right:true}, "strike");
+      await drive(19, {}, "fade");
+      await drive(20, {left:true}, "return");
+      await drive(14, {right:true}, "impact");
+      await drive(22, {}, "recover");
+      const at = phase => samples.filter(f => f.phase === phase);
+      const end = phase => at(phase).at(-1);
+      if (Math.min(...at("land").map(f => f.top)) + 7 >= end("land").top ||
+          end("rise").cyan < end("land").cyan + 25 ||
+          end("rush").x - end("rise").x < 50 ||
+          end("rush").x - end("brake").x < 25 ||
+          end("strike").x < 210 || end("fade").cyan + 25 >= end("rise").cyan ||
+          end("recover").x >= end("fade").x - 8 || end("recover").top > 142)
+        fail("Falha na transformação, inversão, impacto ou recuperação em " + target);
+      addReportStep(report, "redemoinho_" + target, "passed");
+    };
     let previous;
     for (const trigger of ["held", "pressed"]) {
       if (trigger === "pressed") {
@@ -21840,9 +21894,10 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
       if (trigger === "held") {
         // Keep X fixed. Movement across the scenery must not count as a new pose.
         const regions = {
-          saci: [56, 128, 32, 48, 9], waterfall: [67, 96, 8, 32, 4],
-          bird: [115, 55, 16, 16, 4], light: [133, 135, 16, 16, 4],
-          wind: [112, 160, 16, 16, 4], sky: [99, 20, 16, 16, 1],
+          saci: [56, 128, 32, 48, 9], waterfall: [64, 96, 16, 32, 6],
+          bird: [115, 55, 16, 16, 4], light: [133, 128, 16, 16, 4],
+          wind: [112, 160, 16, 16, 4], sky: [99, 4, 16, 8, 1],
+          foam: [65,128,16,16,5], fern: [20,144,8,16,4],
         };
         const seen = new Map(Object.keys(regions).map(key => [key, new Set()]));
         for (let i = 0; i < 48; i++) {
@@ -21869,6 +21924,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
             fail("Cadência visual SMS divergente em " + key + ": " + trial.poses[key]);
         }
         addReportStep(report, "serra_animation", "passed");
+        await windTrace("sms", loaded, sessionEpoch, trial);
       }
       previous = trial.sha256;
     }
@@ -21994,7 +22050,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         const still = await advance(85, "ground");
         const poses = [still];
         for (let i = 0; i < 48; i++) poses.push(await advance(2, "pose-" + String(i).padStart(2,"0")));
-        const areas = { saci:[32,128,32,48], water:[67,96,8,32], light:[133,135,16,16],
+        const areas = { saci:[32,128,32,48], water:[64,96,16,32], light:[133,128,16,16], foam:[65,128,16,16], fern:[20,144,8,16], cloud:[68,14,140,16],
           bird:[115,55,16,16], wind:[112,160,16,16] };
         port.poses = Object.fromEntries(Object.entries(areas).map(([key, box]) =>
           [key, new Set(poses.map(f => region(f, ...box))).size]));
@@ -22014,10 +22070,14 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
           fail("A troca de console alterou a origem.");
         if (port.capTop[1] + 7 >= Math.min(port.capTop[0], port.capTop[2])
           || port.poses.saci < 8 || port.poses.saci > 9 || port.poses.wind !== 4
-          || port.poses.bird !== 4 || port.poses.light !== 4 || port.poses.water !== 4
+          || port.poses.bird !== 4 || port.poses.light !== 4 || port.poses.water !== 6 || port.poses.foam !== 5
+          || port.poses.fern !== 4 || port.poses.cloud < 12
           || !port.collected.every(Boolean))
           fail("Falha no salto, nos ciclos ou na coleta em " + target);
         addReportStep(report, "serra_" + target, "passed");
+        await advance(81, null, {left:true});
+        await advance(10, null);
+        await windTrace(target, hash, sessionEpoch, port);
       } catch (error) {
         port.error = String(error);
         await shot("erro-" + target).catch(() => {});

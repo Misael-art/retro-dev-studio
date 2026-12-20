@@ -2169,6 +2169,7 @@ fn stage_snes_assets(project_dir: &Path, src_dir: &Path, ast: &AstOutput) -> Res
         let destination = src_dir.join(format!("{}.bmp", asset.resource_name));
         if crate::core::project_mgr::is_saci_portable_sheet(&asset.asset_path)
             || crate::core::project_mgr::serra_sheet(&asset.asset_path)
+            || crate::core::project_mgr::vale_sheet(&asset.asset_path)
         {
             stage_snes_portable_sheet(&source, &destination, asset)?;
         } else {
@@ -2235,7 +2236,9 @@ fn stage_snes_portable_sheet(
     }
     // Todos os sprites da cena compartilham a paleta OBJ. Carregar o segundo
     // atlas deve manter a mesma ordem de cores usada pelo primeiro.
-    let mut palette = if crate::core::project_mgr::serra_sheet(&asset.asset_path) {
+    let mut palette = if crate::core::project_mgr::vale_sheet(&asset.asset_path) {
+        crate::core::project_mgr::WIND_OBJ
+    } else if crate::core::project_mgr::serra_sheet(&asset.asset_path) {
         crate::core::project_mgr::SERRA_OBJ
     } else {
         crate::hardware::sms_art::saci_sprite_palette()
@@ -2255,6 +2258,36 @@ fn stage_snes_portable_sheet(
         &mut Default::default(),
         false,
     )?;
+    // Keep each block inside a single LoROM bank. Generate the same BMP,
+    // .inc, .pic and .pal as a normal sprite, using the official converter.
+    if asset.asset_path == crate::core::project_mgr::WIND_HERO {
+        if (width, height, strip_height) != (32, 48, 48 * crate::core::project_mgr::WIND_POSES)
+            || indexed.quantized_pixels != 0
+        {
+            return Err(
+                "SNES: o atlas do vento precisa de 112 quadros de 32 × 48 na paleta OBJ original."
+                    .into(),
+            );
+        }
+        let page_height = 48 * super::wind_runtime::SNES_PAGE;
+        for (name, indices) in super::wind_runtime::snes_pages(asset)
+            .zip(indexed.indices.chunks_exact((width * page_height) as usize))
+        {
+            let block = IndexedImage {
+                palette_bgr0: indexed.palette_bgr0.clone(),
+                indices: indices.to_vec(),
+                source_colors: indexed.source_colors,
+                quantized_pixels: 0,
+            };
+            write_indexed_bmp_data(
+                block,
+                &destination.with_file_name(format!("{name}.bmp")),
+                width,
+                page_height,
+            )?;
+        }
+        return Ok(());
+    }
     write_indexed_bmp_data(indexed, destination, width, strip_height)
 }
 
@@ -3008,37 +3041,38 @@ fn render_pvsneslib_makefile(project_slug: &str, ast: &AstOutput) -> String {
     }
 
     for asset in &ast.sprite_assets {
-        let pic_target = format!("src/{}.pic", asset.resource_name);
-        let pal_target = format!("src/{}.pal", asset.resource_name);
-        let data_target = format!("src/{}_data.as", asset.resource_name);
-        let bmp_target = format!("src/{}.bmp", asset.resource_name);
-        // Retangulo ou cena mista: `-s 8` grava tiles de 8 na ordem da imagem.
-        // O emissor desenha uma celula por tile. Quadrado unico mantem `-s` nativo.
-        let linear = ast.sprite_assets.iter().any(|candidate| {
-            candidate.frame_width > 0
-                && candidate.frame_height > 0
-                && !(candidate.frame_width == candidate.frame_height
-                    && matches!(candidate.frame_width, 8 | 16 | 32 | 64))
-        });
-        let sprite_size = if linear {
-            8
-        } else {
-            asset.frame_width.max(asset.frame_height)
-        };
-        bitmap_targets.push(pic_target.clone());
-        bitmap_targets.push(pal_target.clone());
-        bitmap_targets.push(data_target.clone());
-        out.push_str(&format!(
-            "{} {} {}: {}\n",
-            pic_target, pal_target, data_target, bmp_target
-        ));
-        out.push_str("\t@echo convert bitmap ... $(notdir $<)\n");
-        out.push_str(&format!(
-            "\t$(GFXCONV) -s {} -o 16 -u 16 -p -t bmp -i $<\n\n",
-            sprite_size
-        ));
+        for name in super::wind_runtime::snes_pages(asset) {
+            let pic_target = format!("src/{}.pic", name);
+            let pal_target = format!("src/{}.pal", name);
+            let data_target = format!("src/{}_data.as", name);
+            let bmp_target = format!("src/{}.bmp", name);
+            // Retangulo ou cena mista: `-s 8` grava tiles de 8 na ordem da imagem.
+            // O emissor desenha uma celula por tile. Quadrado unico mantem `-s` nativo.
+            let linear = ast.sprite_assets.iter().any(|candidate| {
+                candidate.frame_width > 0
+                    && candidate.frame_height > 0
+                    && !(candidate.frame_width == candidate.frame_height
+                        && matches!(candidate.frame_width, 8 | 16 | 32 | 64))
+            });
+            let sprite_size = if linear {
+                8
+            } else {
+                asset.frame_width.max(asset.frame_height)
+            };
+            bitmap_targets.push(pic_target.clone());
+            bitmap_targets.push(pal_target.clone());
+            bitmap_targets.push(data_target.clone());
+            out.push_str(&format!(
+                "{} {} {}: {}\n",
+                pic_target, pal_target, data_target, bmp_target
+            ));
+            out.push_str("\t@echo convert bitmap ... $(notdir $<)\n");
+            out.push_str(&format!(
+                "\t$(GFXCONV) -s {} -o 16 -u 16 -p -t bmp -i $<\n\n",
+                sprite_size
+            ));
+        }
     }
-
     if bitmap_targets.is_empty() {
         out.push_str("bitmaps:\n\t@echo no sprite assets to convert for SNES\n");
     } else {
@@ -3071,14 +3105,15 @@ fn render_snes_data_asm(ast: &AstOutput) -> String {
         out.push_str(".ends\n\n");
     }
 
-    out.push_str(".section \".rosprite\" superfree\n\n");
-    for asset in &ast.sprite_assets {
+    for name in ast
+        .sprite_assets
+        .iter()
+        .flat_map(super::wind_runtime::snes_pages)
+    {
         out.push_str(&format!(
-            ".include \"src/{}_data.as\"\n",
-            asset.resource_name
+            ".section \".rosprite_{name}\" superfree\n.include \"src/{name}_data.as\"\n.ends\n"
         ));
     }
-    out.push_str("\n.ends\n");
 
     if !sfx_resources.is_empty() || !bgm_tracks.is_empty() {
         out.push_str("\n\n.section \".roaudio\" superfree\n\n");
