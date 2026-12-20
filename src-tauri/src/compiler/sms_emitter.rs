@@ -1334,7 +1334,9 @@ fn assemble(
     for note in &state.notes {
         source.push_str(&format!("  {note}\n"));
     }
-    source.push_str("  while (1) {\n    sms_pressed = SMS_getKeysPressed();\n    sms_held = SMS_getKeysHeld();\n");
+    // input_held inclui a primeira amostra. SMS_getKeysHeld exige que o
+    // botão também estivesse ativo na amostra anterior e perde um passo.
+    source.push_str("  while (1) {\n    sms_pressed = SMS_getKeysPressed();\n    sms_held = SMS_getKeysStatus();\n");
     source.push_str(&state.frame);
     // Cenas autorais usam a mesma escala de velocidade do SGDK/PVSnesLib.
     let step = if authored_stage { " / 16" } else { "" };
@@ -1780,6 +1782,8 @@ mod tests {
                 crate::compiler::platform_support::scene_support_issues("sms", &room).is_empty()
             );
             let code = emit(&room).expect("controle horizontal");
+            assert!(code.contains("sms_held = SMS_getKeysStatus();"));
+            assert!(code.contains("sms_pressed = SMS_getKeysPressed();"));
             assert!(code.contains(&format!("sms_held & PORT_{port}_KEY_LEFT")));
             assert!(code.contains("spr_saci_x += -2;"));
             graph["nodes"][2]["params"]["face_direction"] = serde_json::json!(1);
