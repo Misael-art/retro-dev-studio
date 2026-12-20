@@ -731,6 +731,10 @@ Ferramentas exercitadas: PixelEditor → recurso/sprite/instâncias → paleta c
 <a id="master-system-s2-s4"></a>
 ### Master System — diagnóstico de paridade e plano S2–S4 (registrado em 2026-12-01, Experimental)
 
+<a id="autoria-sms-nos"></a>
+
+**19/12/2026 · Plano de autoria SMS por Nós.** O [plano de implementação e aceite N00–N14](studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md) detalha a criação a partir do modelo vazio. Primeiro, alinhar a validação do editor ao que o emissor realmente publica. O primeiro marco jogável é um duelo com dois controles e dano editável comprovado na ROM. A V005 de Master of Fighters é referência privada de cobertura. A importação S4 continua em trilha própria. Esta proposta não altera a fase do MVP nem promove o suporte SMS.
+
 Direção do operador: o Master System é uma plataforma do Studio, capaz de importar projetos existentes e de criar jogos do zero com a mesma estrutura de autoria do Mega Drive, sem depender do SMSForge nem de emulador externo.
 
 **Diagnóstico em `3a70588f`.** A emulação interna está entregue (S1). O restante ainda é um adaptador de uma receita:
