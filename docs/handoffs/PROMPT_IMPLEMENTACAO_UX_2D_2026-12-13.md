@@ -3,7 +3,25 @@
 **19/12/2026 · Premissa para todas as frentes.** Aplicar a [arquitetura universal](../06_AI_MEMORY_BANK.md#arquitetura-universal) nas plataformas atuais e futuras. Separar a intenção do autor das técnicas que aproveitam cada console. Nos [lotes N00–N14](../studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md#arquitetura-universal), a V005 em SMS é a primeira prova. Registrar por alvo os custos, os recursos preservados, as adaptações escolhidas e a execução observada. A revisão documental sobre `be13567f` não ampliou o suporte executável.
 
 <a id="nos-n00-n01"></a>
-## Autoria universal por Nós · 19/12/2026 · Experimental
+## Autoria universal por Nós · 20/12/2026 · Experimental
+
+### Provas de 20/12 · Tauri Linux compilado em `566fbf1e`
+
+- **Ambiente** · BigLinux x64, diagnóstico full READY, Node 24.18.0. `bash scripts/open-development.sh --prepare` completou TypeScript, Vite e Rust. Um job, escopo de 2800 MiB e 40% de CPU, previsão de 6000 MiB em disco, reserva mínima de 4096 MiB de RAM e 10 GiB em disco. Fôlego por carga, telemetria a cada 15 s. Duas funções de arte sinalizadas como ociosas no build foram reutilizadas na revisão seguinte.
+- **Identidades** · Sessão privada `2026-12-20T02-50-28-770Z-337246` no runtime do Studio. Ver `n00-evidencias.json`, `verificar.py`, capturas e `result.json` dos ensaios. SHA-256 do executável `dce5939f3725052a8460dcbaf34e68d368838c8d5a3ddb6c1a5b0901e61d1037` e do Genesis Plus GX 1.7.4 `07c104765dcfe1f588d637c0fda1ab3987f86b94835d43b6506b0236948310b1`. A matriz privada da V005 orienta as provas. Não houve comparação integral de jogabilidade.
+- **Vazio** · `base-1797736539188408280`. Tauri via tauri-driver e Xvfb, SMS 256 × 192, sem SMSForge. Após fechar e reabrir, o sprite desenhado manteve o PNG e o grafo de seis nós e quatro ligações, com movimento em ±2 por atualização quando mantida a direção em JOY_1. O projeto parou em `main → novo_sprite → sprite.asset` no emissor SMS. A criação de arte chegou ao disco. A conversão em padrões e peças para a ROM continua em N04.
+- **Saci** · `saci-1797736582195544306`. Modelo do assistente, 32.768 bytes por SDCC, SHA-256 `c8f1468fe717cc8cbad2ee982bd129b64f2a7e503260dbb6c801d30871ee8f6c`. A captura 05 mostra a cena em execução. Pelo controle de testes foi inserido um grafo inválido com `load_scene` antes do movimento. A captura 07 registra o erro na entidade e no nó, sem segunda carga, com a sessão anterior preservada. Este binário antecede as alterações no texto do aviso e a prévia do contador.
+
+- **Duelo Aurora** · A cópia abriu pelo assistente e chegou ao adaptador SMSForge. O HOME temporário da automação impediu a descoberta do Fôlego. Nenhuma ROM aprovada. O ensaio privado `controls.py duelo` passou a informar o executável gerenciado e a manter a raiz correta do participante, com XDG, runtime e projeto separados. Verificar capacidade antes de abrir o Tauri. O próprio `scripts/smsforge-build.sh` solicita a sessão do compilador de round. Não aninhar duas reservas.
+
+### Código `a714e8cd` sobre `566fbf1e` · N01–N03
+
+O aviso de falha deve identificar uma ROM anterior carregada mesmo sem objeto selecionado. O [contador](../studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md#execucao-n00-n01) usa o grafo normal de início, atualização, leitura, comparação, soma e escrita. Os literais aceitam inteiros decimais de −32768 a 32767. A prévia verifica resultados intermediários de 32 bits e interrompe o passo com erro sem publicar escritas parciais. A busca e os vínculos cobrem a cena ativa.
+
+- **Passou** · Estrutura, formatação Rust, diff e ensaio direto dos módulos TypeScript. Depois de editar P2 e reabrir a representação serializada, os valores foram de (0, 1) para (3, 4), ficaram assim por duas pausas e chegaram a (6, 5). Também passaram os casos de limite inicial, estouro, operandos inválidos, seis vínculos e busca por sinônimos. Ver `checked-modules.log`.
+- **Vitest** · Na base, 289/289 em dez arquivos. Durante o incremento, 298/300 em treze. O teste do contador lia o estado antes da gravação adiada e a barra podia ocultar o erro sem seleção. As correções e um teste adicional precisam de nova execução. As evidências anteriores não aprovam este SHA.
+- **Admissão** · Em 20/12 às 00h45 BRT, após 19 minutos de concorrência, o Fôlego ainda indicava outra suíte local e paginação durante a leitura. A estimativa de 4608 MiB para certificar também excedera a margem. Sem aceite do Duelo, da suíte Rust, de lint, de TypeScript completo, do Vitest completo nem da certificação neste incremento.
+- **Retomar** · Rodar `bash scripts/new-host.sh --run npm run host:diagnose`. Verificar capacidade e usar o launcher participante a cada carga, com um job. Repetir Duelo na cópia antes de substituir o binário. Para os dois casos corrigidos usar `npm test -- --maxWorkers=1 src/App.test.tsx src/components/nodegraph/BehaviorPanel.test.tsx src/core/nodegraph/behaviorLibrary.test.ts` no ambiente do projeto. Conferir os emissores com `cargo test --manifest-path src-tauri/Cargo.toml --lib -- --nocapture --test-threads=1` e os demais gates. Recompilar pelo launcher e observar aviso, foco entre atores e prévia. Manter N00 e N01 em validação.
 
 ### Segunda revisão de 19/12 · código `d8c21cda` sobre `e8c665f0`
 

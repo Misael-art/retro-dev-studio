@@ -120,6 +120,17 @@ Estender esses responsáveis em pequenos incrementos. Preservar o editor univers
 ## N00 a N03 · Construir e entender uma regra
 
 <a id="execucao-n00-n01"></a>
+### Execução de 20/12/2026 · Experimental
+
+| Prova | Resultado observado | Próximo critério |
+|---|---|---|
+| N00 · Vazio, Tauri Linux em `566fbf1e` | SMS sem SMSForge. Cena inicial reaberta. Em Pixels, diagonal de 32 pixels em 32 × 32. Após criar o sprite, salvar e reabrir, persistiram a arte e os seis nós com quatro ligações de movimento para esquerda e direita. **Testar projeto** parou em `main → novo_sprite → sprite.asset` sem gerar ROM | N04 deve converter a folha autoral no [emissor SMS](../../src-tauri/src/compiler/sms_emitter.rs) e medir padrões, peças e paleta. A recusa reproduzível fecha o caso vazio de diagnóstico |
+| N01 · Controle positivo e negativo no mesmo Tauri | Saci criado pelo assistente, compilado por SDCC e exibido pelo Genesis Plus GX. Com `load_scene` antes de mover, a nova tentativa apontou `saci → door → load_scene`. A aba Lógica continuou aberta com aviso e a sessão anterior foi preservada | Conferir a mensagem explícita de ROM anterior sem seleção no próximo executável. Manter o caso negativo quando o suporte mudar |
+| N02 · Contador | Em **Lógica → Contador**, escolher **A cada atualização (+1)**, início e limite. A prévia isolada permite avançar, pausar, retomar e reiniciar antes de aplicar. A opção manual preserva projetos anteriores. O teste local usa dois donos, muda P2, serializa, conta três vezes, pausa duas, retoma e reinicia | Testar a mesma regra em cada emissor. O SMS continua com recusa explícita. Faltam escopo de partida, temporizadores, transições e prova da posição na ROM |
+| N03 · Localização | Buscar pela combinação de ator, grupo, nome, sinônimo ou parâmetro. Em **Lido em** ou **Alterado em**, abrir a ocorrência do contador na cena ativa | Conferir no desktop com grupos recolhidos e atores de IDs de nós iguais. Faltam referências entre cenas, parâmetros de definição compartilhada e prova completa de desfazer e reabrir |
+
+Consultar [evidências por revisão e pendências](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#nos-n00-n01). A prévia local não confere suporte de ROM. N04–N14 mantêm seus critérios abaixo.
+
 ### Execução de 19/12/2026 · N00 e N01 em andamento
 
 **Segundo incremento · `d8c21cda`.** O [contrato compartilhado](../../data/nodegraph_authoring/platform_support.json) registra as 146 portas das 59 definições atuais. Uma nova plataforma deve classificar as operações e validar no seu emissor quais portas consome. Ligações de movimento, câmera ou rolagem marcadas como prévia não podem chegar à ROM como literais ignorando o fio. A mesma variável pode alimentar duas entradas. Uma entrada de valor só aceita uma fonte. Ações de uma etapa ordenada continuam permitidas.

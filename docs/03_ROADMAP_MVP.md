@@ -733,6 +733,8 @@ Ferramentas exercitadas: PixelEditor → recurso/sprite/instâncias → paleta c
 
 <a id="autoria-sms-nos"></a>
 
+**20/12/2026 · Autoria por Nós · Experimental.** [Evidência por alvo](studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md#execucao-n00-n01). O Tauri de `566fbf1e` preservou o desenho e os controles ao reabrir o SMS vazio. A folha própria parou em `sprite.asset`, sob responsabilidade de N04. O Saci executou no core e uma troca de cena sem tradução bloqueou a revisão seguinte. Em `a714e8cd`, N02 avança com um contador limitado em prévia e N03 com a busca e as referências na cena. Manter a recusa de operações sem emissão no SMS e verificar cada outro alvo com seu próprio perfil antes de liberar.
+
 **19/12/2026 · N01 e provas iniciais de N02 · Experimental.** Em `d8c21cda`, [o contrato de ligações](studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md#execucao-n00-n01) identifica portas de execução, dados e prévia. O ensaio de aritmética local prepara N02. O aceite segue em N00 e N01 até verificar o desktop atualizado e a geração por alvo. Arte própria de sprite em SMS permanece em N04.
 
 **19/12/2026 · Início de N00 e N01 · Experimental.** [Primeiro incremento](studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md#execucao-n00-n01) em `c4b5e864`. Abertura de projeto vazio observada no binário anterior. Revalidar o caminho completo no desktop atualizado, incluindo as recusas de geração e o efeito das edições. N02 depende da aprovação de N01.
