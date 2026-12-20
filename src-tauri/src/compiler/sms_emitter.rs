@@ -1204,7 +1204,9 @@ fn assemble(
     authored_stage: bool,
     pixels: &PixelBank,
 ) -> Result<String, Vec<String>> {
-    let mut tiles = scene.tiles;
+    // Mode 4 uses an 8-bit sprite pattern and a 9-bit name-table index.
+    // Place sprites first. The name table starts at VRAM address 0x3800.
+    let mut tiles = Vec::new();
     // O modo alto ignora o bit 0. append_sprite_tiles alinha o par 8×16
     // e devolve o índice absoluto. Células iguais compartilham o par.
     let models = state
@@ -1227,7 +1229,7 @@ fn assemble(
                 .map(|c| sms_art::intern_cell(&mut tiles, &mut seen, frame, c))
                 .collect();
             if tiles.len() / 32 > 256 {
-                return Err(vec![format!("Master System: '{asset}', quadro {index} excede o banco residente de 256 padrões com o cenário ({} padrões). Reduza a folha ou o fundo.",tiles.len()/32)]);
+                return Err(vec![format!("Master System: '{asset}', quadro {index} excede o banco residente de 256 padrões de sprites ({} padrões). Reduza a folha ou o fundo.",tiles.len()/32)]);
             }
             layout.push(cells);
         }
@@ -1268,10 +1270,23 @@ fn assemble(
     }
     if tiles.len() / 32 > 256 {
         return Err(vec![format!(
-            "Master System: cenário e sprites pedem {} tiles do banco de 256.",
+            "Master System: sprites pedem {} tiles do banco de 256.",
             tiles.len() / 32
         )]);
     }
+    let base = (tiles.len() / 32) as u16;
+    if tiles.len() + scene.tiles.len() > 0x3800 {
+        return Err(vec![format!(
+            "Master System: sprites e cenário pedem {} padrões. O mapa começa após o padrão 447.",
+            tiles.len() / 32 + scene.tiles.len() / 32
+        )]);
+    }
+    let names = scene
+        .names
+        .into_iter()
+        .map(|n| base + n)
+        .collect::<Vec<_>>();
+    tiles.extend(scene.tiles);
     let mut source = String::from(
         "/* RetroDev Studio — Master System, Experimental. */\n\
          #include \"SMSlib.h\"\n\
@@ -1283,7 +1298,7 @@ fn assemble(
     source.push_str(&c_bytes("sms_pal_sprite", sprite_palette));
     source.push_str(&c_bytes("sms_pal_bg", background_palette));
     source.push_str(&c_bytes("sms_tiles", &tiles));
-    source.push_str(&c_words("sms_names", &scene.names));
+    source.push_str(&c_words("sms_names", &names));
     source.push_str("static unsigned int sms_pressed;\nstatic unsigned int sms_held;\n");
     source.push_str("static unsigned char sms_anim_tick;\nstatic unsigned char sms_whirl_anim;\n");
     for sprite in &state.sprites {
@@ -1443,18 +1458,33 @@ fn assemble(
                 "    {v}_anim = {v}_order[{v}_occ];\n    if (++{v}_elapsed >= {v}_ticks[{v}_occ]) {{ {v}_elapsed = 0; if ({v}_occ < {last}) {v}_occ++;{restart} }}\n"
             ));
         }
+        // Only the original cycle gets the takeoff/apex/landing override.
+        // A custom clip or an actor without physics follows its authored order.
+        if matches!(&sprite.sheet, Sheet::Pixels(path) if path == crate::core::project_mgr::SERRA_HERO)
+            && state.physics.iter().any(|b| b.var_name == *v)
+            && sprite.clip.as_ref().is_some_and(|clip| {
+                clip.frames == crate::core::project_mgr::SERRA_CYCLE
+                    && clip.frame_times.is_none()
+                    && clip.frame_time == 4
+                    && clip.looping
+            })
+        {
+            source.push_str(&format!(
+                "    if (!{v}_on_ground) {v}_anim = {v}_vel_y < -16 ? 5 : ({v}_vel_y > 16 ? 7 : 6);\n    else if (sms_held & (PORT_A_KEY_LEFT | PORT_A_KEY_RIGHT)) {v}_anim = {v}_order[2 + ((sms_anim_tick >> 1) & 7)];\n"
+            ));
+        }
         for (index, cells) in frames.iter().enumerate() {
+            source.push_str(&format!("    if ({v}_visible && {anim} == {index}) {{\n"));
             for cell in cells {
                 source.push_str(&format!(
-                    "    if ({v}_visible && {anim} == {index}) SMS_addSpriteClipping({v}_x + {dx}, {v}_y + {dy}, {tile});\n",
+                    "      SMS_addSpriteClipping({v}_x + {dx}, {v}_y + {dy}, {tile});\n",
                     v = sprite.var_name,
-                    anim = anim,
-                    index = index,
                     dx = cell.dx,
                     dy = cell.dy,
                     tile = cell.tile_offset
                 ));
             }
+            source.push_str("    }\n");
         }
     }
     source.push_str("    SMS_copySpritestoSAT();\n    SMS_waitForVBlank();\n  }\n}\n");
@@ -1590,6 +1620,54 @@ mod tests {
         drawing.frame_width = width;
         drawing.frame_height = 16;
         entity
+    }
+
+    #[test]
+    fn serra_resident_art_and_authored_cycles_fit_the_vdp() {
+        use crate::core::project_mgr::{create_project_skeleton, seed_project_template};
+        with_pixel_root(|root| {
+            let project = create_project_skeleton(root, "Serra", "sms").unwrap();
+            let room = seed_project_template(root, "saci_do_vento", "sms", None).unwrap();
+            assert!(sms_profile::validate_scene(&room).is_empty());
+            assert!(
+                crate::compiler::platform_support::scene_support_issues("sms", &room).is_empty()
+            );
+            let mut bank = PixelBank {
+                fixed_palette: true,
+                colors: crate::core::project_mgr::SERRA_OBJ[1..].to_vec(),
+                ..Default::default()
+            };
+            for drawing in room
+                .entities
+                .iter()
+                .filter_map(|e| e.components.sprite.as_ref())
+            {
+                bank.register(root, drawing).unwrap();
+            }
+            assert_eq!(bank.sheets.len(), 5);
+            let ast = generate_ast(&project, &room);
+            let code = emit_c(root, &ast, &room, &bank).unwrap();
+            assert!(code.contains("spr_saci_order[2 +"));
+            assert!(code.contains("spr_andorinha_ticks"));
+            let map = authored_background(root, &ast, &palette_bytes(&room, 1, [0; 16]).unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(map.tiles.len() / 32, 232);
+            let mut oversized = map;
+            oversized.tiles.resize(449 * 32, 0);
+            let state = EmitState {
+                errors: vec![],
+                sprites: vec![],
+                physics: vec![],
+                notes: vec![],
+                frame: String::new(),
+                sheets: BTreeMap::new(),
+            };
+            assert!(
+                assemble(&state, &[0; 16], &[0; 16], oversized, true, &bank).unwrap_err()[0]
+                    .contains("447")
+            );
+        });
     }
 
     #[test]

@@ -2167,7 +2167,9 @@ fn stage_snes_assets(project_dir: &Path, src_dir: &Path, ast: &AstOutput) -> Res
         }
 
         let destination = src_dir.join(format!("{}.bmp", asset.resource_name));
-        if crate::core::project_mgr::is_saci_portable_sheet(&asset.asset_path) {
+        if crate::core::project_mgr::is_saci_portable_sheet(&asset.asset_path)
+            || crate::core::project_mgr::serra_sheet(&asset.asset_path)
+        {
             stage_snes_portable_sheet(&source, &destination, asset)?;
         } else {
             stage_bitmap_asset(&source, &destination, "SNES")?;
@@ -2233,13 +2235,17 @@ fn stage_snes_portable_sheet(
     }
     // Todos os sprites da cena compartilham a paleta OBJ. Carregar o segundo
     // atlas deve manter a mesma ordem de cores usada pelo primeiro.
-    let mut palette = crate::hardware::sms_art::saci_sprite_palette()
-        .into_iter()
-        .map(|color| {
-            let (r, g, b) = crate::hardware::sms_color::sms_to_rgb888(color);
-            [b, g, r, 0]
-        })
-        .collect::<Vec<_>>();
+    let mut palette = if crate::core::project_mgr::serra_sheet(&asset.asset_path) {
+        crate::core::project_mgr::SERRA_OBJ
+    } else {
+        crate::hardware::sms_art::saci_sprite_palette()
+    }
+    .into_iter()
+    .map(|color| {
+        let (r, g, b) = crate::hardware::sms_color::sms_to_rgb888(color);
+        [b, g, r, 0]
+    })
+    .collect::<Vec<_>>();
     let indexed = index_image_with_palette(
         &image::DynamicImage::ImageRgba8(strip),
         width,

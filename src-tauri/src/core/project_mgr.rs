@@ -1177,27 +1177,142 @@ const SACI_PORTABLE_SHEETS: [(&str, &str); 2] = [
 ];
 
 /// Jogo original de uma tela com arte de `sms_art`.
+// These are ordinary editable sheets. Existing v1 projects retain their own
+// assets, palettes and animation definitions when opened.
+pub(crate) const SERRA_HERO: &str = "assets/sprites/serra_saci.png";
+const WIND: &str = "assets/sprites/serra_vento.png";
+const FALL: &str = "assets/sprites/serra_agua.png";
+const LIGHT: &str = "assets/sprites/serra_luz.png";
+const BIRD: &str = "assets/sprites/serra_ave.png";
+const SERRA_STAGE: &str = "assets/tilesets/serra.png";
+const SERRA_SHEETS: &[(&str, &[u8])] = &[
+    (
+        SERRA_HERO,
+        include_bytes!("../../../data/saci_do_vento/saci.png"),
+    ),
+    (
+        WIND,
+        include_bytes!("../../../data/saci_do_vento/whirl.png"),
+    ),
+    (
+        FALL,
+        include_bytes!("../../../data/saci_do_vento/water.png"),
+    ),
+    (
+        LIGHT,
+        include_bytes!("../../../data/saci_do_vento/flash.png"),
+    ),
+    (BIRD, include_bytes!("../../../data/saci_do_vento/bird.png")),
+];
+pub(crate) const SERRA_OBJ: [u8; 16] = [
+    0b100100, 0b010000, 0b000001, 0b010110, 0b000111, 0b000011, 0b010111, 0b011011, 0b101111,
+    0b111111, 0b111110, 0b111000, 0b010100, 0b010101, 0b000110, 0b011110,
+];
+const SERRA_BG: [u8; 16] = [
+    0b000000, 0b010000, 0b010100, 0b100100, 0b100101, 0b101001, 0b111001, 0b111110, 0b111010,
+    0b111111, 0b101111, 0b101011, 0b011011, 0b011001, 0b011010, 0b011110,
+];
+
+pub(crate) fn serra_sheet(asset: &str) -> bool {
+    SERRA_SHEETS.iter().any(|(path, _)| asset == *path)
+}
+
+pub(crate) const SERRA_CYCLE: &[u32] = &[
+    0, 0, 2, 3, 4, 5, 6, 7, 8, 2, 0, 1, 0, 0, 2, 3, 4, 5, 6, 7, 8, 2,
+];
+
 fn seed_saci_do_vento_template(project_dir: &Path) -> Result<Scene, LoadError> {
     let project = load_project(project_dir)?;
-    write_project_bytes(
-        project_dir,
-        "assets/sprites/saci.ppm",
-        &crate::hardware::sms_art::saci_ppm(),
-    )?;
-    write_project_bytes(
-        project_dir,
-        "assets/sprites/redemoinho.ppm",
-        &crate::hardware::sms_art::whirl_ppm(),
-    )?;
     let mut scene = saci_do_vento_scene();
     add_saci_portable_stage(&mut scene)?;
-    validate_scene(&scene)?;
-    prepare_saci_portable_sheets(project_dir, &mut scene)?;
+    for (asset, bytes) in SERRA_SHEETS {
+        write_project_bytes(project_dir, asset, bytes)?;
+    }
     write_project_bytes(
         project_dir,
-        SACI_BACKGROUND_ASSET,
-        &crate::hardware::sms_art::background_ppm(),
+        SERRA_STAGE,
+        include_bytes!("../../../data/saci_do_vento/serra.png"),
     )?;
+    scene.palettes[0].colors = sms_palette_hex(&SERRA_OBJ);
+    scene.palettes[1].colors = sms_palette_hex(&SERRA_BG);
+    for actor in &mut scene.entities {
+        if let Some(map) = &mut actor.components.tilemap {
+            map.tileset = SERRA_STAGE.into();
+        }
+        if let Some(sprite) = &mut actor.components.sprite {
+            let (asset, name, motion) = match saci_sheet(&sprite.asset) {
+                Some(SaciSheet::Saci) => (SERRA_HERO, "ginga", saci_motion(SERRA_CYCLE, 15)),
+                Some(SaciSheet::Whirl) => (WIND, "giro", saci_motion(&[0, 1, 2, 3], 15)),
+                None => continue,
+            };
+            sprite.asset = asset.into();
+            sprite.animations = BTreeMap::from([(name.into(), motion)]);
+        }
+    }
+    // Keep the bottom 16 scanlines of play free for both pickups and Saci.
+    // Repeated instances share patterns. Each motif has its own rhythm.
+    for (id, label, path, x, y, width, frames, fps) in [
+        (
+            "queda_alta",
+            "Cachoeira · alto",
+            FALL,
+            67,
+            96,
+            8,
+            &[0, 1, 2, 3][..],
+            20,
+        ),
+        (
+            "queda_baixa",
+            "Cachoeira · baixo",
+            FALL,
+            67,
+            112,
+            8,
+            &[0, 1, 2, 3],
+            20,
+        ),
+        (
+            "reflexo",
+            "Reflexo no rio",
+            LIGHT,
+            133,
+            135,
+            16,
+            &[0, 1, 2, 3],
+            8,
+        ),
+        (
+            "vaga_lume",
+            "Luz na mata",
+            LIGHT,
+            33,
+            98,
+            16,
+            &[0, 1, 2, 3],
+            8,
+        ),
+        ("orvalho", "Orvalho", LIGHT, 215, 75, 16, &[0, 1, 2, 3], 8),
+        (
+            "andorinha",
+            "Andorinha",
+            BIRD,
+            115,
+            55,
+            16,
+            &[0, 1, 2, 3, 2, 1, 0, 0],
+            12,
+        ),
+    ] {
+        let mut actor = saci_sprite(id, label, path, x, y, width, 16);
+        if let Some(sprite) = &mut actor.components.sprite {
+            sprite
+                .animations
+                .insert("ciclo".into(), saci_motion(frames, fps));
+        }
+        scene.entities.push(actor);
+    }
+    validate_scene(&scene)?;
     save_scene(project_dir, &project.entry_scene, &scene)?;
     Ok(scene)
 }

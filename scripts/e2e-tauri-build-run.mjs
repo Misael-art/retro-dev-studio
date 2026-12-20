@@ -21837,6 +21837,39 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
       await writeFile(path.join(validationDir, trial.screen),
         ppmFromRgba({ bytes: frame.framebuffer_rgba, width: frame.framebuffer_width }));
       addReportStep(report, trigger + "_right", "passed");
+      if (trigger === "held") {
+        // Keep X fixed. Movement across the scenery must not count as a new pose.
+        const regions = {
+          saci: [56, 128, 32, 48, 8], waterfall: [67, 96, 8, 32, 3],
+          bird: [115, 55, 16, 16, 4], light: [133, 135, 16, 16, 3],
+          wind: [112, 160, 16, 16, 4], sky: [99, 20, 16, 16, 1],
+        };
+        const seen = new Map(Object.keys(regions).map(key => [key, new Set()]));
+        for (let i = 0; i < 48; i++) {
+          if (await sample(2, false) !== 56) fail("O Saci deslizou sem entrada.");
+          const f = await invokeCoreObserve(sessionId);
+          if (!f?.ok || f.rom_sha256 !== loaded || f.frames_run !== 95 + 2 * i
+            || f.framebuffer_width !== 256 || f.framebuffer_height !== 192)
+            fail("A amostra de animação SMS perdeu a referência.");
+          const bytes = Buffer.from(f.framebuffer_rgba);
+          for (const [key, [x, y, w, h]] of Object.entries(regions)) {
+            const hash = createHash("sha256");
+            for (let row = y; row < y + h; row++) {
+              const start = (row * 256 + x) * 4;
+              hash.update(bytes.subarray(start, start + w * 4));
+            }
+            seen.get(key).add(hash.digest("hex"));
+          }
+          await writeFile(path.join(validationDir, prefix + "-serra-" + String(i).padStart(2, "0") + ".ppm"),
+            ppmFromRgba({ bytes, width: 256 }));
+        }
+        trial.poses = Object.fromEntries([...seen].map(([key, hashes]) => [key, hashes.size]));
+        for (const [key, region] of Object.entries(regions)) {
+          if (trial.poses[key] < region[4] || (key === "sky" && trial.poses[key] !== 1))
+            fail("Cadência visual SMS divergente em " + key + ": " + trial.poses[key]);
+        }
+        addReportStep(report, "serra_animation", "passed");
+      }
       previous = trial.sha256;
     }
 
