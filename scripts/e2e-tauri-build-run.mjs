@@ -21794,7 +21794,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
           if (!f?.ok || f.rom_sha256 !== hash || !f.disk_matches_loaded || f.framebuffer_width !== 256)
             fail("O vento perdeu a identidade da ROM em " + target);
           const bytes = Buffer.from(f.framebuffer_rgba);
-          let left = 256, right = -1, top = 192, cyan = 0;
+          let left = 256, right = -1, top = 192, cyan = 0, accent = 0;
           for (let y = 83; y < 172; y++) for (let x = 0; x < 256; x++) {
             const k = (y * 256 + x) * 4;
             const r = bytes[k], g = bytes[k+1], b = bytes[k+2];
@@ -21803,10 +21803,22 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
               right = Math.max(x, right);
               top = Math.min(y, top);
             }
-            if (y >= 140 && g > 185 && b > 185 && r < 130) cyan++;
+          }
+          // The two bright wind inks have RGB222 red levels 1 and 2.
+          // Mask around the crest to exclude the waterfall and sky. The
+          // darker accent is exclusive to the funnel in this band.
+          const center = Math.round((left + right) / 2);
+          for (let y = 140; y < 172; y++) {
+            for (let x = Math.max(0,center-21); x <= Math.min(255,center+21); x++) {
+              const k = (y * 256 + x) * 4;
+              if (bytes[k+1] > 185 && bytes[k+2] > 185 && bytes[k] < 200) {
+                cyan++;
+                if (bytes[k] < 130) accent++;
+              }
+            }
           }
           const id = String(samples.length).padStart(3,"0");
-          samples.push({ phase, top, x: Math.round((left+right)/2), cyan, frame:f.frames_run });
+          samples.push({ phase, top, x: center, cyan, accent, frame:f.frames_run });
           await writeFile(path.join(validationDir, prefix + "-" + target + "-vento-" + id + ".ppm"),
             ppmFromRgba({ bytes, width: 256 }));
         }
@@ -21823,14 +21835,18 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
       await drive(22, {}, "recover");
       const at = phase => samples.filter(f => f.phase === phase);
       const end = phase => at(phase).at(-1);
-      if (Math.min(...at("land").map(f => f.top)) + 7 >= end("land").top ||
+      if (samples.some((f,i) => f.top === 192 || (i && f.frame !== samples[i-1].frame + 2)) ||
+          Math.min(...at("land").map(f => f.top)) + 7 >= end("land").top ||
           end("rise").cyan < end("land").cyan + 25 ||
+          at("rush").some(f => f.accent < 10 || f.cyan < 25) ||
+          end("fade").accent !== 0 || end("recover").accent !== 0 ||
           end("rush").x - end("rise").x < 50 ||
           end("rush").x - end("brake").x < 25 ||
           end("strike").x < 210 || end("fade").cyan + 25 >= end("rise").cyan ||
-          end("recover").x >= end("fade").x - 8 || end("recover").top > 142)
-        fail("Falha na transformação, inversão, impacto ou recuperação em " + target);
-      addReportStep(report, "redemoinho_" + target, "passed");
+          end("recover").x >= end("fade").x - 8 || end("recover").top > 142) {
+        result.error = "Falha na transformação, inversão, impacto ou recuperação em " + target;
+        addReportStep(report, "redemoinho_" + target, "failed");
+      } else addReportStep(report, "redemoinho_" + target, "passed");
     };
     let previous;
     for (const trigger of ["held", "pressed"]) {
@@ -22084,7 +22100,8 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         addReportStep(report, "serra_" + target, "failed");
       }
     }
-    if (Object.values(report.ports).some(port => port.error)) fail(JSON.stringify(report.ports));
+    const errors = [report.held, ...Object.values(report.ports)].map(p => p.error).filter(Boolean);
+    if (errors.length) fail(errors.join(" / "));
     report.status = "passed";
   } catch (error) {
     report.status = "failed";
