@@ -1001,6 +1001,8 @@ describe("NodeGraphEditor", () => {
     expect(issue.parentElement?.textContent).toContain("Master System");
     expect(container.querySelector("[data-testid='node-translation-entry_node']")?.textContent).toContain("Ao iniciar");
     await act(async () => { issue.click(); await flush(); });
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
+    expect(document.activeElement).toBe(container.querySelector("[data-testid='node-heading-entry_node']"));
     expect(container.querySelector("[data-testid='node-card-entry_node']")?.getAttribute("data-selected")).toBe("true");
     expect(container.querySelectorAll("[data-testid^='node-card-']")).toHaveLength(2);
   });

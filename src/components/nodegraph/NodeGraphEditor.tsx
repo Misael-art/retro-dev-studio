@@ -3906,7 +3906,7 @@ export default function NodeGraphEditor() {
     focusNode(nodeId);
     // Wait for a collapsed group to reveal the card before transferring keyboard focus.
     window.requestAnimationFrame(() => {
-      const headings = canvasRef.current?.querySelectorAll<HTMLButtonElement>("[data-node-heading]");
+      const headings = canvasRef.current?.parentElement?.querySelectorAll<HTMLButtonElement>("[data-node-heading]");
       Array.from(headings ?? []).find(heading => heading.dataset.testid === `node-heading-${nodeId}`)
         ?.focus({ preventScroll: true });
     });
@@ -4099,11 +4099,7 @@ export default function NodeGraphEditor() {
             Space + drag ou botao do meio = pan.
           </p>
           {!fixedRound && <p className="select-none px-1 text-[10px] text-[#45475a]">Del = remover nó</p>}
-          {readIssue ? (
-            <p role="alert" data-testid="nodegraph-read-issue" className="mt-1 px-1 text-xs text-[#f9e2af]">
-              {readIssue} Os dados originais foram preservados. Restaure uma revisão íntegra para editar.
-            </p>
-          ) : selectedEntity?.components.logic?.graph_ref && referencePending ? (
+          {!readIssue && selectedEntity?.components.logic?.graph_ref && referencePending ? (
             <p className="mt-1 px-1 text-[9px] leading-snug text-[#f9e2af]">
               Não foi possível abrir {selectedEntity.components.logic.graph_ref}.
             </p>
@@ -4113,6 +4109,11 @@ export default function NodeGraphEditor() {
 
       {/* ── Canvas ── */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {readIssue && (
+          <p role="alert" data-testid="nodegraph-read-issue" className="break-words px-2 py-1 text-xs text-[#f9e2af]">
+            {readIssue} Somente leitura. Os dados originais foram preservados. Restaure uma revisão íntegra para editar.
+          </p>
+        )}
       <div
         data-testid="nodegraph-canvas-shell"
         data-zoom={view.zoom.toFixed(3)}
