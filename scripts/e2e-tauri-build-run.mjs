@@ -21561,6 +21561,8 @@ async function runCodeInstanceScope(sessionId, projectDir, appPath) {
     await waitValue(after);
   };
   const openInstanceCode = async (entityId) => {
+    // Guided mode opens Blocks. The Nodes rail stays mounted for history but is hidden.
+    if (await read("block-entity-switch", "tagName")) await click("logic-view-nodes");
     const listItem = `nodegraph-object-${entityId}`;
     const entry = await waitFor(async () => {
       if (await read(listItem, "tagName")) return "list";
@@ -21596,6 +21598,10 @@ async function runCodeInstanceScope(sessionId, projectDir, appPath) {
         components: { logic: { graph_ref: graphRef } },
       });
     }
+    scene.entities.push({
+      entity_id: "block_actor", display_name: "Viajante", transform: { x: 32, y: 48 },
+      components: {},
+    });
     await mkdir(path.dirname(graphPath), { recursive: true });
     await writeFile(graphPath, JSON.stringify({
       version: 1,
@@ -21641,6 +21647,45 @@ async function runCodeInstanceScope(sessionId, projectDir, appPath) {
         && Number(shared.nodes.find(({ id }) => id === "set")?.params.value) === 19;
     }, 20000, "As duas instâncias não foram persistidas com seus valores independentes.", 250);
     addReportStep(report, "instance_edit_keeps_other_use", "passed", { shared: 19, detached: 31 });
+
+    await click("logic-view-blocks");
+    await select("block-entity-switch", "block_actor");
+    await waitFor(async () => await read("block-create", "disabled") === false,
+      10000, "A criação de regras da instância vazia não ficou disponível.", 150);
+    await capture("blocos-antes");
+    await click("block-create");
+    await click("block-pick-input_held");
+    await click("block-insert-1");
+    await click("block-pick-sprite_move");
+    await click("block-insert-2");
+    const field = await waitFor(() => executeScript(sessionId, `
+      return document.querySelector('[data-blocks] input[data-testid^="block-edit-"][data-testid$="-dx"]')?.dataset.testid;
+    `), 10000, "O deslocamento não apareceu em Blocos.", 100);
+    const moveId = field.slice("block-edit-".length, -3);
+    await setInputByTestIdNative(sessionId, field, "3");
+    await clickTopBarMenuAction(sessionId, "Salvar");
+    await waitFor(async () => {
+      const saved = JSON.parse(await readFile(scenePath, "utf8"));
+      const raw = saved.entities.find(e => e.entity_id === "block_actor")?.components.logic?.graph;
+      if (!raw) return false;
+      const {nodes,edges} = JSON.parse(raw);
+      const tick = nodes.find(n => n.type === "event_update");
+      const input = nodes.find(n => n.type === "input_held" && n.params.button === "BUTTON_RIGHT");
+      const move = nodes.find(n => n.id === moveId && n.type === "sprite_move");
+      return nodes.length === 3 && edges.length === 2 && tick && input && move
+        && move.params.dx === 3 && move.params.target === "block_actor"
+        && edges.some(e => e.fromNode === tick.id && e.toNode === input.id)
+        && edges.some(e => e.fromNode === input.id && e.toNode === move.id);
+    }, 15000, "Regra de movimento em Blocos não persistiu de forma íntegra.", 200);
+    await setSessionWindowRect(sessionId, 1280, 800);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    await capture("blocos-1280");
+    await click("logic-view-both");
+    await setSessionWindowRect(sessionId, 1920, 1080);
+    await waitFor(async () => await read("node-param-" + moveId + "-dx", "value") === "3"
+      && await read(field, "value") === "3", 10000, "Valores diferentes em Blocos e Nós.", 150);
+    await capture("blocos-e-nos");
+    addReportStep(report, "blocks_native_authoring", "passed", { moveId, dx: 3 });
     report.status = "passed";
   } catch (error) {
     report.status = "failed";

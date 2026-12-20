@@ -2127,7 +2127,7 @@ function RuleItemEditor({
     const current = String(node.params.sfx ?? "");
     return (
       <select
-        data-testid={`rule-edit-${node.id}-sfx`}
+        data-testid={`${platform ? "block" : "rule"}-edit-${node.id}-sfx`}
         aria-label={`Som tocado por ${node.label}`}
         value={current}
         onClick={stop}
@@ -2150,7 +2150,7 @@ function RuleItemEditor({
         key === "button" ? (
           <select
             key={key}
-            data-testid={`rule-edit-${node.id}-${key}`}
+            data-testid={`${platform ? "block" : "rule"}-edit-${node.id}-${key}`}
             aria-label={`Botao de ${node.label}`}
             value={String(node.params[key])}
             onClick={stop}
@@ -2175,7 +2175,7 @@ function RuleItemEditor({
           <label key={key} className="inline-flex items-center gap-0.5 text-[10px] text-[#a6adc8]">
             {getNodeParamDisplayName(key)}
             <IntegerParamInput
-              testId={`rule-edit-${node.id}-${key}`}
+              testId={`${platform ? "block" : "rule"}-edit-${node.id}-${key}`}
               value={node.params[key] ?? 0}
               min={integerParamBounds(node, key).min}
               max={integerParamBounds(node, key).max}
@@ -4021,6 +4021,8 @@ export default function NodeGraphEditor() {
     <div className="flex h-full w-full flex-col overflow-hidden 2xl:flex-row">
       {showBlocks && <div data-blocks className="min-h-0 min-w-0 flex-1">
         <BlockRules key={selectionKey} fps={projectFps} graph={graph} selected={selectedId}
+          choose={setSelectedEntityId}
+          objects={(activeScene?.entities ?? []).map(e => ({id:e.entity_id, label:getEntityDisplayName(e)}))}
           entity={selectedEntity?.entity_id ?? ""} name={selectedEntity ? getEntityDisplayName(selectedEntity) : "Escolha um objeto na cena"}
           lock={selectedEntity?.components.logic?.graph_ref ?
             describeGraphScope(resolveGraphScope(activeSceneSource,activeScene,selectedEntity.entity_id,!referencePending)) + " · confira o alcance em Nós" :

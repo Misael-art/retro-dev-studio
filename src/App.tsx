@@ -6817,7 +6817,7 @@ function GuidedStepBar({
     if (reviewed) {if(activeWorkspace==="scene") onTest(); else back();return;}
     if (activeWorkspace!=="logic" || view!=="blocks") {openRules();return;}
     if (!right) {useCodeFocusStore.getState().setLogicView("nodes");return;}
-    const input = document.querySelector<HTMLInputElement>(`[data-blocks] [data-testid="rule-edit-${CSS.escape(right.id)}-dx"]`);
+    const input = document.querySelector<HTMLInputElement>(`[data-blocks] [data-testid="block-edit-${CSS.escape(right.id)}-dx"]`);
     if (!input) {
       useCodeFocusStore.getState().setGraphNode(key,right.id);
       return;

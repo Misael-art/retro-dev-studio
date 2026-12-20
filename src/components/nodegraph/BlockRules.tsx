@@ -6,6 +6,8 @@ import type { GraphNode, NodeGraph, NodeType } from "../../core/nodegraph/nodeTy
 type Props = {
   graph: NodeGraph;
   entity: string;
+  objects: { id: string; label: string }[];
+  choose: (id: string) => void;
   fps: number;
   name: string;
   selected: string | null;
@@ -21,7 +23,7 @@ type Props = {
 
 const button = "rounded-md border border-[#45475a] bg-[#181825] px-2 py-1 hover:border-[#89b4fa] disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#89b4fa]";
 
-export default function BlockRules({graph, entity, fps, name, selected, lock, blocked, commit, select, reveal, fields, history, preview}: Props) {
+export default function BlockRules({graph, entity, objects, choose, fps, name, selected, lock, blocked, commit, select, reveal, fields, history, preview}: Props) {
   const [query, search] = useState("");
   const [pending, pick] = useState<BlockKind | null>(null);
   const items = useMemo(() => summarizeRules(graph).map(rule => ({rule, ...inspectRule(graph,rule)})), [graph]);
@@ -43,8 +45,9 @@ export default function BlockRules({graph, entity, fps, name, selected, lock, bl
       const next = editChain(graph,current.rule,{insert:pending,at,target:entity});
       apply(next,next.nodes[next.nodes.length-1].id);
     };
-    return <button className="my-1 w-full rounded-md border border-dashed border-[#89b4fa] bg-[#89b4fa]/10 py-2 text-[#89b4fa] hover:bg-[#89b4fa]/20"
-      onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();insert();}} onClick={insert}>
+    return <button data-testid={`block-insert-${at}`} className="my-1 w-full rounded-md border border-dashed border-[#89b4fa] bg-[#89b4fa]/10 py-2 text-[#89b4fa] hover:bg-[#89b4fa]/20"
+      onDragOver={e=>{if(e.dataTransfer.types.includes("application/x-rds-block")) e.preventDefault();}}
+      onDrop={e=>{e.preventDefault();if(e.dataTransfer.getData("application/x-rds-block")===pending) insert();}} onClick={insert}>
       Inserir aqui · {choices[pending]}</button>;
   }
   function step(node: GraphNode,index:number) {
@@ -74,7 +77,7 @@ export default function BlockRules({graph, entity, fps, name, selected, lock, bl
         {action && <><span>px/quadro</span>
           <button className={button} disabled={index===boundary} aria-label="Mover antes" onClick={()=>move(index-1)}>↑</button>
           <button className={button} disabled={index===steps.length-1} aria-label="Mover depois" onClick={()=>move(index+1)}>↓</button></>}
-        <button data-reveal-node={node.id} className={button} onClick={()=>reveal(node.id)}>Ver em Nós</button>
+        <button data-reveal-node={node.id} data-testid={`block-reveal-${node.id}`} className={button} onClick={()=>reveal(node.id)}>Ver em Nós</button>
         <button className={button} aria-label={`Remover ${node.label}`} onClick={()=>apply(editChain(graph,current.rule,{remove:node.id}),current.rule.id)}>×</button>
       </div>
     </div>;
@@ -82,8 +85,15 @@ export default function BlockRules({graph, entity, fps, name, selected, lock, bl
   return <section aria-label="Blocos experimentais" className="h-full min-w-0 flex-1 overflow-auto bg-[#11111b] p-3 text-xs text-[#cdd6f4]"
     onKeyDown={e=>{if(e.key==="Escape" && pending) {e.stopPropagation();pick(null);}}}>
     <div className="flex flex-wrap items-center gap-2">
-      <strong>{name}</strong>
-      <button className={button} disabled={!!insertLock} title={insertLock ?? ""} onClick={()=>{
+      <label className="flex min-w-0 max-w-full items-center gap-2">
+        Objeto
+        <select data-testid="block-entity-switch" value={entity} className={button+" max-w-64 truncate font-semibold"}
+          onChange={event => choose(event.target.value)}>
+          {!entity && <option disabled value="">Escolha um objeto</option>}
+          {objects.map(o=><option key={o.id} value={o.id}>{o.label} · {o.id}</option>)}
+        </select>
+      </label>
+      <button data-testid="block-create" className={button} disabled={!!insertLock} title={insertLock ?? ""} onClick={()=>{
         const next=addRule(graph);
         search("");
         apply(next,next.nodes[next.nodes.length-1].id);
@@ -102,7 +112,13 @@ export default function BlockRules({graph, entity, fps, name, selected, lock, bl
           </button>)}
       </nav>
       <div className="min-w-0 flex-[4_1_360px]">
-        {!current ? <p>Crie uma regra para começar.</p> : reason ? <>
+        {!current ? <div className="rounded-xl border border-dashed border-[#45475a] p-5">
+          <h3 className="mb-2 text-base font-semibold">{name}</h3>
+          {insertLock ? <p>Escolha um objeto editável para criar regras.</p> : <>
+            <p>Crie uma regra para executar ações a cada quadro.</p>
+            <p className="mt-2 text-[var(--rds-text-secondary)]">Para andar, escolha Mantém e depois Mover. Use Inserir aqui ou arraste cada bloco para o encaixe.</p>
+          </>}
+        </div> : reason ? <>
           <p className="mb-2">{reason}</p>
           {steps.map(n=><button className={button} key={n.id} onClick={()=>reveal(n.id)}>{n.label} · Ver em Nós</button>)}
           {current.rule.elseBranches.map(b=><p key={b.conditionNodeId}>Senão ({b.condition}) → {b.actions.map(a=>a.text).join(" → ")}</p>)}
@@ -110,8 +126,8 @@ export default function BlockRules({graph, entity, fps, name, selected, lock, bl
           <div className="mb-3 flex flex-wrap gap-1">
             {(Object.keys(choices) as BlockKind[]).map(kind=>{
               const issue=blocked(kind);
-              return <button key={kind} className={button+" aria-pressed:border-[#89b4fa]"} disabled={!!issue} title={issue ?? "Arraste ou escolha o encaixe"}
-                draggable={!issue} aria-pressed={pending===kind} onDragStart={e=>{e.dataTransfer.setData("text/plain",kind);pick(kind);}}
+              return <button key={kind} data-testid={`block-pick-${kind}`} className={button+" aria-pressed:border-[#89b4fa]"} disabled={!!issue} title={issue ?? "Arraste ou escolha o encaixe"}
+                draggable={!issue} aria-pressed={pending===kind} onDragStart={e=>{e.dataTransfer.setData("application/x-rds-block",kind);pick(kind);}}
                 onDragEnd={()=>pick(null)} onClick={()=>pick(pending===kind?null:kind)}>+ {choices[kind]}</button>;
             })}
             {pending && <button className={button} onClick={()=>pick(null)}>Cancelar · Esc</button>}
