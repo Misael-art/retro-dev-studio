@@ -674,7 +674,13 @@ where
         return if output.ok {
             successful_build_result(PathBuf::from(&output.rom_path), log, None, None, None)
         } else {
-            failed_build_result(target.target, log, Some(project_dir))
+            let mut result = failed_build_result(target.target, log, Some(project_dir));
+            result.diagnostics = output
+                .diagnostics
+                .into_iter()
+                .chain(result.diagnostics)
+                .collect();
+            result
         };
     }
 

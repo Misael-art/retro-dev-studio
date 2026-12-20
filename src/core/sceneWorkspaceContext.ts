@@ -3,6 +3,9 @@ import { hasCanonicalTilemapCells } from "./assetVisualState";
 import { resolveImportedEntityContext } from "./importedEntityContext";
 import type { Entity, LegacySgdkIndex, Scene } from "./ipc/sceneService";
 
+export const FIRST_SPRITE_GUIDE =
+  "Desenhe e salve uma imagem em Pixels. Depois, abra Projeto e camadas → Sprite Inicial para usar a primeira imagem disponível.";
+
 export type WorkspaceEntityRole = "sprite" | "tilemap" | "camera" | "audio" | "object";
 export type SceneWorkspaceTone = "info" | "warn" | "success";
 
@@ -164,7 +167,7 @@ export function resolveSceneWorkspaceContext(options: {
         : `O overlay legado abriu a cena '${activeSceneLabel}', mas ainda nao ha alvo visual claro; o editor manteve o fluxo no workspace de cena para voce continuar sem console.`,
       detail: hasAuthoringContent
         ? "Hierarchy destaca a entidade principal, Inspector explica o estado visual atual e Asset Browser continua sendo o ponto de entrada para novas instancias."
-        : "Use Hierarchy > Sprite Inicial ou Tools > Asset Browser para criar o primeiro sprite ou tilemap antes do playtest.",
+        : FIRST_SPRITE_GUIDE,
       checkpoints: [
         "Host SGDK em overlay",
         `Entidades: ${entityCount}`,
@@ -210,7 +213,7 @@ export function resolveSceneWorkspaceContext(options: {
         ? "No seletor Cena, escolha uma imagem montada para editar. Use este banco para pintar com as peças; posições e combinações definidas no código do jogo ainda precisam de montagem."
         : hasAuthoringContent
         ? `Ponto de partida: ${focusCheckpoint.toLowerCase()}. Use o Asset Browser para ampliar a cena com o mesmo contrato de sprite/tilemap visto no Inspector e no viewport.`
-        : "Use Asset Browser para instanciar sprite ou tilemap, ou crie um Sprite Inicial pela Hierarchy para sair do estado vazio com contexto.",
+        : FIRST_SPRITE_GUIDE,
       checkpoints: [
         "Cena importada ativa",
         `Sprites: ${spriteCount}`,
@@ -243,7 +246,7 @@ export function resolveSceneWorkspaceContext(options: {
       : `A cena '${activeSceneLabel}' ainda esta vazia; o editor manteve as acoes principais por perto para voce comecar sem ruido tecnico.`,
     detail: hasAuthoringContent
       ? "Abra o Asset Browser quando precisar instanciar novos recursos, use a Hierarchy para trocar de cena e o Inspector para refinar a selecao atual."
-      : "Use Hierarchy > Sprite Inicial ou Tools > Asset Browser para adicionar o primeiro elemento editavel e seguir para o viewport.",
+      : FIRST_SPRITE_GUIDE,
     checkpoints: [
       `Entidades: ${entityCount}`,
       `Fundos: ${backgroundCount}`,

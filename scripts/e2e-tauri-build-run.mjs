@@ -13813,7 +13813,7 @@ async function runStudioAppearanceScenario(initialSessionId, appPath, timeoutMs,
     await waitFor(() => js("return document.querySelector('[role=alert]')?.textContent.includes('project.rds');"), 5000, "Arquivo inválido não apresentou orientação.", 100);
     await prepareWizardHome(sessionId);
     report.steps.push({step:"saved_file_cancel_and_invalid_selection",status:"passed",dialog_fixture:"only native file chooser result substituted"});
-    for (const target of ["megadrive", "snes"]) {
+    for (const target of ["megadrive", "snes", "sms"]) {
       await prepareBlankProjectWizard(sessionId, target);
       const blankName = `Wizard_Zero_${target}_${Date.now()}`;
       await setInputByTestIdNative(sessionId, "wizard-project-name", blankName);
@@ -13822,6 +13822,24 @@ async function runStudioAppearanceScenario(initialSessionId, appPath, timeoutMs,
       const blank = await waitFor(async () => {const state=await readAutomationState(sessionId);return state?.activeProjectName===blankName&&state.activeTarget===target?state:false;}, 45000, `Projeto vazio ${target} não abriu.`, 150);
       onProjectCreated(blank.activeProjectDir);
       report.steps.push({step:`blank_${target}_created_without_directory_picker`,status:"passed",project:blank.activeProjectDir});
+      const initial = await waitFor(async () => {
+        const state = await readAutomationState(sessionId);
+        return state?.activeScenePath && state.activeSceneEntityCount === 0 ? state : false;
+      }, 15000, `A cena vazia de ${target} não abriu.`, 150);
+      const sceneFile = path.join(blank.activeProjectDir, initial.activeScenePath);
+      const snapshot = JSON.parse(await readFile(sceneFile, "utf8"));
+      if (snapshot.entities?.length !== 0) fail(`A cena inicial de ${target} já contém entidades.`);
+      await clickTopBarMenuAction(sessionId, "Fechar");
+      await waitForProjectWizard(sessionId);
+      await openSavedProjectWizard(sessionId, blank.activeProjectDir);
+      await waitFor(async () => {
+        const state = await readAutomationState(sessionId);
+        return state?.activeProjectName === blankName && state.activeTarget === target
+          && state.activeScenePath === initial.activeScenePath && state.activeSceneEntityCount === 0;
+      }, 45000, `A cena vazia de ${target} não foi restaurada.`, 150);
+      const reopened = JSON.parse(await readFile(sceneFile, "utf8"));
+      if (JSON.stringify(snapshot) !== JSON.stringify(reopened)) fail(`A cena de ${target} mudou ao reabrir.`);
+      report.steps.push({step:`blank_${target}_reopened`,status:"passed",scene:initial.activeScenePath});
       await clickTopBarMenuAction(sessionId, "Fechar");
       await waitForProjectWizard(sessionId);
     }

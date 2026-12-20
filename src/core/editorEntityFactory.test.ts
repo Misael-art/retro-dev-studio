@@ -1,3 +1,5 @@
+import { deserializeNodeGraph } from "./nodegraph/nodeDefinitions";
+import { validateNodeGraph } from "./nodegraph/nodeEngine";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -51,6 +53,16 @@ describe("editorEntityFactory", () => {
     expect(entity.components.sprite?.frame_height).toBe(16);
     expect(entity.components.logic?.graph).toContain("\"target\":\"onboarding_player\"");
     expect(createStarterLogicGraph("player")).toContain("\"fromNode\":\"start\"");
+  });
+
+  it.each(["megadrive", "snes", "sms"] as const)("N01 seeds a compatible graph for %s", target => {
+    const entity = createSpriteEntityFromAsset({
+      assetPath: "assets/sprites/hero.png", target, existingEntityIds: ["hero"], includeStarterLogic: true,
+    });
+    const graph = deserializeNodeGraph(entity.components.logic?.graph);
+    expect(graph.nodes.filter(node => node.type === "sprite_move").map(node => node.params.target))
+      .toEqual(target === "sms" ? ["hero_2", "hero_2"] : ["hero_2"]);
+    expect(validateNodeGraph(graph, { target, selectedEntity: entity, sceneEntities: [entity] }).errors).toEqual([]);
   });
 
   it("preserves sprite animations and constrains frame size for the target", () => {

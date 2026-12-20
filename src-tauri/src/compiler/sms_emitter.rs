@@ -29,6 +29,7 @@ pub struct SmsBuildOutput {
     pub ok: bool,
     pub rom_path: String,
     pub log: Vec<(String, String)>,
+    pub diagnostics: Vec<crate::core::diagnostics::ActionableDiagnostic>,
 }
 
 struct SpriteRec {
@@ -77,16 +78,33 @@ pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
         }
     };
 
-    let issues = support_issues(&resolved);
+    let issues = super::platform_support::scene_support_issues("sms", &resolved);
     if !issues.is_empty() {
-        for issue in issues {
-            log.push(("error".into(), issue));
+        for issue in &issues {
+            log.push((
+                "error".into(),
+                format!(
+                    "[suporte] {}: cena '{}' entidade '{}' nó '{}' ({}) não suportado: {}.",
+                    issue.platform,
+                    resolved.scene_id,
+                    issue.entity_id,
+                    issue.node_id,
+                    issue.node_type,
+                    issue.reason
+                ),
+            ));
         }
         log.push((
             "error".into(),
             "Build recusado: lógica com nós que este emissor não traduz.".into(),
         ));
-        return failed(log);
+        return SmsBuildOutput {
+            diagnostics: issues
+                .iter()
+                .map(super::platform_support::issue_diagnostic)
+                .collect(),
+            ..failed(log)
+        };
     }
 
     let mut fatal = false;
@@ -214,6 +232,7 @@ pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
         ok: true,
         rom_path: plan.rom.to_string_lossy().to_string(),
         log,
+        diagnostics: Vec::new(),
     }
 }
 
@@ -468,6 +487,7 @@ fn failed(log: Vec<(String, String)>) -> SmsBuildOutput {
         ok: false,
         rom_path: String::new(),
         log,
+        diagnostics: Vec::new(),
     }
 }
 
@@ -487,18 +507,6 @@ fn error_source(errors: &[String]) -> String {
         text.push_str(&format!("#error \"{}\"\n", error.replace('"', "'")));
     }
     text
-}
-
-fn support_issues(scene: &Scene) -> Vec<String> {
-    crate::compiler::platform_support::scene_support_issues("sms", scene)
-        .into_iter()
-        .map(|issue| {
-            format!(
-                "[suporte] {}: entidade '{}' nó '{}' ({}) não suportado: {}.",
-                issue.platform, issue.entity_id, issue.node_id, issue.node_type, issue.reason
-            )
-        })
-        .collect()
 }
 
 fn md_plane(name: &str) -> bool {

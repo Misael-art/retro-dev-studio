@@ -113,8 +113,8 @@ export function importAreaForProfile(profileId: string): DiagnosticArea {
 
 export function buildAreaForTarget(target: string): DiagnosticArea {
   if (target === "snes") return "build_snes";
-  if (target === "sms") return "codegen";
-  return "build_sgdk";
+  if (target === "megadrive") return "build_sgdk";
+  return "codegen";
 }
 
 export function createFallbackDiagnostic(input: {

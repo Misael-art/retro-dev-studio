@@ -11,6 +11,7 @@
  *   (duplicacao, edicao manual, dependencias, referencias invalidas) antes de alterar.
  */
 import { NODE_DEFS, clonePorts } from "./nodeDefinitions";
+import { nodeTranslationReason } from "./nodeEngine";
 import { layoutNodeGraph } from "./nodeLayout";
 import type { BehaviorInstance, GraphNode, NodeEdge, NodeGraph, NodeType } from "./nodeTypes";
 
@@ -1016,6 +1017,18 @@ function instanceLabel(definition: BehaviorDefinition, params: BehaviorParams, c
   return `${definition.title} — ${who}`;
 }
 
+/** Check the actual expansion, including regenerated dependents. Unrelated imports remain editable. */
+function expansionErrors(graph: NodeGraph, ids: string[], context: BehaviorSceneContext): string[] {
+  const affected = new Set(graph.behaviors?.filter(instance => ids.includes(instance.id)).flatMap(instance => instance.nodeIds));
+  const errors = new Set<string>();
+  for (const node of graph.nodes) {
+    if (!affected.has(node.id)) continue;
+    const reason = nodeTranslationReason(context.platform, node.type);
+    if (reason) errors.add(`${node.label} · ${reason}`);
+  }
+  return [...errors];
+}
+
 /** Planeja aplicar um comportamento novo. Nada muda ate o chamador usar `plan.graph`. */
 export function planApplyBehavior(graph: NodeGraph, behaviorId: string, params: BehaviorParams, context: BehaviorSceneContext): BehaviorPlan {
   const definition = getBehaviorDefinition(behaviorId);
@@ -1037,6 +1050,8 @@ export function planApplyBehavior(graph: NodeGraph, behaviorId: string, params: 
   );
   const instanceId = nextInstanceId(graph, behaviorId, hint, context.instanceIds);
   const next = insertInstance(graph, definition, params, instanceId, instanceLabel(definition, params, context), new Map(), context);
+  const unsupported = expansionErrors(next, [instanceId], context);
+  if (unsupported.length) return { ok: false, errors: unsupported, conflicts, summary, graph: null, instanceId: null };
   return { ok: true, errors: [], conflicts, summary, graph: next, instanceId };
 }
 
@@ -1074,6 +1089,8 @@ export function planEditBehavior(graph: NodeGraph, instanceId: string, params: B
     if (depErrors.length) return { ok: false, errors: depErrors.map((error) => `${dep.label}: ${error}`), conflicts, summary: "", graph: null, instanceId };
     next = insertInstance(next, depDefinition, dep.params, dep.id, dep.label, positions, context);
   }
+  const unsupported = expansionErrors(next, [instanceId, ...deps.map(dep => dep.id)], context);
+  if (unsupported.length) return { ok: false, errors: unsupported, conflicts, summary: "", graph: null, instanceId };
   // Conexoes manuais cujas pontas continuam existindo sao preservadas.
   const alive = new Set(next.nodes.map((node) => node.id));
   for (const edge of manualEdges) if (alive.has(edge.fromNode) && alive.has(edge.toNode)) next = { ...next, edges: [...next.edges, edge] };

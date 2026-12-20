@@ -152,6 +152,21 @@ describe("behavior library", () => {
     expect(planApplyBehavior(moved.graph, "gated_passage", { movement: moved.id, blocker: "gate", state_variable: "score", threshold: -1 }, context).errors.join()).toContain("entre 0 e 32767");
   });
 
+  it("N01 checks the expanded counter before applying or editing it", () => {
+    const params = { name: "Pontos", scope: "shared", start: 1 };
+    const sms = { ...context, platform: "sms" };
+    const refused = planApplyBehavior(EMPTY, "counter", params, sms);
+    expect(refused.graph).toBeNull();
+    expect(refused.errors.join()).toContain("event_start");
+    expect(refused.errors.join()).toContain("var_set");
+    const original = apply(EMPTY, "counter", params);
+    const before = JSON.stringify(original.graph);
+    const edit = planEditBehavior(original.graph, original.id, { ...params, start: 2 }, sms);
+    expect(edit.ok).toBe(false);
+    expect(edit.graph).toBeNull();
+    expect(JSON.stringify(original.graph)).toBe(before);
+  });
+
   it("refuses the grounded jump on SNES but keeps movement without jump", () => {
     const snes = { ...context, platform: "snes" };
     expect(planApplyBehavior(EMPTY, "platform_movement", moveParams("fox"), snes).errors.join()).toContain("SNES");

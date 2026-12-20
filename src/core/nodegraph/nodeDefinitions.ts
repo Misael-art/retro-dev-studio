@@ -559,6 +559,61 @@ export const NODE_DEFS: Record<NodeType, Omit<GraphNode, "id" | "x" | "y">> = {
 };
 
 
+export function makeGraphNode(type: NodeType, x: number, y: number, id: string): GraphNode {
+  const def = NODE_DEFS[type];
+  return {
+    ...def,
+    id,
+    x,
+    y,
+    inputs: clonePorts(def.inputs),
+    outputs: clonePorts(def.outputs),
+    params: { ...def.params },
+  };
+}
+
+export function makeGraphEdge(
+  fromNode: GraphNode,
+  fromPort: string,
+  toNode: GraphNode,
+  toPort: string,
+  id: string
+): NodeEdge {
+  return {
+    id,
+    fromNode: fromNode.id,
+    fromPort,
+    toNode: toNode.id,
+    toPort,
+  };
+}
+
+export function templateParts() {
+  let nodes = 0;
+  let edges = 0;
+  return {
+    makeNode: (type: NodeType, x: number, y: number) => makeGraphNode(type, x, y, `model_node_${++nodes}`),
+    makeEdge: (from: GraphNode, output: string, to: GraphNode, input: string) =>
+      makeGraphEdge(from, output, to, input, `model_edge_${++edges}`),
+  };
+}
+
+export function buildDirectionalMovement(target: string): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
+  const nodes: GraphNode[] = [];
+  const edges: NodeEdge[] = [];
+  for (const [button, dx, y] of [["BUTTON_LEFT", -2, 80], ["BUTTON_RIGHT", 2, 360]] as const) {
+    const tick = makeNode("event_update", 40, y);
+    const input = makeNode("input_held", 360, y);
+    const move = makeNode("sprite_move", 680, y);
+    input.params = { ...input.params, button };
+    move.params = { ...move.params, target, dx, dy: 0 };
+    nodes.push(tick, input, move);
+    edges.push(makeEdge(tick, "exec", input, "exec"), makeEdge(input, "exec", move, "exec"));
+  }
+  return { nodes, edges };
+}
+
 export function clonePorts(ports: NodePort[]): NodePort[] {
   return ports.map((port) => ({ ...port }));
 }
@@ -640,7 +695,10 @@ export function deserializeNodeGraph(serialized?: string | null): NodeGraph {
 }
 
 /** A valid file can be empty after the last node is removed. Never seed a broken reference. */
-export function tryDeserializeNodeGraph(serialized?: string | null): NodeGraph | null {
+export function tryDeserializeNodeGraph(
+  serialized?: string | null,
+  reportLoss?: (detail: string) => void,
+): NodeGraph | null {
   if (!serialized) {
     return null;
   }
@@ -656,17 +714,36 @@ export function tryDeserializeNodeGraph(serialized?: string | null): NodeGraph |
       return null;
     }
 
-    const rawEdges = edges.filter(isNodeEdge);
+    // Older compiler graphs omitted the edge id and defaulted to the exec input.
+    const usedIds = new Set(edges.filter(isRecord).map(edge => edge.id));
+    const rawEdges = edges.map((edge, index) => {
+      if (!isRecord(edge)) return edge;
+      let id = edge.id;
+      if (id === undefined) {
+        id = `legacy_edge_${index}`;
+        while (usedIds.has(id)) id = `${id}_`;
+        usedIds.add(id);
+      }
+      return { toPort: "exec", ...edge, id };
+    }).filter(isNodeEdge);
+    if (rawEdges.length !== edges.length) reportLoss?.("Há ligações com dados incompletos.");
 
     const hydratedNodes = nodes
       .map((node, index) => hydrateGraphNode(node, index))
       .filter((node): node is GraphNode => node !== null);
 
+    if (hydratedNodes.length !== nodes.length) {
+      const invalid = nodes.find(node => !isRecord(node) || !isNodeType(node.type) || typeof node.id !== "string");
+      reportLoss?.(isRecord(invalid) ? `Nó desconhecido ou incompleto — ${invalid.id} (${invalid.type}).` : "Há um nó ilegível.");
+    }
     if (hydratedNodes.length === 0) {
       return nodes.length === 0 && edges.length === 0 ? cloneGraph(EMPTY_GRAPH) : null;
     }
 
     const nodeById = new Map(hydratedNodes.map((node) => [node.id, node]));
+    if (nodeById.size !== hydratedNodes.length || hydratedNodes.some(node => !node.id.trim())) {
+      reportLoss?.("Há nós sem identificador único.");
+    }
     for (const edge of rawEdges) {
       const source = nodeById.get(edge.fromNode);
       if ((source?.type === "input_pressed" || source?.type === "input_held" || source?.type === "input_command")
@@ -675,7 +752,11 @@ export function tryDeserializeNodeGraph(serialized?: string | null): NodeGraph |
         source.outputs.push({ id: edge.fromPort, label: edge.fromPort === "true" ? "Sim" : "Não", kind: "exec" });
       }
     }
-    const validEdges = rawEdges.filter((edge) => edgeConnectsValidPorts(edge, nodeById));
+    const validEdges = rawEdges.filter(edge => {
+      const valid = edgeConnectsValidPorts(edge, nodeById);
+      if (!valid) reportLoss?.(`Ligação inválida — ${edge.fromNode}.${edge.fromPort} → ${edge.toNode}.${edge.toPort}.`);
+      return valid;
+    });
     const groups = (Array.isArray(parsed.groups) ? parsed.groups : [])
       .filter(isNodeGraphGroup)
       .map((group) => ({ ...group, nodeIds: group.nodeIds.filter((id) => nodeById.has(id)) }))

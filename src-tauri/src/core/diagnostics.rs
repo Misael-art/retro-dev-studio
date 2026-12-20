@@ -119,8 +119,10 @@ impl ActionableDiagnostic {
 pub fn target_build_area(target: &str) -> DiagnosticArea {
     if target.eq_ignore_ascii_case("snes") {
         DiagnosticArea::BuildSnes
-    } else {
+    } else if target.eq_ignore_ascii_case("megadrive") {
         DiagnosticArea::BuildSgdk
+    } else {
+        DiagnosticArea::Codegen
     }
 }
 

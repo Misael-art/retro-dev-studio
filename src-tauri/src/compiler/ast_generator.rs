@@ -762,12 +762,12 @@ struct StoredNodeGraphNode {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct StoredNodeGraphEdge {
-    from_node: String,
-    from_port: String,
-    to_node: String,
+pub(super) struct StoredNodeGraphEdge {
+    pub(super) from_node: String,
+    pub(super) from_port: String,
+    pub(super) to_node: String,
     #[serde(default = "default_exec_port")]
-    to_port: String,
+    pub(super) to_port: String,
 }
 
 fn default_exec_port() -> String {
@@ -2460,7 +2460,24 @@ fn compile_logic_path(
                 next_node_id = next_exec_target(graph, &node.id, "exec");
             }
             None => {
-                next_node_id = next_exec_target(graph, &node.id, "exec");
+                // NoOp is explicit. An unresolved action must never fall through to its successor.
+                ops.push(source_mapped_logic_op(
+                    graph,
+                    node,
+                    LogicOp::SourceBridgeError {
+                        gap: format!(
+                            "Acao sem traducao ou alvo invalido: {}",
+                            sanitize_identifier(&node.node_type)
+                        ),
+                        source_file: format!(
+                            "{} / {}",
+                            sanitize_identifier(&graph.instance_id),
+                            sanitize_identifier(&node.id)
+                        ),
+                        source_line: 0,
+                    },
+                ));
+                break;
             }
         }
     }
@@ -4523,6 +4540,33 @@ mod tests {
     use serde_json::json;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn unresolved_action_does_not_fall_through_to_another_action() {
+        for kind in ["unknown_action", "load_scene", "sprite_move"] {
+            let graph: StoredNodeGraph = serde_json::from_value(serde_json::json!({
+                "nodes": [
+                    {"id":"tick","type":"event_update"},
+                    {"id":"bad","type":kind,"params":{"target":"missing"}},
+                    {"id":"after","type":"var_set","params":{"var_name":"hp","value":1}}
+                ],
+                "edges":[
+                    {"fromNode":"tick","fromPort":"exec","toNode":"bad"},
+                    {"fromNode":"bad","fromPort":"exec","toNode":"after"}
+                ]
+            }))
+            .unwrap();
+            let output = compile_logic_graph(&graph, "actor", &HashMap::new());
+            assert_eq!(output.scripts.len(), 1);
+            let ops = &output.scripts[0].ops;
+            assert_eq!(ops.len(), 1);
+            assert!(matches!(&ops[0], LogicOp::SourceMapped { node_id, .. } if node_id == "bad"));
+            assert!(matches!(
+                semantic_op(&ops[0]),
+                LogicOp::SourceBridgeError { .. }
+            ));
+        }
+    }
 
     fn semantic_op(op: &LogicOp) -> &LogicOp {
         match op {

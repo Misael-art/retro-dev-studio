@@ -978,6 +978,55 @@ describe("NodeGraphEditor", () => {
     expect(append?.disabled).toBe(true);
   });
 
+  it("N01 keeps the original graph when an imported action is unknown", async () => {
+    const scene = buildSceneWithGraph(GRAPH_FIXTURE);
+    const raw = JSON.stringify({ ...GRAPH_FIXTURE, nodes: [
+      ...GRAPH_FIXTURE.nodes, { id: "future_action", type: "action_from_future" },
+    ] });
+    scene.entities[0].components.logic!.graph = raw;
+    await act(async () => {
+      useEditorStore.setState({ activeScene: scene, activeSceneSource: scene });
+      await flush();
+    });
+    expect(container.querySelector("[data-testid='nodegraph-read-issue']")?.textContent).toContain("future_action");
+    const button = container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-append-template-player_controller']")!;
+    expect(button.disabled).toBe(true);
+    await act(async () => { button.click(); await new Promise(resolve => setTimeout(resolve, 680)); });
+    expect(useEditorStore.getState().activeScene?.entities[0].components.logic?.graph).toBe(raw);
+  });
+
+  it("N01 keeps imported rules visible and navigates to an unsupported node", async () => {
+    await act(async () => { useEditorStore.setState({ activeTarget: "sms" }); await flush(); });
+    const issue = container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-issue-entry_node']")!;
+    expect(issue.parentElement?.textContent).toContain("Master System");
+    expect(container.querySelector("[data-testid='node-translation-entry_node']")?.textContent).toContain("Ao iniciar");
+    await act(async () => { issue.click(); await flush(); });
+    expect(container.querySelector("[data-testid='node-card-entry_node']")?.getAttribute("data-selected")).toBe("true");
+    expect(container.querySelectorAll("[data-testid^='node-card-']")).toHaveLength(2);
+  });
+
+  it("N01 previews and saves a directional control for the selected SMS actor", async () => {
+    const scene = buildSceneWithGraph(EMPTY_GRAPH, [buildLogicEntity("hero", "Hero", EMPTY_GRAPH)]);
+    await act(async () => {
+      useEditorStore.setState({ activeScene: scene, activeSceneSource: scene, activeTarget: "sms" });
+      await flush();
+      await flush();
+    });
+    const button = container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-template-player_controller']")!;
+    expect(button.disabled).toBe(false);
+    expect(container.querySelectorAll("[data-testid='nodegraph-preview-player_controller'] li")).toHaveLength(6);
+    await act(async () => { button.click(); await flush(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 680)); });
+    const raw = useEditorStore.getState().activeScene?.entities[0].components.logic?.graph;
+    const saved = (typeof raw === "string" ? JSON.parse(raw) : raw) as NodeGraph;
+    expect(saved.nodes.map(n => n.type)).toEqual(["event_update", "input_held", "sprite_move", "event_update", "input_held", "sprite_move"]);
+    expect(saved.nodes.filter(n => n.type === "input_held").map(n => n.params.button)).toEqual(["BUTTON_LEFT", "BUTTON_RIGHT"]);
+    expect(saved.nodes.filter(n => n.type === "sprite_move").map(n => n.params)).toEqual([
+      { target: "hero", dx: -2, dy: 0 }, { target: "hero", dx: 2, dy: 0 },
+    ]);
+    expect(saved.edges).toHaveLength(4);
+  });
+
   it("UX10 moves the focused node using arrows and restores its coordinates in one undo", async () => {
     const search = container.querySelector<HTMLInputElement>('input[placeholder="Buscar nó..."]')!;
     expect(search.getAttribute("aria-label")).toBe("Buscar nó no catálogo");

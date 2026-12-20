@@ -1,14 +1,89 @@
 {
+  "conditional": {
+    "megadrive": [
+      "event_start", "event_update", "input_pressed", "input_held",
+      "input_command", "sprite_move", "set_velocity", "set_position",
+      "spawn_entity", "destroy_entity", "path_start", "path_stop",
+      "sprite_anim", "set_animation_state", "condition_overlap", "condition_on_ground",
+      "condition_crushed", "camera_follow", "camera_control", "authored_strike",
+      "palette_swap", "set_tile", "effect_parallax", "effect_raster",
+      "logic_and", "action_sound", "action_music", "scroll_tilemap",
+      "move_camera", "var_set", "var_get", "logic_math",
+      "condition_compare", "fsm_state", "fsm_transition", "flow_if",
+      "flow_while", "flow_for", "timeline_sequence", "hardware_budget_check",
+      "rom_addq_word", "rom_branch_compare_word", "rom_region_entry", "rom_input_bit_guard",
+      "rom_counter_add", "rom_copy_grid", "rom_counter_compare", "rom_state_write",
+      "rom_external_call", "rom_region_exit", "bridge_unconverted_source", "code_block",
+      "mugen_state_program", "event_vblank", "event_hblank", "event_dma_done"
+    ],
+    "snes": [
+      "event_start", "event_update", "input_pressed", "input_held",
+      "input_command", "sprite_move", "set_velocity", "set_position",
+      "spawn_entity", "destroy_entity", "sprite_anim", "set_animation_state",
+      "condition_overlap", "condition_on_ground", "camera_follow", "camera_control",
+      "set_tile", "effect_parallax", "effect_raster", "logic_and",
+      "action_sound", "action_music", "scroll_tilemap", "move_camera",
+      "var_set", "var_get", "logic_math", "condition_compare",
+      "fsm_state", "fsm_transition", "flow_if", "flow_while",
+      "flow_for", "timeline_sequence", "hardware_budget_check", "rom_region_entry",
+      "rom_input_bit_guard", "rom_counter_add", "rom_copy_grid", "rom_counter_compare",
+      "rom_state_write", "rom_external_call", "rom_region_exit", "bridge_unconverted_source",
+      "event_vblank", "event_hblank", "event_dma_done"
+    ],
+    "sms": [
+      "event_update", "input_pressed", "input_held", "sprite_move",
+      "set_velocity", "destroy_entity", "condition_overlap", "condition_on_ground",
+      "flow_if", "rom_region_entry", "rom_input_bit_guard", "rom_counter_add",
+      "rom_copy_grid", "rom_counter_compare", "rom_state_write", "rom_external_call",
+      "rom_region_exit", "bridge_unconverted_source", "event_vblank"
+    ]
+  },
   "nodes": {
     "megadrive": {
-      "camera_bounds": "o nó legado não tem execução. Desenhe os limites em Configurar câmera"
+      "load_scene": "a troca de cena ainda não é executada na ROM. O jogo permanece na cena de entrada",
+      "camera_bounds": "o nó legado não tem execução. Desenhe os limites em Configurar câmera",
+      "timer": "o temporizador avulso só tem prévia. Use uma sequência quando disponível"
     },
     "snes": {
+      "load_scene": "a troca de cena ainda não é executada na ROM. O jogo permanece na cena de entrada",
       "camera_bounds": "o nó legado não tem execução. Desenhe os limites em Configurar câmera",
       "condition_crushed": "o sinal de esmagamento por plataforma só existe na física do Mega Drive",
-      "authored_strike": "o teste de caixas por pose está disponível no Mega Drive"
+      "authored_strike": "o teste de caixas por pose está disponível no Mega Drive",
+      "timer": "o temporizador avulso só tem prévia. Use uma sequência quando disponível",
+      "rom_addq_word": "esta operação exige o perfil 68000 correspondente",
+      "rom_branch_compare_word": "esta operação exige o perfil 68000 correspondente",
+      "mugen_state_program": "este emissor ainda não executa programas de estados MUGEN",
+      "path_start": "este emissor ainda não inicia trajetos",
+      "path_stop": "este emissor ainda não interrompe trajetos",
+      "palette_swap": "este emissor ainda não troca paletas pelo grafo",
+      "code_block": "o emissor SNES ainda não incorpora código C livre ao cartucho"
     },
     "sms": {
+      "load_scene": "a troca de cena ainda não é executada na ROM. O jogo permanece na cena de entrada",
+      "event_start": "Ao iniciar depende de uma variável de controle para executar uma vez. Este emissor ainda não a gera",
+      "var_set": "este emissor ainda não grava variáveis do grafo",
+      "var_get": "este emissor ainda não lê variáveis do grafo",
+      "logic_math": "este emissor exige valores numéricos constantes",
+      "condition_compare": "este emissor ainda não compara valores do grafo",
+      "timeline_sequence": "este emissor ainda não executa sequências de eventos",
+      "set_position": "este emissor aceita deslocamento relativo, mas ainda não define a posição absoluta pelo grafo",
+      "sprite_anim": "este emissor ainda não inicia animações pelo grafo",
+      "set_animation_state": "este emissor ainda não troca estados de animação pelo grafo",
+      "input_command": "este emissor lê botões individuais e ainda não reconhece sequências de comandos",
+      "spawn_entity": "este emissor ainda não ativa instâncias em tempo de execução",
+      "timer": "o temporizador avulso só tem prévia. Use uma sequência quando disponível",
+      "fsm_state": "este emissor ainda não executa máquinas de estados",
+      "fsm_transition": "este emissor ainda não executa transições de estado",
+      "flow_for": "este emissor ainda não traduz repetições por contagem",
+      "flow_while": "este emissor ainda não traduz repetições condicionais",
+      "hardware_budget_check": "este emissor ainda não ramifica a lógica por orçamento de hardware",
+      "palette_swap": "este emissor ainda não troca paletas pelo grafo",
+      "path_start": "este emissor ainda não inicia trajetos",
+      "path_stop": "este emissor ainda não interrompe trajetos",
+      "camera_follow": "este emissor ainda não faz a câmera seguir um objeto",
+      "camera_control": "este emissor ainda não controla a câmera pelo grafo",
+      "move_camera": "este emissor ainda não move a câmera pelo grafo",
+      "logic_and": "este emissor ainda não combina duas condições em uma expressão",
       "action_sound": "este emissor ainda não traduz efeitos sonoros do grafo",
       "action_music": "este emissor ainda não traduz músicas do grafo",
       "event_dma_done": "este emissor não espera o fim de DMA",
@@ -20,7 +95,10 @@
       "scroll_tilemap": "o plano único deste emissor não aceita rolagem de A, B ou Window",
       "camera_bounds": "o nó legado não tem execução. Desenhe os limites em Configurar câmera",
       "condition_crushed": "este emissor não gera o sinal de esmagamento por plataforma",
-      "authored_strike": "o teste de caixas por pose está disponível no Mega Drive"
+      "authored_strike": "o teste de caixas por pose está disponível no Mega Drive",
+      "mugen_state_program": "este emissor ainda não executa programas de estados MUGEN",
+      "rom_addq_word": "esta operação exige o perfil 68000 correspondente",
+      "rom_branch_compare_word": "esta operação exige o perfil 68000 correspondente"
     }
   },
   "path": {

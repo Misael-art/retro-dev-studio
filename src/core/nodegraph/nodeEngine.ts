@@ -1,4 +1,4 @@
-import { nodes as translationRules } from "../../../data/nodegraph_authoring/platform_support.json";
+import { conditional, nodes as translationRules } from "../../../data/nodegraph_authoring/platform_support.json";
 import { studioVideoModes, type StudioVideoTarget } from "../studioVideoMode";
 /**
  * nodeEngine.ts — Contrato minimo executavel do Node Engine (Experimental).
@@ -34,6 +34,7 @@ import { getEntityDisplayName } from "../entityDisplay";
 export type NodeGraphValidationIssue = {
   severity: "error" | "warning";
   code:
+    | "ambiguous_exec"
     | "broken_node_ref"
     | "broken_port_ref"
     | "port_kind_mismatch"
@@ -72,7 +73,11 @@ export const PLATFORM_UNSUPPORTED_NODES: Record<string, Partial<Record<string, s
 export function nodeTranslationReason(target: string | null | undefined, type: string): string | null {
   if (!target) return null;
   const reason = PLATFORM_UNSUPPORTED_NODES[target]?.[type];
-  if (typeof reason !== "string") return null;
+  if (typeof reason !== "string") {
+    if (Object.prototype.hasOwnProperty.call(conditional, target)
+      && conditional[target as keyof typeof conditional].includes(type)) return null;
+    return `${target} · ${type} · não há tradução registrada para este nó nesta plataforma.`;
+  }
   return `${studioVideoModes[target as StudioVideoTarget]?.label ?? target} · ${type} · ${reason}.`;
 }
 
@@ -564,6 +569,15 @@ export function validateNodeGraph(
       validIncomingExecNodeIds.add(edge.toNode);
       const outgoingPorts =
         outgoingExecByNodePort.get(edge.fromNode) ?? new Set<string>();
+      if (outgoingPorts.has(edge.fromPort)) {
+        issues.push({
+          severity: "error",
+          code: "ambiguous_exec",
+          nodeId: fromNode.id,
+          edgeId: edge.id,
+          message: `A saída ${fromNode.id}.${edge.fromPort} tem mais de um destino. Encadeie as ações ou use eventos separados.`,
+        });
+      }
       outgoingPorts.add(edge.fromPort);
       outgoingExecByNodePort.set(edge.fromNode, outgoingPorts);
     }

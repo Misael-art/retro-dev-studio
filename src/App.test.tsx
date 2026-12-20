@@ -2220,6 +2220,31 @@ describe("App build flow", () => {
     expect(mocks.emulatorLoadRom).not.toHaveBeenCalled();
   });
 
+  it("N01 never runs an earlier ROM when a graph action blocks the current build", async () => {
+    const previous = { path: "previous.md", sha256: "a".repeat(64), nativeCodeRevision: null };
+    await act(async () => {
+      useEditorStore.setState({
+        lastBuildArtifact: previous,
+        lastBuildSceneRevision: useEditorStore.getState().sceneRevision,
+      });
+      await flush();
+    });
+    mocks.buildProject.mockResolvedValueOnce({
+      ok: false, rom_path: previous.path,
+      log: [{ level: "error", message: "Entidade hero · nó door · load_scene sem tradução" }],
+    });
+    await act(async () => {
+      findBuildRunButton(container).click();
+      await flush();
+      await flush();
+    });
+    expect(mocks.buildProject).toHaveBeenCalled();
+    expect(mocks.emulatorLoadRom).not.toHaveBeenCalled();
+    expect(useEditorStore.getState().lastBuildArtifact).toBeNull();
+    expect(useEditorStore.getState().lastBuildSceneRevision).toBeNull();
+    expect(useEditorStore.getState().lastRuntimeLink).toBeNull();
+  });
+
   it("logs an actionable diagnostic instead of a generic build failure", async () => {
     mocks.buildProject.mockImplementationOnce(
       async (_projectDir: string, onLog: (line: { level: string; message: string }) => void) => {

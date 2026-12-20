@@ -60,7 +60,7 @@ import {
   type NodeGraph,
   type NodeType,
 } from "../../core/nodegraph/nodeTypes";
-import { NODE_DEFS, clonePorts, deserializeNodeGraph, tryDeserializeNodeGraph } from "../../core/nodegraph/nodeDefinitions";
+import { NODE_DEFS, clonePorts, templateParts, makeGraphNode, makeGraphEdge, buildDirectionalMovement, deserializeNodeGraph, tryDeserializeNodeGraph } from "../../core/nodegraph/nodeDefinitions";
 import {
   INPUT_MODE_HELP,
   MEGADRIVE_INPUT_BUTTONS,
@@ -652,32 +652,11 @@ function newNodeId() { return `node_${++_nodeCounter}`; }
 function newEdgeId() { return `edge_${++_edgeCounter}`; }
 
 function makeNode(type: NodeType, x: number, y: number, id = newNodeId()): GraphNode {
-  const def = NODE_DEFS[type];
-  return {
-    ...def,
-    id,
-    x,
-    y,
-    inputs: clonePorts(def.inputs),
-    outputs: clonePorts(def.outputs),
-    params: { ...def.params },
-  };
+  return makeGraphNode(type, x, y, id);
 }
 
-function makeEdge(
-  fromNode: GraphNode,
-  fromPort: string,
-  toNode: GraphNode,
-  toPort: string,
-  id = newEdgeId()
-): NodeEdge {
-  return {
-    id,
-    fromNode: fromNode.id,
-    fromPort,
-    toNode: toNode.id,
-    toPort,
-  };
+function makeEdge(from: GraphNode, output: string, to: GraphNode, input: string, id = newEdgeId()): NodeEdge {
+  return makeGraphEdge(from, output, to, input, id);
 }
 
 export function buildCommandTransitionGraph(
@@ -883,16 +862,6 @@ function resolveQuickActionSecondaryTarget(
 
 // A prévia não consome IDs do editor. Ao anexar, appendQuickActionGraph
 // remapeia todos os IDs para o grafo de destino, inclusive em usos repetidos.
-function templateParts() {
-  let nodes = 0;
-  let edges = 0;
-  return {
-    makeNode: (type: NodeType, x: number, y: number) => makeNode(type, x, y, `model_node_${++nodes}`),
-    makeEdge: (from: GraphNode, output: string, to: GraphNode, input: string) =>
-      makeEdge(from, output, to, input, `model_edge_${++edges}`),
-  };
-}
-
 function buildMiniPlatformerQuickActionGraph(
   context: QuickActionContext,
 ): NodeGraph {
@@ -998,6 +967,8 @@ function buildMiniPlatformerQuickActionGraph(
   };
 }
 
+// Offer an explicit movement-only model when the target cannot play authored clips.
+// Never rewrite an existing graph when switching targets.
 function buildPlayerControllerQuickActionGraph(
   context: QuickActionContext,
 ): NodeGraph {
@@ -1500,6 +1471,7 @@ interface NodeCardProps {
   portChecks: Map<string, ReturnType<typeof checkConnection>> | null;
   title: string;
   fixedRound?: boolean;
+  translationIssue?: string | null;
   onActivate: () => void;
   onNudge: (dx: number, dy: number) => void;
   usedOutputs: ReadonlySet<string>;
@@ -1564,7 +1536,7 @@ function NodeCard({
   onToggleDetails,
   onMeasure,
   sfx,
-  behaviorOrigin, fixedRound,
+  behaviorOrigin, fixedRound, translationIssue,
 }: NodeCardProps) {
   const catalog = getNodeCatalogEntry(node.type);
   const category = getNodeCategory(node.type);
@@ -1803,6 +1775,8 @@ function NodeCard({
         )}
       </div>
 
+      {translationIssue && <p data-testid={`node-translation-${node.id}`} title={translationIssue}
+        className="px-2 pb-1 text-[10px] text-[#f9e2af]">{translationIssue}</p>}
       {behaviorOrigin ? (
         <p
           data-testid={`node-behavior-origin-${node.id}`}
@@ -2452,6 +2426,7 @@ export default function NodeGraphEditor() {
   const referenceKey = selectedEntity?.components.logic?.graph_ref
     ? JSON.stringify([activeProjectDir, activeScene?.scene_id, selectedEntity.entity_id, selectedEntity.components.logic.graph_ref])
     : null;
+  const [readIssue, setReadIssue] = useState<string | null>(null);
   const [loadedReference, setLoadedReference] = useState<string | null>(null);
   const [graph, setGraphState] = useState<NodeGraph>(() => cloneGraph(EMPTY_GRAPH));
   const currentGraphRef = useRef(graph);
@@ -2465,7 +2440,7 @@ export default function NodeGraphEditor() {
    */
   const setGraph = useCallback(
     (updater: NodeGraph | ((current: NodeGraph) => NodeGraph), label = "Editar grafo", coalesceKey?: string) => {
-      if (fixedRound) return false;
+      if (fixedRound || readIssue) return false;
       const previous = currentGraphRef.current;
       const next = typeof updater === "function" ? updater(previous) : updater;
       if (next === previous) return false;
@@ -2484,15 +2459,15 @@ export default function NodeGraphEditor() {
       setGraphState(next);
       return true;
     },
-    [fixedRound, logMessage]
+    [fixedRound, logMessage, readIssue]
   );
   /** Alteracao transitoria (arrasto em andamento): o passo de historico e gravado no fim. */
   const setGraphTransient = useCallback((updater: (current: NodeGraph) => NodeGraph) => {
-    if (fixedRound) return;
+    if (fixedRound || readIssue) return;
     const next = updater(currentGraphRef.current);
     currentGraphRef.current = next;
     setGraphState(next);
-  }, [fixedRound]);
+  }, [fixedRound, readIssue]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectionKey = logicSelectionKey(activeProjectDir, activeScenePath, selectedEntityId);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -2579,10 +2554,17 @@ export default function NodeGraphEditor() {
     if (hydratedEntityIdRef.current !== null && hydratedEntityIdRef.current !== entityId) {
       pendingCommitRef.current?.();
     }
+    let readError: string | null = null;
+    const readGraph = (raw?: string) => {
+      const parsed = tryDeserializeNodeGraph(raw, detail => { readError ??= detail; });
+      if (raw?.trim() && !parsed) readError ??= "O grafo está ilegível.";
+      return parsed;
+    };
     const resetFromGraph = (parsed: NodeGraph | null) => {
       if (cancelled) {
         return;
       }
+      setReadIssue(readError);
       setLoadedReference(parsed ? referenceKey : null);
       const nextGraph = parsed ?? cloneGraph(EMPTY_GRAPH);
       // A scene change (e.g. another panel's autosave) re-runs this hydration, possibly
@@ -2639,7 +2621,7 @@ export default function NodeGraphEditor() {
       lastPersistedGraphRef.current = serializeNodeGraph(nextGraph);
     };
     const entityGraph = selectedEntity?.components.logic?.graph;
-    const parsedGraph = tryDeserializeNodeGraph(entityGraph);
+    const parsedGraph = readGraph(entityGraph);
     if (parsedGraph || !selectedEntity?.components.logic?.graph_ref) {
       resetFromGraph(parsedGraph);
       return () => {
@@ -2663,7 +2645,7 @@ export default function NodeGraphEditor() {
         const resolvedEntity = resolvedScene?.entities.find(
           (entity) => entity.entity_id === selectedEntity.entity_id
         );
-        const hydrated = tryDeserializeNodeGraph(resolvedEntity?.components.logic?.graph);
+        const hydrated = readGraph(resolvedEntity?.components.logic?.graph);
         resetFromGraph(hydrated);
       } catch {
         resetFromGraph(parsedGraph);
@@ -2743,7 +2725,7 @@ export default function NodeGraphEditor() {
   }, []);
 
   useEffect(() => {
-    if (!selectedEntity || !activeProjectDir) {
+    if (!selectedEntity || !activeProjectDir || readIssue) {
       return;
     }
 
@@ -2805,7 +2787,7 @@ export default function NodeGraphEditor() {
         saveTimerRef.current = null;
       }
     };
-  }, [activeProjectDir, graph, selectedEntity, updateEntity]);
+  }, [activeProjectDir, graph, readIssue, selectedEntity, updateEntity]);
 
   // ── Coordenadas ────────────────────────────────────────────────────────────
   const clientToWorld = useCallback((clientX: number, clientY: number) => {
@@ -3178,7 +3160,23 @@ export default function NodeGraphEditor() {
   const orderedQuickActionTemplates = useMemo(() => {
     const role = importedSemantics?.entity_role?.trim();
     const pref = role ? QUICK_ACTION_PREF_BY_ENTITY_ROLE[role] : undefined;
-    const list = [...QUICK_ACTION_TEMPLATES];
+    const list = QUICK_ACTION_TEMPLATES.map(template => {
+      if (template.id !== "player_controller" || !nodeTranslationReason(activeTarget, "sprite_anim")) {
+        return template;
+      }
+      return {
+        ...template,
+        actionLabel: "Criar movimento horizontal",
+        title: "Movimento horizontal",
+        summary: "Mova o sprite com as setas esquerda e direita do controle 1.",
+        comments: [
+          "A cada quadro, leia as duas direções.",
+          "Enquanto a direção estiver pressionada, desloque o sprite dois pixels.",
+        ],
+        hardwareNote: "Requer um objeto com sprite. Este modelo não troca a animação.",
+        buildGraph: (context: QuickActionContext) => buildDirectionalMovement(resolveQuickActionPrimaryTarget(context, "player")),
+      };
+    });
     if (pref) {
       list.sort((a, b) => {
         if (a.id === pref) {
@@ -3191,7 +3189,7 @@ export default function NodeGraphEditor() {
       });
     }
     return list;
-  }, [importedSemantics?.entity_role]);
+  }, [activeTarget, importedSemantics?.entity_role]);
 
   const handleOpenSourcePath = useCallback(async (relativePath: string | null | undefined) => {
     if (!activeProjectDir) {
@@ -3256,22 +3254,20 @@ export default function NodeGraphEditor() {
 
   // ── Add node from palette ──────────────────────────────────────────────────
   const catalogId = useId();
-  const referencePending = referenceKey !== null && loadedReference !== referenceKey;
+  const referencePending = !!readIssue || (referenceKey !== null && loadedReference !== referenceKey);
   const composerBlock = fixedRound ? "O compilador usa a sequência de combate da receita SMS."
     : activeTarget !== "megadrive" ? "O Compositor de eventos está disponível no Mega Drive."
     : isRecoveredRegionGraph(graph) ? "O Compositor exige um comportamento autoral."
     : referencePending ? "Aguarde a abertura da referência importada." : null;
   const insertionBlock = useCallback((type: NodeType) => {
     if (fixedRound) return "A inserção de nós depende de geração de código para a receita SMS. Edite os parâmetros já ligados ao round.";
+    if (readIssue) return readIssue;
     if (referencePending) return "Abra a referência importada antes de adicionar nós.";
     return nodeTranslationReason(activeTarget, type) ?? (!selectedEntity ? "Selecione uma entidade para editar." : null);
-  }, [activeTarget, fixedRound, referencePending, selectedEntity]);
+  }, [activeTarget, fixedRound, readIssue, referencePending, selectedEntity]);
   const templateBlock = useCallback((nodes: GraphNode[]) => {
-    for (const node of nodes) {
-      const reason = insertionBlock(node.type);
-      if (reason) return reason;
-    }
-    return null;
+    const reasons = new Set(nodes.map(node => insertionBlock(node.type)).filter(Boolean));
+    return [...reasons].join(" ") || null;
   }, [insertionBlock]);
   const addNode = useCallback((type: NodeType) => {
     if (insertionBlock(type)) return;
@@ -3503,9 +3499,9 @@ export default function NodeGraphEditor() {
       validateNodeGraph(graph, {
         selectedEntity,
         sceneEntities: activeScene?.entities ?? [],
-        target: activeTarget,
+        target: fixedRound ? null : activeTarget,
       }),
-    [activeScene?.entities, activeTarget, graph, selectedEntity]
+    [activeScene?.entities, activeTarget, fixedRound, graph, selectedEntity]
   );
   const localRun = useMemo(
     () =>
@@ -3524,7 +3520,8 @@ export default function NodeGraphEditor() {
         : new Set<string>(),
     [localTrace, executionInspectorEnabled]
   );
-  const graphValidationPreview = [...graphValidation.errors, ...graphValidation.warnings].slice(0, 3);
+  const nodeIds = useMemo(() => new Set(graph.nodes.map(node => node.id)), [graph.nodes]);
+  const graphValidationPreview = [...graphValidation.errors, ...graphValidation.warnings];
   const miniMapNodes = useMemo(
     () => buildNodeMiniMap(graph, MINIMAP_WIDTH, MINIMAP_HEIGHT, MINIMAP_PADDING),
     [graph]
@@ -3563,6 +3560,7 @@ export default function NodeGraphEditor() {
 
   // ── Desfazer / refazer ──────────────────────────────────────────────────────
   const undoGraph = useCallback(() => {
+    if (readIssue) return;
     if (useEditorStore.getState().projectSourceKind === "sms_fighter") { useEditorStore.getState().undo(); return; }
     const result = undoGraphHistory(historyRef.current, currentGraphRef.current);
     if (!result) {
@@ -3575,8 +3573,9 @@ export default function NodeGraphEditor() {
     currentGraphRef.current = result.graph;
     setGraphState(result.graph);
     logMessage("info", `[NodeGraph] Desfeito: ${result.label}.`);
-  }, [logMessage]);
+  }, [logMessage, readIssue]);
   const redoGraph = useCallback(() => {
+    if (readIssue) return;
     if (useEditorStore.getState().projectSourceKind === "sms_fighter") { useEditorStore.getState().redo(); return; }
     const result = redoGraphHistory(historyRef.current, currentGraphRef.current);
     if (!result) {
@@ -3589,7 +3588,7 @@ export default function NodeGraphEditor() {
     currentGraphRef.current = result.graph;
     setGraphState(result.graph);
     logMessage("info", `[NodeGraph] Refeito: ${result.label}.`);
-  }, [logMessage]);
+  }, [logMessage, readIssue]);
   useEffect(() => registerGraphHistoryHandler({ undo: undoGraph, redo: redoGraph }), [redoGraph, undoGraph]);
 
   const organizeGraph = useCallback((scope: "all" | "selection") => {
@@ -3903,6 +3902,16 @@ export default function NodeGraphEditor() {
     setSelectedId(nodeId);
   }, [canvasSize.height, canvasSize.width, graph.groups, nodeSizeOf, setGraph]);
 
+  const revealIssue = (nodeId: string) => {
+    focusNode(nodeId);
+    // Wait for a collapsed group to reveal the card before transferring keyboard focus.
+    window.requestAnimationFrame(() => {
+      const headings = canvasRef.current?.querySelectorAll<HTMLButtonElement>("[data-node-heading]");
+      Array.from(headings ?? []).find(heading => heading.dataset.testid === `node-heading-${nodeId}`)
+        ?.focus({ preventScroll: true });
+    });
+  };
+
   const focusEntryNode = useCallback(() => {
     const firstEntryNode = graphSummary.entryNodeIds[0];
     if (!firstEntryNode) {
@@ -3960,7 +3969,7 @@ export default function NodeGraphEditor() {
   }, [focusNode, graphSummary.disconnectedNodeIds]);
 
   const addEntryNode = useCallback(() => {
-    if (graphSummary.entryNodeIds.length > 0) {
+    if (graphSummary.entryNodeIds.length > 0 || insertionBlock("event_start")) {
       return;
     }
 
@@ -3977,7 +3986,7 @@ export default function NodeGraphEditor() {
     }));
     setSelectedId(startNode.id);
     logMessage("info", "No de entrada adicionado para orientar o fluxo atual.");
-  }, [graph.nodes, graphSummary.entryNodeIds.length, logMessage, selectedNode]);
+  }, [graph.nodes, graphSummary.entryNodeIds.length, insertionBlock, logMessage, selectedNode]);
 
   const visibleRoles = new Set(graph.nodes.filter(node => !hiddenNodeIds.has(node.id)).map(graphRole));
   const searchLower = paletteSearch.trim().toLowerCase();
@@ -4076,7 +4085,7 @@ export default function NodeGraphEditor() {
         </div>
         <div className="mt-auto shrink-0 border-t border-[#313244] p-2">
           <p className="select-none px-1 text-[10px] text-[#45475a]">
-            {fixedRound ? "Parâmetros consumidos pelo SDCC. Os parâmetros de impacto e rolagem valem para todo o round." : selectedEntity ? "Salva automaticamente após 600 ms" : "Selecione uma entidade para editar"}
+            {readIssue ? "Somente leitura" : fixedRound ? "Parâmetros consumidos pelo SDCC. Os parâmetros de impacto e rolagem valem para todo o round." : selectedEntity ? "Salva automaticamente após 600 ms" : "Selecione uma entidade para editar"}
           </p>
           {selectedEntity?.components.logic?.graph_ref ? (
             <p className="mt-1 select-none px-1 text-[10px] text-[#45475a]">
@@ -4090,7 +4099,11 @@ export default function NodeGraphEditor() {
             Space + drag ou botao do meio = pan.
           </p>
           {!fixedRound && <p className="select-none px-1 text-[10px] text-[#45475a]">Del = remover nó</p>}
-          {selectedEntity?.components.logic?.graph_ref && referencePending ? (
+          {readIssue ? (
+            <p role="alert" data-testid="nodegraph-read-issue" className="mt-1 px-1 text-xs text-[#f9e2af]">
+              {readIssue} Os dados originais foram preservados. Restaure uma revisão íntegra para editar.
+            </p>
+          ) : selectedEntity?.components.logic?.graph_ref && referencePending ? (
             <p className="mt-1 px-1 text-[9px] leading-snug text-[#f9e2af]">
               Não foi possível abrir {selectedEntity.components.logic.graph_ref}.
             </p>
@@ -4468,13 +4481,21 @@ export default function NodeGraphEditor() {
                 <p className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#f9e2af]">
                   Validador do grafo
                 </p>
-                <ul className="mt-1 space-y-1">
-                  {graphValidationPreview.map((issue) => (
+                <ul className="mt-1 max-h-48 space-y-2 overflow-y-auto">
+                  {graphValidationPreview.map((issue, index) => (
                     <li
-                      key={`${issue.code}-${issue.edgeId ?? issue.nodeId ?? issue.message}`}
+                      key={`${issue.code}-${issue.edgeId ?? issue.nodeId ?? issue.message}-${index}`}
                       className={issue.severity === "error" ? "text-[#f38ba8]" : "text-[#f9e2af]"}
                     >
                       {issue.message}
+                      {issue.nodeId && nodeIds.has(issue.nodeId) && (
+                        <button type="button" className="ml-2 underline"
+                          data-testid={`nodegraph-issue-${issue.nodeId}`}
+                          aria-label={`Ir à regra ${issue.nodeId}`}
+                          onClick={() => { if (issue.nodeId) revealIssue(issue.nodeId); }}>
+                          Ir à regra
+                        </button>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -4487,7 +4508,7 @@ export default function NodeGraphEditor() {
               selectedEntityId={selectedEntity.entity_id}
               projectDir={activeProjectDir}
               onCommit={(next, label, message) => {
-                setGraph(next, label);
+                if (!setGraph(next, label)) return;
                 logMessage("info", `[Comportamentos] ${message}`);
               }}
               onShowInstance={showNodes}
@@ -4869,6 +4890,8 @@ export default function NodeGraphEditor() {
                 <button
                   type="button"
                   data-testid="nodegraph-add-entry"
+                  disabled={!!insertionBlock("event_start")}
+                  title={insertionBlock("event_start") ?? undefined}
                   onClick={addEntryNode}
                   className="rounded border border-[#fab387]/40 bg-[#fab387]/10 px-2 py-1 font-semibold text-[#fab387] transition-colors hover:bg-[#fab387]/20"
                 >
@@ -5157,6 +5180,7 @@ export default function NodeGraphEditor() {
                 return owner ? { label: owner.label, edited: owner.generated[node.id] !== undefined && owner.generated[node.id] !== nodeSignature(node) } : undefined;
               })()}
               fixedRound={fixedRound}
+              translationIssue={fixedRound ? null : nodeTranslationReason(activeTarget, node.type)}
               screenX={node.x * view.zoom + view.x}
               screenY={node.y * view.zoom + view.y}
               zoom={view.zoom}

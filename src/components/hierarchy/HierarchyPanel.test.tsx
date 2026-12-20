@@ -190,6 +190,14 @@ describe("HierarchyPanel", () => {
     expect(useEditorStore.getState().sceneRevision).toBe(42);
   });
 
+  it("N00 explains how to draw the first image without creating a broken actor", async () => {
+    mocks.listProjectAssets.mockResolvedValueOnce([]);
+    await act(async () => { findButton(container, "Sprite Inicial").click(); await flush(); });
+    expect(container.querySelector("[data-testid='hierarchy-starter-notice']")?.textContent).toContain("Pixels");
+    expect(useEditorStore.getState().activeScene?.entities).toHaveLength(0);
+    expect(mocks.persistActiveScene).not.toHaveBeenCalled();
+  });
+
   it("creates a starter sprite from the empty-scene CTA", async () => {
     expect(container.querySelector("[data-testid='hierarchy-scene-notice']")?.textContent).toContain(
       "Cena importada"

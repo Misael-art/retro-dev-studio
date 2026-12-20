@@ -1,3 +1,5 @@
+import { buildDirectionalMovement, makeGraphNode, makeGraphEdge } from "./nodegraph/nodeDefinitions";
+import { nodeTranslationReason } from "./nodegraph/nodeEngine";
 import type { AnimationDef, Entity, SpriteCommandBinding } from "./ipc/sceneService";
 import type { ProjectAssetEntry } from "./ipc/toolsService";
 import {
@@ -42,48 +44,17 @@ function ensureUniqueEntityId(baseId: string, existingEntityIds: Iterable<string
   return `${baseId}_${suffix}`;
 }
 
-export function createStarterLogicGraph(targetEntityId: string): string {
+export function createStarterLogicGraph(targetEntityId: string, target?: EditorTarget): string {
+  if (nodeTranslationReason(target, "event_start")) {
+    return JSON.stringify({ version: 1, ...buildDirectionalMovement(targetEntityId) });
+  }
+  const start = makeGraphNode("event_start", 40, 80, "start");
+  const move = makeGraphNode("sprite_move", 240, 80, "move");
+  move.params = { ...move.params, target: targetEntityId, dx: 1 };
   return JSON.stringify({
     version: 1,
-    nodes: [
-      {
-        id: "start",
-        type: "event_start",
-        label: "On Start",
-        x: 40,
-        y: 80,
-        inputs: [],
-        outputs: [{ id: "exec", label: "->", kind: "exec" }],
-        params: {},
-      },
-      {
-        id: "move",
-        type: "sprite_move",
-        label: "Move Sprite",
-        x: 240,
-        y: 80,
-        inputs: [
-          { id: "exec", label: "->", kind: "exec" },
-          { id: "dx", label: "dx", kind: "data", dataType: "int" },
-          { id: "dy", label: "dy", kind: "data", dataType: "int" },
-        ],
-        outputs: [{ id: "exec", label: "->", kind: "exec" }],
-        params: {
-          target: targetEntityId,
-          dx: 1,
-          dy: 0,
-        },
-      },
-    ],
-    edges: [
-      {
-        id: "edge_start_move",
-        fromNode: "start",
-        fromPort: "exec",
-        toNode: "move",
-        toPort: "exec",
-      },
-    ],
+    nodes: [start, move],
+    edges: [makeGraphEdge(start, "exec", move, "exec", "edge_start_move")],
   });
 }
 
@@ -152,7 +123,7 @@ export function createSpriteEntityFromAsset(options: {
       ...(includeStarterLogic
         ? {
             logic: {
-              graph: createStarterLogicGraph(entityId),
+              graph: createStarterLogicGraph(entityId, target),
               variables: {},
             },
           }

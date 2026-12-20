@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { conditional, nodes as refused } from "../../../data/nodegraph_authoring/platform_support.json";
 
 import { serializeNodeGraph, type GraphNode, type NodeGraph } from "./nodeTypes";
 import { NODE_DEFS, clonePorts, deserializeNodeGraph } from "./nodeDefinitions";
 import {
   LOCAL_TRACE_EVIDENCE_LABEL,
+  nodeTranslationReason,
   isRuntimeEvidence,
   resolveRuntimeEvidenceForGraph,
   runNodeGraphLocally,
@@ -348,6 +350,42 @@ describe("validateNodeGraph param and reference checks", () => {
   });
 });
 
+describe("Node translation before a cartridge build", () => {
+  it.each(["megadrive", "snes", "sms"])("blocks a missing transition before movement on %s", target => {
+    const graph: NodeGraph = {
+      nodes: [
+        { ...NODE_DEFS.event_update, id: "tick", x: 0, y: 0 },
+        { ...NODE_DEFS.load_scene, id: "door", x: 160, y: 0, params: { scene: "arena" } },
+        { ...NODE_DEFS.sprite_move, id: "walk", x: 320, y: 0 },
+      ],
+      edges: [
+        { id: "a", fromNode: "tick", fromPort: "exec", toNode: "door", toPort: "exec" },
+        { id: "b", fromNode: "door", fromPort: "exec", toNode: "walk", toPort: "exec" },
+      ],
+    };
+    const before = serializeNodeGraph(graph);
+    const run = runNodeGraphLocally(graph, { target });
+    expect(run.status).toBe("error");
+    expect(run.validation.errors).toContainEqual(expect.objectContaining({
+      code: "unsupported_on_platform", nodeId: "door", message: expect.stringContaining("load_scene"),
+    }));
+    expect(serializeNodeGraph(graph)).toBe(before);
+  });
+
+  it("distinguishes a simulated assignment from the SMS cartridge", () => {
+    const graph: NodeGraph = {
+      nodes: [eventStartNode("begin"), varSetNode("damage", "life", 88)],
+      edges: [{ id: "a", fromNode: "begin", fromPort: "exec", toNode: "damage", toPort: "exec" }],
+    };
+    expect(runNodeGraphLocally(graph).status).toBe("success");
+    const issues = (target: string) => validateNodeGraph(graph, { target }).errors
+      .filter(issue => issue.code === "unsupported_on_platform").map(issue => issue.nodeId);
+    expect(issues("sms")).toEqual(["begin", "damage"]);
+    expect(issues("megadrive")).toEqual([]);
+    expect(issues("snes")).toEqual([]);
+  });
+});
+
 describe("validateNodeGraph sound references", () => {
   const soundNode = (sfx: string) => ({
     ...NODE_DEFS.action_sound,
@@ -403,5 +441,19 @@ describe("validateNodeGraph sound references", () => {
     expect(codes(ground, "snes")).not.toContain("unsupported_on_platform");
     expect(codes(ground, "megadrive")).not.toContain("unsupported_on_platform");
     expect(codes(crushed, "snes")).toContain("unsupported_on_platform");
+  });
+});
+
+describe("N01 · contrato de tradução", () => {
+  it.each(["sms", "megadrive", "snes"] as const)("classifica cada definição uma vez em %s", target => {
+    expect([...conditional[target], ...Object.keys(refused[target])].sort()).toEqual(Object.keys(NODE_DEFS).sort());
+    for (const type of conditional[target]) expect(nodeTranslationReason(target, type)).toBeNull();
+    for (const type of Object.keys(refused[target])) expect(nodeTranslationReason(target, type)).toContain(type);
+    expect(nodeTranslationReason(target, "unknown_step")).toContain("tradução");
+    expect(nodeTranslationReason(target, "timer")).toContain("prévia");
+  });
+
+  it("exige contrato explícito para um novo console", () => {
+    expect(nodeTranslationReason("future", "event_update")).toContain("tradução");
   });
 });

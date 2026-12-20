@@ -150,6 +150,8 @@ export default function HierarchyPanel({
   } = useEditorStore();
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [newName, setNewName] = useState("Entity");
+  const [starterNotice, setStarterNotice] = useState("");
+  useEffect(() => setStarterNotice(""), [activeProjectDir, activeScene?.scene_id]);
   const [isAdding, setIsAdding] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isLoadingScenes, setIsLoadingScenes] = useState(false);
@@ -420,8 +422,11 @@ export default function HierarchyPanel({
 
     setIsAdding(true);
     try {
+      setStarterNotice("");
       const assetPath = await resolveDefaultSpriteAsset();
+      if (useEditorStore.getState().activeScene !== currentScene) return;
       if (!assetPath) {
+        setStarterNotice("O projeto ainda não tem imagens. Desenhe e salve uma imagem em Pixels e tente de novo.");
         logMessage("warn", "[Hierarchy] Nenhum asset de imagem encontrado em assets/ para instanciar na cena.");
         return;
       }
@@ -442,6 +447,7 @@ export default function HierarchyPanel({
         `Sprite '${getEntityDisplayName(entity)}' criado a partir de '${assetPath}'.`
       );
     } catch (error: unknown) {
+      setStarterNotice(`Não foi possível criar o sprite. ${describeError(error)}`);
       logMessage("error", `[Hierarchy] Falha ao criar sprite inicial: ${describeError(error)}`);
     } finally {
       setIsAdding(false);
@@ -1051,6 +1057,7 @@ export default function HierarchyPanel({
                       ? "Overlay SGDK aberto sem entidade visual. Crie um sprite inicial ou use o Asset Browser para ancorar a cena no editor."
                       : "Cena vazia. Crie um sprite inicial ou adicione uma entidade manualmente."}
                 </p>
+                {starterNotice && <p role="status" data-testid="hierarchy-starter-notice" className="text-xs text-[#f9e2af]">{starterNotice}</p>}
                 <div className="flex gap-2">
                   <button
                     type="button"

@@ -55,7 +55,7 @@ import { nativeAnimationNames, unavailableAnimationReason, occurrenceIds, occurr
 import { resolveImportedEntityContext } from "../../core/importedEntityContext";
 import { resolveProjectAssetPath } from "../../core/pathUtils";
 import { summarizeSceneAssetHealth } from "../../core/sceneAssetHealth";
-import { resolveSceneWorkspaceContext } from "../../core/sceneWorkspaceContext";
+import { FIRST_SPRITE_GUIDE, resolveSceneWorkspaceContext } from "../../core/sceneWorkspaceContext";
 import {
   buildTilemapAuthoringBrush,
   entityHasLogicWorkspace,
@@ -6390,9 +6390,7 @@ export default function ViewportPanel({
                     {sceneContext.isImportedProject ? "Cena importada sem alvo visual pronto" : "Cena vazia"}
                   </p>
                   <p className="mt-1">
-                    Use <span className="font-semibold">Hierarchy &gt; Sprite Inicial</span> ou{" "}
-                    <span className="font-semibold">Tools &gt; Asset Browser &gt; Instanciar</span>{" "}
-                    para comecar a montar a cena.
+                    {FIRST_SPRITE_GUIDE}
                   </p>
                 </div>
               )}

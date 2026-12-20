@@ -4,13 +4,14 @@
 //! plataforma nao sabe traduzir, com diagnostico estruturado (plataforma, entidade, no).
 //! Vale para grafos editados no app, importados ou alterados fora dele.
 
-use crate::core::diagnostics::{ActionableDiagnostic, DiagnosticArea};
+use crate::core::diagnostics::{target_build_area, ActionableDiagnostic};
 use crate::ugdm::entities::Scene;
 
 // The editor and the compiler consume the same translation restrictions. This
 // table never grants support: each emitter still validates the lowered program.
 #[derive(serde::Deserialize)]
 struct PlatformSupport {
+    conditional: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     nodes: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
     path: PathReasons,
 }
@@ -550,8 +551,9 @@ pub fn path_trigger_issues(target: &str, resolved_scene: &Scene) -> Vec<LogicSup
 
 #[derive(serde::Deserialize)]
 struct GraphNodes {
-    #[serde(default)]
     nodes: Vec<GraphNode>,
+    #[serde(default)]
+    edges: Vec<super::ast_generator::StoredNodeGraphEdge>,
 }
 
 #[derive(serde::Deserialize)]
@@ -577,9 +579,84 @@ pub fn logic_support_issues(target: &str, resolved_scene: &Scene) -> Vec<LogicSu
             continue;
         };
         let Ok(parsed) = serde_json::from_str::<GraphNodes>(graph) else {
+            if !graph.trim().is_empty() {
+                issues.push(LogicSupportIssue {
+                    platform: target.into(),
+                    entity_id: entity.entity_id.clone(),
+                    node_id: String::new(),
+                    node_type: "graph".into(),
+                    reason: "grafo ilegível. Verifique os nós e restaure uma revisão válida".into(),
+                });
+            }
             continue;
         };
+        let mut ids = std::collections::HashSet::new();
+        let issue = |id: &str, kind: &str, reason: String| LogicSupportIssue {
+            platform: target.into(),
+            entity_id: entity.entity_id.clone(),
+            node_id: id.into(),
+            node_type: kind.into(),
+            reason,
+        };
+        for node in &parsed.nodes {
+            if node.id.trim().is_empty() || !ids.insert(node.id.as_str()) {
+                issues.push(issue(
+                    &node.id,
+                    &node.node_type,
+                    "identificador de nó vazio ou repetido".into(),
+                ));
+            }
+        }
+        let mut outputs = std::collections::HashSet::new();
+        for edge in &parsed.edges {
+            let from = ids.contains(edge.from_node.as_str());
+            let to = ids.contains(edge.to_node.as_str());
+            let endpoints = || {
+                format!(
+                    "{}.{} → {}.{}",
+                    edge.from_node, edge.from_port, edge.to_node, edge.to_port
+                )
+            };
+            if !from || !to || edge.from_port.is_empty() || edge.to_port.is_empty() {
+                issues.push(issue(
+                    if from { &edge.from_node } else { &edge.to_node },
+                    "edge",
+                    format!("ligação incompleta em {}", endpoints()),
+                ));
+            } else if edge.to_port == "exec" && !outputs.insert((&edge.from_node, &edge.from_port))
+            {
+                issues.push(issue(
+                    &edge.from_node,
+                    "edge",
+                    format!(
+                        "saída com mais de um destino de execução em {}",
+                        endpoints()
+                    ),
+                ));
+            }
+        }
         for node in parsed.nodes {
+            let refusal = translation_refusal(target, &node.node_type).or_else(|| {
+                let conditional = SUPPORT
+                    .conditional
+                    .get(target)
+                    .is_some_and(|kinds| kinds.contains(&node.node_type));
+                // Legacy predicate translated by resolve_bool_expr_from_ports.
+                let legacy =
+                    node.node_type == "sprite_anim_done" && matches!(target, "megadrive" | "snes");
+                (!conditional && !legacy)
+                    .then_some("não há tradução registrada para este nó nesta plataforma")
+            });
+            if let Some(reason) = refusal {
+                issues.push(LogicSupportIssue {
+                    platform: target.to_string(),
+                    entity_id: entity.entity_id.clone(),
+                    node_id: node.id,
+                    node_type: node.node_type,
+                    reason: reason.to_string(),
+                });
+                continue;
+            }
             if node.node_type == "timeline_sequence"
                 && node
                     .params
@@ -624,16 +701,6 @@ pub fn logic_support_issues(target: &str, resolved_scene: &Scene) -> Vec<LogicSu
                         reason: reason.into(),
                     });
                 }
-                continue;
-            }
-            if let Some(reason) = translation_refusal(target, &node.node_type) {
-                issues.push(LogicSupportIssue {
-                    platform: target.to_string(),
-                    entity_id: entity.entity_id.clone(),
-                    node_id: node.id,
-                    node_type: node.node_type,
-                    reason: reason.to_string(),
-                });
                 continue;
             }
             if resolved_scene
@@ -777,11 +844,7 @@ pub fn behavior_reference_issues(resolved_scene: &Scene) -> Vec<LogicSupportIssu
 }
 
 pub fn issue_diagnostic(issue: &LogicSupportIssue) -> ActionableDiagnostic {
-    let area = if issue.platform == "snes" {
-        DiagnosticArea::BuildSnes
-    } else {
-        DiagnosticArea::BuildSgdk
-    };
+    let area = target_build_area(&issue.platform);
     ActionableDiagnostic::blocking_error(
         area,
         if issue.node_type == "path" {
@@ -821,7 +884,7 @@ pub fn issue_diagnostic(issue: &LogicSupportIssue) -> ActionableDiagnostic {
         } else if issue.node_type == "priority" {
             "Escolha prioridade alta ou baixa em Composicao no Canvas ou no Inspector."
         } else {
-            "Remova o no (ou o comportamento que o gerou) dessa entidade, ou compile para Mega Drive."
+            "Abra a entidade em Lógica e revise a regra indicada para o destino selecionado."
         },
     )
 }
@@ -834,8 +897,58 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
+    fn rejects_unregistered_actions_and_broken_graphs_before_lowering() {
+        for target in ["megadrive", "snes", "sms"] {
+            for (graph, node) in [
+                (r#"{"nodes":[{"id":"bad","type":"unknown_action"}]}"#, "bad"),
+                (
+                    r#"{"nodes":[{"id":"tick","type":"event_update"}],"edges":[{"fromNode":"tick","fromPort":"exec","toNode":"absent"}]}"#,
+                    "tick",
+                ),
+                (
+                    r#"{"nodes":[{"id":"a","type":"event_update"},{"id":"a","type":"sprite_move"}]}"#,
+                    "a",
+                ),
+                ("invalid", ""),
+            ] {
+                let issues = logic_support_issues(target, &scene_with(graph));
+                assert_eq!(issues.len(), 1, "{target} {issues:?}");
+                assert_eq!(issues[0].node_id, node);
+                assert!(issue_diagnostic(&issues[0]).blocking);
+            }
+        }
+    }
+
+    #[test]
+    fn transition_before_movement_cannot_be_skipped_by_the_compiler() {
+        let scene = scene_with(
+            r#"{"nodes":[
+                {"id":"tick","type":"event_update"},
+                {"id":"door","type":"load_scene","params":{"scene":"arena"}},
+                {"id":"walk","type":"sprite_move","params":{"target":"fox","dx":1}}
+            ],"edges":[
+                {"fromNode":"tick","fromPort":"exec","toNode":"door","toPort":"exec"},
+                {"fromNode":"door","fromPort":"exec","toNode":"walk","toPort":"exec"}
+            ]}"#,
+        );
+        for target in ["megadrive", "snes", "sms"] {
+            let issues = logic_support_issues(target, &scene);
+            assert_eq!(issues.len(), 1, "{target}: {issues:?}");
+            assert_eq!(issues[0].node_id, "door");
+            assert_eq!(issues[0].entity_id, "fox");
+            assert!(issue_diagnostic(&issues[0]).blocking);
+        }
+    }
+
+    #[test]
     fn sms_rejects_unsupported_imports_by_node_and_binding() {
         for kind in [
+            "event_start",
+            "var_set",
+            "condition_compare",
+            "set_position",
+            "sprite_anim",
+            "timeline_sequence",
             "event_hblank",
             "effect_raster",
             "effect_parallax",
@@ -850,6 +963,10 @@ mod tests {
             let issues = logic_support_issues("sms", &scene);
             assert_eq!(issues.len(), 1);
             assert_eq!(issues[0].node_id, "imported");
+            assert_eq!(
+                issue_diagnostic(&issues[0]).area,
+                crate::core::diagnostics::DiagnosticArea::Codegen
+            );
             assert_eq!(issues[0].reason, translation_refusal("sms", kind).unwrap());
             assert!(issue_diagnostic(&issues[0]).blocking);
             assert!(logic_support_issues("megadrive", &scene).is_empty());
