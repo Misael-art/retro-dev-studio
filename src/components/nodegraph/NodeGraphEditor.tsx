@@ -4025,7 +4025,7 @@ export default function NodeGraphEditor() {
   return (
     <div className="flex h-full w-full flex-col overflow-hidden 2xl:flex-row">
       {showBlocks && <div data-blocks className="min-h-0 min-w-0 flex-1">
-        <BlockRules key={selectionKey} fps={projectFps} graph={graph} selected={selectedId}
+        <BlockRules fps={projectFps} graph={graph} selected={selectedId}
           choose={setSelectedEntityId}
           objects={(activeScene?.entities ?? []).map(e => ({id:e.entity_id, label:getEntityDisplayName(e)}))}
           entity={selectedEntity?.entity_id ?? ""} name={selectedEntity ? getEntityDisplayName(selectedEntity) : "Escolha um objeto na cena"}

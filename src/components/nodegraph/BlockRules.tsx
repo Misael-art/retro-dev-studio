@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { addRule, choices, editChain, inspectRule, isAction, type BlockKind } from "../../core/nodegraph/blockRules";
 import { summarizeRules } from "../../core/nodegraph/ruleSummary";
 import type { GraphNode, NodeGraph, NodeType } from "../../core/nodegraph/nodeTypes";
@@ -26,6 +26,11 @@ const button = "rounded-md border border-[#45475a] bg-[#181825] px-2 py-1 hover:
 export default function BlockRules({graph, entity, objects, choose, fps, name, selected, lock, blocked, commit, select, reveal, fields, history, preview}: Props) {
   const [query, search] = useState("");
   const [pending, pick] = useState<BlockKind | null>(null);
+  // Keep the native selector mounted through Home/Arrow key sequences.
+  useEffect(() => {
+    search("");
+    pick(null);
+  }, [entity]);
   const items = useMemo(() => summarizeRules(graph).map(rule => ({rule, ...inspectRule(graph,rule)})), [graph]);
   const current = items.find(item => item.rule.nodeIds.includes(selected ?? "")) ?? items[0];
   const steps = current?.steps ?? [];

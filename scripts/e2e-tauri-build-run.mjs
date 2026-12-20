@@ -21745,7 +21745,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
       const node = id => graph.nodes.find(n => n.id === id);
       return graph.nodes.length === 10 && node("move_r")?.params.dx === 3 &&
         node("move_l")?.params.dx === -2 && node("ground")?.type === "condition_on_ground" &&
-        JSON.stringify(graph.edges) === JSON.stringify(before.edges);
+        isDeepStrictEqual(graph.edges, before.edges);
     }, 15000, "O passo 3 não foi salvo com as conexões originais.", 200);
     await shot("depois");
     await setSessionWindowRect(sessionId, 1920, 1080);

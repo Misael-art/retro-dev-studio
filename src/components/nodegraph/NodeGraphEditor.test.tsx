@@ -1003,11 +1003,13 @@ describe("NodeGraphEditor", () => {
       expect(useCodeFocusStore.getState().requestedNode).toBeNull();
       await act(async () => {
         const selector = container.querySelector<HTMLSelectElement>("[data-testid=block-entity-switch]")!;
+        selector.focus();
         selector.value = "other";
         selector.dispatchEvent(new Event("change", {bubbles:true}));
         await flush();
       });
       expect(useEditorStore.getState().selectedEntityId).toBe("other");
+      expect(document.activeElement).toBe(container.querySelector("[data-testid=block-entity-switch]"));
       await act(async () => { focus.requestNode(request); await flush(); });
       expect(right()).toBeNull();
       await act(async () => {

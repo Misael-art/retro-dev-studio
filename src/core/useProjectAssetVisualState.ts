@@ -11,6 +11,20 @@ import {
 } from "./pathUtils";
 import { imageDataToPngDataUrl, isPpmPath, loadProjectPpmImageData } from "./ppmImage";
 
+// A thumbnail and its inspector preview must see the same decode result.
+// Share only concurrent requests so a later edit or retry reads fresh bytes.
+const pendingPreviews = new Map<string, Promise<string>>();
+
+function loadPreview(key: string, projectDir: string, relativePath: string) {
+  const pending = pendingPreviews.get(key);
+  if (pending) return pending;
+  const request = loadProjectPpmImageData(projectDir, relativePath)
+    .then(imageData => imageDataToPngDataUrl(imageData))
+    .finally(() => pendingPreviews.delete(key));
+  pendingPreviews.set(key, request);
+  return request;
+}
+
 type UseProjectAssetVisualStateOptions = {
   absolutePath?: string | null;
   projectDir?: string | null;
@@ -43,13 +57,13 @@ export function useProjectAssetVisualState(options: UseProjectAssetVisualStateOp
   }, [absolutePath, projectDir, relativePath]);
   // PPM goes through the canonical IPC bytes + decoder path; the WebView cannot decode it.
   const [ppmSrc, setPpmSrc] = useState<{ key: string; src: string | null } | null>(null);
-  const ppmKey = ppmRequest ? `${ppmRequest.projectDir}::${ppmRequest.relativePath}` : null;
+  const ppmKey = ppmRequest ? JSON.stringify([ppmRequest.projectDir, ppmRequest.relativePath]) : null;
   useEffect(() => {
     if (!ppmRequest || !ppmKey) return;
     let cancelled = false;
-    void loadProjectPpmImageData(ppmRequest.projectDir, ppmRequest.relativePath)
-      .then((imageData) => {
-        if (!cancelled) setPpmSrc({ key: ppmKey, src: imageDataToPngDataUrl(imageData) });
+    void loadPreview(ppmKey, ppmRequest.projectDir, ppmRequest.relativePath)
+      .then((src) => {
+        if (!cancelled) setPpmSrc({ key: ppmKey, src });
       })
       .catch(() => {
         if (!cancelled) setPpmSrc({ key: ppmKey, src: null });
