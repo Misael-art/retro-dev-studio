@@ -125,7 +125,7 @@ function entry(
 
 export const NODE_CATALOG: Record<NodeType, NodeCatalogEntry> = {
   event_start: entry("event_start", "trigger_input", "Eventos", "Ao Iniciar", "flash", "Roda uma vez quando a fase comeca."),
-  event_update: entry("event_update", "trigger_input", "Eventos", "A cada quadro", "flash", "Roda 60 vezes por segundo, a cada quadro do jogo."),
+  event_update: entry("event_update", "trigger_input", "Eventos", "A cada quadro", "flash", "Roda a cada atualização do jogo. A frequência depende do modo de vídeo e do console."),
   input_pressed: entry("input_pressed", "trigger_input", "Eventos", "Botão pressionado", "keyboard", "Continua somente no quadro em que o botao foi apertado (uma vez por toque).", ["button"]),
   input_held: entry("input_held", "trigger_input", "Eventos", "Botão mantido", "keyboard", "Continua em todo quadro enquanto o botao estiver mantido pressionado.", ["button"]),
   input_command: entry("input_command", "trigger_input", "Eventos", "Comando de Input", "keyboard", "Reconhece uma sequencia de botoes (ex.: golpe especial) dentro de uma janela de quadros.", ["notation", "max_frames", "target"]),
@@ -202,6 +202,29 @@ export const NODE_PALETTE_GROUP_ORDER = [
 
 export function getNodeCatalogEntry(type: NodeType): NodeCatalogEntry {
   return NODE_CATALOG[type];
+}
+
+const searchAliases: Partial<Record<NodeType, string>> = {
+  event_start: "início partida inicializar",
+  event_update: "passo tick",
+  input_pressed: "pressionou toque",
+  input_held: "segurou mantém segurar",
+  sprite_move: "andar deslocar caminhar",
+  var_get: "ler leitura consultar",
+  var_set: "gravar escrita alterar",
+  condition_compare: "se limite",
+  action_sound: "efeito sonoro sfx",
+};
+
+export function nodeSearch(query: string) {
+  const fold = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const words = fold(query).trim().split(/\s+/);
+  return (type: NodeType, details = "") => {
+    const entry = getNodeCatalogEntry(type);
+    const text = fold([type, entry?.title, entry?.description, getNodeCategory(type).label,
+      searchAliases[type], details].join(" "));
+    return words.every(word => text.includes(word));
+  };
 }
 
 export function getNodeCategory(type: NodeType): NodeCategory {

@@ -435,7 +435,7 @@ pub fn saci_frame() -> SpriteFrame {
 /// Em pé, piscar, agachar e pé no ar. O emissor escolhe pelo chão e pelas setas.
 pub fn saci_frames() -> Vec<SpriteFrame> {
     vec![
-        frame_from_rows(&saci_rows()),
+        saci_frame(),
         frame_from_rows(&saci_blink_rows()),
         frame_from_rows(&saci_crouch_rows()),
         frame_from_rows(&saci_hop_rows()),
@@ -447,10 +447,7 @@ pub fn whirl_frame() -> SpriteFrame {
 }
 
 pub fn whirl_frames() -> Vec<SpriteFrame> {
-    vec![
-        frame_from_rows(&whirl_rows()),
-        frame_from_rows(&whirl_spin_rows()),
-    ]
+    vec![whirl_frame(), frame_from_rows(&whirl_spin_rows())]
 }
 
 fn intern_cell(

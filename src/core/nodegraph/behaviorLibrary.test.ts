@@ -17,6 +17,7 @@ import {
   type BehaviorSceneContext,
 } from "./behaviorLibrary";
 import { deserializeNodeGraph } from "./nodeDefinitions";
+import { stepVariableGraph } from "./nodeEngine";
 import { findNodeOverlaps, graphSemanticSignature } from "./nodeLayout";
 import { serializeNodeGraph, type NodeGraph } from "./nodeTypes";
 
@@ -150,6 +151,72 @@ describe("behavior library", () => {
     expect(planApplyBehavior(moved.graph, "gated_passage", { movement: moved.id, blocker: "fox", state_variable: "score", threshold: 5 }, context).errors.join()).toContain("bloquear a si mesma");
     expect(planApplyBehavior(moved.graph, "gated_passage", { movement: moved.id, blocker: "gate", state_variable: "nobody_writes", threshold: 5 }, context).errors.join()).toContain("nunca seria alcancado");
     expect(planApplyBehavior(moved.graph, "gated_passage", { movement: moved.id, blocker: "gate", state_variable: "score", threshold: -1 }, context).errors.join()).toContain("entre 0 e 32767");
+  });
+
+  it.each(["megadrive", "snes"])("N02 counts independently, freezes, caps and resets on %s in local simulation", platform => {
+    const ctx = { ...context, platform };
+    const params = { name: "Tempo", scope: "entity", owner: "fox", start: 0, advance: "tick", limit: 8 };
+    const first = planApplyBehavior(EMPTY, "counter", params, ctx);
+    expect(first.ok).toBe(true);
+    const second = planApplyBehavior(first.graph!, "counter", { ...params, owner: "fox_2" }, ctx);
+    expect(second.ok).toBe(true);
+    const changed = planEditBehavior(second.graph!, second.instanceId!, { ...params, owner: "fox_2", start: 1, limit: 5 }, ctx);
+    expect(changed.ok).toBe(true);
+    const graph = deserializeNodeGraph(serializeNodeGraph(changed.graph!));
+    const initial = stepVariableGraph(graph);
+    expect(initial.errors).toEqual([]);
+    expect(initial.variables).toEqual({ ctr_fox_tempo: 0, ctr_fox_2_tempo: 1 });
+    let state = initial;
+    for (let i = 0; i < 3; i++) state = stepVariableGraph(graph, state);
+    expect(state.variables).toEqual({ ctr_fox_tempo: 3, ctr_fox_2_tempo: 4 });
+    const frozen = state;
+    for (let i = 0; i < 2; i++) state = stepVariableGraph(graph, state, true);
+    expect(state).toEqual(frozen);
+    for (let i = 0; i < 3; i++) state = stepVariableGraph(graph, state);
+    expect(state.update).toBe(6);
+    expect(state.variables).toEqual({ ctr_fox_tempo: 6, ctr_fox_2_tempo: 5 });
+    expect(state.visited).not.toContain(second.instanceId + "__write");
+    expect(state.visited).not.toContain(first.instanceId + "__reset");
+    expect(stepVariableGraph(graph)).toEqual(initial);
+    expect(stepVariableGraph(graph)).toEqual(initial);
+    expect(planApplyBehavior(EMPTY, "counter", { ...params, limit: 0, start: 1 }, ctx).ok).toBe(false);
+    expect(planApplyBehavior(EMPTY, "counter", params, { ...ctx, platform: "sms" }).ok).toBe(false);
+  });
+
+  it("N02 rejects invalid integer operands and attributes arithmetic overflow to the math node", () => {
+    const params = { name: "Tempo", scope: "shared", start: 1, advance: "tick", limit: 8 };
+    const graph = planApplyBehavior(EMPTY, "counter", params, context).graph!;
+    const math = graph.nodes.find(n => n.type === "logic_math")!;
+    const compare = graph.nodes.find(n => n.type === "condition_compare")!;
+    math.params.b = "texto";
+    compare.params.a = 0.25;
+    expect(stepVariableGraph(graph).errors.map(issue => issue.nodeId)).toEqual(
+      expect.arrayContaining([compare.id, math.id]),
+    );
+    delete compare.params.a;
+    math.params.operator = "*";
+    math.params.b = 32767;
+    compare.params.operator = ">";
+    compare.params.b = 0;
+    let state = stepVariableGraph(graph);
+    for (let i = 0; i < 2; i++) state = stepVariableGraph(graph, state);
+    expect(state.variables.ctr_tempo).toBe(32767 ** 2);
+    const failed = stepVariableGraph(graph, state);
+    expect(failed.errors[0]).toMatchObject({ nodeId: math.id, code: "invalid_param" });
+    expect(failed.variables).toEqual(state.variables);
+    expect(failed.update).toBe(2);
+  });
+
+  it("N02 identifies a read before initialization without publishing partial writes", () => {
+    const params = { name: "Tempo", scope: "shared", start: 1, advance: "tick", limit: 8 };
+    const graph = planApplyBehavior(EMPTY, "counter", params, context).graph!;
+    const read = graph.nodes.find(n => n.type === "var_get")!;
+    read.params.var_name = "unknown";
+    const initial = stepVariableGraph(graph);
+    const step = stepVariableGraph(graph, initial);
+    expect(step.errors[0]).toMatchObject({ nodeId: read.id, code: "invalid_param" });
+    expect(step.variables).toEqual(initial.variables);
+    expect(step.update).toBe(0);
   });
 
   it("N01 checks the expanded counter before applying or editing it", () => {

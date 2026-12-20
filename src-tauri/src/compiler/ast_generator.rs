@@ -8145,6 +8145,48 @@ mod tests {
     }
 
     #[test]
+    fn bounded_counter_preserves_start_limit_and_increment_in_both_emitters() {
+        let scene = math_probe_scene(json!({
+            "version":1,
+            "nodes":[
+                {"id":"start","type":"event_start"},
+                {"id":"reset","type":"var_set","params":{"var_name":"ctr_tempo","value":2}},
+                {"id":"tick","type":"event_update"},
+                {"id":"read","type":"var_get","params":{"var_name":"ctr_tempo"}},
+                {"id":"below","type":"condition_compare","params":{"operator":"<","b":8}},
+                {"id":"add","type":"logic_math","params":{"operator":"+","b":1}},
+                {"id":"write","type":"var_set","params":{"var_name":"ctr_tempo","value":0}}
+            ],
+            "edges":[
+                {"fromNode":"start","fromPort":"exec","toNode":"reset","toPort":"exec"},
+                {"fromNode":"tick","fromPort":"exec","toNode":"below","toPort":"exec"},
+                {"fromNode":"read","fromPort":"value","toNode":"below","toPort":"a"},
+                {"fromNode":"below","fromPort":"true","toNode":"write","toPort":"exec"},
+                {"fromNode":"read","fromPort":"value","toNode":"add","toPort":"a"},
+                {"fromNode":"add","fromPort":"value","toNode":"write","toPort":"value"}
+            ]
+        }));
+        for target in ["megadrive", "snes"] {
+            let mut project = math_probe_project();
+            project.target = target.into();
+            let ast = super::generate_ast(&project, &scene);
+            let c = if target == "megadrive" {
+                crate::compiler::sgdk_emitter::emit_sgdk(&ast, "counter").main_c
+            } else {
+                crate::compiler::snes_emitter::emit_snes(&ast, "counter").main_c
+            };
+            for fragment in [
+                "logic_var_rds_started_",
+                "logic_var_ctr_tempo = 2;",
+                "logic_var_ctr_tempo < 8",
+                "logic_var_ctr_tempo = (logic_var_ctr_tempo + 1);",
+            ] {
+                assert!(c.contains(fragment), "{target} missing {fragment}");
+            }
+        }
+    }
+
+    #[test]
     fn logic_math_unsupported_operator_blocks_instead_of_compiling_as_addition() {
         // `%` e avaliado pelo subset local mas nao existe no IR. Ele NAO pode
         // ser reescrito como `+`; deve bloquear o build com motivo explicito.

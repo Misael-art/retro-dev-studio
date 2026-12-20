@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactElement } from "react";
 
 import {
   BEHAVIOR_LIBRARY,
+  counterVariable,
   defaultBehaviorParams,
   getBehaviorDefinition,
   planApplyBehavior,
@@ -17,6 +18,7 @@ import {
 import { MEGADRIVE_INPUT_BUTTONS, describeInputButton } from "../../core/nodegraph/nodeCatalog";
 import AssetPreview from "../common/AssetPreview";
 import type { NodeGraph } from "../../core/nodegraph/nodeTypes";
+import { stepVariableGraph } from "../../core/nodegraph/nodeEngine";
 
 type Mode =
   | { kind: "add"; behaviorId: string; params: BehaviorParams }
@@ -31,6 +33,7 @@ type Props = {
   projectDir?: string | null;
   onCommit: (graph: NodeGraph, label: string, message: string) => void;
   onShowInstance: (nodeIds: string[]) => void;
+  onShowOrigin: (entityId: string, nodeId: string) => void;
 };
 
 const fieldClass = "w-full rounded border border-[#45475a] bg-[#11111b] px-1 py-0.5 text-[10px] text-[#cdd6f4]";
@@ -71,7 +74,7 @@ function ParamField({
   projectDir?: string | null;
   onChange: (key: string, value: string | number) => void;
 }) {
-  const value = params[spec.key] ?? "";
+  const value = params[spec.key] ?? ("default" in spec ? spec.default : "");
   const testId = `behavior-param-${spec.key}`;
   let control: ReactElement = <span />;
   switch (spec.kind) {
@@ -232,7 +235,7 @@ function PlanFeedback({ plan, confirmed, setConfirmed }: { plan: BehaviorPlan; c
  * remover sem conhecer ids internos. Toda acao passa pelo historico do grafo.
  */
 /** Contadores da cena: quais itens os alimentam e quais passagens/objetivos os usam. */
-function LinksSummary({ context }: { context: BehaviorSceneContext }) {
+function LinksSummary({ context, onShowOrigin }: Pick<Props, "context" | "onShowOrigin">) {
   const counters = context.counters ?? [];
   if (counters.length === 0) return null;
   const host = (id: string) => context.entities.find((entity) => entity.id === id)?.label ?? id;
@@ -244,10 +247,26 @@ function LinksSummary({ context }: { context: BehaviorSceneContext }) {
         const feeders = users.filter((reference) => reference.behaviorId === "collectible");
         const consumers = users.filter((reference) => reference.behaviorId !== "collectible");
         return (
-          <p key={counter.instanceId} data-testid={`behavior-links-${counter.instanceId}`} className="text-[#a6adc8]">
+          <div key={counter.instanceId} data-testid={`behavior-links-${counter.instanceId}`} className="text-[#a6adc8]">
             <span className="font-semibold text-[#cdd6f4]">{counter.label}</span> ({counter.scope === "entity" ? `de ${host(counter.ownerEntity ?? "")}` : "compartilhado"}):
             {" "}alimentado por {feeders.length ? feeders.map((ref) => `${ref.label}`).join(", ") : "nenhum item"}; usado por {consumers.length ? consumers.map((ref) => `${ref.label} (${host(ref.hostEntity)})`).join(", ") : "ninguem"}.
-          </p>
+            <details className="my-1">
+              <summary className="cursor-pointer text-[#89b4fa]">Onde este contador é usado na cena</summary>
+              {(["read", "write"] as const).map(access => {
+                const uses = context.variableUses?.filter(use => use.name === counter.varName && use.access === access) ?? [];
+                return <div key={access} className="mt-1">
+                  <strong>{access === "read" ? "Lido em" : "Alterado em"}</strong>
+                  {!uses.length && " · nenhum nó"}
+                  {uses.map(use => <button type="button" key={JSON.stringify([use.entityId, use.nodeId])}
+                    data-testid={`counter-use-${use.entityId}-${use.nodeId}`}
+                    onClick={() => onShowOrigin(use.entityId, use.nodeId)}
+                    className="block w-full rounded px-1 py-0.5 text-left text-[#89b4fa] hover:bg-[#313244]">
+                    {host(use.entityId)} · {use.label}
+                  </button>)}
+                </div>;
+              })}
+            </details>
+          </div>
         );
       })}
       <p className="mt-0.5 text-[9px] text-[#6c7086]">
@@ -257,7 +276,34 @@ function LinksSummary({ context }: { context: BehaviorSceneContext }) {
   );
 }
 
-export default function BehaviorPanel({ graph, context, selectedEntityId, projectDir, onCommit, onShowInstance }: Props) {
+function CounterPreview({ graph, instance }: { graph: NodeGraph; instance: NonNullable<NodeGraph["behaviors"]>[number] }) {
+  const preview = useMemo(() => ({
+    nodes: graph.nodes.filter(n => instance.nodeIds.includes(n.id)),
+    edges: graph.edges.filter(e => instance.edgeIds.includes(e.id)),
+  }), [graph, instance]);
+  const [frame, setFrame] = useState(() => stepVariableGraph(preview));
+  const [paused, setPaused] = useState(false);
+  const value = frame.variables[counterVariable(instance.params)];
+  const button = "rounded border border-[#585b70] px-1.5 py-1 hover:bg-[#313244]";
+  return (
+    <div data-testid="counter-preview" className="rounded bg-[#11111b] p-2">
+      <strong>Simulação local · só este contador</strong>
+      <p aria-live="polite" className="my-1 text-[#cdd6f4]">
+        {frame.errors[0]?.message ?? `Atualização ${frame.update} · Valor ${value}${paused ? " · Em pausa" : value === Number(instance.params.limit ?? 60) ? " · Limite atingido" : ""}`}
+      </p>
+      <div className="flex flex-wrap gap-1">
+        <button type="button" className={button} data-testid="counter-step" disabled={paused || !!frame.errors.length}
+          onClick={() => setFrame(previous => stepVariableGraph(preview, previous))}>Avançar 1</button>
+        <button type="button" className={button} data-testid="counter-pause" aria-pressed={paused}
+          onClick={() => setPaused(!paused)}>{paused ? "Retomar" : "Pausar"}</button>
+        <button type="button" className={button} data-testid="counter-reset"
+          onClick={() => { setFrame(stepVariableGraph(preview)); setPaused(false); }}>Reiniciar</button>
+      </div>
+    </div>
+  );
+}
+
+export default function BehaviorPanel({ graph, context, selectedEntityId, projectDir, onCommit, onShowInstance, onShowOrigin }: Props) {
   const [mode, setMode] = useState<Mode>(null);
   const [confirmed, setConfirmed] = useState(false);
   const issues = useMemo(() => validateBehaviorInstances(graph, context), [context, graph]);
@@ -267,6 +313,7 @@ export default function BehaviorPanel({ graph, context, selectedEntityId, projec
     if (mode.kind === "edit") return planEditBehavior(graph, mode.instanceId, mode.params, context);
     return planRemoveBehavior(graph, mode.instanceId, context);
   }, [context, graph, mode]);
+  const plannedInstance = plan?.graph?.behaviors?.find(item => item.id === plan.instanceId);
   const start = (next: Mode) => {
     setConfirmed(false);
     setMode(next);
@@ -335,7 +382,7 @@ export default function BehaviorPanel({ graph, context, selectedEntityId, projec
         </ul>
       )}
 
-      <LinksSummary context={context} />
+      <LinksSummary context={context} onShowOrigin={onShowOrigin} />
 
       {!mode && (
         <div className="mt-1.5 space-y-1">
@@ -358,9 +405,12 @@ export default function BehaviorPanel({ graph, context, selectedEntityId, projec
       {mode && mode.kind !== "remove" && definition && (
         <div data-testid="behavior-form" className="mt-1.5 space-y-1 rounded border border-[#45475a] bg-[#181825] p-1.5">
           <p className="font-semibold">{mode.kind === "add" ? `Novo: ${definition.title}` : `Editar: ${definition.title}`}</p>
-          {definition.params.map((spec) => (
+          {definition.params.filter(spec => definition.id !== "counter" || spec.key !== "limit" || mode.params.advance === "tick").map((spec) => (
             <ParamField key={spec.key} spec={spec} params={mode.params} context={context} graph={graph} projectDir={projectDir} onChange={change} />
           ))}
+          {definition.id === "counter" && mode.params.advance === "tick" && plan?.graph && plannedInstance && (
+            <CounterPreview key={JSON.stringify([plannedInstance.id, mode.params])} graph={plan.graph} instance={plannedInstance} />
+          )}
           {plan ? <PlanFeedback plan={plan} confirmed={confirmed} setConfirmed={setConfirmed} /> : null}
           <div className="flex gap-1">
             <button type="button" data-testid="behavior-apply" disabled={!canCommit} onClick={commit} className="rounded border border-[#a6e3a1]/50 bg-[#a6e3a1]/10 px-2 py-0.5 font-semibold text-[#a6e3a1] disabled:opacity-40">

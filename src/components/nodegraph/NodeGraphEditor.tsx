@@ -71,6 +71,7 @@ import {
   describeInputButton,
   describeNodeAction,
   getNodeCatalogEntry,
+  nodeSearch,
   getNodeCategory,
   graphRole,
   GRAPH_ROLES,
@@ -3766,39 +3767,23 @@ export default function NodeGraphEditor() {
       cancelled = true;
     };
   }, [activeProjectDir, activeSceneSource]);
-  const behaviorContext = useMemo(() => {
+  const sceneGraphs = useMemo(() => {
     const entities = activeScene?.entities ?? [];
-    const graphs = entities.map((entity) => {
+    return entities.map((entity) => {
       if (entity.entity_id === selectedEntity?.entity_id) return graph;
       const inline = deserializeNodeGraph(entity.components.logic?.graph);
       return inline.nodes.length ? inline : resolvedSceneGraphs[entity.entity_id] ?? inline;
     });
-    return buildBehaviorSceneContext(entities, graphs, activeTarget, activeScene?.palettes ?? []);
-  }, [activeScene?.entities, activeScene?.palettes, activeTarget, graph, resolvedSceneGraphs, selectedEntity?.entity_id]);
+  }, [activeScene?.entities, graph, resolvedSceneGraphs, selectedEntity?.entity_id]);
+  const behaviorContext = useMemo(() => buildBehaviorSceneContext(
+    activeScene?.entities ?? [], sceneGraphs, activeTarget, activeScene?.palettes ?? []
+  ), [activeScene?.entities, activeScene?.palettes, activeTarget, sceneGraphs]);
   const showNodes = useCallback((nodeIds: string[]) => {
     const current = currentGraphRef.current;
     setSelectedIds(new Set(nodeIds));
     setSelectedId(nodeIds[0] ?? null);
     fitViewTo(current.nodes.filter((node) => nodeIds.includes(node.id) && !hiddenNodeIdsRef.current.has(node.id)));
   }, [fitViewTo]);
-  // R3-06: "Ver origem" may target another object's graph; focus once that graph is loaded.
-  const pendingFocusRef = useRef<{ entityId: string; nodeId: string } | null>(null);
-  const goToTransitionOrigin = useCallback((entityId: string, nodeId: string) => {
-    if (selectedEntity?.entity_id === entityId) {
-      showNodes([nodeId]);
-      return;
-    }
-    pendingFocusRef.current = { entityId, nodeId };
-    setSelectedEntityId(entityId);
-  }, [selectedEntity?.entity_id, setSelectedEntityId, showNodes]);
-  useEffect(() => {
-    const pending = pendingFocusRef.current;
-    if (!pending || selectedEntity?.entity_id !== pending.entityId) return;
-    if (!graph.nodes.some((node) => node.id === pending.nodeId)) return;
-    pendingFocusRef.current = null;
-    showNodes([pending.nodeId]);
-  }, [graph.nodes, selectedEntity?.entity_id, showNodes]);
-
   // ── Navegacao por entidade ──────────────────────────────────────────────────
   const sceneEntityIds = useMemo(() => (activeScene?.entities ?? []).map((entity) => entity.entity_id), [activeScene?.entities]);
   const entityIndex = useMemo(() => {
@@ -3902,7 +3887,8 @@ export default function NodeGraphEditor() {
     setSelectedId(nodeId);
   }, [canvasSize.height, canvasSize.width, graph.groups, nodeSizeOf, setGraph]);
 
-  const revealIssue = (nodeId: string) => {
+  const revealNode = useCallback((nodeId: string) => {
+    setSelectedIds(new Set([nodeId]));
     focusNode(nodeId);
     // Wait for a collapsed group to reveal the card before transferring keyboard focus.
     window.requestAnimationFrame(() => {
@@ -3910,7 +3896,27 @@ export default function NodeGraphEditor() {
       Array.from(headings ?? []).find(heading => heading.dataset.testid === `node-heading-${nodeId}`)
         ?.focus({ preventScroll: true });
     });
-  };
+  }, [focusNode]);
+
+  // R3-06: "Ver origem" may target another object's graph; focus once that graph is loaded.
+  const pendingFocusRef = useRef<{ entityId: string; nodeId: string } | null>(null);
+  const goToRule = useCallback((entityId: string, nodeId: string) => {
+    if (selectedEntity?.entity_id === entityId) {
+      revealNode(nodeId);
+      return;
+    }
+    pendingFocusRef.current = { entityId, nodeId };
+    setSelectedEntityId(entityId);
+  }, [selectedEntity?.entity_id, setSelectedEntityId, revealNode]);
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || selectedEntity?.entity_id !== pending.entityId) return;
+    // Two actors may reuse node IDs. Wait for the destination graph itself.
+    if (hydratedEntityIdRef.current !== pending.entityId || graph !== currentGraphRef.current) return;
+    if (!graph.nodes.some((node) => node.id === pending.nodeId)) return;
+    pendingFocusRef.current = null;
+    revealNode(pending.nodeId);
+  }, [graph, selectedEntity?.entity_id, revealNode]);
 
   const focusEntryNode = useCallback(() => {
     const firstEntryNode = graphSummary.entryNodeIds[0];
@@ -3989,17 +3995,23 @@ export default function NodeGraphEditor() {
   }, [graph.nodes, graphSummary.entryNodeIds.length, insertionBlock, logMessage, selectedNode]);
 
   const visibleRoles = new Set(graph.nodes.filter(node => !hiddenNodeIds.has(node.id)).map(graphRole));
-  const searchLower = paletteSearch.trim().toLowerCase();
-  const filteredGroups = searchLower
+  const matchesSearch = useMemo(() => paletteSearch.trim() ? nodeSearch(paletteSearch) : null, [paletteSearch]);
+  const sceneMatches = useMemo(() => {
+    if (!matchesSearch) return [];
+    return sceneGraphs.flatMap((source, index) => {
+      const entity = activeScene?.entities[index];
+      if (!entity) return [];
+      const actor = entity.display_name || entity.entity_id;
+      const groups = new Map(source.groups?.flatMap(group => group.nodeIds.map(id => [id, group.label] as const)));
+      return source.nodes.filter(node => matchesSearch(node.type, [
+        actor, entity.entity_id, node.label, node.id, groups.get(node.id), ...Object.values(node.params),
+      ].join(" "))).map(node => ({ entityId: entity.entity_id, actor, node }));
+    });
+  }, [activeScene?.entities, matchesSearch, sceneGraphs]);
+  const filteredGroups = matchesSearch
     ? NODE_PALETTE_GROUPS.map((g) => ({
         ...g,
-        types: g.types.filter(
-          (t) =>
-            getNodeDisplayName(t).toLowerCase().includes(searchLower) ||
-            t.toLowerCase().includes(searchLower) ||
-            getNodeCategory(t).label.toLowerCase().includes(searchLower) ||
-            getNodeCatalogEntry(t).description.toLowerCase().includes(searchLower)
-        ),
+        types: g.types.filter(t => matchesSearch(t, getNodeDisplayName(t))),
       })).filter((g) => g.types.length > 0)
     : NODE_PALETTE_GROUPS;
 
@@ -4029,6 +4041,7 @@ export default function NodeGraphEditor() {
             <input
               type="search"
               aria-label="Buscar nó no catálogo"
+              title="Encontre nós na cena por objeto, ação ou variável e consulte o catálogo"
               placeholder="Buscar nó..."
               value={paletteSearch}
               onChange={(e) => setPaletteSearch(e.target.value)}
@@ -4037,7 +4050,18 @@ export default function NodeGraphEditor() {
           </div>
         </div>
         <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-2">
-          <p className="mb-1 select-none px-1 text-[10px] text-[#45475a]">NÓS</p>
+          {matchesSearch && <section aria-label="Usos na cena" className="mb-2 max-h-48 overflow-y-auto border-b border-[#45475a] pb-1">
+            <p role="status" className="px-1 text-[10px] text-[#a6adc8]">Na cena ({sceneMatches.length})</p>
+            {sceneMatches.map(({ entityId, actor, node }) => (
+              <button type="button" key={JSON.stringify([entityId, node.id])}
+                data-testid={`scene-rule-${entityId}-${node.id}`}
+                onClick={() => goToRule(entityId, node.id)}
+                className="block w-full break-words rounded px-1 py-1 text-left text-[11px] text-[#89b4fa] hover:bg-[#313244]">
+                {actor} · {node.label || getNodeDisplayName(node.type)}
+              </button>
+            ))}
+          </section>}
+          <p className="mb-1 select-none px-1 text-[10px] text-[#a6adc8]">{matchesSearch ? "CATÁLOGO" : "NÓS"}</p>
           {filteredGroups.map((group) => {
             const isCollapsed = collapsedGroups.has(group.label);
             return (
@@ -4493,7 +4517,7 @@ export default function NodeGraphEditor() {
                         <button type="button" className="ml-2 underline"
                           data-testid={`nodegraph-issue-${issue.nodeId}`}
                           aria-label={`Ir à regra ${issue.nodeId}`}
-                          onClick={() => { if (issue.nodeId) revealIssue(issue.nodeId); }}>
+                          onClick={() => { if (issue.nodeId) revealNode(issue.nodeId); }}>
                           Ir à regra
                         </button>
                       )}
@@ -4513,8 +4537,9 @@ export default function NodeGraphEditor() {
                 logMessage("info", `[Comportamentos] ${message}`);
               }}
               onShowInstance={showNodes}
+              onShowOrigin={goToRule}
             />
-            <TransitionsPanel projectDir={activeProjectDir} onShowOrigin={goToTransitionOrigin} />
+            <TransitionsPanel projectDir={activeProjectDir} onShowOrigin={goToRule} />
             {collapsedCoverage.length > 0 && (
               <div data-testid="nodegraph-collapsed-overlap" className="rounded border border-[#fab387]/50 bg-[#fab387]/10 px-2 py-1.5 text-[10px] text-[#fab387]">
                 {collapsedCoverage.slice(0, 4).map((item) => (

@@ -425,7 +425,8 @@ const ENTITY_REF_PARAMS: Partial<Record<string, string[]>> = {
 };
 /** Params that must be integers, per node type. */
 const INT_PARAMS: Partial<Record<string, string[]>> = {
-  condition_compare: ["b"],
+  condition_compare: ["a", "b"],
+  logic_math: ["a", "b"],
   condition_overlap: ["probe_dx", "probe_dy"],
   sprite_move: ["dx", "dy"],
   set_velocity: ["vx", "vy"],
@@ -457,8 +458,9 @@ function nodeParamIssues(node: GraphNode, context?: NodeGraphValidationContext):
   for (const key of INT_PARAMS[node.type] ?? []) {
     if (!(key in node.params)) continue;
     const value = node.params[key];
-    const numeric = typeof value === "number" ? value : Number(String(value).trim());
-    if (String(value).trim() === "" || !Number.isInteger(numeric) || numeric < -32768 || numeric > 32767) {
+    const numeric = typeof value === "number" ? value
+      : typeof value === "string" && /^[+-]?\d+$/.test(value) ? Number(value) : NaN;
+    if (!Number.isInteger(numeric) || numeric < -32768 || numeric > 32767) {
       issues.push({
         severity: "error",
         code: "invalid_param",
@@ -880,9 +882,10 @@ function evaluateLocalVariables(
   graph: NodeGraph,
   reachableNodeIds: string[],
   errors: NodeGraphValidationIssue[],
+  step?: { previous?: VariableStep },
 ): Record<string, number> {
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
-  const variables: Record<string, number> = {};
+  const variables: Record<string, number> = Object.assign(Object.create(null), step?.previous?.variables);
 
   const findIncomingDataEdge = (toNodeId: string, toPort: string): NodeEdge | undefined =>
     graph.edges.find((edge) => edge.toNode === toNodeId && edge.toPort === toPort);
@@ -892,8 +895,14 @@ function evaluateLocalVariables(
   const evaluateNodeValue = (node: GraphNode): number => {
 
     switch (node.type) {
-      case "var_get":
-        return variables[String(node.params.var_name ?? "temp_var")] ?? 0;
+      case "var_get": {
+        const name = String(node.params.var_name ?? "temp_var");
+        if (step && !Object.prototype.hasOwnProperty.call(variables, name)) {
+          errors.push({ severity: "error", code: "invalid_param", nodeId: node.id,
+            message: `Inicialize ${name} antes da leitura em ${node.id}.` });
+        }
+        return variables[name] ?? 0;
+      }
       case "logic_math": {
         const left = evaluateDataInput(node, "a");
         const right = evaluateDataInput(node, "b");
@@ -937,22 +946,82 @@ function evaluateLocalVariables(
     const cached = cache.get(source.id);
     if (cached !== undefined) return cached;
     const value = evaluateNodeValue(source);
+    if (step && (!Number.isInteger(value) || value < -2147483648 || value > 2147483647)) {
+      errors.push({ severity: "error", code: "invalid_param", nodeId: source.id,
+        message: `O valor de ${source.id} está fora do intervalo de um inteiro de 32 bits.` });
+    }
     cache.set(source.id, value);
     return value;
   };
 
-  for (const nodeId of reachableNodeIds) {
-    const node = nodeById.get(nodeId);
-    if (!node || node.type !== "var_set") {
-      continue;
-    }
+  const assign = (node: GraphNode) => {
     const varName = String(node.params.var_name ?? "temp_var");
     cache.clear();
     variables[varName] = evaluateDataInput(node, "value");
+  };
+
+  if (step) {
+    // Visit only the selected branch. The validator has already rejected cycles
+    // and ambiguous outputs. One event may still share an action with another.
+    const phase = step.previous ? "event_update" : "event_start";
+    for (const event of graph.nodes.filter(node => node.type === phase)) {
+      let current: GraphNode | undefined = event;
+      while (current && !errors.length) {
+        reachableNodeIds.push(current.id);
+        let output = "exec";
+        if (current.type === "var_set") assign(current);
+        if (current.type === "condition_compare") {
+          cache.clear();
+          const a = evaluateDataInput(current, "a");
+          const b = evaluateDataInput(current, "b");
+          const compare: Record<string, boolean> = {
+            "==": a === b, "!=": a !== b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b,
+          };
+          output = compare[String(current.params.operator ?? "==")] ? "true" : "false";
+        }
+        const id: string = current.id;
+        const edge = graph.edges.find(e => e.fromNode === id && e.fromPort === output && e.toPort === "exec");
+        current = edge && nodeById.get(edge.toNode);
+      }
+    }
+    return variables;
+  }
+
+  for (const nodeId of reachableNodeIds) {
+    const node = nodeById.get(nodeId);
+    if (node?.type === "var_set") assign(node);
     if (errors.length) break;
   }
 
   return variables;
+}
+
+/** An isolated local preview. A new session runs startup once, at update zero. */
+export type VariableStep = {
+  update: number;
+  variables: Record<string, number>;
+  visited: string[];
+  errors: NodeGraphValidationIssue[];
+};
+
+function unsupportedStepNode(graph: NodeGraph) {
+  const allowed = ["event_start", "event_update", "var_set", "var_get", "logic_math", "condition_compare"];
+  return graph.nodes.find(n => !allowed.includes(n.type))?.id
+    ?? graph.edges.find(e => e.toPort === "guard" || e.toPort === "condition")?.toNode;
+}
+
+export function stepVariableGraph(graph: NodeGraph, previous?: VariableStep, paused = false): VariableStep {
+  if (previous && (paused || previous.errors.length)) return previous;
+  const { errors } = validateNodeGraph(graph);
+  const other = unsupportedStepNode(graph);
+  if (other !== undefined) {
+    errors.push({ severity: "error", code: "invalid_param", nodeId: other,
+      message: "Esta prévia isolada aceita apenas eventos de início e atualização, variáveis, contas e comparações sem guarda." });
+  }
+  const visited: string[] = [];
+  const variables = errors.length ? {} : evaluateLocalVariables(graph, visited, errors, { previous });
+  if (errors.length) return { update: previous?.update ?? 0, variables: previous?.variables ?? {}, visited, errors };
+  return { update: previous ? previous.update + 1 : 0, variables, visited, errors };
 }
 
 /**
@@ -1024,8 +1093,16 @@ export type LocalNodeGraphRun =
     };
 
 function buildLocalTrace(graph: NodeGraph, errors: NodeGraphValidationIssue[]): LocalNodeTrace {
-  const reachableNodeIds = collectReachableExecNodeIds(graph);
-  const variables = evaluateLocalVariables(graph, reachableNodeIds, errors);
+  // For pure automatic counters show startup and the first actual update.
+  // The general reachability trace would apply both sides of the limit test.
+  const stepped = graph.behaviors?.some(b => b.behaviorId === "counter" && b.params.advance === "tick")
+    && unsupportedStepNode(graph) === undefined;
+  const reachableNodeIds = stepped ? [] : collectReachableExecNodeIds(graph);
+  let variables = evaluateLocalVariables(graph, reachableNodeIds, errors, stepped ? {} : undefined);
+  if (stepped && !errors.length) {
+    const previous = { update: 0, variables, visited: [...reachableNodeIds], errors: [] };
+    variables = evaluateLocalVariables(graph, reachableNodeIds, errors, { previous });
+  }
   return {
     kind: "local_node_trace",
     evidence: "simulated",

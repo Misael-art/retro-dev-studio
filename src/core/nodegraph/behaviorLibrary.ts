@@ -67,6 +67,7 @@ export type BehaviorSceneContext = {
   platform?: string | null;
   counters?: BehaviorSceneCounter[];
   references?: BehaviorSceneReference[];
+  variableUses?: Array<{ name: string; entityId: string; nodeId: string; label: string; access: "read" | "write" }>;
   /** Nome amigavel de variaveis conhecidas (ex.: contador "Moedas"). */
   variableLabels?: Record<string, string>;
 };
@@ -448,7 +449,7 @@ const counter: BehaviorDefinition = {
   id: "counter",
   title: "Contador",
   description:
-    "Um numero do jogo (ex.: moedas coletadas). 'Compartilhado' e um so para a fase; 'da entidade' pertence a uma entidade (uma copia dela ganha o seu proprio). Volta ao valor inicial a cada partida. E um contador simples, nao um inventario.",
+    "Guarde um número da fase ou de uma entidade. Conte por evento, como ao pegar uma moeda, ou por atualização até um limite. Cada partida restaura o valor inicial.",
   params: [
     { key: "name", label: "Nome", kind: "text", default: "Moedas" },
     {
@@ -462,25 +463,55 @@ const counter: BehaviorDefinition = {
       ],
     },
     { key: "owner", label: "Entidade dona (se 'Uma entidade')", kind: "entity", require: "sprite", optional: true },
-    { key: "start", label: "Valor no inicio da partida", kind: "int", min: 0, max: 9999, default: 0 },
+    { key: "start", label: "Valor no início da partida", kind: "int", min: 0, max: 9999, default: 0 },
+    { key: "advance", label: "Quando contar", kind: "choice", default: "manual", options: [
+      { value: "manual", label: "Quando outra regra alterar" },
+      { value: "tick", label: "A cada atualização (+1)" },
+    ] },
+    { key: "limit", label: "Parar a contagem automática em", kind: "int", min: 0, max: 9999, default: 60,
+      help: "O limite vale para o avanço automático. Outras regras ainda podem escrever neste contador." },
   ],
   summarize: (p, context) =>
-    `Contador "${p.name}" (${p.scope === "entity" ? `de ${entityLabel(context, p.owner)}` : "compartilhado na fase"}) comeca em ${p.start} a cada partida.`,
+    `Contador "${p.name}" (${p.scope === "entity" ? `de ${entityLabel(context, p.owner)}` : "compartilhado na fase"}) começa em ${p.start} a cada partida.`
+      + (p.advance === "tick" ? ` Soma 1 por atualização até ${p.limit ?? 60}.` : ""),
   validate: (p, context, graph, instanceId) => {
-    const errors = commonValidation(counter, p, context, graph);
+    // Earlier projects have no advance or limit. Keep their event-driven behavior.
+    const errors = commonValidation(counter, { ...p, advance: p.advance ?? "manual", limit: p.advance === "tick" ? p.limit ?? 60 : 60 }, context, graph);
+    if (p.advance === "tick" && (p.limit === "" || p.start === "")) errors.push("Preencha o valor inicial e o limite.");
+    if (p.advance === "tick" && Number(p.start) > Number(p.limit ?? 60)) {
+      errors.push("O limite deve ser maior ou igual ao valor inicial.");
+    }
     if (p.scope === "entity" && !p.owner) errors.push("Entidade dona: escolha a entidade a quem o contador pertence.");
     const varName = counterVariable(p);
     const clash = (context.counters ?? []).find((other) => other.varName === varName && other.instanceId !== instanceId && other.instanceId !== p.__self);
     if (clash) errors.push(`Nome: ja existe o contador "${clash.label}" com esse nome ${p.scope === "entity" ? "para essa entidade" : "na fase"}.`);
     return errors;
   },
-  build: (p): Built => ({
-    nodes: [
-      { role: "start_tick", type: "event_start", label: "Inicio da partida", params: {} as BehaviorParams },
-      { role: "reset", type: "var_set", label: `Zerar ${p.name}`, params: { var_name: counterVariable(p), value: Number(p.start), counter_label: String(p.name) } },
-    ],
-    edges: [{ from: "start_tick", fromPort: "exec", to: "reset", toPort: "exec" }],
-  }),
+  build: (p): Built => {
+    const variable = counterVariable(p);
+    const nodes: Built["nodes"] = [
+      { role: "start_tick", type: "event_start", label: "Início da partida", params: {} },
+      { role: "reset", type: "var_set", label: `Iniciar ${p.name} em ${p.start}`, params: { var_name: variable, value: Number(p.start), counter_label: String(p.name) } },
+    ];
+    const edges: Built["edges"] = [{ from: "start_tick", fromPort: "exec", to: "reset", toPort: "exec" }];
+    if (p.advance === "tick") {
+      nodes.push(
+        { role: "update", type: "event_update", label: "A cada atualização", params: {} },
+        { role: "read", type: "var_get", label: `Ler ${p.name}`, params: { var_name: variable } },
+        { role: "below", type: "condition_compare", label: `Abaixo de ${p.limit ?? 60}?`, params: { operator: "<", b: Number(p.limit ?? 60) } },
+        { role: "increment", type: "logic_math", label: "Somar 1", params: { operator: "+", b: 1 } },
+        { role: "write", type: "var_set", label: `Atualizar ${p.name}`, params: { var_name: variable, value: 0 } },
+      );
+      edges.push(
+        { from: "update", fromPort: "exec", to: "below", toPort: "exec" },
+        { from: "read", fromPort: "value", to: "below", toPort: "a" },
+        { from: "below", fromPort: "true", to: "write", toPort: "exec" },
+        { from: "read", fromPort: "value", to: "increment", toPort: "a" },
+        { from: "increment", fromPort: "value", to: "write", toPort: "value" },
+      );
+    }
+    return { nodes, edges };
+  },
   externalRefs: (p) => (p.scope === "entity" && p.owner ? [{ kind: "entity" as const, id: String(p.owner), param: "owner" }] : []),
 };
 
@@ -757,11 +788,19 @@ export function buildBehaviorSceneContext(
   const variables = new Set<string>();
   const counters: BehaviorSceneCounter[] = [];
   const references: BehaviorSceneReference[] = [];
+  const variableUses: NonNullable<BehaviorSceneContext["variableUses"]> = [];
   const variableLabels: Record<string, string> = {};
   graphs.forEach((graph, index) => {
     const hostEntity = entities[index]?.entity_id ?? "";
     for (const node of graph.nodes) {
-      if (node.type === "var_set" && typeof node.params.var_name === "string" && IDENTIFIER.test(node.params.var_name)) variables.add(node.params.var_name);
+      if ((node.type === "var_set" || node.type === "var_get") && typeof node.params.var_name === "string") {
+        const name = node.params.var_name;
+        if (node.type === "var_set" && IDENTIFIER.test(name)) variables.add(name);
+        if (hostEntity && name) variableUses.push({
+          name, entityId: hostEntity, nodeId: node.id, label: node.label,
+          access: node.type === "var_get" ? "read" : "write",
+        });
+      }
     }
     for (const instance of graph.behaviors ?? []) {
       const definition = getBehaviorDefinition(instance.behaviorId);
@@ -809,6 +848,7 @@ export function buildBehaviorSceneContext(
     platform,
     counters,
     references,
+    variableUses,
     variableLabels,
   };
 }

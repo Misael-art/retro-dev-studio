@@ -114,6 +114,46 @@ describe("BehaviorPanel through the NodeGraph editor", () => {
     container.remove();
   });
 
+  it("N02 previews the generated graph before applying a bounded counter", async () => {
+    await click("behavior-add-counter");
+    expect(q("behavior-param-limit")).toBeNull();
+    await setField("advance", "tick");
+    await setField("start", "2");
+    await setField("limit", "3");
+    expect(q("counter-preview")?.textContent).toContain("Atualização 0 · Valor 2");
+    await click("counter-step");
+    await click("counter-step");
+    expect(q("counter-preview")?.textContent).toContain("Atualização 2 · Valor 3 · Limite atingido");
+    await click("counter-pause");
+    expect(q<HTMLButtonElement>("counter-step")!.disabled).toBe(true);
+    await click("counter-reset");
+    expect(q("counter-preview")?.textContent).toContain("Atualização 0 · Valor 2");
+    expect(graphOf("player").behaviors ?? []).toHaveLength(0);
+    await click("behavior-apply");
+    await act(async () => { await wait(700); });
+    expect(graphOf("player").behaviors?.[0].nodeIds).toHaveLength(7);
+    const id = graphOf("player").behaviors![0].id;
+    await select("fox_2");
+    const links = q(`behavior-links-${id}`)!;
+    expect(links.textContent).toContain("Lido em");
+    expect(links.textContent).toContain("Alterado em");
+    expect(links.querySelectorAll("button")).toHaveLength(3);
+    const search = container.querySelector<HTMLInputElement>('input[aria-label="Buscar nó no catálogo"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "rapósa consultar moedas");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      await flush();
+    });
+    expect(q(`scene-rule-player-${id}__read`)?.textContent).toContain("Ler Moedas");
+    expect(q(`scene-rule-player-${id}__write`)).toBeNull();
+    await act(async () => { links.querySelector("summary")!.click(); await flush(); });
+    await click(`counter-use-player-${id}__read`);
+    await act(async () => { await wait(50); });
+    expect(useEditorStore.getState().selectedEntityId).toBe("player");
+    expect(q(`node-card-${id}__read`)?.dataset.selected).toBe("true");
+    expect(document.activeElement).toBe(q(`node-heading-${id}__read`));
+  });
+
   it("applies, edits, undoes and removes behaviors on two entities independently", async () => {
     // Instancia 1: jogador, velocidade 1.
     await click("behavior-add-platform_movement");

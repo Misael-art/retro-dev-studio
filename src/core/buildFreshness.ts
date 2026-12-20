@@ -54,7 +54,11 @@ export function describeBuildFreshness(input: {
 /** Reject evidence from a different build context before considering SHA equality. */
 export function buildScopeIssue(state: import("./store/editorStore").StoreState): string | null {
   const { lastBuildArtifact: artifact, lastBuildSourceMap: map } = state;
-  if (currentProjectDiagnostics(state).buildFailure) return "Falha na compilação desta revisão · compile novamente";
+  if (currentProjectDiagnostics(state).buildFailure) {
+    return state.emulatorLoaded
+      ? "Falha na compilação desta revisão · a ROM anterior continua carregada"
+      : "Falha na compilação desta revisão · compile novamente";
+  }
   const target = artifact ? artifact.target : map?.target;
   if (target && target !== state.activeTarget) return "ROM de outro console · compile para o console atual";
   if ((artifact?.projectDir && artifact.projectDir !== state.activeProjectDir)

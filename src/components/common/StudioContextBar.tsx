@@ -43,8 +43,9 @@ export function StudioContextBar({ compact = false, buildFreshness, fileBreadcru
   const artifact = useEditorStore((state) => state.lastBuildArtifact);
   const mappedRomSha = useEditorStore((state) => state.lastBuildSourceMap?.artifact.sha256 ?? null);
   const nativeCodeRevision = useEditorStore((state) => state.nativeCodeRevision);
+  const scopeIssue = useEditorStore(buildScopeIssue);
   const workspaceBuild = describeBuildFreshness({
-    scopeIssue: useEditorStore(buildScopeIssue),
+    scopeIssue,
     sceneRevision: useEditorStore((state) => state.sceneRevision),
     lastBuildSceneRevision: useEditorStore((state) => state.lastBuildSceneRevision),
     builtRomSha256: artifact?.sha256 ?? mappedRomSha,
@@ -61,7 +62,7 @@ export function StudioContextBar({ compact = false, buildFreshness, fileBreadcru
     ? activeScene?.entities.find((candidate) => candidate.entity_id === selectedEntityId) ?? null
     : null;
 
-  if (!origin && !entity && !fileBreadcrumb && !lastFileBackup && undoDepth < UNDO_STACK_LIMIT) {
+  if (!scopeIssue && !origin && !entity && !fileBreadcrumb && !lastFileBackup && undoDepth < UNDO_STACK_LIMIT) {
     return null;
   }
 

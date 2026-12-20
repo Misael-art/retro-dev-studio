@@ -2243,6 +2243,12 @@ describe("App build flow", () => {
     expect(useEditorStore.getState().lastBuildArtifact).toBeNull();
     expect(useEditorStore.getState().lastBuildSceneRevision).toBeNull();
     expect(useEditorStore.getState().lastRuntimeLink).toBeNull();
+    await act(async () => {
+      useEditorStore.setState({ emulatorLoaded: true });
+      await flush();
+    });
+    expect(container.textContent).toContain("a ROM anterior continua carregada");
+    expect(container.textContent).not.toContain("Confirmado na ROM atual");
   });
 
   it("logs an actionable diagnostic instead of a generic build failure", async () => {

@@ -748,6 +748,26 @@ pub fn logic_support_issues(target: &str, resolved_scene: &Scene) -> Vec<LogicSu
                 });
                 continue;
             }
+            // Match the integer fields in the editor. Otherwise AST lowering
+            // can replace malformed input from an imported graph with zero.
+            let fields: &[&str] = match node.node_type.as_str() {
+                "condition_compare" | "logic_math" => &["a", "b"],
+                "var_set" => &["value"],
+                _ => &[],
+            };
+            for &field in fields {
+                if let Some(value) = node.params.get(field) {
+                    let valid = value.as_i64().is_some_and(|n| i16::try_from(n).is_ok())
+                        || value.as_str().is_some_and(|s| s.parse::<i16>().is_ok());
+                    if !valid {
+                        issues.push(issue(
+                            &node.id,
+                            &node.node_type,
+                            format!("{field} · informe um inteiro entre -32768 e 32767"),
+                        ));
+                    }
+                }
+            }
             if node.node_type == "logic_math" {
                 let op = node
                     .params
@@ -1081,6 +1101,27 @@ mod tests {
         assert!(logic_support_issues("megadrive", &cyclic)[0]
             .reason
             .contains("ciclo"));
+    }
+
+    #[test]
+    fn invalid_counter_fields_do_not_turn_into_zero_in_the_rom() {
+        let scene = scene_with(
+            r#"{"nodes":[
+                {"id":"read","type":"condition_compare","params":{"a":0.25}},
+                {"id":"add","type":"logic_math","params":{"b":"texto"}},
+                {"id":"set","type":"var_set","params":{"value":32768}},
+                {"id":"valid","type":"logic_math","params":{"a":-32768,"b":"32767"}}
+            ]}"#,
+        );
+        for target in ["megadrive", "snes"] {
+            let errors = logic_support_issues(target, &scene);
+            assert_eq!(errors.len(), 3, "{errors:?}");
+            for (node, field) in [("read", "a "), ("add", "b "), ("set", "value ")] {
+                assert!(errors
+                    .iter()
+                    .any(|error| error.node_id == node && error.reason.starts_with(field)));
+            }
+        }
     }
 
     #[test]
