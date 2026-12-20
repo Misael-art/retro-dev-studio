@@ -1852,6 +1852,9 @@ mod tests {
             assert_eq!(code.matches("SMS_addFourAdjoiningSprites(").count(), 3);
             assert!(code.contains("static void draw_spr_saci(void)"));
             assert!(output.main_c.contains("wind_upload()"));
+            let startup = output.main_c.split("while (1)").next().unwrap();
+            assert!(startup.contains("wind_stun = 0;"));
+            assert!(startup.contains("wind_origin = spr_peneira_x;"));
             assert_eq!(output.main_c.matches("] = spr_saci_x").count(), 24);
             assert_eq!(output.main_c.matches("] = spr_saci_y").count(), 24);
             assert_eq!(

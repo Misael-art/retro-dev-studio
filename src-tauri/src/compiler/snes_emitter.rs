@@ -365,6 +365,16 @@ fn build_main_c_with_collision(
     out.push_str("int main(void)\n{\n");
     out.push_str("    consoleInit();\n");
     out.push_str("    oamInit();\n");
+    if wind {
+        // The 816-tcc port reserves the track variables in WRAM (.bss).
+        // Never interpret power-on bytes as an active knockback or a landing.
+        out.push_str(
+            "    wind_mode = WIND_REST; wind_age = 0; wind_clock = 0; wind_sky = 0;
+    wind_left = 0; wind_lock = 0; wind_air = 0; wind_land = 0; wind_hop = 0;
+    wind_speed = 0; wind_stun = 0; wind_escape = 0; wind_origin = spr_peneira_x;
+",
+        );
+    }
 
     // PVSnesLib uploads the debug text map at word 0x6800 by default.
     // OBJ starts at 0x6000, so tile 128 would be overwritten by that DMA.

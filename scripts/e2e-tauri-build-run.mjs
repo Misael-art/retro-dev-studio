@@ -21913,6 +21913,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
           saci: [56, 128, 32, 48, 9], waterfall: [64, 96, 16, 32, 6],
           bird: [115, 55, 16, 16, 4], light: [133, 128, 16, 16, 4],
           wind: [112, 160, 16, 16, 4], sky: [99, 4, 16, 8, 1],
+          sieve: [239, 144, 16, 16, 3],
           foam: [80,112,16,16,5], fern: [20,144,8,16,4], cloud: [68,14,140,16], butterfly: [97,128,35,16],
         };
         const seen = new Map(Object.keys(regions).map(key => [key, new Set()]));
@@ -22069,7 +22070,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         const poses = [still];
         for (let i = 0; i < 48; i++) poses.push(await advance(2, "pose-" + String(i).padStart(2,"0")));
         const areas = { saci:[32,128,32,48], water:[64,96,16,32], light:[133,128,16,16], foam:[80,112,16,16], fern:[20,144,8,16], cloud:[68,14,140,16], butterfly:[97,128,35,16],
-          bird:[115,55,16,16], wind:[112,160,16,16] };
+          bird:[115,55,16,16], wind:[112,160,16,16], sieve:[239,144,16,16] };
         port.poses = Object.fromEntries(Object.entries(areas).map(([key, box]) =>
           [key, new Set(poses.map(f => region(f, ...box))).size]));
         await advance(1, null, { b:true });
@@ -22089,7 +22090,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         const sceneFailed = port.capTop[1] + 7 >= Math.min(port.capTop[0], port.capTop[2])
           || port.poses.saci < 8 || port.poses.saci > 9 || port.poses.wind !== 4
           || port.poses.bird !== 4 || port.poses.light !== 4 || port.poses.water !== 6 || port.poses.foam !== 5
-          || port.poses.fern !== 4 || port.poses.cloud < 12 || port.poses.butterfly < 12
+          || port.poses.fern !== 4 || port.poses.sieve !== 3 || port.poses.cloud < 12 || port.poses.butterfly < 12
           || !port.collected.every(Boolean);
         addReportStep(report, "serra_" + target, sceneFailed ? "failed" : "passed");
         // The left rule moves 2 px, the edited right rule 3 px. From X=218
