@@ -1,3 +1,4 @@
+import { ports } from "../../../data/nodegraph_authoring/platform_support.json";
 /**
  * nodeDefinitions.ts — Definicoes canonicas de nodes e hidratacao (Experimental).
  *
@@ -10,6 +11,7 @@ import {
   EMPTY_GRAPH,
   cloneGraph,
   isNodeEdge,
+  includesPort,
   isBehaviorInstance,
   isCodeRegionDraft,
   isNodeGraphGroup,
@@ -746,7 +748,14 @@ export function tryDeserializeNodeGraph(
     }
     for (const edge of rawEdges) {
       const source = nodeById.get(edge.fromNode);
-      if ((source?.type === "input_pressed" || source?.type === "input_held" || source?.type === "input_command")
+      const target = nodeById.get(edge.toNode);
+      if (target && !target.inputs.some(port => port.id === edge.toPort)) {
+        const bool = includesPort(ports.boolInput, target.type, edge.toPort);
+        if (bool || includesPort(ports.intInput, target.type, edge.toPort)) {
+          target.inputs.push({ id: edge.toPort, label: edge.toPort, kind: "data", dataType: bool ? "bool" : "int" });
+        }
+      }
+      if (source && ports.inputBranches.includes(source.type)
           && (edge.fromPort === "true" || edge.fromPort === "false")
           && !source.outputs.some((port) => port.id === edge.fromPort)) {
         source.outputs.push({ id: edge.fromPort, label: edge.fromPort === "true" ? "Sim" : "Não", kind: "exec" });

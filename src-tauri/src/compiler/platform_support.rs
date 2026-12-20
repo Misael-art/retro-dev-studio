@@ -6,14 +6,130 @@
 
 use crate::core::diagnostics::{target_build_area, ActionableDiagnostic};
 use crate::ugdm::entities::Scene;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 // The editor and the compiler consume the same translation restrictions. This
 // table never grants support: each emitter still validates the lowered program.
 #[derive(serde::Deserialize)]
 struct PlatformSupport {
-    conditional: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
-    nodes: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    ports: PortContract,
+    conditional: BTreeMap<String, BTreeSet<String>>,
+    nodes: BTreeMap<String, BTreeMap<String, String>>,
     path: PathReasons,
+}
+
+type PortMap = BTreeMap<String, BTreeSet<String>>;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PortContract {
+    exec_input: BTreeSet<String>,
+    exec_output: PortMap,
+    int_input: PortMap,
+    int_output: PortMap,
+    bool_input: PortMap,
+    bool_output: PortMap,
+    preview_input: PortMap,
+    input_branches: BTreeSet<String>,
+    ordered_outputs: BTreeSet<String>,
+}
+
+fn contains_port(map: &PortMap, kind: &str, port: &str) -> bool {
+    map.get(kind).is_some_and(|ports| ports.contains(port))
+}
+
+// Check the compiler's ports, not arbitrary declarations in an imported document.
+fn connection_issues(graph: &GraphNodes) -> Vec<(&str, String)> {
+    let ports = &SUPPORT.ports;
+    let kinds: HashMap<_, _> = graph
+        .nodes
+        .iter()
+        .map(|n| (n.id.as_str(), n.node_type.as_str()))
+        .collect();
+    let mut errors = Vec::new();
+    let mut outputs = HashSet::new();
+    let mut inputs = HashSet::new();
+    let mut successors: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut incoming: HashMap<&str, usize> = kinds.keys().map(|&id| (id, 0)).collect();
+    for edge in &graph.edges {
+        let from = edge.from_node.as_str();
+        let to = edge.to_node.as_str();
+        let output = edge.from_port.as_str();
+        let input = edge.to_port.as_str();
+        let report = |id, reason| (id, format!("{reason} em {from}.{output} → {to}.{input}"));
+        let (Some(&src), Some(&dst)) = (kinds.get(from), kinds.get(to)) else {
+            errors.push(report(
+                if kinds.contains_key(from) { from } else { to },
+                "ligação incompleta",
+            ));
+            continue;
+        };
+        if input == "exec" {
+            if !ports.exec_input.contains(dst) || !contains_port(&ports.exec_output, output, src) {
+                errors.push(report(from, "porta de execução inválida"));
+                continue;
+            }
+            // Legacy input branches use 'true' for the same action as 'exec'.
+            let key = if ports.input_branches.contains(src) && output == "true" {
+                "exec"
+            } else {
+                output
+            };
+            if !ports.ordered_outputs.contains(src) && !outputs.insert((from, key)) {
+                errors.push(report(from, "saída com mais de um destino de execução"));
+            }
+        } else {
+            let number = contains_port(&ports.int_output, src, output);
+            let predicate = contains_port(&ports.bool_input, dst, input);
+            if contains_port(&ports.preview_input, dst, input) {
+                errors.push(report(to, "a ROM usa o valor do cartão e não lê a ligação"));
+                continue;
+            }
+            if !(number && contains_port(&ports.int_input, dst, input)
+                || predicate && (number || contains_port(&ports.bool_output, src, output)))
+            {
+                errors.push(report(to, "portas de dados incompatíveis ou ausentes"));
+                continue;
+            }
+            let key = if predicate && input == "guard" {
+                "condition"
+            } else {
+                input
+            };
+            if !inputs.insert((to, key)) {
+                errors.push(report(to, "entrada com mais de uma fonte"));
+            }
+        }
+        successors.entry(from).or_default().push(to);
+        *incoming.entry(to).or_default() += 1;
+    }
+    // Topological traversal prevents truncating execution cycles or descending
+    // forever into a self-referential arithmetic expression in the lowerer.
+    let mut ready: Vec<_> = incoming
+        .iter()
+        .filter_map(|(&id, &n)| (n == 0).then_some(id))
+        .collect();
+    while let Some(id) = ready.pop() {
+        for &next in successors.get(id).into_iter().flatten() {
+            if let Some(count) = incoming.get_mut(next) {
+                *count -= 1;
+                if *count == 0 {
+                    ready.push(next);
+                }
+            }
+        }
+    }
+    if let Some(node) = graph
+        .nodes
+        .iter()
+        .find(|n| incoming.get(n.id.as_str()).is_some_and(|&count| count > 0))
+    {
+        errors.push((
+            node.id.as_str(),
+            "a regra depende de um ciclo de ligações. Use um evento ou laço com limite".into(),
+        ));
+    }
+    errors
 }
 
 #[derive(serde::Deserialize)]
@@ -607,33 +723,8 @@ pub fn logic_support_issues(target: &str, resolved_scene: &Scene) -> Vec<LogicSu
                 ));
             }
         }
-        let mut outputs = std::collections::HashSet::new();
-        for edge in &parsed.edges {
-            let from = ids.contains(edge.from_node.as_str());
-            let to = ids.contains(edge.to_node.as_str());
-            let endpoints = || {
-                format!(
-                    "{}.{} → {}.{}",
-                    edge.from_node, edge.from_port, edge.to_node, edge.to_port
-                )
-            };
-            if !from || !to || edge.from_port.is_empty() || edge.to_port.is_empty() {
-                issues.push(issue(
-                    if from { &edge.from_node } else { &edge.to_node },
-                    "edge",
-                    format!("ligação incompleta em {}", endpoints()),
-                ));
-            } else if edge.to_port == "exec" && !outputs.insert((&edge.from_node, &edge.from_port))
-            {
-                issues.push(issue(
-                    &edge.from_node,
-                    "edge",
-                    format!(
-                        "saída com mais de um destino de execução em {}",
-                        endpoints()
-                    ),
-                ));
-            }
+        for (node, reason) in connection_issues(&parsed) {
+            issues.push(issue(node, "edge", reason));
         }
         for node in parsed.nodes {
             let refusal = translation_refusal(target, &node.node_type).or_else(|| {
@@ -656,6 +747,34 @@ pub fn logic_support_issues(target: &str, resolved_scene: &Scene) -> Vec<LogicSu
                     reason: reason.to_string(),
                 });
                 continue;
+            }
+            if node.node_type == "logic_math" {
+                let op = node
+                    .params
+                    .get("operator")
+                    .map_or(Some("+"), |v| v.as_str());
+                let wired = parsed
+                    .edges
+                    .iter()
+                    .any(|edge| edge.to_node == node.id && edge.to_port == "b");
+                let divisor = node.params.get("b").and_then(|value| {
+                    value
+                        .as_i64()
+                        .and_then(|v| i32::try_from(v).ok())
+                        .or_else(|| value.as_str()?.parse::<i32>().ok())
+                });
+                let reason = match op {
+                    Some("/") if !wired && divisor.unwrap_or(0) == 0 => {
+                        Some("b · use um divisor inteiro válido e diferente de zero")
+                    }
+                    Some("+" | "-" | "*" | "/") => None,
+                    _ => Some(
+                        "operator · escolha soma, subtração, multiplicação ou divisão para a ROM",
+                    ),
+                };
+                if let Some(reason) = reason {
+                    issues.push(issue(&node.id, &node.node_type, reason.into()));
+                }
             }
             if node.node_type == "timeline_sequence"
                 && node
@@ -843,8 +962,35 @@ pub fn behavior_reference_issues(resolved_scene: &Scene) -> Vec<LogicSupportIssu
     issues
 }
 
+pub(super) fn scene_diagnostic(scene: &Scene, issue: &LogicSupportIssue) -> ActionableDiagnostic {
+    let mut message = issue_diagnostic(issue);
+    let graph = scene
+        .entities
+        .iter()
+        .find(|entity| entity.entity_id == issue.entity_id)
+        .and_then(|entity| entity.components.logic.as_ref())
+        .and_then(|logic| logic.graph_ref.as_deref())
+        .unwrap_or("inline");
+    message.technical_detail.push_str(&format!(
+        " scene={} graph={graph} reason={}",
+        scene.scene_id, issue.reason
+    ));
+    message
+}
+
 pub fn issue_diagnostic(issue: &LogicSupportIssue) -> ActionableDiagnostic {
     let area = target_build_area(&issue.platform);
+    if issue.node_type == "sprite" && issue.node_id == "sprite.asset" {
+        return ActionableDiagnostic::blocking_error(
+            area,
+            format!("Sprite de '{}' · {}.", issue.entity_id, issue.reason),
+            format!(
+                "platform={} entity={} field=sprite.asset",
+                issue.platform, issue.entity_id
+            ),
+            "Selecione a entidade em Cena e confira a folha de imagem no Inspetor.",
+        );
+    }
     ActionableDiagnostic::blocking_error(
         area,
         if issue.node_type == "path" {
@@ -897,6 +1043,82 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
+    fn graph_ports_reject_lost_branches_and_recursive_data_but_keep_ordered_actions() {
+        let check = |src: &str, port: &str, dst: &str, input: &str, twice: bool| {
+            let mut edges = vec![
+                serde_json::json!({"fromNode":"a","fromPort":port,"toNode":"b","toPort":input}),
+            ];
+            if twice {
+                edges.push(
+                    serde_json::json!({"fromNode":"a","fromPort":port,"toNode":"c","toPort":input}),
+                );
+            }
+            let graph = serde_json::json!({"nodes":[{"id":"a","type":src},{"id":"b","type":dst},{"id":"c","type":dst}],"edges":edges});
+            logic_support_issues("megadrive", &scene_with(&graph.to_string()))
+        };
+        for (src, port, dst, input, twice) in [
+            ("event_update", "exce", "sprite_move", "exec", false),
+            ("event_update", "exec", "sprite_move", "exec", true),
+            ("var_get", "value", "sprite_move", "dx", false),
+            ("var_get", "value", "var_set", "wrong", false),
+            ("event_update", "exec", "var_set", "value", false),
+        ] {
+            let errors = check(src, port, dst, input, twice);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(errors[0].reason.contains(&format!("a.{port} →")));
+        }
+        for (src, port, dst, input, twice) in [
+            ("timeline_sequence", "slot_0", "sprite_move", "exec", true),
+            ("input_held", "true", "sprite_move", "exec", false),
+            ("condition_compare", "true", "logic_and", "a", true),
+            ("var_get", "value", "flow_if", "condition", true),
+        ] {
+            assert!(check(src, port, dst, input, twice).is_empty());
+        }
+        let cyclic = scene_with(
+            r#"{"nodes":[{"id":"n","type":"logic_math"}],"edges":[{"fromNode":"n","fromPort":"value","toNode":"n","toPort":"a"}]}"#,
+        );
+        assert!(logic_support_issues("megadrive", &cyclic)[0]
+            .reason
+            .contains("ciclo"));
+    }
+
+    #[test]
+    fn math_errors_preserve_the_scene_rule_and_field_before_emission() {
+        let graph = |op: &str, b: i32, wired: bool| {
+            let mut data = serde_json::json!({"nodes":[
+                {"id":"read","type":"var_get"},
+                {"id":"scale","type":"logic_math","params":{"operator":op,"b":b}}
+            ]});
+            if wired {
+                data["edges"] = serde_json::json!([
+                    {"fromNode":"read","fromPort":"value","toNode":"scale","toPort":"b"}
+                ]);
+            }
+            scene_with(&data.to_string())
+        };
+        for target in ["megadrive", "snes"] {
+            for (op, field) in [("/", "b"), ("%", "operator")] {
+                let scene = graph(op, 0, false);
+                let errors = logic_support_issues(target, &scene);
+                assert_eq!(errors.len(), 1, "{errors:?}");
+                let detail = scene_diagnostic(&scene, &errors[0]).technical_detail;
+                for origin in [
+                    "scene=main",
+                    "graph=inline",
+                    "entity=fox",
+                    "node=scale",
+                    &format!("reason={field} "),
+                ] {
+                    assert!(detail.contains(origin), "{detail}");
+                }
+            }
+            assert!(logic_support_issues(target, &graph("/", -3, false)).is_empty());
+            assert!(logic_support_issues(target, &graph("/", 0, true)).is_empty());
+        }
+    }
+
+    #[test]
     fn rejects_unregistered_actions_and_broken_graphs_before_lowering() {
         for target in ["megadrive", "snes", "sms"] {
             for (graph, node) in [
@@ -937,6 +1159,43 @@ mod tests {
             assert_eq!(issues[0].node_id, "door");
             assert_eq!(issues[0].entity_id, "fox");
             assert!(issue_diagnostic(&issues[0]).blocking);
+        }
+    }
+
+    #[test]
+    fn sms_cannot_skip_a_refused_start_or_action_before_motion() {
+        for (kind, output) in [
+            ("event_start", "exec"),
+            ("var_set", "exec"),
+            ("set_position", "exec"),
+            ("sprite_anim", "exec"),
+            ("timeline_sequence", "slot_0"),
+            ("authored_strike", "exec"),
+            ("action_music", "exec"),
+            ("action_sound", "exec"),
+            ("unknown_action", "exec"),
+        ] {
+            let mut graph = serde_json::json!({
+                "nodes":[{"id":"source","type":kind},{"id":"walk","type":"sprite_move","params":{"target":"fox","dx":1}}],
+                "edges":[{"fromNode":"source","fromPort":output,"toNode":"walk"}]
+            });
+            if kind != "event_start" {
+                graph["nodes"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(serde_json::json!({"id":"tick","type":"event_update"}));
+                graph["edges"].as_array_mut().unwrap().push(
+                    serde_json::json!({"fromNode":"tick","fromPort":"exec","toNode":"source"}),
+                );
+            }
+            let scene = scene_with(&graph.to_string());
+            let issues = logic_support_issues("sms", &scene);
+            assert!(
+                issues.iter().any(|issue| issue.node_id == "source"
+                    && issue.node_type == kind
+                    && scene_diagnostic(&scene, issue).blocking),
+                "{kind}: {issues:?}"
+            );
         }
     }
 

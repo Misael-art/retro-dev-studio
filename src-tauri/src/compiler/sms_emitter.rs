@@ -15,8 +15,10 @@ use crate::compiler::ast_generator::{
     LogicCollisionTarget, LogicMathExpr, LogicOp, LogicPositionSource, LogicScript,
 };
 use crate::compiler::sms_toolchain::{self, SmsToolchain};
-use crate::core::project_mgr::{load_scene, resolve_prefabs, saci_preview_animations};
-use crate::hardware::sms_art::{self, SpriteFrame};
+use crate::core::project_mgr::{
+    load_scene, resolve_prefabs, saci_preview_animations, saci_sheet, SaciSheet,
+};
+use crate::hardware::sms_art;
 use crate::hardware::sms_color::{parse_hex_color, rgb888_to_sms};
 use crate::hardware::sms_profile;
 use crate::ugdm::entities::{Project, Scene};
@@ -34,7 +36,7 @@ pub struct SmsBuildOutput {
 
 struct SpriteRec {
     var_name: String,
-    resource: String,
+    sheet: SaciSheet,
     x: i32,
     y: i32,
     width: i32,
@@ -57,7 +59,7 @@ struct EmitState {
     physics: Vec<PhysicsRec>,
     notes: Vec<String>,
     frame: String,
-    sheets: BTreeMap<String, (i32, i32)>,
+    sheets: BTreeMap<String, (SaciSheet, i32, i32)>,
 }
 
 /// Compila o projeto `sms` para um `.sms`. Não passa pelo SGDK.
@@ -78,7 +80,26 @@ pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
         }
     };
 
-    let issues = super::platform_support::scene_support_issues("sms", &resolved);
+    let mut issues = super::platform_support::scene_support_issues("sms", &resolved);
+    let mut verified = BTreeMap::new();
+    for entity in &resolved.entities {
+        let Some(sprite) = &entity.components.sprite else {
+            continue;
+        };
+        let asset = sprite.asset.as_str();
+        if !*verified
+            .entry(asset)
+            .or_insert_with(|| crate::core::project_mgr::matches_saci_sheet(project_dir, asset))
+        {
+            issues.push(super::platform_support::LogicSupportIssue {
+                platform: "sms".into(),
+                entity_id: entity.entity_id.clone(),
+                node_id: "sprite.asset".into(),
+                node_type: "sprite".into(),
+                reason: format!("a folha '{asset}' não corresponde à arte embutida. Neste emissor SMS, use uma folha original do Saci do Vento para testar na ROM. Sua edição está preservada no projeto"),
+            });
+        }
+    }
     if !issues.is_empty() {
         for issue in &issues {
             log.push((
@@ -96,12 +117,12 @@ pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
         }
         log.push((
             "error".into(),
-            "Build recusado: lógica com nós que este emissor não traduz.".into(),
+            "Build recusado: há recursos ou regras sem tradução para este emissor.".into(),
         ));
         return SmsBuildOutput {
             diagnostics: issues
                 .iter()
-                .map(super::platform_support::issue_diagnostic)
+                .map(|issue| super::platform_support::scene_diagnostic(&resolved, issue))
                 .collect(),
             ..failed(log)
         };
@@ -266,19 +287,28 @@ fn emit_c(project_dir: &Path, ast: &AstOutput, scene: &Scene) -> Result<String, 
                 frame_width,
                 frame_height,
                 resource_name,
+                asset_path,
                 ..
             } => {
-                let art = art_for(resource_name);
-                let width = *frame_width as i32;
-                let height = *frame_height as i32;
-                if width != art.width || height != art.height {
+                let Some(sheet) = saci_sheet(asset_path) else {
                     state.errors.push(format!(
-                        "a arte de '{resource_name}' nesta fatia é {art_w}×{art_h}; o quadro é {width}×{height}",
-                        art_w = art.width,
-                        art_h = art.height
+                        "Cena '{}' · recurso '{resource_name}' · sprite.asset '{asset_path}' · a ROM SMS ainda usa apenas as folhas do modelo Saci do Vento. A arte própria permanece disponível no editor.",
+                        scene.scene_id
+                    ));
+                    continue;
+                };
+                let (width, height) = match sheet {
+                    SaciSheet::Saci => (sms_art::SACI_WIDTH, sms_art::SACI_HEIGHT),
+                    SaciSheet::Whirl => (sms_art::WHIRL_WIDTH, sms_art::WHIRL_HEIGHT),
+                };
+                if *frame_width != width as u32 || *frame_height != height as u32 {
+                    state.errors.push(format!(
+                        "A folha '{asset_path}' exige {width}×{height}. O quadro de '{resource_name}' mede {frame_width}×{frame_height}."
                     ));
                 }
-                state.sheets.insert(resource_name.clone(), (width, height));
+                state
+                    .sheets
+                    .insert(resource_name.clone(), (sheet, width, height));
             }
             AstNode::SpawnSprite {
                 var_name,
@@ -288,14 +318,15 @@ fn emit_c(project_dir: &Path, ast: &AstOutput, scene: &Scene) -> Result<String, 
                 ..
             } => {
                 require_ident(&mut state, var_name);
-                let (width, height) =
-                    state.sheets.get(resource_name).copied().unwrap_or_else(|| {
-                        let art = art_for(resource_name);
-                        (art.width, art.height)
-                    });
+                let Some(&(sheet, width, height)) = state.sheets.get(resource_name) else {
+                    state.errors.push(format!(
+                        "Sprite '{var_name}' sem folha utilizável em '{resource_name}'."
+                    ));
+                    continue;
+                };
                 state.sprites.push(SpriteRec {
                     var_name: var_name.clone(),
-                    resource: resource_name.clone(),
+                    sheet,
                     x: *x,
                     y: *y,
                     width,
@@ -591,8 +622,18 @@ fn emit_op(
 ) {
     let pad = " ".repeat(indent);
     match op {
-        LogicOp::SourceMapped { op, .. } => {
+        LogicOp::SourceMapped {
+            instance_id,
+            node_id,
+            semantic_stage,
+            op,
+            ..
+        } => {
+            let before = state.errors.len();
             emit_op(op, indent, live, physics_vars, sprite_vars, state);
+            for error in &mut state.errors[before..] {
+                *error = format!("{instance_id} → {node_id} ({semantic_stage}) → {error}");
+            }
         }
         LogicOp::MoveSprite {
             target_var,
@@ -890,14 +931,6 @@ fn palette_bytes(scene: &Scene, slot: u8, fallback: [u8; 16]) -> Result<[u8; 16]
     Ok(bytes)
 }
 
-fn art_for(resource: &str) -> SpriteFrame {
-    if resource.to_ascii_lowercase().contains("redemoinho") {
-        sms_art::whirl_frame()
-    } else {
-        sms_art::saci_frame()
-    }
-}
-
 fn standing_top(height: i32) -> i32 {
     sms_art::GROUND_Y - height
 }
@@ -964,7 +997,7 @@ fn assemble(
     source.push_str("static unsigned int sms_pressed;\nstatic unsigned int sms_held;\n");
     source.push_str("static unsigned char sms_anim_tick;\nstatic unsigned char sms_whirl_anim;\n");
     for sprite in &state.sprites {
-        if sprite.resource.to_ascii_lowercase().contains("redemoinho") {
+        if sprite.sheet == SaciSheet::Whirl {
             continue;
         }
         source.push_str(&format!(
@@ -1077,7 +1110,7 @@ fn assemble(
         else {
             continue;
         };
-        if sprite.resource.to_ascii_lowercase().contains("redemoinho") {
+        if sprite.sheet == SaciSheet::Whirl {
             continue;
         }
         let var_name = &body.var_name;
@@ -1087,7 +1120,7 @@ fn assemble(
     }
     source.push_str("    SMS_initSprites();\n");
     for sprite in &state.sprites {
-        let whirl = sprite.resource.to_ascii_lowercase().contains("redemoinho");
+        let whirl = sprite.sheet == SaciSheet::Whirl;
         let frames = if whirl { &whirl_frames } else { &saci_frames };
         let anim = if whirl {
             "sms_whirl_anim".to_string()
@@ -1239,6 +1272,64 @@ mod tests {
         let errors = emit(&room).expect_err("a gap must stay open");
         assert_eq!(errors, flat_floor(&room).unwrap_err());
         assert!(errors[0].contains("vãos"));
+    }
+
+    #[test]
+    fn sheet_identity_comes_from_the_asset_even_when_the_actor_name_matches_a_template() {
+        let mut room = scene(-6);
+        let actor = &mut room.entities[0];
+        actor.components.sprite.as_mut().unwrap().asset = "assets/sprites/novo.png".into();
+        let errors = emit(&room).expect_err("arte própria não pode virar a arte embutida");
+        assert!(errors
+            .iter()
+            .any(|error| error.contains("sprite.asset") && error.contains("novo.png")));
+        room.entities[0].components.sprite.as_mut().unwrap().asset =
+            "assets/sprites/saci_portable.png".into();
+        room.entities.push(sprite(
+            "outro_redemoinho",
+            "assets/sprites/saci.ppm",
+            80,
+            120,
+            false,
+            None,
+        ));
+        let code = emit(&room).unwrap();
+        assert!(code.contains("spr_outro_redemoinho_anim == 3"));
+    }
+
+    #[test]
+    fn directional_control_reaches_the_correct_pad_and_reports_unavailable_options() {
+        for (joy, port) in [("JOY_1", "A"), ("JOY_2", "B")] {
+            let mut room = scene(-6);
+            let mut graph = serde_json::json!({
+                "version":1,
+                "nodes":[
+                    {"id":"tick","type":"event_update"},
+                    {"id":"held","type":"input_held","params":{"pad":joy,"button":"BUTTON_LEFT"}},
+                    {"id":"walk","type":"sprite_move","params":{"target":"self","dx":-2,"dy":0}}
+                ],
+                "edges":[
+                    {"fromNode":"tick","fromPort":"exec","toNode":"held"},
+                    {"fromNode":"held","fromPort":"exec","toNode":"walk"}
+                ]
+            });
+            room.entities[0].components.logic.as_mut().unwrap().graph = Some(graph.to_string());
+            assert!(
+                crate::compiler::platform_support::scene_support_issues("sms", &room).is_empty()
+            );
+            let code = emit(&room).expect("controle horizontal");
+            assert!(code.contains(&format!("sms_held & PORT_{port}_KEY_LEFT")));
+            assert!(code.contains("spr_saci_x += -2;"));
+            graph["nodes"][2]["params"]["face_direction"] = serde_json::json!(1);
+            room.entities[0].components.logic.as_mut().unwrap().graph = Some(graph.to_string());
+            let errors = emit(&room).expect_err("inversão sem suporte");
+            assert!(
+                errors.iter().any(
+                    |e| e.contains("saci → walk (sprite_move)") && e.contains("face_direction")
+                ),
+                "{errors:?}"
+            );
+        }
     }
 
     #[test]

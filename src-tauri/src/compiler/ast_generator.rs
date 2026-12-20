@@ -2716,9 +2716,7 @@ fn compile_logic_node(
         "set_position" => {
             let target = param_string(node, "target")?;
             let runtime = runtime_entities.get(&target)?;
-            let Some(sprite) = &runtime.sprite else {
-                return Some(CompiledLogicNode::NoOp);
-            };
+            let sprite = runtime.sprite.as_ref()?;
             Some(CompiledLogicNode::Linear(LogicOp::SetSpritePosition {
                 target_var: sprite.var_name.clone(),
                 x: resolve_math_expr_from_input(graph, &node.id, "x")
@@ -2731,12 +2729,11 @@ fn compile_logic_node(
             let target = param_string(node, "target")?;
             let state_name = param_string(node, "state").unwrap_or_else(|| "idle".to_string());
             let runtime = runtime_entities.get(&target)?;
-            let Some(sprite) = &runtime.sprite else {
-                return Some(CompiledLogicNode::NoOp);
-            };
+            let sprite = runtime.sprite.as_ref()?;
             let anim_index = state_name
                 .parse::<u32>()
                 .ok()
+                .filter(|&index| (index as usize) < sprite.animations.len())
                 .or_else(|| {
                     sprite
                         .animations
@@ -2748,8 +2745,7 @@ fn compile_logic_node(
                                     == sanitize_identifier(&state_name)
                         })
                         .map(|(index, _)| index as u32)
-                })
-                .unwrap_or(0);
+                })?;
             Some(CompiledLogicNode::Linear(LogicOp::SetAnimationState {
                 target_var: sprite.var_name.clone(),
                 anim_index,
@@ -2820,9 +2816,7 @@ fn compile_logic_node(
         "camera_follow" => {
             let target = param_string(node, "target").unwrap_or_else(|| "camera".to_string());
             let runtime = runtime_entities.get(&target)?;
-            let Some(sprite) = &runtime.sprite else {
-                return Some(CompiledLogicNode::NoOp);
-            };
+            let sprite = runtime.sprite.as_ref()?;
             Some(CompiledLogicNode::Linear(LogicOp::CameraFollow {
                 target_var: sprite.var_name.clone(),
                 offset_x: param_i32(node, "offset_x", -160),
@@ -2834,9 +2828,7 @@ fn compile_logic_node(
                 .or_else(|| param_string(node, "target"))
                 .unwrap_or_else(|| "entity".to_string());
             let runtime = runtime_entities.get(&target)?;
-            let Some(sprite) = &runtime.sprite else {
-                return Some(CompiledLogicNode::NoOp);
-            };
+            let sprite = runtime.sprite.as_ref()?;
             Some(CompiledLogicNode::Linear(LogicOp::ShowSprite {
                 target_var: sprite.var_name.clone(),
                 x: resolve_math_expr_from_input(graph, &node.id, "x")
@@ -2855,9 +2847,7 @@ fn compile_logic_node(
         "destroy_entity" => {
             let target = param_string(node, "target").unwrap_or_else(|| "entity".to_string());
             let runtime = runtime_entities.get(&target)?;
-            let Some(sprite) = &runtime.sprite else {
-                return Some(CompiledLogicNode::NoOp);
-            };
+            let sprite = runtime.sprite.as_ref()?;
             Some(CompiledLogicNode::Linear(LogicOp::HideSprite {
                 target_var: sprite.var_name.clone(),
             }))
@@ -2944,25 +2934,17 @@ fn compile_logic_node(
             let target = param_string(node, "target")?;
             let anim_name = param_string(node, "anim").unwrap_or_else(|| "idle".to_string());
             let runtime = runtime_entities.get(&target)?;
-            let Some(sprite) = &runtime.sprite else {
-                eprintln!(
-                    "[NodeGraph] sprite_anim ignorado para '{}': entidade sem sprite runtime.",
-                    target
-                );
-                return Some(CompiledLogicNode::NoOp);
-            };
-            let Some((anim_index, animation)) =
-                sprite.animations.iter().enumerate().find(|(_, animation)| {
-                    animation.name == anim_name
-                        || sanitize_identifier(&animation.name) == sanitize_identifier(&anim_name)
-                })
-            else {
-                eprintln!(
-                    "[NodeGraph] sprite_anim ignorado para '{}': animacao '{}' nao encontrada.",
-                    target, anim_name
-                );
-                return Some(CompiledLogicNode::NoOp);
-            };
+            let sprite = runtime.sprite.as_ref()?;
+            let (anim_index, animation) =
+                sprite
+                    .animations
+                    .iter()
+                    .enumerate()
+                    .find(|(_, animation)| {
+                        animation.name == anim_name
+                            || sanitize_identifier(&animation.name)
+                                == sanitize_identifier(&anim_name)
+                    })?;
 
             Some(CompiledLogicNode::SetupNode(AstNode::SetAnimation {
                 var_name: sprite.var_name.clone(),
@@ -3410,7 +3392,11 @@ fn next_exec_target(
     graph
         .edges
         .iter()
-        .find(|edge| edge.from_node == source_node_id && edge.from_port == source_port)
+        .find(|edge| {
+            edge.from_node == source_node_id
+                && edge.from_port == source_port
+                && edge.to_port == "exec"
+        })
         .map(|edge| edge.to_node.clone())
 }
 
@@ -3814,8 +3800,7 @@ fn build_math_expr_from_node(
                 "-" => Some(LogicMathExpr::Sub(Box::new(a), Box::new(b))),
                 "*" => Some(LogicMathExpr::Mul(Box::new(a), Box::new(b))),
                 // Divisor literal 0 e detectavel estaticamente e sempre um
-                // defeito: no 68000 a divisao por zero e trap de CPU, enquanto
-                // o subset local (`nodeEngine.ts`) promete 0.
+                // defeito: no 68000 a divisao por zero e trap de CPU.
                 "/" if b == LogicMathExpr::Literal(0) => Some(LogicMathExpr::Unsupported {
                     node_id: node.id.clone(),
                     reason: "logic_math '/' com divisor literal 0 (porta 'b' desconectada ou \
@@ -5952,6 +5937,31 @@ mod tests {
         assert_eq!(runtime_anim_index.3, 5);
         assert_eq!(runtime_anim_index.4, vec![1, 2, 3]);
         assert!(runtime_anim_index.5);
+
+        // A misspelled clip must not silently turn into the first pose.
+        for (action, field, value) in [
+            ("sprite_anim", "anim", "unknown_clip"),
+            ("set_animation_state", "state", "unknown_clip"),
+            ("set_animation_state", "state", "99"),
+        ] {
+            let mut broken = scene.clone();
+            let mut invalid = logic_graph.clone();
+            invalid["nodes"][0]["type"] = json!("event_update");
+            invalid["nodes"][1]["type"] = json!(action);
+            invalid["nodes"][1]["params"][field] = json!(value);
+            broken.entities[0].components.logic.as_mut().unwrap().graph = Some(invalid.to_string());
+            let ast = generate_ast(&project, &broken);
+            assert!(
+                ast.logic_scripts
+                    .iter()
+                    .flat_map(|script| &script.ops)
+                    .any(|op| {
+                        matches!(op, LogicOp::SourceMapped {node_id, ..} if node_id == "anim")
+                            && matches!(semantic_op(op), LogicOp::SourceBridgeError { .. })
+                    }),
+                "{action} {value}"
+            );
+        }
     }
 
     #[test]

@@ -1,3 +1,5 @@
+import { ports } from "../../../data/nodegraph_authoring/platform_support.json";
+
 /**
  * nodeTypes.ts — Modelo de dados canonico do NodeGraph (Experimental).
  *
@@ -67,6 +69,16 @@ export type NodeType =
   | "event_vblank"
   | "event_hblank"
   | "event_dma_done";
+
+/** Port compatibility is defined by the compiler, including legacy predicates. */
+export function includesPort(table: Record<string, string[]>, key: string, port: string): boolean {
+  return Object.prototype.hasOwnProperty.call(table, key) && table[key].includes(port);
+}
+
+export function wiresPredicate(from: GraphNode, output: string, to: GraphNode, input: string): boolean {
+  return includesPort(ports.boolInput, to.type, input)
+    && (includesPort(ports.intOutput, from.type, output) || includesPort(ports.boolOutput, from.type, output));
+}
 
 export interface NodePort {
   id: string;

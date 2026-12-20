@@ -67,7 +67,7 @@ function buildMathExpression(
       return `logic_var_${String(node.params.var_name ?? "temp_var")}`;
 
     case "logic_math": {
-      const left = resolveMathInput(graph, node.id, "a", visited);
+      const left = resolveMathInput(graph, node.id, "a", new Set(visited));
       const right = resolveMathInput(graph, node.id, "b", visited);
       const operator = String(node.params.operator ?? "+");
       return `(${left} ${operator} ${right})`;

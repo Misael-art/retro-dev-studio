@@ -1004,7 +1004,8 @@ describe("NodeGraphEditor", () => {
     await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
     expect(document.activeElement).toBe(container.querySelector("[data-testid='node-heading-entry_node']"));
     expect(container.querySelector("[data-testid='node-card-entry_node']")?.getAttribute("data-selected")).toBe("true");
-    expect(container.querySelectorAll("[data-testid^='node-card-']")).toHaveLength(2);
+    const cards = Array.from(container.querySelectorAll<HTMLElement>("[data-testid^='node-card-']"));
+    expect(cards.map(card => card.dataset.testid).sort()).toEqual(GRAPH_FIXTURE.nodes.map(node => `node-card-${node.id}`).sort());
   });
 
   it("N01 previews and saves a directional control for the selected SMS actor", async () => {

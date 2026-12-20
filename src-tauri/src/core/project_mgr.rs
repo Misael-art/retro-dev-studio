@@ -1239,16 +1239,33 @@ fn saci_motion(frames: &[u32], fps: u32) -> AnimationDef {
     .expect("quadro do saci")
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SaciSheet {
+    Saci,
+    Whirl,
+}
+
+pub(crate) fn saci_sheet(asset: &str) -> Option<SaciSheet> {
+    let [saci, whirl] = SACI_PORTABLE_SHEETS;
+    if asset == saci.0 || asset == saci.1 {
+        Some(SaciSheet::Saci)
+    } else if asset == whirl.0 || asset == whirl.1 {
+        Some(SaciSheet::Whirl)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn saci_preview_animations(asset: &str) -> Option<BTreeMap<String, AnimationDef>> {
-    match asset {
-        "assets/sprites/saci.ppm" | "assets/sprites/saci_portable.png" => Some(BTreeMap::from([
+    match saci_sheet(asset)? {
+        SaciSheet::Saci => Some(BTreeMap::from([
             ("idle".to_string(), saci_motion(&[0, 1], 4)),
             ("run".to_string(), saci_motion(&[2, 3], 8)),
         ])),
-        "assets/sprites/redemoinho.ppm" | "assets/sprites/redemoinho_portable.png" => Some(
-            BTreeMap::from([("spin".to_string(), saci_motion(&[0, 1], 8))]),
-        ),
-        _ => None,
+        SaciSheet::Whirl => Some(BTreeMap::from([(
+            "spin".to_string(),
+            saci_motion(&[0, 1], 8),
+        )])),
     }
 }
 
@@ -1479,11 +1496,61 @@ pub(crate) fn is_saci_portable_sheet(asset: &str) -> bool {
         .any(|(_, portable)| *portable == asset)
 }
 
-fn prepare_saci_portable_sheets(project_dir: &Path, scene: &mut Scene) -> Result<(), LoadError> {
+fn encode_saci_sheet(image: image::DynamicImage) -> Result<Vec<u8>, LoadError> {
     use image::ImageEncoder;
     let (r, g, b) = crate::hardware::sms_color::sms_to_rgb888(
         crate::hardware::sms_art::saci_sprite_palette()[0],
     );
+    let mut image = image.to_rgba8();
+    for pixel in image.pixels_mut() {
+        if pixel.0[..3] == [r, g, b] {
+            pixel.0[3] = 0;
+        }
+    }
+    let mut bytes = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut bytes)
+        .write_image(
+            image.as_raw(),
+            image.width(),
+            image.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|error| LoadError(error.to_string()))?;
+    Ok(bytes)
+}
+
+// This emitter embeds the original pixels. A file edited in place must not
+// silently inherit the built-in animation just because its path is unchanged.
+pub(crate) fn matches_saci_sheet(project_dir: &Path, asset: &str) -> bool {
+    use std::io::Read;
+    let original = match saci_sheet(asset) {
+        Some(SaciSheet::Saci) => crate::hardware::sms_art::saci_ppm(),
+        Some(SaciSheet::Whirl) => crate::hardware::sms_art::whirl_ppm(),
+        None => return false,
+    };
+    let expected = if is_saci_portable_sheet(asset) {
+        let Ok(image) = image::load_from_memory_with_format(&original, image::ImageFormat::Pnm)
+        else {
+            return false;
+        };
+        let Ok(encoded) = encode_saci_sheet(image) else {
+            return false;
+        };
+        encoded
+    } else {
+        original
+    };
+    let Ok(file) = fs::File::open(project_dir.join(asset)) else {
+        return false;
+    };
+    let mut actual = Vec::new();
+    file.take(expected.len() as u64 + 1)
+        .read_to_end(&mut actual)
+        .is_ok()
+        && actual == expected
+}
+
+fn prepare_saci_portable_sheets(project_dir: &Path, scene: &mut Scene) -> Result<(), LoadError> {
     for (original, portable) in SACI_PORTABLE_SHEETS {
         if !scene
             .entities
@@ -1495,21 +1562,7 @@ fn prepare_saci_portable_sheets(project_dir: &Path, scene: &mut Scene) -> Result
         }
         let image = image::open(project_dir.join(original))
             .map_err(|error| LoadError(error.to_string()))?;
-        let mut image = image.to_rgba8();
-        for pixel in image.pixels_mut() {
-            if pixel.0[..3] == [r, g, b] {
-                pixel.0[3] = 0;
-            }
-        }
-        let mut bytes = Vec::new();
-        image::codecs::png::PngEncoder::new(&mut bytes)
-            .write_image(
-                image.as_raw(),
-                image.width(),
-                image.height(),
-                image::ExtendedColorType::Rgba8,
-            )
-            .map_err(|error| LoadError(error.to_string()))?;
+        let bytes = encode_saci_sheet(image)?;
         write_saci_portable_asset(project_dir, portable, &bytes)?;
         for sprite in scene
             .entities
@@ -20484,6 +20537,18 @@ void tick_player(void) {\n\
     }
 
     #[test]
+    fn edited_builtin_sheet_cannot_be_reported_as_the_original() {
+        let directory = temp_dir("saci-sheet-change");
+        let path = SACI_PORTABLE_SHEETS[0].0;
+        let mut edited = crate::hardware::sms_art::saci_ppm();
+        *edited.last_mut().unwrap() ^= 1;
+        write_project_bytes(&directory, path, &edited).unwrap();
+        assert!(!matches_saci_sheet(&directory, path));
+        assert!(!matches_saci_sheet(&directory, "assets/sprites/novo.png"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn saci_upgrade_preserves_existing_actors_and_is_idempotent() {
         let directory = temp_dir("saci-upgrade");
         let mut project = create_project_skeleton(&directory, "Saci", "sms").unwrap();
@@ -20519,6 +20584,10 @@ void tick_player(void) {\n\
         assert_eq!(portable.entities[1].transform.x, 144);
         let sprite = portable.entities[1].components.sprite.as_ref().unwrap();
         assert_eq!(sprite.asset, SACI_PORTABLE_SHEETS[1].1);
+        for (ppm, png) in SACI_PORTABLE_SHEETS {
+            assert!(matches_saci_sheet(&directory, ppm));
+            assert!(matches_saci_sheet(&directory, png));
+        }
         assert_eq!(
             sprite.animations,
             legacy.entities[1]

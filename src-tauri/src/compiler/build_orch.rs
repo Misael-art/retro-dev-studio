@@ -954,7 +954,9 @@ where
         let mut result = failed_build_result(target.target, log, Some(project_dir));
         result.diagnostics = support_issues
             .iter()
-            .map(crate::compiler::platform_support::issue_diagnostic)
+            .map(|issue| {
+                crate::compiler::platform_support::scene_diagnostic(&resolved_scene, issue)
+            })
             .chain(result.diagnostics)
             .collect();
         return result;

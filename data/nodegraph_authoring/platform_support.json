@@ -1,4 +1,89 @@
 {
+  "ports": {
+    "execInput": [
+      "input_pressed", "input_held", "input_command", "sprite_move", "set_velocity",
+      "set_position", "spawn_entity", "path_start", "path_stop", "destroy_entity",
+      "sprite_anim", "set_animation_state", "condition_on_ground", "condition_crushed", "condition_overlap",
+      "authored_strike", "palette_swap", "camera_follow", "camera_control", "camera_bounds",
+      "timer", "set_tile", "effect_parallax", "effect_raster", "action_sound",
+      "action_music", "scroll_tilemap", "load_scene", "move_camera", "var_set",
+      "condition_compare", "fsm_state", "fsm_transition", "flow_if", "flow_while",
+      "flow_for", "timeline_sequence", "hardware_budget_check", "rom_addq_word", "rom_branch_compare_word",
+      "code_block", "bridge_unconverted_source", "rom_input_bit_guard", "rom_counter_add", "rom_copy_grid",
+      "rom_counter_compare", "rom_state_write", "rom_external_call", "rom_region_exit"
+    ],
+    "execOutput": {
+      "exec": [
+        "event_start", "event_update", "input_pressed", "input_held", "input_command",
+        "sprite_move", "set_velocity", "set_position", "spawn_entity", "path_start",
+        "path_stop", "destroy_entity", "sprite_anim", "set_animation_state", "authored_strike",
+        "palette_swap", "camera_follow", "camera_control", "camera_bounds", "set_tile",
+        "effect_parallax", "effect_raster", "action_sound", "action_music", "scroll_tilemap",
+        "load_scene", "move_camera", "var_set", "fsm_state", "rom_addq_word",
+        "rom_branch_compare_word", "code_block", "bridge_unconverted_source", "rom_region_entry", "rom_counter_add",
+        "rom_copy_grid", "rom_state_write", "rom_external_call", "event_vblank", "event_hblank",
+        "event_dma_done"
+      ],
+      "false": [
+        "input_command", "condition_on_ground", "condition_crushed", "condition_overlap", "condition_compare",
+        "flow_if", "rom_input_bit_guard", "rom_counter_compare", "input_pressed", "input_held"
+      ],
+      "true": [
+        "condition_on_ground", "condition_crushed", "condition_overlap", "condition_compare", "flow_if",
+        "rom_input_bit_guard", "rom_counter_compare", "input_pressed", "input_held", "input_command"
+      ],
+      "tick": ["timer"],
+      "done": ["timer", "flow_while", "flow_for"],
+      "transitions": ["fsm_state"],
+      "matched": ["fsm_transition"],
+      "next": ["fsm_transition"],
+      "body": ["flow_while", "flow_for"],
+      "slot_0": ["timeline_sequence"],
+      "slot_1": ["timeline_sequence"],
+      "slot_2": ["timeline_sequence"],
+      "slot_3": ["timeline_sequence"],
+      "ok": ["hardware_budget_check"],
+      "warn": ["hardware_budget_check"]
+    },
+    "intInput": {
+      "var_set": ["value"],
+      "logic_math": ["a", "b"],
+      "condition_compare": ["a", "b"],
+      "set_velocity": ["vx", "vy"],
+      "set_position": ["x", "y"],
+      "set_tile": ["tile", "x", "y"],
+      "spawn_entity": ["x", "y"],
+      "flow_for": ["count"]
+    },
+    "boolInput": {
+      "logic_and": ["a", "b"],
+      "condition_overlap": ["guard", "condition"],
+      "condition_compare": ["guard", "condition"],
+      "fsm_transition": ["condition", "guard"],
+      "flow_if": ["condition", "guard"],
+      "flow_while": ["condition", "guard"]
+    },
+    "intOutput": {
+      "var_get": ["value"],
+      "logic_math": ["value"]
+    },
+    "boolOutput": {
+      "logic_and": ["out"],
+      "condition_compare": ["true", "false"],
+      "condition_overlap": ["true", "false"],
+      "input_held": ["true"],
+      "input_pressed": ["true"],
+      "input_command": ["true"],
+      "sprite_anim_done": ["done"]
+    },
+    "previewInput": {
+      "sprite_move": ["dx", "dy"],
+      "move_camera": ["x", "y"],
+      "scroll_tilemap": ["dx", "dy"]
+    },
+    "inputBranches": ["input_pressed", "input_held", "input_command"],
+    "orderedOutputs": ["timeline_sequence"]
+  },
   "conditional": {
     "megadrive": [
       "event_start", "event_update", "input_pressed", "input_held",
