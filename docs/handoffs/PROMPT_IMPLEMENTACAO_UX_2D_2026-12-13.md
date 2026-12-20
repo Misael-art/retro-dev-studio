@@ -8,6 +8,83 @@
 <a id="blocos-20261220"></a>
 ### Blocos em Lógica · 20/12/2026 · Experimental
 
+<a id="segredo-20261220"></a>
+#### Saci · O segredo do vento · 20/12/2026 · Experimental
+
+A receita para projetos novos sucede a [Serra do Mar](#serra-20261220) de `cc39c632`. Abrir **Modelo → Master System → Saci do Vento** e escolher **Testar projeto**. Para mudar de alvo, usar o seletor de console, conferir a adaptação e confirmar. O modelo usa o passo 2 por padrão. O ensaio do Tauri altera o passo para 3 em Blocos e verifica o mesmo grafo em Nós. Projetos da Serra mantêm seus PNGs, paleta, nomes de recursos e ciclo originais.
+
+| Ação | Teclado no Studio | Controle |
+| --- | --- | --- |
+| Saltitar e orientar o giro | ← ou → | Direcional horizontal |
+| Saltar sem girar | X | 1 no SMS ou B em MD e SNES |
+| Transformar e sustentar | Segurar ↓ em qualquer alvo. Também Z no SMS e SNES ou C no MD | ↓, botão 2 no SMS, C no MD ou A no SNES |
+| Frear e inverter | Direção oposta durante o giro | Direcional horizontal |
+| Dissipar o redemoinho | Soltar o comando de giro | Soltar o comando de giro |
+
+A peneira protege o limite direito. O contato em rotação a joga de lado e desfaz o vento. Fora do giro, o Saci recua, cai, permanece atordoado e se ergue. Há um intervalo de proteção e o jogador precisa soltar o botão para iniciar outro giro. Os dois redemoinhos pequenos são colecionáveis. A demonstração tem uma tela e um adversário. Não mede progresso de campanha ou equivalência com Fighters of Masters V5.
+
+**Autoria e comportamento.** [Receita](../../src-tauri/src/core/project_mgr.rs), [arte indexada](../../data/saci_do_vento) e [controle compartilhado](../../src-tauri/src/compiler/wind_runtime.rs). Os Nós governam o passo, o disparo do pulo e os dois contatos de coleta. A pista de ação da demonstração usa o deslocamento efetivo, o chão e a velocidade vertical após a lógica. A trajetória do vento, os tempos de impacto e a reação da peneira são funções do modelo experimental. Não há um bloco genérico de combate. Alterar os pixels mantendo a grade e as cores preserva a atuação. Alterações estruturais nas instâncias ou sequências que identificam a receita podem desligar a atuação contextual e deixar o ciclo autoral comum.
+
+**Arte e movimento.** A folha `segredo.png` usa a revisão V01 fornecida pelo autor. Os 112 quadros de 32 × 48 incluem 105 desenhos distintos na paleta OBJ de 15 cores visíveis. A adaptação centraliza os recortes e comprime horizontalmente os desenhos largos de 40 e 56 px para limitar o custo a quatro colunas. O pé descalço, os cachos e o gorro vermelho persistem no salto comum. A primeira volta usa oito vistas. O funil conserva a crista vermelha. A cachoeira de seis poses atravessa dois trechos de água. A espuma tem cinco poses e o capim reage em fases diferentes ao vento. Duas nuvens em velocidades diferentes, a ave, os reflexos e a borboleta movem-se sobre o fundo desenhado em planos de cor. Não há rolagem de câmera nem paralaxe de planos de hardware nesta tela.
+
+| Células | Uso |
+| --- | --- |
+| 0–8 e 9–16 | Respiração, piscada, piscadela e saltitos |
+| 17–37 | Antecipação, giro e formação do funil |
+| 38–45, 46–53, 54–56 | Avançar, voltar e comprimir o funil na inversão |
+| 57–72, 73–78, 79–84 | Saída, entrada invertida e saída invertida |
+| 85–101 | Repouso e saltitos espelhados |
+| 102–107 | Impulso, ápice e descida nas duas direções |
+| 108–111 | Susto, tombo, atordoamento e riso |
+
+**Revisões.** Em [1893f9e5](https://github.com/Misael-art/retro-dev-studio/actions/runs/50685532786) o Tauri Windows compilou e abriu o cartucho. O controle mantido levou a X=47 no quadro 93, com três atualizações perdidas. Em `9b62bf7b`, o emissor agrupa as quatro peças contíguas do protagonista por linha e verifica uma vez o recorte dos demais atores. Dividir as rotinas por ator também contém o consumo de memória do alocador do SDCC. A prova local isolada com Genesis Plus GX registrou avanços do relógio em 436 de 436 transições após aquecimento. O ensaio isolado usa uma entrada fixa para o emissor e não substitui a prova de autoria desktop.
+
+Em [9b62bf7b no Windows](https://github.com/Misael-art/retro-dev-studio/actions/runs/50686957912) a sequência do SMS alcançou X=56. A leitura inicial da espiral contava apenas o traço turquesa escuro, 24 pixels ao fim da formação. `113a5dcb` ajustou só o observador. Ele mede ambos os tons ao redor da crista, exige o traço escuro em todas as amostras de avanço e rejeita a perda da crista ou um salto na numeração dos quadros. Na reapuração das capturas, 84 pixels na formação e 62 a 83 no avanço. Os números incluem o fundo dentro da janela de medição.
+
+**Orçamento da arte.** No SMS a ROM de 128 KiB usa seis bancos de 16 KiB para o protagonista. Cada transferência traz 768 bytes para o conjunto inativo de 24 padrões. Somam-se 48 padrões do par de conjuntos, 132 para os demais sprites e 268 de fundo. Isso ocupa os 448 padrões. A composição original pode chegar a oito sprites na mesma linha. Ao expandir a cena, verificar as linhas do salto e os limites no perfil antes de acrescentar outro ator. No Mega Drive a receita usa 256 pixels de largura em H32, com controle manual das poses pelo SGDK. No SNES a PVSnesLib recebe sete páginas de 16 poses, com uma pose de 768 bytes residente e atualização no VBlank. O teste local de conversão verificou os 172.032 índices da folha nos seis bancos SMS e nos sete arquivos de padrões do SNES. As 32 linhas inferiores do cenário enquadram raízes e vegetação apenas em MD e SNES.
+
+**Ritmo e direção.** Em [113a5dcb](https://github.com/Misael-art/retro-dev-studio/actions/runs/50688404471) passou o percurso completo do SMS. No Mega Drive o retorno ao ponto inicial terminou com o Saci voltado para a esquerda. Ao avançar, a manobra de inversão tomou os primeiros seis quadros da aceleração. Os 166 recortes coincidiram com desenhos da folha. No SNES o primeiro trecho de 34 quadros levou o Saci de X=32 a X=83. A segunda coleta ficou fora de alcance. A imagem do início ainda mostrava as duas poses de aterrissagem, totalizando onze desenhos na janela de repouso.
+
+Em `e7cc1fbe`, o SNES deixa para publicar a posição das 24 células depois da física, dos Nós e do contato. Os índices e atributos permanecem estáveis, com apenas os bytes de posição atualizados na tabela da PVSnesLib. O teste agora separa o pouso inicial do repouso e usa as distâncias reais de ida e volta para iniciar o funil voltado para a direita. A verificação ainda exige as duas coletas e a frenagem na inversão. Ela recolhe também a ação em caso de erro no repouso, sem aprovar uma etapa que falhou.
+
+Na [prova de e7cc1fbe](https://github.com/Misael-art/retro-dev-studio/actions/runs/50690359357) passaram o SMS e o Mega Drive. O SNES chegou aos mesmos pontos das coletas em X=134 e X=218 e reproduziu 166 de 166 amostras de ação sem erro nos pixels opacos do Saci. Isso isolou uma regressão diferente. O recorte de 16 × 16 da peneira em (239,144) continha uma única imagem de fundo. O jogador terminava a sequência em X=224 sem ter sofrido o impacto. Em `b5840cda` o SNES inicializa explicitamente os contadores e a origem do recuo ao entrar em `main`. O observador dos três núcleos passa a exigir também os três desenhos distintos da peneira em espera.
+
+Uma prova local isolada compilou as duas rotinas com PVSnesLib e executou 436 quadros de cada no Snes9x. Na versão anterior a origem do recuo guardava `0x5555` e os contadores de impacto e pouso começaram ativos. No quadro 85 a peneira estava em X=21.845. Com a inicialização explícita a origem e a peneira estavam em X=239. No quadro 273 o impacto em giro selecionou a pose 58 e empurrou a peneira até X=230. No quadro 410 a colisão sem giro mostrou a pose 110 e o herói em X=198. O ensaio usou apenas o controle de ação isolado da cena.
+
+**Aceite automatizado em [b5840cda · Tauri Windows e WebView2](https://github.com/Misael-art/retro-dev-studio/actions/runs/50692359860).** Passaram as 14 etapas de `blocks-sms`. Executável SHA-256 `439a8cbd5bc04fc632b90a5f08fea8542b28ec607625bf69d62e0e78f4ae5e01`. A cena permaneceu idêntica no disco depois da troca de console. Em cada alvo o teste conferiu a ROM do núcleo contra o arquivo compilado. Encontrou nove desenhos do Saci em repouso, seis da cachoeira, cinco da espuma, quatro do capim, quatro da ave e três da peneira. O recorte do céu com a nuvem apresentou 25 imagens e o da borboleta apresentou 34, 37 e 22 imagens, respectivamente em SMS, MD e SNES. A contagem dessas duas regiões inclui translação.
+
+| Alvo e núcleo | Evidência específica | SHA-256 da ROM nesta execução |
+| --- | --- | --- |
+| Master System · Genesis Plus GX · 256 × 192 | Oito atualizações em Blocos com passo 3. Mantém chegou de X=32 a X=56 no quadro 93. Apertou agora parou em X=35. | `3169ff985fd6e34bd91a1fe9cbdd782ded48fe545bf39a7f9e8c98adcb74562b` e `cb2bed94029822ce2ca367828f956d701707000a3aeac20f588c8d874a0d4ca7` |
+| Mega Drive · Genesis Plus GX · 256 × 224 | Duas coletas. Topo da carapuça em Y=132, 120 e 131 na prova de salto. | `6fe46861a10a3b602e70f873dce591a4126d018cc41ac81ed9370e12c2639744` |
+| Super Nintendo · Snes9x · 256 × 224 | Duas coletas. Topo da carapuça em Y=131, 120 e 131. | `706edec09ecf57fdaf15f1ac0d8908efc8b055b597b138b70f644556e4360cd7` |
+
+A operação `load_scene` sem tradução no SMS forçou a recusa da compilação. O aplicativo mostrou o aviso da ROM anterior e manteve a identidade e a sessão do núcleo. Ao restaurar o grafo válido, a compilação recuperou o SHA de Mantém. Reabrir, editar e desfazer passaram. Essa prova de falha e a leitura da RAM dizem respeito ao SMS. A coleta dos dois itens foi medida especificamente em MD e SNES.
+
+**Leitura das capturas.** Cada console forneceu 166 amostras de ação em intervalos de dois quadros emulados. Após alinhar pela crista vermelha e normalizar os canais para os níveis da paleta de origem, todos os pixels opacos do desenho correspondente coincidiram em 498 de 498 amostras. As sequências exibiram 76, 77 e 78 desenhos distintos. Isso não comprova a exibição das 112 células em uma partida. Os três alvos mostraram as poses 102–104 no salto, 54–56 na inversão e 108–110 no tombo. A peneira saiu de X=239, apareceu em X=194 e voltou a X=239. O Saci encerrou a recuperação em X=198. Essas posições foram lidas na imagem, sem inferir a coordenada pela velocidade. O ensaio avança os núcleos por passos e não mede taxa de apresentação em tempo real, latência do controle físico ou aceitação humana.
+
+**Prévia contínua no Studio.** A versão de depuração em Windows de `b5840cda` exibiu 8,8 FPS no SMS e 7,8 FPS em MD e SNES nas capturas. O painel contabiliza quadros pintados na WebView durante uma janela de pelo menos um segundo. Essa métrica é diferente do avanço por passos dos núcleos e do ritmo de reprodução escolhido para o GIF.
+
+Em `020c91a1`, o mesmo comando `emulator_run_frame` permite pedir os pixels como bytes no retorno da chamada. O pacote leva o tamanho do cabeçalho em 32 bits little endian, os metadados JSON e os pixels RGBA. A tela mantém a verificação de sessão, identidade da ROM e ordem das apresentações. O loop mantém uma chamada em andamento por vez e desconta da espera o tempo já empregado em emulação, transporte e pintura. O caminho de passo manual mantém o evento JSON. Ambos usam o mesmo emissor de áudio.
+
+**Revisão operacional em [020c91a1 · fluxo completo no Tauri Windows](https://github.com/Misael-art/retro-dev-studio/actions/runs/50694801156).** As 14 etapas passaram novamente. O SHA-256 do desktop foi `48ae67f2d5887cd65e74266a7374b9cde572e9609edf7bb9309ae314cdb57c3f`. O observador leu as taxas no próprio painel, antes de pausar para examinar o núcleo. São janelas curtas no executor de integração contínua, em execuções diferentes. Não estabelecem uma taxa sustentada ou mínima.
+
+| Alvo | Prévia em b5840cda | Prévia em 020c91a1 | SHA-256 da ROM em 020c91a1 |
+| --- | --- | --- | --- |
+| SMS · Mantém | 8,8 FPS | 60,0 FPS | `3169ff985fd6e34bd91a1fe9cbdd782ded48fe545bf39a7f9e8c98adcb74562b` |
+| Mega Drive | 7,8 FPS | 60,2 FPS | `bf962f0c06f55c63491b86cf754c4fd0280695739cac72fe2f37f4a41272501c` |
+| SNES | 7,8 FPS | 60,2 FPS | `8e3a41fbda12cc47efc443a8554c25a9f0634ff08fd7167ed3830b1947c556e0` |
+
+No SMS, a variante Apertou agora preservou o SHA anterior dessa variante. O indicador registrou 60,2 FPS nela e 60,4 na recuperação. A leitura dos desenhos, a posição da peneira e os deslocamentos do Saci coincidiram entre as duas revisões. Os hashes de ROM dos alvos de 16 bits são específicos da execução. Não se comprovou reprodutibilidade binária entre os projetos temporários.
+
+**Como reproduzir.** Em Windows provisionado na revisão de código, executar `npm run host:diagnose`, `npm run build:debug` e `node scripts/e2e-tauri-build-run.mjs --skip-build --scenario blocks-sms`. Inspecionar o relatório, as imagens do desktop e os PPM em `src-tauri/target-test/validation`. O relatório local fica em `sessions/avaliacao-ui-blocos-20261220-vQ1vyuXR/vento/r6.json` no runtime do Deck. O ZIP de validação `r6.zip` tem SHA-256 `2fadbc949f1a7c9b1595d5a01189f1c397f089f8f0aa1ac8295b6dffc9d88d18`. `Saci.html` oferece seleção por console, pausa, câmera lenta e controle quadro a quadro. Cada GIF apresenta 166 amostras a 30 por segundo, com ampliação inteira e conferência RGB. Cada comparação usa a primeira captura da série de repouso da [revisão de referência](https://github.com/Misael-art/retro-dev-studio/actions/runs/50669913602) à esquerda e a correspondente da revisão nova à direita.
+
+**Verificações de código.** No [candidato Linux de 020c91a1](https://github.com/Misael-art/retro-dev-studio/actions/runs/50694803187), passaram o build Tauri, a árvore, lint, TypeScript, formatação e Clippy. Rust teve 1.274 aprovações e 139 ignorados. O teste `serra_streamed_and_resident_poses_fit_the_vdp` cobre os seis bancos, as poses, a troca de emissor e a recusa do padrão excedente. Vitest teve 1.728 aprovações, 16 ignorados e as mesmas sete falhas de `sonicLogicGraphs.test.ts` da [revisão de referência](https://github.com/Misael-art/retro-dev-studio/actions/runs/50669916733/attempts/2). A [CI geral de 020c91a1](https://github.com/Misael-art/retro-dev-studio/actions/runs/50694800326) continua bloqueada na auditoria de dependências em Windows e Linux. O incremento não altera dependências.
+
+A [matriz de desktop Windows](https://github.com/Misael-art/retro-dev-studio/actions/runs/50694796234) passou em `020c91a1`. Os 656 PPM preservaram conteúdo comprimido idêntico entre os pacotes `r5.zip` e `r6.zip`. O visualizador e as comparações usam os quadros da primeira prova completa, de `b5840cda`. A captura da janela do aplicativo e a taxa de apresentação são específicas de cada versão.
+
+**No Deck.** Diagnóstico READY no BigLinux. O Fôlego liberou os testes isolados, a verificação de estrutura, a formatação Rust, a sintaxe do roteiro desktop e os 15 testes de `emulatorService` e `gameFramePresentation` com um trabalhador. Às 20h55, a consulta indicou 3.691 MiB de RAM disponível, paginação ativa, 66 °C e 247 GiB livres no volume de trabalho. Faltou margem para a prévia Linux local e para `npm run host:certify`, com previsão de 1.500 e 3.500 MiB de pico, respectivamente, além da reserva de 4 GiB. A próxima conferência local começa pela capacidade do Fôlego, seguida da certificação e do teste de desktop quando a reserva couber. Não houve sessão no Emulicious nem teste em consoles físicos.
+
 <a id="serra-20261220"></a>
 #### Saci do Vento · Serra do Mar · 20/12/2026 · Experimental
 

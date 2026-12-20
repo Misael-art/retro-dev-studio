@@ -143,7 +143,9 @@ RetroDevStudio/
 |       |   |-- ast_generator.rs
 |       |   |-- build_orch.rs
 |       |   |-- sgdk_emitter.rs
-|       |   `-- snes_emitter.rs
+|       |   |-- sms_emitter.rs
+|       |   |-- snes_emitter.rs
+|       |   `-- wind_runtime.rs (atuação compartilhada do modelo Saci do Vento)
 |       |-- core/
 |       |   |-- project_asset_scope.rs
 |       |   |-- scene_save.rs (intenção durável e recuperação de cena/grafos)
