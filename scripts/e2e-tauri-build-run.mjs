@@ -21993,7 +21993,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         };
         const still = await advance(85, "ground");
         const poses = [still];
-        for (let i = 0; i < 16; i++) poses.push(await advance(3, "pose-" + String(i).padStart(2,"0")));
+        for (let i = 0; i < 48; i++) poses.push(await advance(2, "pose-" + String(i).padStart(2,"0")));
         const areas = { saci:[32,128,32,48], water:[67,96,8,32], light:[133,135,16,16],
           bird:[115,55,16,16], wind:[112,160,16,16] };
         port.poses = Object.fromEntries(Object.entries(areas).map(([key, box]) =>
@@ -22013,7 +22013,9 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         if (!isDeepStrictEqual(sourceScene, JSON.parse(await readFile(path.join(dir, "scenes/main.json"), "utf8"))))
           fail("A troca de console alterou a origem.");
         if (port.capTop[1] + 7 >= Math.min(port.capTop[0], port.capTop[2])
-          || Object.values(port.poses).some(n => n < 2) || !port.collected.every(Boolean))
+          || port.poses.saci < 8 || port.poses.saci > 9 || port.poses.wind !== 4
+          || port.poses.bird !== 4 || port.poses.light !== 4 || port.poses.water !== 4
+          || !port.collected.every(Boolean))
           fail("Falha no salto, nos ciclos ou na coleta em " + target);
         addReportStep(report, "serra_" + target, "passed");
       } catch (error) {

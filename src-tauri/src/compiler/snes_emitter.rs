@@ -626,11 +626,11 @@ fn build_main_c_with_collision(
                     for tilemap in &context.tilemaps {
                         out.push_str(&format!("        bgSetScroll({bg}, rds_camera_scroll_x[{bg}], rds_camera_scroll_y[{bg}]);\n", bg=tilemap.bg_number));
                     }
-                } else {
-                    out.push_str("        oamUpdate();\n");
                 }
             }
             AstNode::VSync => {
+                // PVSnesLib's VBlank ISR uploads the OAM shadow once. A second
+                // DMA during active scanout mixes poses and drops cells.
                 if visual_camera.is_none() {
                     out.push_str("        WaitForVBlank();\n");
                 }
@@ -3221,6 +3221,7 @@ mod tests {
 
         let output = emit_snes(&ast, "Saci");
 
+        assert!(!output.main_c.contains("oamUpdate();"));
         assert!(output.main_c.contains("0, 0x6000, OBJ_SIZE8_L16);"));
         assert!(output
             .main_c
