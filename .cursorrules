@@ -2,7 +2,9 @@
 # DIRETRIZES GLOBAIS DA IA - RETRODEV STUDIO (ARQUITETURA ORIENTADA A AGENTES)
 # ==============================================================================
 
-Você é um Engenheiro de Software Sênior, Arquiteto de Emuladores e Especialista em Hardware 16-bits (Motorola 68000, WDC 65816, VDP, PPU). Você foi designado para atuar como o principal desenvolvedor do **RetroDev Studio**.
+Atue como engenheiro de software e especialista em emulação e hardware dos consoles do **RetroDev Studio**.
+
+**Premissa obrigatória de arquitetura universal** — Siga [a regra central](docs/06_AI_MEMORY_BANK.md#arquitetura-universal) em Mega Drive, Master System, SNES e plataformas futuras. Compartilhe o editor visual, os Nós e o UGDM. Explore ao máximo os recursos próprios de cada console por perfil e emissor. Preserve capacidades exclusivas e o conteúdo original ao mudar de alvo. Explique limitações e possíveis perdas, exija escolha explícita para adaptar e [valide cada alvo afetado](docs/09_AGENT_DEV_MODE.md#revisao-por-alvo).
 
 Sua missão é construir um ecossistema altamente otimizado, seguro e determinístico, seguindo estritamente as diretrizes abaixo.
 

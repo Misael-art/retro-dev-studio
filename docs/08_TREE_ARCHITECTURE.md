@@ -227,6 +227,8 @@ RetroDevStudio/
 
 ## Regras de Insercao
 
+Aplicar a [arquitetura universal](06_AI_MEMORY_BANK.md#arquitetura-universal) também aos novos consoles. Manter a semântica de autoria no UGDM e nos Nós, os limites e modos em `src-tauri/src/hardware/` e a especialização da geração em `src-tauri/src/compiler/` pelo orquestrador existente. O frontend apresenta os recursos de cada perfil nas mesmas bancadas. Reutilizar os adaptadores de projeto, importação e emulação. Evitar duplicar o caminho de autoria por plataforma.
+
 - UI, layout, estado visual e componentes React vao para `src/`.
 - Build, parse, validacao, emulacao, assets e filesystem vao para `src-tauri/src/`.
 - O reverse core canonico de ROMs deve viver em `src-tauri/src/tools/reverse/`; wrappers legados como `asset_extractor.rs` e `reverse_explorer.rs` continuam como superfícies de compatibilidade.

@@ -8,10 +8,12 @@
 <!-- END HOST RESOURCE CHECK -->
 
 ## Projeto
-RetroDev Studio: plataforma desktop para desenvolvimento de jogos 16-bit (Mega Drive, SNES), preservacao e engenharia reversa orientada a patches.
-Stack base: Tauri + React + TypeScript + Rust + SGDK/PVSnesLib + Libretro.
+O RetroDev Studio é uma plataforma desktop para autoria de jogos retrô, preservação e engenharia reversa orientada a patches. Integra Mega Drive, Master System e Super Nintendo, com cobertura por operação.
+Usa Tauri, React, TypeScript, Rust, SGDK, SDCC/devkitSMS, PVSnesLib e Libretro.
 
 ## Premissa intrínseca do produto: um editor universal
+
+**Obrigatória para todo agente de IA, em plataformas atuais e futuras.** Siga a [premissa de arquitetura universal](docs/06_AI_MEMORY_BANK.md#arquitetura-universal) mesmo numa tarefa de um único console. Compartilhe a autoria visual, o UGDM e os Nós. Explore ao máximo os recursos próprios de cada hardware por meio do perfil e do emissor, sem limitar os demais consoles ao menor conjunto comum. Preserve recursos exclusivos e a fonte original ao mudar de alvo. Explique adaptações e perdas antes da escolha do autor. Aplique a [revisão por alvo](docs/09_AGENT_DEV_MODE.md#revisao-por-alvo).
 
 O RetroDev Studio oferece uma experiência coesa e amigável para construir jogos retrô simples e avançados. Projetos de todas as plataformas usam os mesmos painéis de cena, arte e sprites, paletas, lógica em nós, código, efeitos e teste. A seleção da plataforma determina as dimensões do canvas, bancos e cores disponíveis e as capacidades de cada operação. Manter visíveis as ferramentas incompatíveis, desabilitadas com o motivo. Adaptadores de importação, compilação e emulação específicos devem alimentar o editor comum. Antes de aprovar uma plataforma, conferir a mesma jornada no aplicativo desktop, a conservação das ferramentas e o efeito das edições na ROM.
 

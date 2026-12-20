@@ -764,6 +764,21 @@ SDCC e devkitSMS foram aprovados em 01/12 e entraram no lock em `3919916d`. Deci
 
 **Abertura do atalho KDE · 09/12/2026.** O atalho de desenvolvimento apresenta a tela nativa antes de conferir a versão local. O retrato da Lume passa da pintura de anime ao pixel art de 16 e 8 bits no próprio rosto e cachecol. As cores da tela acompanham o tema salvo do IDE. As mensagens acompanham a verificação do host, a compilação quando necessária e a abertura do editor. O aceite abrange uma abertura com e sem atualização, uma recusa de capacidade com mensagem visível e a opção de ocultar a tela sem cancelar a operação. Veja o [registro de validação](06_AI_MEMORY_BANK.md#abertura-kde-deck).
 
+<a id="integracao-de-plataformas"></a>
+
+### Integração de plataformas atuais e futuras · Diretriz de 19/12/2026
+
+Aplicar a [premissa de arquitetura universal](06_AI_MEMORY_BANK.md#arquitetura-universal) em todas as fases. Para cada recurso, definir a intenção compartilhada, identificar quais consoles e modos podem executá-la e registrar as especializações que aproveitam melhor cada hardware. A entrega inicial pode cobrir um único destino. Preservar as demais capacidades e registrar as traduções pendentes.
+
+Para incorporar um novo alvo dentro do escopo aprovado, seguir esta sequência.
+
+1. Documentar a fonte técnica, os modos e orçamentos, os controles, a toolchain oficial e o caminho de execução. Usar limites do próprio perfil. Um alvo desconhecido não herda os valores padrão de outro.
+2. Integrar o alvo ao projeto vazio, seletor, validação UGDM, bancadas, catálogo de Nós e comparação de destinos. Identificar os recursos comuns, exclusivos, adaptáveis e bloqueados por operação. Explicar separadamente limitações do console e lacunas do Studio.
+3. Integrar a geração, o empacotamento e o emulador à jornada existente. Validar uma cena autoral comum, uma capacidade característica do alvo e uma operação incompatível ou acima do orçamento. Demonstrar que voltar ao alvo anterior conserva conteúdo e recursos avançados.
+4. Registrar a revisão e a evidência por operação na matriz vigente. Conferir regressões nos consoles afetados antes de promover suporte. Até lá, sinalizar a integração parcial como Experimental.
+
+O [plano de autoria por Nós](studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md#arquitetura-universal) aplica essa sequência à referência SMS e às contraprovas em Mega Drive e SNES. A lista de consoles disponíveis continua limitada aos perfis efetivamente integrados.
+
 <a id="portabilidade-saci"></a>
 
 ### Cobertura dos consoles e portabilidade autoral · 08/12/2026 · Experimental

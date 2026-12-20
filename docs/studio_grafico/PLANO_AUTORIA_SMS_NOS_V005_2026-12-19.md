@@ -1,6 +1,53 @@
-# Do projeto vazio ao jogo de luta por Nós no Master System
+# Autoria universal por Nós · Do projeto vazio ao jogo de luta
 
-**Plano de implementação · 19/12/2026 · Experimental · Base do Studio `81f42081`**
+**Plano de implementação · 19/12/2026 · Experimental · Diagnóstico em `81f42081` · Diretriz ampliada a partir de `be13567f`**
+
+<a id="arquitetura-universal"></a>
+
+## Premissa obrigatória em todos os lotes e plataformas
+
+Aplicar a [arquitetura universal do Studio](../06_AI_MEMORY_BANK.md#arquitetura-universal) a Mega Drive, Master System, Super Nintendo e todos os consoles futuros. **Uma pessoa aprende a criar no Studio uma vez e pode explorar o que cada console faz melhor.** O Master System é o primeiro destino de prova desta sequência. A V005 orienta os testes. As regras e ferramentas devem servir a outros projetos e gêneros.
+
+Cada lote tem uma parte comum e uma parte por destino. Na primeira, definir o que o autor quer fazer, os dados editáveis e o resultado esperado. Na segunda, escolher as técnicas que entregam a melhor qualidade dentro dos orçamentos do modo selecionado. Registrar os custos medidos e as alternativas consideradas. Uma limitação de um console não restringe o catálogo ou a execução dos demais.
+
+### Como decidir o que oferecer
+
+| Situação da operação no modo escolhido | Ação do Studio | Prova para a entrega |
+|---|---|---|
+| Nativa | Expor controles básicos e avançados. Usar os recursos do perfil e gerar a operação no emissor correspondente | Observar a edição na ROM e medir o custo com a cena em uso |
+| Adaptável | Mostrar prévia, custo e diferenças. Aplicar a alternativa somente após escolha do autor, preservando o original | Comparar antes e depois, cancelar, aplicar, desfazer e voltar ao destino de origem |
+| Incompatível com o hardware | Manter a ferramenta visível com o limite explicado. Bloquear a combinação inválida e mostrar alternativas disponíveis | Exercitar o limite, o excesso e a indicação do objeto ou quadro responsável |
+| Integração pendente ou apenas prévia | Sinalizar Experimental e indicar a etapa que falta. Conservar os dados e impedir que uma operação omitida resulte em sucesso | Confirmar o diagnóstico no catálogo, na edição, após reabrir e ao compilar |
+
+Registrar a maturidade separadamente. Um recurso nativo do hardware pode continuar Experimental no Studio. Uma adaptação validada em um modo não vale automaticamente nos outros. A visualização do código continua opcional.
+
+### Aplicação aos consoles
+
+As linhas abaixo orientam o projeto e as medições. Para saber o que já funciona, consultar a [matriz de cobertura](../03_ROADMAP_MVP.md#portabilidade-saci) e as evidências da revisão em uso.
+
+| Destino | O que explorar na bancada comum | Onde integrar e o que medir |
+|---|---|---|
+| Mega Drive | Planos A/B, Window, prioridade, rolagem por linhas e colunas, efeitos de paleta e áudio FM/PSG | [Perfil MD](../../src-tauri/src/hardware/md_profile.rs) e [emissor SGDK](../../src-tauri/src/compiler/sgdk_emitter.rs). Medir VRAM, DMA, sprites por linha e tempo de quadro por modo |
+| Super Nintendo | Camadas e paletas por modo, composição de sprites, janelas, mistura de cores, efeitos por linha e áudio SPC | [Perfil SNES](../../src-tauri/src/hardware/snes_profile.rs) e [emissor PVSnesLib](../../src-tauri/src/compiler/snes_emitter.rs). Medir VRAM, OAM, DMA/HDMA, memória de áudio e tempo de quadro |
+| Master System | Composição de fundo e sprites, prioridade de tiles, paletas, faixas de rolagem viáveis, bancos de cartucho e áudio PSG | [Perfil SMS](../../src-tauri/src/hardware/sms_profile.rs) e [emissor SDCC/devkitSMS](../../src-tauri/src/compiler/sms_emitter.rs). Medir padrões residentes, peças por linha, transferências e cadência |
+| Futuro console | Inventariar modos, controles, capacidades próprias e limites antes de escolher uma representação. Expor seus diferenciais nas bancadas comuns | Seguir o [roteiro de integração](../03_ROADMAP_MVP.md#integracao-de-plataformas). Fixar orçamentos e provas próprios, com uma jornada compartilhada e uma especialização exclusiva |
+
+**Exemplo prático.** O autor liga “acertou” a “retirar vida” e “destacar o rival”. O dano deve conservar o valor e o instante definidos pela regra. O destaque pode usar uma técnica de cor própria do modo ou uma troca de paleta. Se a troca também afetar outro objeto, mostrar quais usos serão atingidos e oferecer uma alternativa reversível. Se faltar tradução segura, indicar o nó e interromper a emissão. Voltar ao primeiro alvo deve recuperar o efeito e os ajustes originais.
+
+### Responsabilidade por grupo de lotes
+
+| Lotes | Comum ao editor | Verificação por destino |
+|---|---|---|
+| N00–N01 | Mesmo caso inicial, catálogo, vínculos e diagnósticos | Confrontar disponibilidade com tradutor real, inclusive condições implícitas. Recusar alvo desconhecido |
+| N02–N03 | Regras, tipos, tempo, escopos, busca, ajuda e reutilização | Verificar precisão, custos e unidades. Preservar o sentido de ticks e segundos ao mudar de padrão de vídeo |
+| N04–N06 | Arte fonte, poses, caixas, comandos, combate e histórico | Planejar cores, peças, orientação e controles pelo perfil. Repetir o teste de dano em cada destino que declare suporte |
+| N07–N08 | Fluxo de telas, composição, câmera e HUD | Escolher planos, prioridades, estratégia de transferência e bancos por modo. Testar a cena mais exigente e uma opção exclusiva |
+| N09–N11 | Repertório, IA, narrativa, eventos e vínculos de áudio | Medir limites de simultaneidade, canais e sincronismo. Preservar regras e prever adaptações explícitas para recursos de apresentação |
+| N12–N14 | Rastreabilidade, manutenção e reprodução das jornadas | Vincular cada resultado à ROM, modo, core e revisão corretos. Usar a cadência e os limites aprovados para cada alvo |
+
+**Regra de aceite por lote.** Registrar operação, intenção comum, alvo e modo, técnica escolhida, custo, suporte, evidência e lacuna. Para os alvos afetados, testar a ida e volta com a mesma fonte, uma especialização do hardware e uma recusa. Conferir histórico e referências após salvar e reabrir. A implementação pode avançar por destino conforme o roadmap. Uma plataforma pendente não recebe aceite por analogia.
+
+## Primeira aplicação no Master System
 
 **Objetivo de produto.** Uma pessoa escolhe **Novo → Master System → Vazio**, desenha ou importa seus recursos, constrói as regras em **Lógica**, monta as cenas e publica uma ROM pelo Studio. Ela consegue localizar e alterar qualquer regra do jogo, testar a mudança e revertê-la sem digitar código. A V005 de Master of Fighters é a referência privada para avaliar a cobertura da engine. Os exemplos públicos usam dois atores originais.
 
@@ -181,7 +228,7 @@ Começar a guardar identidade e custo nos lotes anteriores. Completar a integra�
 
 Oferecer passo por quadro, entrada de P1/P2, observação de estado, vida, pose, caixas e regra associada. Indicar **deduzido**, **simulado** ou **medido**. Um mapa de código sem telemetria não prova execução do nó. Permitir saltar do primeiro desvio ao comportamento correspondente. Medir o custo de instrumentar e repetir o ensaio de desempenho na ROM final sem instrumentação invasiva.
 
-**Teste de saída.** Meta de 60 FPS em NTSC, mínimo de 58 em cada janela válida, sem arredondar. Medir repouso, deslocamento, cruzamento, defesa, ataques de ambos, efeitos simultâneos e transições sob carga. Registrar entradas, atualizações, publicações distintas, tempo de parede, campos perdidos, pior quadro, VBlank, uso por linha e latência até a imagem. Conferir o core em velocidade nominal. Contagem de interrupções, média global e FPS mostrado pelo emulador são evidências insuficientes. Se a referência perder prazos, preservar a regra de jogo e documentar a divergência de cadência.
+**Teste de saída da V005 em SMS NTSC.** Meta de 60 FPS, mínimo de 58 em cada janela válida, sem arredondar. Para outros alvos e modos, fixar a cadência e o critério de desempenho próprios antes de medir. Medir repouso, deslocamento, cruzamento, defesa, ataques de ambos, efeitos simultâneos e transições sob carga. Registrar entradas, atualizações, publicações distintas, tempo de parede, campos perdidos, pior quadro, VBlank, uso por linha e latência até a imagem. Conferir o core em velocidade nominal. Contagem de interrupções, média global e FPS mostrado pelo emulador são evidências insuficientes. Se a referência perder prazos, preservar a regra de jogo e documentar a divergência de cadência.
 
 ### N13 · Reconstruir a partir da interface
 
