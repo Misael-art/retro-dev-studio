@@ -1199,7 +1199,7 @@ static u8 rds_hits_wall(s16 x, s16 y, u16 w, u16 h, s16 dx)\n{{\n    s16 edge = 
                     for (var,pose) in wind_runtime::TRACKS {
                         out.push_str(&format!("        if ({var}) SPR_setFrame({var}, {pose});\n"));
                     }
-                    for var in ["spr_saci","spr_peneira"].iter().chain(wind_runtime::CLOUDS) {
+                    for var in ["spr_saci","spr_peneira"].iter().chain(wind_runtime::DRIFT) {
                         out.push_str(&format!("        if ({var}) SPR_setPosition({var}, {var}_x, {var}_y);\n"));
                     }
                 }

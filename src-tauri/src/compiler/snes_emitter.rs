@@ -641,7 +641,7 @@ fn build_main_c_with_collision(
                         let var = spawn.var_name.as_str();
                         if let Some(pose) = wind_runtime::pose(var) {
                             out.push_str(&format!("        {var}_anim_cursor = {pose};\n"));
-                        } else if !wind_runtime::CLOUDS.contains(&var) {
+                        } else if !wind_runtime::DRIFT.contains(&var) {
                             continue;
                         }
                         let tile = current_tile_expression(&context, var);

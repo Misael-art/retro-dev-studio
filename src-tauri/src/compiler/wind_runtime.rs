@@ -11,7 +11,7 @@ pub(super) const TRACKS: &[(&str, &str)] = &[
     ("spr_capim__broto", "wind_tip"),
 ];
 
-pub(super) const CLOUDS: &[&str] = &["spr_nuvem", "spr_nuvem__cirro"];
+pub(super) const DRIFT: &[&str] = &["spr_nuvem", "spr_nuvem__cirro", "spr_borboleta"];
 
 pub(super) fn pose(var: &str) -> Option<&'static str> {
     TRACKS
@@ -43,7 +43,7 @@ pub(super) fn enabled(ast: &AstOutput) -> bool {
         && TRACKS
             .iter()
             .map(|(name, _)| name)
-            .chain(CLOUDS)
+            .chain(DRIFT)
             .all(|name| {
                 ast.nodes
                     .iter()
@@ -70,6 +70,8 @@ static unsigned char wind_mode, wind_age, wind_clock, wind_left, wind_lock;
 static unsigned char wind_pose, wind_foe, wind_leaf, wind_tip;
 static unsigned char wind_air, wind_land, wind_hop, wind_stun, wind_speed;
 static int wind_old_x, wind_origin;
+static unsigned char wind_escape;
+static unsigned int wind_sky;
 static const unsigned char wind_idle[] = {0,1,2,1,0,4,5,4,0,6,7,8,3,2,1,0};
 static const unsigned char wind_sway[] = {0,1,2,3,4,5,0,1,2,1,0,5,0,0,0,0};
 
@@ -78,10 +80,13 @@ static void wind_step(unsigned char spin) {
     unsigned char phase;
     dx = spr_saci_x - wind_old_x;
     ++wind_clock;
-    if ((wind_clock & 3)==0 && ++spr_nuvem_x > 208) spr_nuvem_x = 40;
-    if ((wind_clock & 7)==0 && ++spr_nuvem__cirro_x > 213) spr_nuvem__cirro_x = 30;
-    wind_leaf = wind_sway[(wind_clock >> 2) & 15];
-    wind_tip = wind_sway[((wind_clock >> 2) + 9) & 15];
+    ++wind_sky;
+    if ((wind_clock & 3)==0) spr_nuvem_x += (wind_sky & 512) ? -1 : 1;
+    if ((wind_clock & 7)==0) spr_nuvem__cirro_x += (wind_sky & 512) ? 1 : -1;
+    if ((wind_clock & 3)==0) spr_borboleta_x += (wind_sky & 64) ? -1 : 1;
+    phase = wind_mode == WIND_SPIN ? (wind_clock >> 1) : (wind_clock >> 2);
+    wind_leaf = wind_sway[phase & 15];
+    wind_tip = wind_sway[(phase + 9) & 15];
     wind_foe = (wind_clock >> 2) & 3;
     if (wind_stun) {
         --wind_stun;
@@ -127,7 +132,7 @@ static void wind_step(unsigned char spin) {
             wind_hop = 0;
             wind_pose = wind_idle[(wind_clock >> 2) & 15];
             if (wind_left) wind_pose += 85;
-            if (wind_stun) wind_pose = 31;
+            if (wind_stun && wind_escape) wind_pose = 111;
             else if (spr_saci_x + 44 > spr_peneira_x && (wind_clock & 31)<9) wind_pose = 108;
         }
     } else if (wind_mode == WIND_RISE) {
@@ -160,7 +165,7 @@ static void wind_step(unsigned char spin) {
         spr_saci_x = wind_old_x;
         if (wind_age < 12) spr_saci_x -= 2;
         if (wind_age > 10 && spr_saci_vel_y < 0) spr_saci_vel_y = 0;
-        wind_pose = wind_age < 5 ? 108 : (wind_age < 14 ? 109 : (wind_age < 26 ? 110 : 111));
+        wind_pose = wind_age < 5 ? 108 : (wind_age < 14 ? 109 : (wind_age < 26 ? 110 : 18));
         if (++wind_age == 34) { wind_mode = WIND_REST; wind_land = 0; }
     }
     if (spr_saci_x < 0) spr_saci_x = 0;
@@ -171,7 +176,8 @@ static void wind_step(unsigned char spin) {
         wind_foe = 4;
         wind_stun = 68;
         wind_lock = 1;
-        if (wind_mode == WIND_SPIN || wind_mode == WIND_TURN) {
+        wind_escape = (wind_mode == WIND_SPIN || wind_mode == WIND_TURN);
+        if (wind_escape) {
             wind_mode = WIND_FADE; wind_age = 0;
         } else {
             wind_mode = WIND_HIT; wind_age = 0; wind_pose = 108;

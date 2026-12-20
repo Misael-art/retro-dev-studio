@@ -1363,7 +1363,9 @@ fn assemble(
             continue;
         }
         let v = &sprite.var_name;
-        if let Some(clip) = &sprite.clip {
+        if let Some(clip) = sprite.clip.as_ref().filter(|c| {
+            !wind || ((c.frames.len() > 1 || c.frames[0] != 0) && wind_runtime::pose(v).is_none())
+        }) {
             let order = clip.frames.iter().map(|&n| n as u8).collect::<Vec<_>>();
             let times = clip
                 .frame_times
@@ -1418,6 +1420,10 @@ static void load_pose(unsigned char pose) {
     if wind {
         source.push_str(wind_runtime::CODE);
     }
+    // Keep the Z80 allocator's live ranges local to each actor, including
+    // the clipped fallback. A single very large loop can exhaust SDCC.
+    let draw_routines = source.len();
+    let mut draws = String::new();
     source.push_str("void main(void) {\n");
     source.push_str("  SMS_init();\n  SMS_useFirstHalfTilesforSprites(1);\n  SMS_setSpriteMode(SPRITEMODE_TALL);\n");
     source.push_str("  SMS_loadBGPalette(sms_pal_bg);\n  SMS_loadSpritePalette(sms_pal_sprite);\n  SMS_setBackdropColor(0);\n");
@@ -1526,12 +1532,22 @@ static void load_pose(unsigned char pose) {
     source.push_str("    SMS_initSprites();\n");
     for sprite in &state.sprites {
         let v = &sprite.var_name;
+        let mut draw = String::new();
+        let source = if wind {
+            source.push_str(&format!("    draw_{v}();\n"));
+            draws.push_str(&format!("static void draw_{v}(void) {{\n"));
+            &mut draw
+        } else {
+            &mut source
+        };
         let (frames, anim) = match &sprite.sheet {
             Sheet::Model(SaciSheet::Whirl) => (&whirl_frames, "sms_whirl_anim".to_owned()),
             Sheet::Model(SaciSheet::Saci) => (&saci_frames, format!("{v}_anim")),
             Sheet::Pixels(path) => (&authored[path], format!("{v}_anim")),
         };
-        if let Some(clip) = &sprite.clip {
+        if let Some(clip) = sprite.clip.as_ref().filter(|c| {
+            !wind || ((c.frames.len() > 1 || c.frames[0] != 0) && wind_runtime::pose(v).is_none())
+        }) {
             let last = clip.frames.len() - 1;
             let restart = if clip.looping {
                 format!(" else {v}_occ = 0;")
@@ -1566,14 +1582,46 @@ static void load_pose(unsigned char pose) {
             source.push_str(&format!(
                 "    if ({v}_visible) {{\n      load_pose({anim});\n"
             ));
-            for cell in &frames[0] {
-                source.push_str(&format!(
-                    "      SMS_addSpriteClipping({v}_x + {}, {v}_y + {}, wind_buffer + {});\n",
-                    cell.dx, cell.dy, cell.tile_offset
-                ));
+            if wind {
+                // Four sequential 8×16 pairs per row. The action track
+                // clamps X to 0..224, including during knockback.
+                for row in 0..3 {
+                    source.push_str(&format!(
+                        "      SMS_addFourAdjoiningSprites({v}_x, {v}_y + {}, wind_buffer + {});\n",
+                        row * 16,
+                        row * 8
+                    ));
+                }
+            } else {
+                for cell in &frames[0] {
+                    source.push_str(&format!(
+                        "      SMS_addSpriteClipping({v}_x + {}, {v}_y + {}, wind_buffer + {});\n",
+                        cell.dx, cell.dy, cell.tile_offset
+                    ));
+                }
             }
             source.push_str("    }\n");
+            if wind {
+                draws.push_str(source);
+                draws.push_str("}\n");
+            }
             continue;
+        }
+        // One bounds check per small actor instead of four clipping
+        // calls per row. Keep per-cell clipping at either screen edge.
+        if wind {
+            source.push_str(&format!("    if ({v}_visible && (unsigned int){v}_x <= {} && (unsigned int){v}_y <= {}) {{\n",256-sprite.width,192-sprite.height));
+            for (index, cells) in frames.iter().enumerate() {
+                source.push_str(&format!("      if ({anim} == {index}) {{\n"));
+                for cell in cells {
+                    source.push_str(&format!(
+                        "        SMS_addSprite({v}_x + {}, {v}_y + {}, {});\n",
+                        cell.dx, cell.dy, cell.tile_offset
+                    ));
+                }
+                source.push_str("      }\n");
+            }
+            source.push_str("    } else {\n");
         }
         for (index, cells) in frames.iter().enumerate() {
             source.push_str(&format!("    if ({v}_visible && {anim} == {index}) {{\n"));
@@ -1588,7 +1636,12 @@ static void load_pose(unsigned char pose) {
             }
             source.push_str("    }\n");
         }
+        if wind {
+            draws.push_str(source);
+            draws.push_str("    }\n}\n");
+        }
     }
+    source.insert_str(draw_routines, &draws);
     // The SAT is live during active display. Copying it then can mix two
     // poses on one line, even when the sprite budget is respected.
     source.push_str("    SMS_waitForVBlank();\n    SMS_copySpritestoSAT();\n  }\n}\n");
@@ -1727,7 +1780,7 @@ mod tests {
     }
 
     #[test]
-    fn serra_resident_art_and_authored_cycles_fit_the_vdp() {
+    fn serra_streamed_and_resident_poses_fit_the_vdp() {
         use crate::core::project_mgr::{create_project_skeleton, seed_project_template};
         with_pixel_root(|root| {
             create_project_skeleton(root, "Serra", "sms").unwrap();
@@ -1785,7 +1838,7 @@ mod tests {
             {
                 bank.register(root, drawing).unwrap();
             }
-            assert_eq!(bank.sheets.len(), 9);
+            assert_eq!(bank.sheets.len(), 10);
             let pages = wind_banks(&bank.sheets[WIND_HERO]);
             assert_eq!(pages.len(), 6 * 16384);
             for (i, pose) in bank.sheets[WIND_HERO].iter().enumerate() {
@@ -1796,15 +1849,25 @@ mod tests {
             let code = emit_c(root, &ast, &room, &bank).unwrap();
             assert!(code.contains("spr_saci_anim = wind_pose;"));
             assert!(code.contains("load_pose(spr_saci_anim);"));
+            assert_eq!(code.matches("SMS_addFourAdjoiningSprites(").count(), 3);
+            assert!(code.contains("static void draw_spr_saci(void)"));
+            assert!(output.main_c.contains("wind_upload()"));
+            assert!(output.main_c.contains("saci_page6_til"));
+            assert!(output.main_c.contains("wind_step((padsCurrent(0)"));
+            assert!(
+                super::super::sgdk_emitter::emit_sgdk(&generate_ast(&md, &room), "Serra")
+                    .main_c
+                    .contains("SPR_setFrame(spr_saci, wind_pose)")
+            );
             assert!(code.contains("spr_andorinha_ticks"));
             assert!(code.contains("SMS_waitForVBlank();\n    SMS_copySpritestoSAT();"));
             let map = authored_background(root, &ast, &palette_bytes(&room, 1, [0; 16]).unwrap())
                 .unwrap()
                 .unwrap();
-            assert_eq!(map.tiles.len() / 32, 276);
+            assert_eq!(map.tiles.len() / 32, 268);
             let mut oversized = map;
-            // 48 pose slots + 124 patterns for the environment.
-            oversized.tiles.resize((448 - 172) * 32, 0);
+            // 48 pose slots + 132 patterns for the environment.
+            oversized.tiles.resize((448 - 180) * 32, 0);
             let state = EmitState {
                 errors: vec![],
                 sprites: vec![],

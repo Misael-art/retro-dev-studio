@@ -21897,7 +21897,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
           saci: [56, 128, 32, 48, 9], waterfall: [64, 96, 16, 32, 6],
           bird: [115, 55, 16, 16, 4], light: [133, 128, 16, 16, 4],
           wind: [112, 160, 16, 16, 4], sky: [99, 4, 16, 8, 1],
-          foam: [65,128,16,16,5], fern: [20,144,8,16,4],
+          foam: [80,112,16,16,5], fern: [20,144,8,16,4], cloud: [68,14,140,16], butterfly: [97,128,35,16],
         };
         const seen = new Map(Object.keys(regions).map(key => [key, new Set()]));
         for (let i = 0; i < 48; i++) {
@@ -21920,7 +21920,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         }
         trial.poses = Object.fromEntries([...seen].map(([key, hashes]) => [key, hashes.size]));
         for (const [key, region] of Object.entries(regions)) {
-          if (trial.poses[key] !== region[4])
+          if (region.length === 5 ? trial.poses[key] !== region[4] : trial.poses[key] < 12)
             fail("Cadência visual SMS divergente em " + key + ": " + trial.poses[key]);
         }
         addReportStep(report, "serra_animation", "passed");
@@ -22050,7 +22050,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         const still = await advance(85, "ground");
         const poses = [still];
         for (let i = 0; i < 48; i++) poses.push(await advance(2, "pose-" + String(i).padStart(2,"0")));
-        const areas = { saci:[32,128,32,48], water:[64,96,16,32], light:[133,128,16,16], foam:[65,128,16,16], fern:[20,144,8,16], cloud:[68,14,140,16],
+        const areas = { saci:[32,128,32,48], water:[64,96,16,32], light:[133,128,16,16], foam:[80,112,16,16], fern:[20,144,8,16], cloud:[68,14,140,16], butterfly:[97,128,35,16],
           bird:[115,55,16,16], wind:[112,160,16,16] };
         port.poses = Object.fromEntries(Object.entries(areas).map(([key, box]) =>
           [key, new Set(poses.map(f => region(f, ...box))).size]));
@@ -22071,7 +22071,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         if (port.capTop[1] + 7 >= Math.min(port.capTop[0], port.capTop[2])
           || port.poses.saci < 8 || port.poses.saci > 9 || port.poses.wind !== 4
           || port.poses.bird !== 4 || port.poses.light !== 4 || port.poses.water !== 6 || port.poses.foam !== 5
-          || port.poses.fern !== 4 || port.poses.cloud < 12
+          || port.poses.fern !== 4 || port.poses.cloud < 12 || port.poses.butterfly < 12
           || !port.collected.every(Boolean))
           fail("Falha no salto, nos ciclos ou na coleta em " + target);
         addReportStep(report, "serra_" + target, "passed");
