@@ -8,6 +8,36 @@
 <a id="blocos-20261220"></a>
 ### Blocos em Lógica · 20/12/2026 · Experimental
 
+<a id="serra-20261220"></a>
+#### Saci do Vento · Serra do Mar · 20/12/2026 · Experimental
+
+**Como abrir.** No assistente, escolher Modelo, Master System e Saci do Vento. Em Cena, o enquadramento da arte inteira mede 256 × 224. Em Testar projeto, o SMS exibe as primeiras 192 linhas. Para conferir o restante, usar o seletor de console, revisar as adaptações, confirmar e testar novamente. Preservar projetos anteriores. Esta revisão cria a cena em projetos novos e mantém o leitor das folhas v1.
+
+**Arte.** Fonte original em [data/saci_do_vento](../../data/saci_do_vento). Uma luz quente atravessa a copa escura e recorta a serra em planos de cor. A casa, a queda d’água e a trilha de flores dão escala ao rio. O Saci tem uma perna, pé descalço, pele escura, cabelos crespos e carapuça vermelha. A sequência de 22 ocorrências a 15 poses por segundo inclui piscar, flexionar, impulsionar, recolher o joelho e pousar. A ponta do gorro e os braços acompanham a mudança de peso. A andorinha bate as asas em posição fixa. Cachoeira, luz e redemoinho têm ciclos próprios. As luzes usam a mesma fase. Árvore, casa, serra e céu continuam no plano residente estático. Sem efeitos exclusivos desta etapa.
+
+**Autoria.** O UGDM conserva dez entidades, as regras do jogador e dos dois colecionáveis, o chão contínuo em Y=176 e cinco folhas PNG editáveis de quatro bits com a mesma tabela de cores. As imagens de 32 × 48 e 16 × 16 usam a mesma origem que as colisões anteriores. Os dois trechos de água medem 8 × 16 cada. Na versão SMS, o ciclo original reconhecido pelo emissor recebe também poses por velocidade vertical e uma cadência de corrida. No MD e no SNES o ciclo gravado acompanha o deslocamento e a física. Os nove desenhos são compartilhados. A transição de estado da animação não é idêntica nos três emissores.
+
+**Revisões e regressões.**
+
+- `716dfe52` substituiu a arte do modelo novo e alocou os padrões de sprites antes do fundo. Na ROM SMS, o teste por região encontrou dez imagens de uma ave de quatro poses. A atualização durante a varredura misturava as asas.
+- `7413a083` transferiu a tabela de sprites no VBlank. A ave passou a ter quatro poses. O primeiro ensaio nos três consoles detectou bancos de paleta esgotados no MD e listras no SNES. `46f6cb66` conferiu a reutilização do par 0/1, mapa no índice 2 para o caso mínimo, recusa da nona peça na linha e limite de 448 padrões.
+- `15deed63` gravou as folhas com índices comuns e preencheu as 32 linhas inferiores com raízes e vegetação. A receita nova seleciona H32 no MD. O nome técnico do projeto aparece só com depuração. Em SNES a tabela de texto de PVSnesLib em 0x6800 sobrescrevia OBJ a partir do padrão 128. O emissor move esse mapa para 0x7C00 com 129 a 448 padrões e texto. Esse ajuste não cobre atlas maiores. As onze etapas passaram, mas apareceram doze imagens para nove poses no SNES.
+- `cc39c632` eliminou a segunda transferência de OAM durante exibição. O serviço de VBlank de PVSnesLib transfere o buffer pronto. As amostras foram ampliadas e o ensaio rejeita imagens excedentes.
+
+**Aceite automatizado.** [Tauri Windows, WebView2, execução 50669913602](https://github.com/Misael-art/retro-dev-studio/actions/runs/50669913602). Onze etapas aprovadas. O executável `1635d802c32f7b76f8194bada7e370033f6955050e885e22a5a376d73d736e83` criou a cena, mudou o deslocamento para 3 em Blocos, gerou as ROMs e confirmou o SHA-256 em disco e no núcleo. A troca entre consoles conservou o JSON da cena. Em cada alvo a leitura por região encontrou nove imagens distintas do Saci, quatro da ave, quatro da água, quatro do brilho e quatro do redemoinho. Os números indicam variações observadas, sem medir desempenho em hardware.
+
+| Alvo | Evidência | SHA-256 da ROM |
+| --- | --- | --- |
+| SMS · Genesis Plus GX · 256 × 192 | 212 padrões de sprites + 232 de fundo. Mantém chegou a X=56. Apertou agora chegou a X=35. A falha controlada preservou a última ROM e a nova compilação recuperou a primeira. Reabertura, edição e Desfazer passaram. | `3ebc4bc4797e1a983d0a22e8065733acaa530285681afc01fb856487ffaaca9a` e `df9585eef11158dc66856cd5adb2a0ccc8b5755b689f47ba2c8b807e29a9e4df` |
+| Mega Drive · Genesis Plus GX · 256 × 224 | Topo vermelho da carapuça em Y=132, 117 e 132. Duas coletas observadas. | `7f2cf77dca6f75b0e9a10d358c13358d8d77aa9b0b9aee5015e5c2395a1337bd` |
+| SNES · Snes9x · 256 × 224 | Topo vermelho em Y=129, 121 e 130. Duas coletas observadas. | `194b43ce397a9ffed0c887f6c24e120f48b3a30b6f007eb638b2cff7097d8f72` |
+
+O teste de salto mede o topo da carapuça em três instantes. Essa leitura inclui a deformação da pose. Não houve nova medição de salto e coletas no SMS nesta rodada. No Deck, o diagnóstico do ambiente passou. A última consulta do Fôlego registrou 5.371 MiB disponíveis, 45 °C e 248 GiB livres. A reserva de RAM e a paginação intermitente impediram o Tauri local e a certificação. Sem aceite humano ou de consoles físicos. O ensaio não valida uma campanha do Fighters of Masters V5.
+
+**Reprodução.** No Windows provisionado, executar `npm run host:diagnose`, `npm run build:debug` e `node scripts/e2e-tauri-build-run.mjs --skip-build --scenario blocks-sms`. Evidência privada na sessão `avaliacao-ui-blocos-20261220-vQ1vyuXR` do runtime. O pacote `serra-final.zip` tem SHA-256 `f3a8455df8c0f64c0350f0ea843fe05f9ea11559e021ef8c9ef45a3515c82aea`. O relatório é `serra-final.json`. Os GIFs `saci-sms.gif`, `saci-megadrive.gif` e `saci-snes.gif` contêm 48 amostras a cada dois quadros, ampliadas por fator inteiro. A leitura RGB dos 144 quadros reproduziu as capturas dos núcleos.
+
+**Verificações de `cc39c632`.** A [matriz desktop Windows](https://github.com/Misael-art/retro-dev-studio/actions/runs/50669913275) passou. No [candidato Linux, tentativa 2](https://github.com/Misael-art/retro-dev-studio/actions/runs/50669916733/attempts/2), passaram build, árvore, lint, TypeScript, formatação e Clippy. Rust teve 1.274 aprovações e 139 ignorados. Vitest teve 1.725 aprovações, 16 ignorados e as sete falhas anteriores em `sonicLogicGraphs.test.ts`. A [CI geral](https://github.com/Misael-art/retro-dev-studio/actions/runs/50669913286) continua bloqueada pela auditoria de dependências nos dois sistemas. Para retomar no Deck, medir novamente, reservar pelo Fôlego, executar `bash scripts/open-development.sh --prepare` e repetir o percurso da serra pelo launcher oficial. Reservar `npm run host:certify` separadamente.
+
 #### Saci SMS no Windows · 20/12/2026 · PR #113
 
 Esta prova substitui o bloqueio do SDCC e a falta de medição no núcleo registrados em `4679a00b`. A autoria em Blocos continua Experimental.
