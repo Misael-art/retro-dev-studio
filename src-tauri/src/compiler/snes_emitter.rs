@@ -462,11 +462,11 @@ fn build_main_c_with_collision(
                 ));
             }
             AstNode::ReadInputDevice { device, state_var } => {
-                out.push_str(&format!(
-                    "        u16 {} = padsCurrent({});\n",
-                    state_var,
-                    snes_joypad_port(device)
-                ));
+                if let Some(port) = snes_joypad_port(device) {
+                    out.push_str(&format!("        u16 {state_var} = padsCurrent({port});\n"));
+                } else {
+                    out.push_str("#error \"SNES: dispositivo sem porta de controle mapeada\"\n");
+                }
             }
             AstNode::MapInputAction {
                 result_name,
@@ -1744,10 +1744,15 @@ fn render_bool_expr(out: &mut String, expr: &LogicBoolExpr, indent: usize) -> St
         LogicBoolExpr::Literal(value) => {
             if *value { "1".to_string() } else { "0".to_string() }
         }
-        LogicBoolExpr::Input { button, .. } => format!(
-            "(padsCurrent(0) & {})",
-            snes_button_mask(button).unwrap_or(button.as_str())
-        ),
+        LogicBoolExpr::Input { pad, button, pressed } => {
+            let Some(port) = snes_joypad_port(pad) else {
+                out.push_str("#error \"SNES: controle invalido no no de entrada. Use JOY_1 ou JOY_2.\"\n");
+                return "0".into();
+            };
+            let sample = if *pressed { "padsDown" } else { "padsCurrent" };
+            let mask = snes_button_mask(button).unwrap_or(button.as_str());
+            format!("({sample}({port}) & {mask})")
+        }
         LogicBoolExpr::InputCommand {
             command_id,
             notation,
@@ -2287,10 +2292,11 @@ fn render_input_binding(
     ));
 }
 
-fn snes_joypad_port(device: &str) -> u8 {
+fn snes_joypad_port(device: &str) -> Option<u8> {
     match device {
-        "joypad_2" => 1,
-        _ => 0,
+        "joypad_1" | "JOY_1" => Some(0),
+        "joypad_2" | "JOY_2" => Some(1),
+        _ => None,
     }
 }
 
@@ -2967,6 +2973,27 @@ mod tests {
             .main_c
             .contains("if (rds_input_match_command(rds_cmd_hadouken_steps, 4, 15))"));
         assert!(output.main_c.contains("logic_var_fireball = 1;"));
+    }
+
+    #[test]
+    fn snes_input_keeps_player_and_press_edge_separate() {
+        let mut errors = String::new();
+        let input = |pad: &str, pressed| LogicBoolExpr::Input {
+            pad: pad.into(),
+            button: "BUTTON_A".into(),
+            pressed,
+        };
+        for (pad, port) in [("JOY_1", 0), ("JOY_2", 1), ("joypad_2", 1)] {
+            for (pressed, function) in [(true, "padsDown"), (false, "padsCurrent")] {
+                assert_eq!(
+                    render_bool_expr(&mut errors, &input(pad, pressed), 0),
+                    format!("({function}({port}) & KEY_A)")
+                );
+            }
+        }
+        assert!(errors.is_empty());
+        render_bool_expr(&mut errors, &input("JOY_99", false), 0);
+        assert!(errors.contains("#error"));
     }
 
     #[test]

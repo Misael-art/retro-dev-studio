@@ -158,6 +158,7 @@ describe("BehaviorPanel through the NodeGraph editor", () => {
     // Instancia 1: jogador, velocidade 1.
     await click("behavior-add-platform_movement");
     expect(q<HTMLSelectElement>("behavior-param-target")!.value).toBe("player");
+    expect(q<HTMLSelectElement>("behavior-param-pad")!.value).toBe("JOY_1");
     await setField("speed", "1");
     expect(q("behavior-summary")!.textContent).toContain("Raposa anda 1 px");
     await click("behavior-apply");
@@ -167,6 +168,8 @@ describe("BehaviorPanel through the NodeGraph editor", () => {
     await select("fox_2");
     await click("behavior-add-platform_movement");
     expect(q<HTMLSelectElement>("behavior-param-target")!.value).toBe("fox_2");
+    await setField("pad", "JOY_2");
+    expect(q("behavior-summary")!.textContent).toContain("P2");
     await setField("speed", "3");
     await setField("right_button", "BUTTON_C");
     await setField("left_button", "");
@@ -182,7 +185,8 @@ describe("BehaviorPanel through the NodeGraph editor", () => {
     });
     const second = graphOf("fox_2").behaviors!;
     expect(second).toHaveLength(1);
-    expect(second[0].params).toMatchObject({ target: "fox_2", speed: 3, right_button: "BUTTON_C", jump_button: "BUTTON_START" });
+    expect(second[0].params).toMatchObject({ target: "fox_2", pad: "JOY_2", speed: 3, right_button: "BUTTON_C", jump_button: "BUTTON_START" });
+    expect(graphOf("fox_2").nodes.filter(n => n.type === "input_pressed" || n.type === "input_held").map(n => n.params.pad)).toEqual(["JOY_2", "JOY_2"]);
     const move2 = graphOf("fox_2").nodes.find((node) => node.id === `${second[0].id}__right_move`)!;
     expect(move2.params).toMatchObject({ target: "fox_2", dx: 3 });
 

@@ -521,6 +521,17 @@ export function validateNodeGraph(
   const connectedNodeIds = new Set<string>();
   for (const node of graph.nodes) {
     const reason = nodeTranslationReason(context?.target, node.type);
+    if (context?.target === "snes" && (node.type === "input_pressed" || node.type === "input_held")) {
+      const pad = String(node.params.pad ?? "JOY_1");
+      if (!["JOY_1", "JOY_2", "joypad_1", "joypad_2"].includes(pad)) {
+        issues.push({
+          severity: "error",
+          code: "invalid_param",
+          nodeId: node.id,
+          message: `SNES · ${node.label} · Controle (pad) “${pad}” sem mapeamento. Escolha JOY_1 (P1) ou JOY_2 (P2).`,
+        });
+      }
+    }
     if (reason) {
       issues.push({
         severity: "error",

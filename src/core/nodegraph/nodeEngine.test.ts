@@ -331,6 +331,13 @@ describe("validateNodeGraph param and reference checks", () => {
   });
   const entity = (entity_id: string) => ({ entity_id, display_name: null, prefab: null, transform: { x: 0, y: 0 }, components: {} });
 
+  it("aponta o controle sem mapeamento no SNES e preserva JOY_3 no Mega Drive", () => {
+    const graph = { nodes: [def("input_held", "move", { pad: "JOY_3" }), def("input_pressed", "jump", { pad: "JOY_2" })], edges: [] };
+    const controls = (target: string) => validateNodeGraph(graph, { target }).errors.filter(issue => issue.code === "invalid_param");
+    expect(controls("snes")).toEqual([expect.objectContaining({ nodeId: "move", message: expect.stringContaining("JOY_3") })]);
+    expect(controls("megadrive")).toEqual([]);
+  });
+
   it("flags broken entity refs, non-integer params, bad operators and bad var names with the node and param", () => {
     const graph = {
       nodes: [

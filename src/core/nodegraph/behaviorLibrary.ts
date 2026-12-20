@@ -211,6 +211,10 @@ const movement: BehaviorDefinition = {
   description: "Anda para os lados enquanto o botao estiver segurado e salta ao apertar, somente quando esta apoiado no chao (uma pressao no ar ou segurar o botao nao repete o salto). Usa a fisica (gravidade) da entidade. Grafos feitos a mao, como o do jogador do modelo, mantem a propria regra de salto; nada e alterado neles.",
   params: [
     { key: "target", label: "Entidade", kind: "entity", require: "sprite", help: "Quem se move." },
+    { key: "pad", label: "Controle", kind: "choice", default: "JOY_1", options: [
+      { value: "JOY_1", label: "P1 · Primeiro controle" },
+      { value: "JOY_2", label: "P2 · Segundo controle" },
+    ], help: "Escolha quem comanda o movimento e o salto desta entidade. Duas entidades podem compartilhar o mesmo controle." },
     { key: "speed", label: "Velocidade", kind: "int", min: 1, max: 8, default: 2, unit: "px por quadro" },
     { key: "right_button", label: "Andar para a direita", kind: "button", optional: false, default: "BUTTON_RIGHT" },
     { key: "left_button", label: "Andar para a esquerda", kind: "button", optional: true, default: "BUTTON_LEFT" },
@@ -223,7 +227,7 @@ const movement: BehaviorDefinition = {
   ],
   summarize: (p, context) => {
     const who = entityLabel(context, p.target);
-    const parts = [`${who} anda ${p.speed} px por quadro para a direita segurando ${buttonText(p.right_button)}`];
+    const parts = [`${p.pad === "JOY_2" ? "P2" : "P1"} · ${who} anda ${p.speed} px por quadro para a direita segurando ${buttonText(p.right_button)}`];
     if (p.left_button) parts.push(`para a esquerda com ${buttonText(p.left_button)}`);
     if (p.jump_button) {
       parts.push(`salta (so do chao) com forca ${p.jump_strength} ao apertar ${buttonText(p.jump_button)}${p.jump_animation ? ` (animacao "${p.jump_animation}")` : ""}${p.jump_sound ? ` tocando "${p.jump_sound}"` : ""}`);
@@ -234,7 +238,7 @@ const movement: BehaviorDefinition = {
     return `${parts.join(", ")}.`;
   },
   validate: (p, context, graph) => {
-    const errors = commonValidation(movement, p, context, graph);
+    const errors = commonValidation(movement, { ...p, pad: p.pad ?? "JOY_1" }, context, graph);
     if ((p.idle_animation || p.run_animation) && !(p.idle_animation && p.run_animation)) {
       errors.push("Animacoes por estado: escolha a animacao parado E a animacao andando (uma so deixaria a pose presa).");
     }
@@ -249,12 +253,13 @@ const movement: BehaviorDefinition = {
   },
   build: (p, instanceId) => {
     const target = String(p.target);
+    const pad = String(p.pad ?? "JOY_1");
     const speed = Number(p.speed);
     const states = Boolean(p.idle_animation && p.run_animation);
     const movingVar = `${instanceId}_moving`;
     const nodes: BuiltNode[] = [
       { role: "right_tick", type: "event_update", label: "A cada quadro (direita)", params: {} },
-      { role: "right_input", type: "input_held", label: "Segurar direita", params: { pad: "JOY_1", button: String(p.right_button) } },
+      { role: "right_input", type: "input_held", label: "Segurar direita", params: { pad, button: String(p.right_button) } },
       { role: "right_move", type: "sprite_move", label: "Andar para a direita", params: { target, dx: speed, dy: 0, face_direction: 1 } },
     ];
     const edges: BuiltEdge[] = [
@@ -264,7 +269,7 @@ const movement: BehaviorDefinition = {
     if (p.left_button) {
       nodes.push(
         { role: "left_tick", type: "event_update", label: "A cada quadro (esquerda)", params: {} },
-        { role: "left_input", type: "input_held", label: "Segurar esquerda", params: { pad: "JOY_1", button: String(p.left_button) } },
+        { role: "left_input", type: "input_held", label: "Segurar esquerda", params: { pad, button: String(p.left_button) } },
         { role: "left_move", type: "sprite_move", label: "Andar para a esquerda", params: { target, dx: -speed, dy: 0, face_direction: 1 } }
       );
       edges.push(
@@ -285,7 +290,7 @@ const movement: BehaviorDefinition = {
     if (p.jump_button) {
       nodes.push(
         { role: "jump_tick", type: "event_update", label: "A cada quadro (salto)", params: {} },
-        { role: "jump_input", type: "input_pressed", label: "Apertar salto", params: { pad: "JOY_1", button: String(p.jump_button) } },
+        { role: "jump_input", type: "input_pressed", label: "Apertar salto", params: { pad, button: String(p.jump_button) } },
         { role: "jump_ground", type: "condition_on_ground", label: "Esta no chao?", params: { target } },
         { role: "jump_velocity", type: "set_velocity", label: "Impulso do salto", params: { target, vx: 0, vy: -Number(p.jump_strength) } }
       );

@@ -45,6 +45,20 @@ function apply(graph: NodeGraph, behaviorId: string, params: Record<string, stri
 }
 
 describe("behavior library", () => {
+  it.each(["sms", "megadrive", "snes"])("mantém o controle por instância em %s e lê projetos anteriores como P1", (platform) => {
+    const scene = { ...context, platform };
+    const params: Record<string, string | number> = moveParams("fox", { jump_button: "" });
+    delete params.pad;
+    const first = planApplyBehavior(EMPTY, "platform_movement", params, scene);
+    expect(first.errors).toEqual([]);
+    const second = planApplyBehavior(first.graph!, "platform_movement", { ...params, target: "fox_2", pad: "JOY_2" }, scene);
+    expect(second.errors).toEqual([]);
+    const reopened = deserializeNodeGraph(serializeNodeGraph(second.graph!));
+    expect(reopened.nodes.filter(n => n.type === "input_held").map(n => n.params.pad)).toEqual(["JOY_1", "JOY_1", "JOY_2", "JOY_2"]);
+    expect(validateBehaviorInstances(reopened, scene)).toEqual([]);
+    expect(planApplyBehavior(EMPTY, "platform_movement", { ...params, pad: "invalid" }, scene).errors.join(" ")).toContain("Controle");
+  });
+
   it("generates canonical nodes with per-instance ids, a summary and a visual group", () => {
     const { graph, id, plan } = apply(EMPTY, "platform_movement", moveParams("fox", { speed: 3, jump_sound: "jump", jump_animation: "jump" }));
     expect(id).toBe("bh_move_fox_1");
