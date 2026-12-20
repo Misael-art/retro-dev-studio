@@ -21763,6 +21763,10 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         return stats?.rom_sha256 === sha256 && stats.rendered_frames >= 60
           && stats.non_black_pixels > 0 && stats;
       }, 30000, "O jogo não apareceu no canvas para a ROM carregada.", 200);
+      // Keep the actual WebView presentation rate separate from the later
+      // paused core samples. This metric does not advance the emulator.
+      video.presentation = await executeScript(sessionId,
+        'return document.querySelector(\'[data-testid="viewport-performance-overlay"] span\')?.textContent ?? null;');
       await shot(label);
       return video;
     };

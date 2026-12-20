@@ -83,15 +83,31 @@ export interface EmulatorSaveJourneyRecordResult {
   record: EmulatorSaveRecord | null;
 }
 
-/** Payload do evento `emulator://frame` — pixels RGBA prontos para ImageData */
+/** A reprodução contínua recebe bytes. O passo manual usa o evento JSON. */
 export interface FramePayload {
   width: number;
   height: number;
-  rgba: number[]; // Uint8Array serializado como array JSON
+  rgba: number[] | Uint8Array;
   core_epoch?: number;
   rom_sha256?: string;
   frame_sequence?: number;
   frame_index?: number;
+}
+
+/** Contrato de FramePayload::into_packet. O recorte de pixels usa o próprio
+ * ArrayBuffer do Tauri e conserva os identificadores verificados pela tela. */
+export function decodeFramePacket(packet: ArrayBuffer): FramePayload {
+  if (packet.byteLength < 4) throw new Error("Quadro sem cabeçalho.");
+  const length = new DataView(packet).getUint32(0, true);
+  const offset = length + 4;
+  if (offset >= packet.byteLength) throw new Error("Quadro incompleto.");
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(packet, 4, length))) as FramePayload;
+  if (!Number.isSafeInteger(header.width) || !Number.isSafeInteger(header.height)
+    || header.width < 1 || header.height < 1
+    || packet.byteLength - offset !== header.width * header.height * 4) {
+    throw new Error("Tamanho do quadro incompatível com a resolução.");
+  }
+  return { ...header, rgba: new Uint8Array(packet, offset) };
 }
 
 export type FramePresentation = { epoch: number; sequence: number };
@@ -294,10 +310,13 @@ export async function startFrameLoop(
 
   unlisten = await listenToFrames(onFrame);
   const hz = await invoke<number>("emulator_video_timing").catch(() => 60);
-  const palInterval = hz >= 45 && hz < 55 ? 1000 / hz : null;
+  const interval = 1000 / (hz >= 45 && hz <= 65 ? hz : 60);
+  let deadline = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
   function stop() {
     running = false;
+    clearTimeout(timer);
     if (unlisten) {
       unlisten();
       unlisten = null;
@@ -312,11 +331,12 @@ export async function startFrameLoop(
 
   async function tick() {
     if (!running) return;
-    const startedAt = performance.now();
     try {
-      const result = await emulatorRunFrame();
+      const result = await invoke<ArrayBuffer | EmulatorCommandResult>("emulator_run_frame", { binary: true });
       if (!running) return;
-      if (!result.ok) {
+      if (result instanceof ArrayBuffer) {
+        onFrame(decodeFramePacket(result));
+      } else if (!result.ok) {
         fail(result.message || "Falha ao executar frame do emulador.");
         return;
       }
@@ -324,7 +344,12 @@ export async function startFrameLoop(
       fail(error);
       return;
     }
-    setTimeout(tick, palInterval === null ? 16 : Math.max(0, palInterval - (performance.now() - startedAt)));
+    // Uma chamada por vez. Desconta a emulação e a pintura em PAL e NTSC,
+    // sem acumular uma fila de quadros após uma pausa longa.
+    if (!running) return;
+    const now = performance.now();
+    deadline = Math.max(now, deadline + interval);
+    timer = setTimeout(tick, Math.round(deadline - now));
   }
 
   tick();

@@ -659,38 +659,39 @@ fn emulator_load_rom(rom_path: String, emu: State<EmulatorCoreState>) -> Emulato
     }
 }
 
-/// Executa um frame do emulador e emite o resultado via evento `emulator://frame`.
-/// O frontend chama este comando a cada ~16ms (60fps) via `setInterval`.
+/// Continuous playback takes the pixels in the command response. Single-step
+/// and existing automation clients still receive the frame event and JSON ack.
 #[tauri::command]
-fn emulator_run_frame(app: AppHandle, emu: State<EmulatorCoreState>) -> EmulatorCommandResult {
-    let mut core = match emu.0.lock() {
-        Ok(c) => c,
-        Err(e) => {
-            return EmulatorCommandResult {
-                ok: false,
-                message: e.to_string(),
+fn emulator_run_frame(
+    app: AppHandle,
+    emu: State<EmulatorCoreState>,
+    binary: Option<bool>,
+) -> Result<tauri::ipc::Response, String> {
+    use tauri::ipc::{IpcResponse, Response};
+    let result = emu
+        .0
+        .lock()
+        .map_err(|e| e.to_string())
+        .and_then(|mut core| {
+            core.run_frame()?;
+            if binary == Some(true) {
+                let frame = capture_emulator_frame(&core)?;
+                emit_emulator_audio(&app, &mut core)?;
+                Ok(Some(frame))
+            } else {
+                emit_emulator_frame_events(&app, &mut core)?;
+                Ok(None)
             }
-        }
+        });
+    let ack = match result {
+        Ok(Some(frame)) => return frame.into_packet().map(Response::new),
+        Ok(None) => EmulatorCommandResult {
+            ok: true,
+            message: String::new(),
+        },
+        Err(message) => EmulatorCommandResult { ok: false, message },
     };
-
-    if let Err(e) = core.run_frame() {
-        return EmulatorCommandResult {
-            ok: false,
-            message: e,
-        };
-    }
-
-    if let Err(error) = emit_emulator_frame_events(&app, &mut core) {
-        return EmulatorCommandResult {
-            ok: false,
-            message: error,
-        };
-    }
-
-    EmulatorCommandResult {
-        ok: true,
-        message: String::new(),
-    }
+    ack.body().map(Response::new).map_err(|e| e.to_string())
 }
 
 /// Executa vários frames sem atravessar o IPC uma vez por frame. O frontend
@@ -1085,6 +1086,13 @@ fn emit_emulator_frame_events<S: EmulatorEventSink>(
     sink: &S,
     core: &mut EmulatorCore,
 ) -> Result<(), String> {
+    sink.emit_frame(&capture_emulator_frame(core)?)?;
+    emit_emulator_audio(sink, core)
+}
+
+fn capture_emulator_frame(
+    core: &EmulatorCore,
+) -> Result<emulator::frame_buffer::FramePayload, String> {
     let (fb, size, pixel_format) = core.get_framebuffer()?;
 
     let mut payload = framebuffer_to_rgba(&fb, size, pixel_format);
@@ -1094,8 +1102,13 @@ fn emit_emulator_frame_events<S: EmulatorEventSink>(
     payload.frame_sequence =
         Some(FRAME_EVENT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1);
     payload.frame_index = Some(core.frame_index());
-    sink.emit_frame(&payload)?;
+    Ok(payload)
+}
 
+fn emit_emulator_audio<S: EmulatorEventSink>(
+    sink: &S,
+    core: &mut EmulatorCore,
+) -> Result<(), String> {
     let (sample_rate, samples) = core.take_audio_samples()?;
     if !samples.is_empty() {
         let audio_payload = AudioPayload {
@@ -9283,6 +9296,13 @@ pub extern "C" fn retro_run() {
             assert_eq!(frames[0].frame_index, Some(1));
             assert_eq!(frames[1].frame_index, frames[0].frame_index);
             assert_eq!(frames[1].rgba, frames[0].rgba);
+            let packet = frames[1].clone().into_packet().unwrap();
+            let header = u32::from_le_bytes(packet[..4].try_into().unwrap()) as usize;
+            let (metadata, pixels) = packet[4..].split_at(header);
+            let mut expected = frames[1].clone();
+            assert_eq!(pixels, expected.rgba);
+            expected.rgba.clear();
+            assert_eq!(metadata, serde_json::to_vec(&expected).unwrap());
         }
         assert!(emulator
             .take_audio_samples()
