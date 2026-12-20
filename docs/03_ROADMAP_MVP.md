@@ -733,6 +733,8 @@ Ferramentas exercitadas: PixelEditor → recurso/sprite/instâncias → paleta c
 
 <a id="autoria-sms-nos"></a>
 
+**20/12/2026 · Arte e controles por Nós · Experimental.** A [execução no Tauri](handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#nos-n00-n01) de `5d8f0334` supera a recusa de `sprite.asset` do SMS vazio. O desenho salvo e reaberto apareceu na ROM. Acompanhar a precisão de apresentação em `46e6684b`, os dois controles de `0a0bb811` e os critérios restantes de [N00 a N05](studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md#inicio). Preservar o aceite separado por hardware. N06 requer contato, dano e reinício medidos. N07–N14 continuam na fila.
+
 **20/12/2026 · Autoria por Nós · Experimental.** [Evidência por alvo](studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md#execucao-n00-n01). O Tauri de `566fbf1e` preservou o desenho e os controles ao reabrir o SMS vazio. A folha própria parou em `sprite.asset`, sob responsabilidade de N04. O Saci executou no core e uma troca de cena sem tradução bloqueou a revisão seguinte. Em `a714e8cd`, N02 avança com um contador limitado em prévia e N03 com a busca e as referências na cena. Manter a recusa de operações sem emissão no SMS e verificar cada outro alvo com seu próprio perfil antes de liberar.
 
 **19/12/2026 · N01 e provas iniciais de N02 · Experimental.** Em `d8c21cda`, [o contrato de ligações](studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md#execucao-n00-n01) identifica portas de execução, dados e prévia. O ensaio de aritmética local prepara N02. O aceite segue em N00 e N01 até verificar o desktop atualizado e a geração por alvo. Arte própria de sprite em SMS permanece em N04.

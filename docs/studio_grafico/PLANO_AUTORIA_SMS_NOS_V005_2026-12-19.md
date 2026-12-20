@@ -120,6 +120,12 @@ Estender esses responsáveis em pequenos incrementos. Preservar o editor univers
 ## N00 a N03 · Construir e entender uma regra
 
 <a id="execucao-n00-n01"></a>
+### Avanço de 20/12/2026 · SMS vazio até a ROM · Experimental
+
+Em `5d8f0334`, o caso de N00 antes recusado em `sprite.asset` gerou uma ROM autoral de 32 KiB após reabrir a cena. O Genesis Plus GX mostrou a diagonal. Verificar a contagem dos 32 pontos na captura após a revisão `46e6684b`. Para a próxima prova, usar o [procedimento de N04](#arte) e a escolha por ator de N05. Registrar no [handoff](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#nos-n00-n01) a diferença entre prévia, emissão e observação. Continuam exigidos os testes de saída de cada lote.
+
+A tabela abaixo preserva o diagnóstico anterior.
+
 ### Execução de 20/12/2026 · Experimental
 
 | Prova | Resultado observado | Próximo critério |
@@ -183,6 +189,16 @@ A revisão `c4b5e864` inicia a implementação sobre `e4854c21`. O [registro de 
 
 ## N04 a N06 · Primeiro duelo autoral
 
+<a id="arte"></a>
+### N04 · Primeira integração de Pixels · 20/12/2026 · Experimental
+
+1. Em **Pixels**, desenhe e salve uma folha de sprite. A imagem mantém o documento editável associado. Em **Cena → Sprite Inicial**, o Studio consulta o mesmo catálogo que a biblioteca. O vínculo, o tamanho de cada quadro e a duração das ocorrências vêm do documento quando disponível. Uma folha de 32 × 32 com dois quadros lado a lado gera um objeto de 32 × 32, mesmo que o PNG tenha 64 × 32.
+2. No Master System, abra **Paleta do recurso → Cores na ROM**. Compare as amostras e confira se dois tons passam a ter a mesma cor. Para aceitar a conversão, escolha **Salvar com PNG em RGB222**. A alteração afeta a imagem compartilhada. O documento continua com as cores originais. O salvamento comum volta a gerar o PNG com essas cores. O emissor recusa cores fora da grade de 0, 85, 170 e 255 e transparência parcial.
+3. Teste com uma sequência horizontal por folha, posições distintas e um limite de 15 cores opacas no total. O índice 0 permanece transparente. Quando a cena define a paleta, confira se PAL0 contém os tons usados. Sem paletas declaradas e sem modelos embutidos, o emissor reúne as cores usadas na cena. Os quadros reutilizam pares de padrões iguais e ignoram peças totalmente transparentes. A verificação por linha usa a posição inicial e considera a pose mais exigente de cada objeto. Uma colisão de orçamento durante o movimento ainda precisa de observação no emulador.
+4. Para o ensaio negativo, coloque nove peças visíveis na mesma linha. Confira o objeto, o quadro e a linha indicados. Mova o objeto excedente na vertical, recompile e compare com a tentativa recusada. Verifique a permanência do pixel e da duração ao reabrir a cena.
+
+Esta primeira integração não cobre troca de clipe por Nó, pivôs arbitrários, caixas, espelhamento, vínculos de pose ou eventos de quadro. O orçamento de 256 padrões residentes é uma escolha do emissor atual. A arte do round externo continua sob a receita SMSForge. Conferir as [provas por revisão](../handoffs/PROMPT_IMPLEMENTACAO_UX_2D_2026-12-13.md#nos-n00-n01) antes de marcar o aceite.
+
 ### N04 · Montar arte e arena próprias
 
 - Em Cena, Pixels, Animar e Paletas, criar ou importar fundo e duas folhas próprias. Registrar recortes, pivôs, transparência, ordem, duração por ocorrência, repetição, prioridade, orientação, caixas de corpo, ataque e vulnerabilidade. Permitir edição por alças e números sobre os mesmos dados.
@@ -190,6 +206,12 @@ A revisão `c4b5e864` inicia a implementação sobre `e4854c21`. O [registro de 
 - Validar o perfil de modo 4, 256 × 192, um plano de fundo, dois bancos de 16 entradas RGB222, transparência, até 64 sprites e oito por linha. Visualizar a linha mais carregada, peças efetivas, cores afetadas e ocupação por pose de ambos os atores. Distinguir restrições do emissor atual e limites físicos.
 
 **Teste de saída.** Usar dois arquivos com o mesmo nome em pastas diferentes, editar um pixel em P2 e a duração de uma ocorrência, compilar e conferir a cor e o quadro da mudança. Preservar P1 e demais ocorrências. Exercitar o limite e um excesso por linha. A ação inválida explica qual pose excedeu o orçamento, sem truncar peças.
+
+### N05 · Escolha do controle · 20/12/2026 · Experimental
+
+Em **Lógica → Comportamentos → Movimento e salto**, escolha a entidade e o controle. Aplique P1 em um ator e P2 no outro. Os dois podem usar as mesmas direções. Para testar só a caminhada, deixe **Saltar** vazio. Salve, reabra e confira o resumo de cada instância. No SNES, o salto condicionado ao chão continua indisponível.
+
+A revisão `0a0bb811` mantém P1 nos projetos antigos. No SNES, as portas 0 e 1 recebem, respectivamente, P1 e P2. `padsDown` indica o início do toque e `padsCurrent` indica botão mantido. Uma porta sem tradução gera erro. A prova local separa os grafos nos três alvos. Faltam duas entradas independentes medidas em ROM, o mapeamento das ações lógicas e os demais critérios de N05.
 
 ### N05 · Controlar os dois atores
 
