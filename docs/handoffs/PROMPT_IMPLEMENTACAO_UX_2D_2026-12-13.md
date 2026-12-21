@@ -11,6 +11,8 @@
 <a id="vale-20261220"></a>
 #### Saci · Vale dos Ipês · 20/12/2026 · Experimental
 
+**Atalho do Deck, 20/12 às 22h40.** O atalho **RetroDev Studio (Desenvolvimento)** abriu o executável das 06h17 quando o Fôlego adiou a recompilação. Essa versão continha apenas `saci_do_vento`. Foi substituída pelo [candidato Linux oficial de `a21110ec`](https://github.com/Misael-art/retro-dev-studio/actions/runs/50705652961), com as mesmas fontes de produto do checkout. Executável SHA-256 `0a060ea16e62a67c168d696ec7fd882a90e7c1d18f149db50992d4e48ef34a08`. O registro do launcher foi atualizado sob trava após conferir origem, pacote, binário e fontes. A verificação `bash scripts/open-development.sh --prepare` passou, recibo `2026-12-21T01-40-27-355Z-1558926`. A cópia anterior e seus registros estão em `ipes/anterior` na pasta de evidências descrita abaixo. Para abrir a fase de 15 telas escolha **Saci — Vale dos Ipês**. **Saci do Vento** abre a demonstração anterior por compatibilidade. O Fôlego não admitiu a confirmação visual local com 740 MiB de RAM e 110 MiB de disco. A próxima conferência é abrir o atalho e escolher o cartão do Vale no assistente.
+
 Em **Novo projeto → Modelo**, selecione o console e **Saci — Vale dos Ipês**. Abra **Projeto e camadas** para mudar de cena. **Testar projeto** recompila a fase a partir da cena de entrada. Para comparar alvos, use a revisão de portabilidade, salve o alvo e teste de novo. O modelo de uma tela [O segredo do vento](#segredo-20261220) continua disponível como **Saci do Vento**. Projetos existentes conservam a arte original.
 
 | Ato | Telas | O que experimentar |
