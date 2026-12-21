@@ -450,14 +450,30 @@ fn generate_c_code(project_dir: String) -> GenerateResult {
     let ast = generate_ast(&project, &resolved_scene);
     let collision_data = resolved_scene.collision_map.as_ref().map(|m| m.normalize());
     let collision_slice = collision_data.as_deref();
-    let (main_c, resources_res) = match project.target.as_str() {
-        "snes" => {
-            let o = emit_snes_with_collision(&ast, &project.name, collision_slice);
-            (o.main_c, o.resources_res)
+    let (main_c, resources_res) = if compiler::ipes::enabled(&project) {
+        match compiler::ipes::compile(&dir, &project, &project.target) {
+            Ok(game) => (game.source, game.resources),
+            Err(error) => {
+                return GenerateResult {
+                    ok: false,
+                    main_c: String::new(),
+                    resources_res: String::new(),
+                    errors: vec![error],
+                    warnings,
+                    build_source_map: None,
+                }
+            }
         }
-        _ => {
-            let o = emit_sgdk_with_video(&ast, &project.name, collision_slice, &project, None);
-            (o.main_c, o.resources_res)
+    } else {
+        match project.target.as_str() {
+            "snes" => {
+                let o = emit_snes_with_collision(&ast, &project.name, collision_slice);
+                (o.main_c, o.resources_res)
+            }
+            _ => {
+                let o = emit_sgdk_with_video(&ast, &project.name, collision_slice, &project, None);
+                (o.main_c, o.resources_res)
+            }
         }
     };
     let source_map = build_source_map(&project.name, &resolved_scene, &project.target, &main_c);

@@ -67,19 +67,25 @@ pub(super) const CODE: &str = r#"
 #define WIND_FADE 4
 #define WIND_HIT  5
 static unsigned char wind_mode, wind_age, wind_clock, wind_left, wind_lock;
-static unsigned char wind_pose, wind_foe, wind_leaf, wind_tip;
-static unsigned char wind_air, wind_land, wind_hop, wind_stun, wind_speed;
-static int wind_old_x, wind_origin;
+static unsigned char wind_pose, wind_air, wind_land, wind_hop, wind_speed;
+static int wind_old_x;
+#ifndef WIND_COURSE
+static unsigned char wind_foe, wind_leaf, wind_tip, wind_stun;
+static int wind_origin;
 static unsigned char wind_escape;
 static unsigned int wind_sky;
+#endif
 static const unsigned char wind_idle[] = {0,1,2,1,0,4,5,4,0,6,7,8,3,2,1,0};
+#ifndef WIND_COURSE
 static const unsigned char wind_sway[] = {0,1,2,3,4,5,0,1,2,1,0,5,0,0,0,0};
+#endif
 
 static void wind_step(unsigned char spin) {
     int dx;
     unsigned char phase;
     dx = spr_saci_x - wind_old_x;
     ++wind_clock;
+#ifndef WIND_COURSE
     ++wind_sky;
     if ((wind_clock & 3)==0) spr_nuvem_x += (wind_sky & 512) ? -1 : 1;
     if ((wind_clock & 7)==0) spr_nuvem__cirro_x += (wind_sky & 512) ? 1 : -1;
@@ -96,6 +102,7 @@ static void wind_step(unsigned char spin) {
             else spr_peneira_x += 3;
         } else spr_peneira_x = wind_origin;
     }
+#endif
     if (!spin) wind_lock = 0;
     if (!spr_saci_on_ground || spr_saci_vel_y < 0) wind_air = 1;
     else if (wind_air) { wind_air = 0; wind_land = 5; }
@@ -132,8 +139,10 @@ static void wind_step(unsigned char spin) {
             wind_hop = 0;
             wind_pose = wind_idle[(wind_clock >> 2) & 15];
             if (wind_left) wind_pose += 85;
+#ifndef WIND_COURSE
             if (wind_stun && wind_escape) wind_pose = 111;
             else if (spr_saci_x + 44 > spr_peneira_x && (wind_clock & 31)<9) wind_pose = 108;
+#endif
         }
     } else if (wind_mode == WIND_RISE) {
         phase = wind_age >> 1;
@@ -170,6 +179,7 @@ static void wind_step(unsigned char spin) {
     }
     if (spr_saci_x < 0) spr_saci_x = 0;
     if (spr_saci_x > 224) spr_saci_x = 224;
+#ifndef WIND_COURSE
     if (!wind_stun && spr_saci_x + 20 > spr_peneira_x && spr_saci_x + 8 < spr_peneira_x + 16
         && spr_saci_y + 34 > spr_peneira_y && spr_saci_y + 8 < spr_peneira_y + 16) {
         wind_origin = spr_peneira_x;
@@ -184,6 +194,7 @@ static void wind_step(unsigned char spin) {
             spr_saci_vel_y = -56; spr_saci_on_ground = 0;
         }
     }
+#endif
 }
 "#;
 

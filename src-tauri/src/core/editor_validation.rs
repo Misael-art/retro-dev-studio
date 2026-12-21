@@ -117,7 +117,7 @@ pub fn validate_for_target(
                         issue.entity_id, issue.node_type, issue.reason
                     )
                 }));
-                if target == "sms" {
+                if target == "sms" && !crate::compiler::ipes::enabled(&project) {
                     if let Err(errors) = crate::compiler::sms_emitter::flat_floor(&resolved_scene) {
                         hw_status.errors.extend(errors);
                     }

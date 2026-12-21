@@ -4,7 +4,7 @@ pub mod build_provenance;
 pub mod camera_runtime;
 pub mod code_binding;
 pub mod hud_runtime;
-mod ipes;
+pub(crate) mod ipes;
 mod ipes_art;
 pub mod mugen_runtime;
 pub mod palette_plan;

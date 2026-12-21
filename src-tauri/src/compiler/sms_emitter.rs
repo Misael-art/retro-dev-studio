@@ -1839,6 +1839,32 @@ mod tests {
                 assert!(game.pages.iter().all(|p| p.len() == 16384));
                 assert!(game.source.contains("{32,120,2,2,96,16,5,88,136"));
                 assert!(game.source.contains("wind_step("));
+                #[cfg(target_os = "linux")]
+                if platform == "sms" {
+                    use std::process::Command;
+                    let game_code = game
+                        .source
+                        .find("static const unsigned char rooms[")
+                        .unwrap();
+                    fs::write(root.join("game.inc"), &game.source[game_code..]).unwrap();
+                    fs::write(root.join("route.c"), include_str!("ipes_test.c")).unwrap();
+                    assert!(Command::new("cc")
+                        .current_dir(root)
+                        .args(["-std=c11", "-o", "route", "route.c"])
+                        .status()
+                        .unwrap()
+                        .success());
+                    let result = Command::new(root.join("route"))
+                        .current_dir(root)
+                        .output()
+                        .unwrap();
+                    println!("{}", String::from_utf8_lossy(&result.stdout));
+                    assert!(
+                        result.status.success(),
+                        "{}",
+                        String::from_utf8_lossy(&result.stderr)
+                    );
+                }
             }
             let mut scene = projects::load_scene(root, &kit::scene_path(3)).unwrap();
             scene

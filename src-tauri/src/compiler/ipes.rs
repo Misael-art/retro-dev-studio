@@ -12,13 +12,13 @@ use image::{
 };
 use std::{fs, path::Path};
 
-pub(super) struct Game {
+pub(crate) struct Game {
     pub source: String,
     pub pages: Vec<Bank>,
     pub resources: String,
 }
 
-pub(super) fn enabled(project: &Project) -> bool {
+pub(crate) fn enabled(project: &Project) -> bool {
     project
         .template_metadata
         .as_ref()
@@ -80,7 +80,7 @@ fn controls(ops: &[LogicOp], key: &str, out: &mut [u8; 3]) -> Result<(), String>
     Ok(())
 }
 
-fn geometry(scene: &Scene) -> Result<[u8; 32], String> {
+pub(crate) fn geometry(scene: &Scene) -> Result<[u8; 32], String> {
     let map = scene
         .collision_map
         .as_ref()
@@ -102,10 +102,12 @@ fn geometry(scene: &Scene) -> Result<[u8; 32], String> {
             match (map.data[row * 32 + x], *y) {
                 (1, 0) if row >= 8 => *y = row as u8 * 8,
                 (0, 0) | (1, 64..=184) => (),
-                _ => return Err(format!(
+                _ => {
+                    return Err(format!(
                     "Coluna {} · pinte o chão até a base e use galhos para plataformas suspensas.",
                     x + 1
-                )),
+                ))
+                }
             }
         }
     }
@@ -344,9 +346,15 @@ fn compose(
 }
 
 fn scenery(a: &mut Atlas, bg: &RgbaImage, n: usize) -> Result<(), String> {
-    a.fx(100, &png("numeros")?, 1, 10);
-    a.fx(110, &png("vida")?, 1, 2);
-    a.fx(118, &png("energia")?, 1, 6);
+    for (name, index, frames) in [("numeros", 100, 10), ("vida", 110, 2), ("energia", 118, 6)] {
+        let mut sheet = png(name)?;
+        for pixel in sheet.pixels_mut() {
+            if pixel[3] == 0 {
+                *pixel = image::Rgba([0, 0, 0, 255]);
+            }
+        }
+        a.fx(index, &sheet, 1, frames);
+    }
     a.bind(120, 8, 3, 1, 20, 1);
     a.bind(200, 8, 6, 1, 23, 1);
     for i in 0..3 {
@@ -412,7 +420,7 @@ fn scenery(a: &mut Atlas, bg: &RgbaImage, n: usize) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn objects(scene: &Scene) -> Scene {
+pub(crate) fn objects(scene: &Scene, target: &str) -> Scene {
     let mut physical = scene.clone();
     physical.entities.retain(|e| {
         !matches!(
@@ -431,10 +439,23 @@ pub(super) fn objects(scene: &Scene) -> Scene {
             )
         )
     });
+    if target == "sms" {
+        // Generic metadata counts 8x16 pairs. Round a last 8px row up
+        // for a conservative estimate. The actual SAT uses 8x8 mode.
+        for sp in physical
+            .entities
+            .iter_mut()
+            .filter_map(|e| e.components.sprite.as_mut())
+        {
+            if sp.frame_height == 24 {
+                sp.frame_height = 32;
+            }
+        }
+    }
     physical
 }
 
-pub(super) fn compile(root: &Path, project: &Project, target: &str) -> Result<Game, String> {
+pub(crate) fn compile(root: &Path, project: &Project, target: &str) -> Result<Game, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let vdp = match target {
         "sms" => Vdp::Mode4,
@@ -455,20 +476,7 @@ pub(super) fn compile(root: &Path, project: &Project, target: &str) -> Result<Ga
         if let Some(issue) = platform_support::scene_support_issues(target, &scene).first() {
             return Err(format!("{path} · {} · {}", issue.node_id, issue.reason));
         }
-        let mut hardware = objects(&scene);
-        if vdp == Vdp::Mode4 {
-            // Generic metadata counts 8x16 pairs. Round a last 8px row up
-            // for a conservative estimate. The actual SAT uses 8x8 mode.
-            for sp in hardware
-                .entities
-                .iter_mut()
-                .filter_map(|e| e.components.sprite.as_mut())
-            {
-                if sp.frame_height == 24 {
-                    sp.frame_height = 32;
-                }
-            }
-        }
+        let hardware = objects(&scene, target);
         let fatal = match vdp {
             Vdp::Mode4 => sms_profile::validate_scene(&hardware)
                 .into_iter()

@@ -1007,7 +1007,7 @@ where
     }
     let vale = super::ipes::enabled(project);
     let mut scene_for_build = if vale {
-        super::ipes::objects(&resolved_scene)
+        super::ipes::objects(&resolved_scene, target.target)
     } else {
         resolved_scene.clone()
     };

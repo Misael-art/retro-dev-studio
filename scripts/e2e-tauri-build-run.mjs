@@ -22150,6 +22150,13 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         const run = await invokeCoreObserve(sessionId);
         if (!run?.disk_matches_loaded || run.rom_sha256 !== hash) fail("Origem divergente.");
         port.core = run.core_label;
+        // Only the fresh, built-in demo is eligible for a replay artifact.
+        const relative = path.relative(valeDir, run.rom_path);
+        if (relative.startsWith("..") || path.isAbsolute(relative)) fail("Cartucho fora do projeto temporário.");
+        const cartridge = await readFile(run.rom_path);
+        if (createHash("sha256").update(cartridge).digest("hex") !== hash) fail("O cartucho mudou durante a captura.");
+        const extension = { sms:"sms", megadrive:"bin", snes:"sfc" }[target];
+        await writeFile(path.join(validationDir, prefix + "-ipes." + extension), cartridge);
         const ok = await executeAsyncScript(sessionId, `
           const done = arguments[arguments.length-1];
           window.__RDS_E2E__.loadRomForEmulation(arguments[0], {startPaused:true}).then(done).catch(() => done(false));
@@ -22175,7 +22182,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         };
         await drive(120, {}, true);
         for(let i=0;i<12;i++) await drive(4, {}, true);
-        for(let i=0;i<76;i++) {
+        for(let i=0;i<122;i++) {
           await drive(32, {right:true,b:true}, true);
           await drive(15, {right:true}, false);
         }
@@ -22186,7 +22193,9 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         addReportStep(report, "ipes_" + target, "passed");
       } catch(error) {
         port.error = String(error);
-        port.console = (await state()).consoleEntries.slice(-18);
+        port.console = (await state()).consoleEntries.slice(-32);
+        await copyFile(path.join(valeDir, "build", target, "src/main.c"),
+          path.join(validationDir, prefix + "-ipes-" + target + ".c")).catch(() => {});
         await shot("ipes-erro-" + target).catch(() => {});
         addReportStep(report, "ipes_" + target, "failed");
       }

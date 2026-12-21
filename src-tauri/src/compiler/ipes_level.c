@@ -112,14 +112,12 @@ static void enter_room(ip_byte number,ip_byte reverse) {
     spr_saci_y=reverse?room[40+29]-48:room[1];
     spr_saci_vel_y=x_speed=x_part=y_part=0;
     spr_saci_on_ground=(FEET==room[40+(HERO_X>>3)]);
-    spr_peneira_x=wind_origin=300;
-    spr_peneira_y=-100;
-    wind_mode=wind_age=wind_clock=wind_lock=wind_pose=wind_foe=wind_air=wind_land=0;
-    wind_hop=wind_stun=wind_speed=wind_escape=wind_sky=0;
+    wind_mode=wind_age=wind_clock=wind_lock=wind_pose=wind_air=wind_land=0;
+    wind_hop=wind_speed=0;
     wind_left=reverse;
     invincible=28;
     pending_jump=grounded_raft=freeze_ticks=burst=seed_live=flee=0;
-    ready_jump=spring=petal=turn=foe_pose=won=0;
+    ready_jump=spring=petal=foe_pose=won=0;
     grace=spr_saci_on_ground?6:0;
     elapsed_ticks=0;
     sky=number<3 || number==7 || number==14;
@@ -402,13 +400,13 @@ static void draw_level(void) {
         y=room[39]+wave(wind_clock*3)/8;
         actor(x,y,140,2,2);
     }
-    if(burst && !FOE && !RAFT && !room[39]) {
+    if(burst && !FOE && !RAFT && !room[39] && burst_y>=56) {
         if(hit_effect) actor(burst_x,burst_y,112,3,3);
         else actor(burst_x,burst_y,140,2,2);
     }
     if(won) {
         actor(room[26]-12+wave(wind_clock*4)/3,room[27]-68,112,3,3);
-        for(i=0;i<secrets;++i) actor(56+i*104,72,112,3,3);
+        for(i=0;i<secrets;++i) actor(56+i*104,56,112,3,3);
     }
     commit_draw();
 }

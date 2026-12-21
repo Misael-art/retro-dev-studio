@@ -232,7 +232,33 @@ impl Room {
                 }
             }
         }
-        overlay(&mut bg, &png("faixa")?, 0, 0);
+        let mut bar = png("faixa")?;
+        for y in 0..16 {
+            for x in (8..64).chain(200..256) {
+                bar.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+            }
+        }
+        for i in 0..3 {
+            overlay(
+                &mut bar,
+                &crop_imm(&png("vida")?, 0, 0, 16, 16).to_image(),
+                16 + i * 16,
+                0,
+            );
+            overlay(
+                &mut bar,
+                &crop_imm(&png("numeros")?, 0, 0, 8, 8).to_image(),
+                120 + i * 8,
+                8,
+            );
+        }
+        overlay(
+            &mut bar,
+            &crop_imm(&png("energia")?, 240, 0, 48, 8).to_image(),
+            200,
+            8,
+        );
+        overlay(&mut bg, &bar, 0, 0);
         scene.collision_map = Some(grid);
         let path = format!("assets/tilesets/ipes_{n:02}.png");
         let mut data = std::io::Cursor::new(Vec::new());

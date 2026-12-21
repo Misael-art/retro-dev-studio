@@ -277,6 +277,53 @@ fn collect_swaps(ast: &AstOutput) -> Vec<PaletteSwap> {
 /// Plano com o adaptador Mega Drive, lendo as cores dos assets do projeto pelo mesmo conversor
 /// do build.
 pub fn plan_megadrive(project_dir: &Path, scene: &Scene, ast: &AstOutput) -> PalettePlan {
+    // This emitter quantizes the scene into two shared banks before SGDK
+    // sees it. Plan the banks that the compiled tiles actually reference.
+    if scene.entities.iter().any(|e| {
+        e.components
+            .tilemap
+            .as_ref()
+            .is_some_and(|m| m.tileset.starts_with("assets/tilesets/ipes_"))
+    }) && crate::core::project_mgr::load_project(project_dir)
+        .is_ok_and(|p| super::ipes::enabled(&p))
+    {
+        let mut view = scene.clone();
+        for (bank, slot, id) in [(0, 1, "ipes_bg"), (1, 0, "ipes_obj")] {
+            if let Some(entry) = view
+                .palettes
+                .iter_mut()
+                .find(|p| p.slot == slot && p.id.is_none())
+            {
+                entry.bank = Some(bank);
+                entry.id = Some(id.into());
+                entry.uses = view
+                    .entities
+                    .iter()
+                    .filter(|e| {
+                        if bank == 0 {
+                            e.components.tilemap.is_some()
+                        } else {
+                            e.components.sprite.is_some()
+                        }
+                    })
+                    .map(|e| e.entity_id.clone())
+                    .collect();
+            }
+        }
+        return plan(&view, ast, MEGADRIVE, "megadrive", &|_, actor| {
+            let slot = u8::from(actor.is_none());
+            let colors = scene
+                .palettes
+                .iter()
+                .find(|p| p.slot == slot && p.id.is_none())
+                .ok_or("Paleta da fase ausente.")?
+                .colors
+                .iter()
+                .map(|v| parse_hex(v).ok_or_else(|| format!("Cor inválida · {v}")))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((colors, 0, 16))
+        });
+    }
     let palette_of = |path: &str, sprite: Option<&super::ast_generator::SpriteAsset>| {
         super::build_orch::sgdk_asset_palette(project_dir, path, sprite)
     };
