@@ -425,7 +425,8 @@ static void draw_level(void) {
     }
     if(room[39]) {
         x=room[38]+wave(wind_clock*2)/5;
-        y=room[39]+wave(wind_clock*3)/8;
+        /* Seven pixels either way, as reserved by flower_mask. */
+        y=room[39]+wave(wind_clock*3)/9;
         actor(x,y,140,2,2);
     }
 #ifdef MODE4

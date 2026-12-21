@@ -1821,7 +1821,10 @@ mod tests {
             projects::seed_project_template(root, projects::ipes::ID, "megadrive", None).unwrap();
             let saved = projects::load_project(root).unwrap();
             assert_eq!(saved.settings.video_width, Some(256));
-            assert_eq!((saved.resolution.width, saved.resolution.height), (256, 224));
+            assert_eq!(
+                (saved.resolution.width, saved.resolution.height),
+                (256, 224)
+            );
         });
     }
 

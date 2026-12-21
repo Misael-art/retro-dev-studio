@@ -130,7 +130,7 @@ fn flower_mask(n: usize, row: &[u8], flowers: &[(u32, RgbaImage)]) -> u8 {
     let mut budget = [4u8; 192];
     budget[..56].fill(0);
     let y = usize::from(row[39]);
-    for free in &mut budget[y - 8..(y + 24).min(192)] {
+    for free in &mut budget[y - 7..(y + 23).min(192)] {
         *free = free.saturating_sub(2);
     }
     let mut best = (0, 0);

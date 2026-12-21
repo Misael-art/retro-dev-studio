@@ -173,9 +173,8 @@ impl Atlas {
             locked[i] |= t.iter().all(|&p| p == t[0]);
             // Give additional weight to transitions in foliage, mist and
             // cloud shadows, independent of their position in the painting.
-            if (t.contains(&47) && t.contains(&61) && t.contains(&62))
-                || (t.contains(&41) && t.contains(&57))
-            {
+            // Blue haze touching teal rock or the bright horizon.
+            if t.contains(&57) && (t.contains(&41) || (t.contains(&61) && t.contains(&62))) {
                 weights[i] *= 3;
             } else if t.iter().any(|p| matches!(p, 41 | 47 | 26 | 43)) {
                 weights[i] += weights[i] / 2;
@@ -297,7 +296,7 @@ impl Atlas {
                         }
                         for &(p, c) in &joins {
                             if colors[j][p ^ mask] != c {
-                                score += 18;
+                                score += 26;
                             }
                         }
                         if score < min {
