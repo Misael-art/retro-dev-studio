@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { addRule, choices, editChain, inspectRule, isAction, type BlockKind } from "../../core/nodegraph/blockRules";
 import { summarizeRules } from "../../core/nodegraph/ruleSummary";
 import type { GraphNode, NodeGraph, NodeType } from "../../core/nodegraph/nodeTypes";
@@ -19,13 +19,32 @@ type Props = {
   fields: (node: GraphNode) => ReactNode;
   history: ReactNode;
   preview: ReactNode;
+  /** Miniatura do ator no início da regra. */
+  ruleThumb?: ReactNode;
+  /** Miniatura da ação daquele passo. */
+  stepThumb?: (node: GraphNode) => ReactNode;
+  /** Cartão do nó correspondente. Presente só na divisão Blocos + Nós. */
+  align?: (node: GraphNode) => ReactNode;
+  split?: number;
+  setSplit?: (value: number) => void;
 };
 
 const button = "rounded-md border border-[#45475a] bg-[#181825] px-2 py-1 hover:border-[#89b4fa] disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#89b4fa]";
 
-export default function BlockRules({graph, entity, objects, choose, fps, name, selected, lock, blocked, commit, select, reveal, fields, history, preview}: Props) {
+export default function BlockRules({graph, entity, objects, choose, fps, name, selected, lock, blocked, commit, select, reveal, fields, history, preview, ruleThumb, stepThumb, align, split = 46, setSplit}: Props) {
   const [query, search] = useState("");
   const [pending, pick] = useState<BlockKind | null>(null);
+  const [narrow, setNarrow] = useState(false);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const pane = sectionRef.current;
+    if (!pane || typeof ResizeObserver !== "function") return undefined;
+    const measure = () => setNarrow(pane.clientWidth > 0 && pane.clientWidth < 720);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, []);
   // Keep the native selector mounted through Home/Arrow key sequences.
   useEffect(() => {
     search("");
@@ -55,12 +74,24 @@ export default function BlockRules({graph, entity, objects, choose, fps, name, s
       onDrop={e=>{e.preventDefault();if(e.dataTransfer.getData("application/x-rds-block")===pending) insert();}} onClick={insert}>
       Inserir aqui · {choices[pending]}</button>;
   }
+  function pair(id: string, block: ReactNode, node: GraphNode | null) {
+    if (!align || !node) return block;
+    const columns = narrow
+      ? "minmax(0,1fr)"
+      : `minmax(180px, ${split}%) 8px minmax(180px, ${100 - split}%)`;
+    return <div data-logic-pair={id} data-logic-layout={narrow ? "stack" : "side"} className="grid items-center gap-y-1" style={{ gridTemplateColumns: columns }}>
+      <div data-pair-side="block" className="min-w-0">{block}</div>
+      {narrow ? null : <div data-pair-side="gutter" aria-hidden="true" />}
+      <div data-pair-side="node" className="min-w-0">{align(node)}</div>
+    </div>;
+  }
   function step(node: GraphNode,index:number) {
     const action = isAction(node.type);
     const move = (at:number) => apply(editChain(graph,current.rule,{move:node.id,at}),node.id);
     return <div key={node.id}>
       {slot(index)}
-      <div onFocus={()=>select(node.id)} className={`my-1 flex flex-wrap items-center gap-2 border px-3 py-2 ${action ? "rounded-lg border-[#94e2d5]/60 bg-[#94e2d5]/10" : "rounded-full border-[#cba6f7]/60 bg-[#cba6f7]/10"} ${selected===node.id?"ring-1 ring-[#89b4fa]":""}`}>
+      {pair(node.id, <div onFocus={()=>select(node.id)} className={`my-1 flex flex-wrap items-center gap-2 border px-3 py-2 ${action ? "rounded-lg border-[#94e2d5]/60 bg-[#94e2d5]/10" : "rounded-full border-[#cba6f7]/60 bg-[#cba6f7]/10"} ${selected===node.id?"ring-1 ring-[#89b4fa]":""}`}>
+        {stepThumb?.(node)}
         <strong>{action ? "" : index===1 ? "Se " : "e "}{!node.type.startsWith("input_") && choices[node.type as BlockKind]}</strong>
         {node.type.startsWith("input_") ? <>
           <select className={button} data-testid={`block-trigger-${node.id}`} aria-label="Disparo" value={node.type} onChange={e=>{
@@ -84,10 +115,10 @@ export default function BlockRules({graph, entity, objects, choose, fps, name, s
           <button className={button} disabled={index===steps.length-1} aria-label="Mover depois" onClick={()=>move(index+1)}>↓</button></>}
         <button data-reveal-node={node.id} data-testid={`block-reveal-${node.id}`} className={button} onClick={()=>reveal(node.id)}>Ver em Nós</button>
         <button className={button} aria-label={`Remover ${node.label}`} onClick={()=>apply(editChain(graph,current.rule,{remove:node.id}),current.rule.id)}>×</button>
-      </div>
+      </div>, node)}
     </div>;
   }
-  return <section aria-label="Blocos experimentais" className="h-full min-w-0 flex-1 overflow-auto bg-[#11111b] p-3 text-xs text-[#cdd6f4]"
+  return <section ref={sectionRef} aria-label="Blocos experimentais" data-logic-layout={align ? (narrow ? "stack" : "side") : undefined} className="h-full min-w-0 flex-1 overflow-auto bg-[#11111b] p-3 text-xs text-[#cdd6f4]"
     onKeyDownCapture={event => {
       if (event.key !== "Escape" || !pending) return;
       event.preventDefault();
@@ -123,17 +154,43 @@ export default function BlockRules({graph, entity, objects, choose, fps, name, s
           </button>)}
       </nav>
       <div className="min-w-0 flex-[4_1_360px]">
+        {align && setSplit && !narrow ? <div role="separator" aria-orientation="vertical" aria-label="Redimensionar Blocos e Nós" aria-valuemin={28} aria-valuemax={72} aria-valuenow={split} tabIndex={0} data-testid="logic-align-splitter" className="mb-2 h-2 cursor-col-resize rounded bg-[#313244] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#89b4fa]"
+          onPointerDown={event => {
+            const pane = sectionRef.current;
+            if (!pane || !setSplit) return;
+            const startX = event.clientX;
+            const start = split;
+            const width = pane.clientWidth || 1;
+            const move = (ev: PointerEvent) => setSplit(Math.min(72, Math.max(28, Math.round(start + ((ev.clientX - startX) / width) * 100))));
+            const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+            window.addEventListener("pointermove", move);
+            window.addEventListener("pointerup", up);
+          }}
+          onKeyDown={event => {
+            if (!setSplit) return;
+            const delta = event.shiftKey ? 8 : 2;
+            if (event.key === "ArrowLeft") setSplit(Math.max(28, split - delta));
+            else if (event.key === "ArrowRight") setSplit(Math.min(72, split + delta));
+            else if (event.key === "Home") setSplit(28);
+            else if (event.key === "End") setSplit(72);
+            else return;
+            event.preventDefault();
+          }} /> : null}
         {!current ? <div className="rounded-xl border border-dashed border-[#45475a] p-5">
           <h3 className="mb-2 text-base font-semibold">{name}</h3>
           {insertLock ? <p>Escolha um objeto editável para criar regras.</p> : <>
             <p>Crie uma regra para executar ações a cada quadro.</p>
             <p className="mt-2 text-[var(--rds-text-secondary)]">Para andar, escolha Mantém e depois Mover. Use Inserir aqui ou arraste cada bloco para o encaixe.</p>
           </>}
-        </div> : reason ? <>
+        </div> : reason ? <div data-logic-related="1">
           <p className="mb-2">{reason}</p>
-          {steps.map(n=><button className={button} key={n.id} onClick={()=>reveal(n.id)}>{n.label} · Ver em Nós</button>)}
+          {steps.map(n=><div key={n.id} data-related-node={n.id} className="my-1 flex flex-wrap items-start gap-2">
+            {stepThumb?.(n)}
+            <button className={button} onClick={()=>reveal(n.id)}>{n.label} · Ver em Nós</button>
+            {align?.(n)}
+          </div>)}
           {current.rule.elseBranches.map(b=><p key={b.conditionNodeId}>Senão ({b.condition}) → {b.actions.map(a=>a.text).join(" → ")}</p>)}
-        </> : <>
+        </div> : <>
           <div className="mb-3 flex flex-wrap gap-1">
             {(Object.keys(choices) as BlockKind[]).map(kind=>{
               const issue=blocked(kind);
@@ -143,9 +200,11 @@ export default function BlockRules({graph, entity, objects, choose, fps, name, s
             })}
             {pending && <button className={button} onClick={()=>pick(null)}>Cancelar · Esc</button>}
           </div>
-          <div className="inline-flex items-center gap-3 rounded-t-xl border border-[#f9e2af]/60 bg-[#f9e2af]/10 px-3 py-2 font-semibold text-[#f9e2af]">
-            A cada quadro · {fps} Hz <button className={button} onClick={()=>reveal(steps[0].id)}>Ver em Nós</button>
-          </div>
+          {steps[0] ? pair(steps[0].id, <div className="inline-flex items-center gap-3 rounded-t-xl border border-[#f9e2af]/60 bg-[#f9e2af]/10 px-3 py-2 font-semibold text-[#f9e2af]">
+            {ruleThumb}
+            <span>A cada quadro · {fps} Hz</span>
+            <button className={button} onClick={()=>steps[0] && reveal(steps[0].id)}>Ver em Nós</button>
+          </div>, steps[0]) : null}
           {steps.slice(1,boundary).map((n,i)=>step(n,i+1))}
           <div className={boundary>1?"rounded-bl-xl border-b-4 border-l-4 border-[#cba6f7] pb-2 pl-4":""}>
             {boundary>1 && <p>Então</p>}

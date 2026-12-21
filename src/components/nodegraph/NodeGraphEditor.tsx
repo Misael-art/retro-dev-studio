@@ -1,10 +1,14 @@
 import BlockRules from "./BlockRules";
+import LogicActionThumb, { LogicPreviewPause } from "./LogicActionThumb";
+import { clearLogicSheets } from "./logicSheetCache";
+import { operationTarget } from "../../core/nodegraph/logicPose";
+import { inspectRule } from "../../core/nodegraph/blockRules";
 import { isRecoveredRegionGraph } from "../../core/nodegraph/profileGraphBridge";
 import { smsRoundField, smsRoundFields } from "../../core/smsFightScene";
 import { useId, useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, type CSSProperties } from "react";
 import { persistActiveScene, registerPendingEditFlusher } from "../../core/scenePersistence";
 import { openProjectSourcePath } from "../../core/ipc/projectService";
-import { parseSceneJson, resolveScenePrefabs } from "../../core/ipc/sceneService";
+import { parseSceneJson, resolveScenePrefabs, type AnimationDef } from "../../core/ipc/sceneService";
 import { useEditorStore, type HwStatus } from "../../core/store/editorStore";
 import { logicSelectionKey, useCodeFocusStore } from "../../core/codeFocusStore";
 import { collectDeclaredTransitions, describeGraphScope, resolveGraphScope, searchTransitions } from "../../core/sceneComposition";
@@ -1384,6 +1388,7 @@ export type NodeCardEntity = {
   spriteAsset: string | null;
   frameWidth: number;
   frameHeight: number;
+  animations?: Record<string, AnimationDef>;
 };
 
 const CARD_HEADER_HEIGHT = 30;
@@ -1483,6 +1488,10 @@ interface NodeCardProps {
   onParamChange: (nodeId: string, key: string, value: string | number) => void;
   onToggleDetails: (nodeId: string) => void;
   onMeasure: (nodeId: string, metrics: NodeCardMetrics) => void;
+  /** Na divisão alinhada o cartão entra no fluxo e não grava posição. */
+  embedded?: boolean;
+  platform?: string;
+  projectFps?: number;
 }
 
 function NodeCard({
@@ -1509,6 +1518,9 @@ function NodeCard({
   onMeasure,
   sfx,
   behaviorOrigin, fixedRound, translationIssue,
+  embedded = false,
+  platform = "megadrive",
+  projectFps = 60,
 }: NodeCardProps) {
   const catalog = getNodeCatalogEntry(node.type);
   const category = getNodeCategory(node.type);
@@ -1681,15 +1693,16 @@ function NodeCard({
       data-x={node.x}
       data-y={node.y}
       data-execution-reachable={executionReachable ? "true" : undefined}
-      className={`absolute select-none rounded-xl border bg-[var(--rds-surface-panel)] shadow-lg ${
+      className={`${embedded ? "relative" : "absolute"} select-none rounded-xl border bg-[var(--rds-surface-panel)] shadow-lg ${
         selected ? "z-[3] ring-2 ring-blue-500 shadow-2xl" : "z-[2]"
       } ${executionReachable ? "ring-2 ring-[#a6e3a1] shadow-[0_0_24px_rgba(166,227,161,0.22)]" : ""} ${editable ? "" : "opacity-80"}`}
       style={{
-        left: screenX,
-        top: screenY,
-        width: NODE_CARD_WIDTH,
+        left: embedded ? undefined : screenX,
+        top: embedded ? undefined : screenY,
+        width: embedded ? "100%" : NODE_CARD_WIDTH,
+        maxWidth: embedded ? NODE_CARD_WIDTH : undefined,
         borderColor: role.color,
-        transform: `scale(${zoom})`,
+        transform: embedded ? undefined : `scale(${zoom})`,
         transformOrigin: "top left",
       }}
       onMouseDown={onMouseDown}
@@ -1730,6 +1743,21 @@ function NodeCard({
         {describeNodeAction(node)}
       </p>
 
+      {(node.type === "event_update" || node.type === "sprite_move" || node.type === "set_velocity" || node.type === "sprite_anim" || node.type === "set_animation_state") && (
+        <div className="px-2 pt-1">
+          <LogicActionThumb
+            projectDir={projectDir}
+            asset={entity?.spriteAsset ?? null}
+            frameWidth={entity?.frameWidth ?? 16}
+            frameHeight={entity?.frameHeight ?? 16}
+            animations={entity?.animations}
+            node={node}
+            platform={platform}
+            projectFps={projectFps}
+            role={node.type === "event_update" ? "actor" : "action"}
+          />
+        </div>
+      )}
       <div className="flex items-center gap-1.5 px-2 text-[10px] text-[#a6adc8]" style={{ height: CARD_ENTITY_HEIGHT }}>
         {entity ? (
           <>
@@ -2486,6 +2514,8 @@ export default function NodeGraphEditor() {
   const [paletteSearch, setPaletteSearch] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [view, setView] = useState<NodeGraphView>({ x: 0, y: 0, zoom: 1 });
+  const [logicSplit, setLogicSplit] = useState(46);
+  useEffect(() => { clearLogicSheets(); }, [projectSessionId, activeProjectDir]);
   const fittedRule = useRef<{ bounds: GraphBounds; view: NodeGraphView } | null>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [legendOpen, setLegendOpen] = useState(true);
@@ -3795,7 +3825,9 @@ export default function NodeGraphEditor() {
   }, [graph.nodes, sceneEntityIds]);
 
   const nodeCardEntity = useCallback((node: GraphNode): NodeCardEntity | null => {
-    const ref = getNodeEntityRefs(node, sceneEntityIds.length ? sceneEntityIds : undefined)[0];
+    const listed = getNodeEntityRefs(node, sceneEntityIds.length ? sceneEntityIds : undefined)[0];
+    const ref = listed
+      ?? (node.params.target === "self" || node.type === "event_update" ? selectedEntityId ?? undefined : undefined);
     if (!ref) return null;
     const entity = activeScene?.entities.find((candidate) => candidate.entity_id === ref);
     const sprite = entity?.components.sprite;
@@ -3805,8 +3837,9 @@ export default function NodeGraphEditor() {
       spriteAsset: sprite?.asset ?? null,
       frameWidth: sprite?.frame_width ?? 16,
       frameHeight: sprite?.frame_height ?? 16,
+      animations: sprite?.animations,
     };
-  }, [activeScene?.entities, sceneEntityIds]);
+  }, [activeScene?.entities, sceneEntityIds, selectedEntityId]);
 
   const toggleDetails = useCallback((nodeId: string) => {
     setOpenDetails((current) => {
@@ -4041,15 +4074,70 @@ export default function NodeGraphEditor() {
             else requestAnimationFrame(()=>document.getElementById("logic-view-tab-nodes")?.focus());
           }}
           fields={node=><RuleItemEditor platform={activeTarget} node={node} sfxNames={[]} onParamChange={onParamChange} onSoundChange={()=>{}} />}
+          ruleThumb={(() => {
+            const rules = summarizeRules(graph);
+            const rule = rules.find(item => item.nodeIds.includes(selectedId ?? "")) ?? rules[0];
+            if (!rule) return null;
+            const steps = inspectRule(graph, rule).steps;
+            const targets = [...new Set(steps.map(step => operationTarget(step, selectedEntity?.entity_id ?? null)).filter((id): id is string => Boolean(id)))];
+            if (targets.length !== 1) {
+              return <p data-testid="logic-rule-targets">{targets.length ? `Alvos: ${targets.join(", ")}` : "Sem sprite associado a esta regra."}</p>;
+            }
+            const sample = steps.find(step => operationTarget(step, selectedEntity?.entity_id ?? null) === targets[0]) ?? steps[0];
+            const subject = sample ? nodeCardEntity(sample) : null;
+            return subject ? <LogicActionThumb projectDir={activeProjectDir} asset={subject.spriteAsset} frameWidth={subject.frameWidth} frameHeight={subject.frameHeight} animations={subject.animations} node={{ id: `rule-${rule.id}`, type: "event_update", params: {} }} platform={activeTarget} projectFps={projectFps} role="actor" /> : <p data-testid="logic-rule-targets">Sem sprite neste alvo.</p>;
+          })()}
+          stepThumb={node => {
+            const owner = selectedEntity?.entity_id ?? null;
+            const target = operationTarget(node, owner) ?? owner;
+            const probed = node.type === "event_update" || target == null ? node : { ...node, params: { ...node.params, target } };
+            const subject = nodeCardEntity(probed);
+            const action = node.type === "sprite_move" || node.type === "set_velocity" || node.type === "sprite_anim" || node.type === "set_animation_state";
+            return <LogicActionThumb projectDir={activeProjectDir} asset={subject?.spriteAsset ?? null} frameWidth={subject?.frameWidth ?? 16} frameHeight={subject?.frameHeight ?? 16} animations={subject?.animations} node={{ id: `block-${node.id}`, type: node.type, params: node.params }} platform={activeTarget} projectFps={projectFps} role={action ? "action" : "actor"} />;
+          }}
+          align={viewMode === "both" ? (node) => (
+            <NodeCard
+              embedded
+              platform={activeTarget}
+              projectFps={projectFps}
+              node={node}
+              behaviorOrigin={undefined}
+              fixedRound={fixedRound}
+              translationIssue={fixedRound ? null : nodeTranslationReason(activeTarget, node.type)}
+              screenX={0}
+              screenY={0}
+              zoom={1}
+              selected={node.id === selectedId || selectedIds.has(node.id)}
+              entity={nodeCardEntity(node)}
+              projectDir={activeProjectDir}
+              sfx={sceneSfx}
+              detailsOpen={openDetails.has(node.id)}
+              snapPortKey={null}
+              title={actionTitle(graph, node, names, schedule.get(node.id) ?? [])}
+              usedOutputs={usedPorts.get(node.id) ?? new Set()}
+              onActivate={() => { setSelectedId(node.id); setSelectedIds(new Set([node.id])); }}
+              onNudge={() => {}}
+              portChecks={null}
+              onMouseDown={(event) => { event.stopPropagation(); setSelectedId(node.id); setSelectedIds(new Set([node.id])); }}
+              onPortMouseDown={() => {}}
+              onPortMouseUp={() => {}}
+              onParamChange={onParamChange}
+              onToggleDetails={toggleDetails}
+              onMeasure={onCardMeasure}
+            />
+          ) : undefined}
+          split={logicSplit}
+          setSplit={setLogicSplit}
           history={<>
-            <button disabled={!history.past.length || fixedRound} className="p-1 disabled:opacity-50" onClick={undoGraph}>↶ Desfazer</button>
-            <button disabled={!history.future.length || fixedRound} className="p-1 disabled:opacity-50" onClick={redoGraph}>↷ Refazer</button>
+            <LogicPreviewPause />
+            <button type="button" data-testid="nodegraph-undo" aria-label="Desfazer" disabled={!history.past.length || fixedRound} className="p-1 disabled:opacity-50" onClick={undoGraph}>↶ Desfazer</button>
+            <button type="button" data-testid="nodegraph-redo" aria-label="Refazer" disabled={!history.future.length || fixedRound} className="p-1 disabled:opacity-50" onClick={redoGraph}>↷ Refazer</button>
           </>}
           preview={localRun.status==="success" ? localRun.trace.steps.map((step,index)=><p key={index}>{step.label} · {step.detail}</p>)
             : localRun.errors.map((error,index)=><p key={index}>{error.message}</p>)}
         />
       </div>}
-      <div className={`${viewMode==="blocks" || viewMode==="code" ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 overflow-hidden bg-[#11111b]`}>
+      <div className={`${viewMode==="blocks" || viewMode==="code" || viewMode==="both" ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 overflow-hidden bg-[#11111b]`}>
 
       {/* ── Palette sidebar ── */}
       <div
@@ -4209,12 +4297,13 @@ export default function NodeGraphEditor() {
                     panel.scrollIntoView?.({ block: "nearest" });
                   });
                 }}>Compositor</button>
-            <button type="button" data-testid="nodegraph-undo" aria-label="Desfazer" data-tool-hint="Desfazer no grafo (Ctrl+Z)" onClick={undoGraph} disabled={fixedRound ? !roundUndo : history.past.length === 0}
+            {(viewMode === "nodes" || viewMode === "split") && <LogicPreviewPause />}
+            <button type="button" data-testid={viewMode === "nodes" || viewMode === "split" ? "nodegraph-undo" : undefined} aria-label="Desfazer" data-tool-hint="Desfazer no grafo (Ctrl+Z)" onClick={undoGraph} disabled={fixedRound ? !roundUndo : history.past.length === 0}
               title={history.past.length ? `Desfazer: ${history.past[history.past.length - 1].label} (Ctrl+Z)` : "Nada para desfazer"}
               className="flex items-center gap-1 rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
               <Icon name="undo" size={16} /><span className="sr-only">Desfazer</span>
             </button>
-            <button type="button" data-testid="nodegraph-redo" aria-label="Refazer" data-tool-hint="Refazer no grafo (Ctrl+Y)" onClick={redoGraph} disabled={fixedRound ? !roundRedo : history.future.length === 0}
+            <button type="button" data-testid={viewMode === "nodes" || viewMode === "split" ? "nodegraph-redo" : undefined} aria-label="Refazer" data-tool-hint="Refazer no grafo (Ctrl+Y)" onClick={redoGraph} disabled={fixedRound ? !roundRedo : history.future.length === 0}
               title={history.future.length ? `Refazer: ${history.future[0].label} (Ctrl+Y)` : "Nada para refazer"}
               className="flex items-center gap-1 rounded px-2 py-1 text-[#cdd6f4] hover:bg-[#313244] disabled:opacity-40">
               <Icon name="redo" size={16} /><span className="sr-only">Refazer</span>
@@ -5219,8 +5308,9 @@ export default function NodeGraphEditor() {
           </div>
         )}
 
-        {/* Nodes */}
-        {graph.nodes.map((node) =>
+        {/* Na divisão alinhada os cartões vivem ao lado dos blocos. O canvas
+            oculto guarda só o estado da vista; montá-lo aqui duplicaria os nós. */}
+        {viewMode !== "both" && graph.nodes.map((node) =>
           hiddenNodeIds.has(node.id) ? null : (
             <NodeCard
               key={node.id}

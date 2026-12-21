@@ -981,6 +981,117 @@ describe("NodeGraphEditor", () => {
     }
   });
 
+  it("edits the open Blocks and Nodes pair once per change and keeps saved coordinates", async () => {
+    const movement = buildDirectionalMovement("hero");
+    const move = movement.nodes.find((node) => node.type === "sprite_move" && node.params.dx === 2)!;
+    const held = movement.nodes.find((node) => node.type === "input_held" && node.params.button === "BUTTON_RIGHT")!;
+    const scene = buildSceneWithGraph(movement, [buildLogicSpriteEntity("hero", "Herói", movement)]);
+    const view = useCodeFocusStore.getState().setLogicView;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const blockDx = () => container.querySelector<HTMLInputElement>(`[data-testid="block-edit-${move.id}-dx"]`);
+    const nodeDx = () => container.querySelector<HTMLInputElement>(`[data-testid="node-param-${move.id}-dx"]`);
+    const trigger = () => container.querySelector<HTMLSelectElement>(`[data-testid="block-trigger-${held.id}"]`);
+    const card = () => container.querySelector<HTMLElement>(`[data-testid="node-card-${move.id}"]`);
+    try {
+      await act(async () => {
+        useEditorStore.setState({ activeScene: scene, activeSceneSource: scene, selectedEntityId: "hero", activeTarget: "megadrive" });
+        view("both");
+        await flush();
+      });
+      const rule = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-blocks] button"))
+        .find((button) => button.textContent?.includes("Andar à direita"));
+      expect(rule).toBeTruthy();
+      await act(async () => { rule!.click(); await flush(); });
+      expect(useCodeFocusStore.getState().logicView).toBe("both");
+      expect(blockDx()?.value).toBe("2");
+      expect(nodeDx()?.value).toBe("2");
+      expect(container.querySelector(`[data-logic-pair="${move.id}"]`)?.getAttribute("data-logic-layout")).toBe("side");
+      expect(container.querySelectorAll(`[data-testid="logic-thumb-${move.id}"]`)).toHaveLength(1);
+      expect(container.querySelector(`[data-testid="logic-thumb-block-${move.id}"]`)).toBeTruthy();
+      expect(container.querySelectorAll("[data-testid='logic-preview-pause']")).toHaveLength(1);
+      const splitter = container.querySelector<HTMLElement>("[data-testid='logic-align-splitter']")!;
+      expect(splitter.getAttribute("aria-valuenow")).toBe("46");
+      await act(async () => {
+        splitter.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        await flush();
+      });
+      expect(container.querySelector("[data-testid='logic-align-splitter']")?.getAttribute("aria-valuenow")).toBe("48");
+      const savedX = card()?.getAttribute("data-x");
+      const savedY = card()?.getAttribute("data-y");
+      await act(async () => {
+        card()!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        await flush();
+      });
+      expect(useCodeFocusStore.getState().logicView).toBe("both");
+      expect(card()?.getAttribute("data-selected")).toBe("true");
+      expect(card()?.getAttribute("data-x")).toBe(savedX);
+      expect(card()?.getAttribute("data-y")).toBe(savedY);
+
+      await act(async () => {
+        setValue.call(blockDx()!, "3");
+        blockDx()!.dispatchEvent(new Event("input", { bubbles: true }));
+        await flush();
+      });
+      expect(blockDx()?.value).toBe("3");
+      expect(nodeDx()?.value).toBe("3");
+      expect(container.querySelector(`[data-testid="node-action-${move.id}"]`)?.textContent).toContain("3 px");
+      await act(async () => {
+        trigger()!.value = "input_pressed";
+        trigger()!.dispatchEvent(new Event("change", { bubbles: true }));
+        await flush();
+      });
+      expect(trigger()?.value).toBe("input_pressed");
+      expect(container.querySelector(`[data-testid="node-action-${held.id}"]`)?.textContent).toContain("Ao apertar");
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[data-testid=nodegraph-undo]")!.click();
+        await flush();
+      });
+      expect(trigger()?.value).toBe("input_held");
+      expect(blockDx()?.value).toBe("3");
+      expect(container.querySelector(`[data-testid="node-action-${held.id}"]`)?.textContent).toContain("Enquanto segurar");
+      await act(async () => {
+        setValue.call(nodeDx()!, "4");
+        nodeDx()!.dispatchEvent(new Event("input", { bubbles: true }));
+        await flush();
+      });
+      expect(blockDx()?.value).toBe("4");
+      expect(nodeDx()?.value).toBe("4");
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[data-testid=nodegraph-undo]")!.click();
+        await flush();
+      });
+      expect(blockDx()?.value).toBe("3");
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[data-testid=nodegraph-undo]")!.click();
+        await flush();
+      });
+      expect(blockDx()?.value).toBe("2");
+      expect(nodeDx()?.value).toBe("2");
+      expect(card()?.getAttribute("data-x")).toBe(savedX);
+      expect(card()?.getAttribute("data-y")).toBe(savedY);
+
+      const branched = {
+        ...movement,
+        edges: [...movement.edges, { ...movement.edges[0], id: "extra-edge" }],
+      };
+      const advancedScene = buildSceneWithGraph(branched, [buildLogicSpriteEntity("other", "Outro", branched)]);
+      await act(async () => {
+        useEditorStore.setState({ activeScene: advancedScene, activeSceneSource: advancedScene, selectedEntityId: "other" });
+        await flush();
+      });
+      const advanced = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-rule-id]"))
+        .find((button) => button.textContent?.includes("Avançado"));
+      expect(advanced).toBeTruthy();
+      await act(async () => { advanced!.click(); await flush(); });
+      expect(container.querySelector("[data-logic-pair]")).toBeNull();
+      expect(container.querySelector("[data-logic-related='1']")).toBeTruthy();
+      expect(container.querySelectorAll("[data-related-node]").length).toBeGreaterThan(0);
+      expect(useCodeFocusStore.getState().logicView).toBe("both");
+    } finally {
+      await act(async () => { view("nodes"); });
+    }
+  });
+
   it("consumes guided focus only once and keeps equal local IDs scoped to the selected actor", async () => {
     const hero = buildDirectionalMovement("hero");
     const other = buildDirectionalMovement("other");

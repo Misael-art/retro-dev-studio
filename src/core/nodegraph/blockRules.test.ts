@@ -30,6 +30,23 @@ it("round-trips three independent frame rules and preserves history", () => {
   expect(redoGraphHistory(undo.history,undo.graph)?.graph).toEqual(reopened);
 });
 
+it("keeps an advanced chain intact and still edits the linear sibling", () => {
+  const graph = buildDirectionalMovement("hero");
+  const branched = { ...graph, edges: [...graph.edges, { ...graph.edges[0], id: "extra-edge" }] };
+  const rules = summarizeRules(branched);
+  const broken = rules.find((rule) => inspectRule(branched, rule).reason);
+  const intact = rules.find((rule) => !inspectRule(branched, rule).reason);
+  expect(broken && intact).toBeTruthy();
+  expect(inspectRule(branched, broken!).reason).toBe("vários caminhos a partir do mesmo ponto");
+  expect(editChain(branched, broken!, { remove: broken!.nodeIds[2] })).toBe(branched);
+  const edited = editChain(branched, intact!, { insert: "condition_on_ground", at: 2, target: "hero" });
+  expect(edited).not.toBe(branched);
+  expect(edited.edges.some((edge) => edge.id === "extra-edge")).toBe(true);
+  expect(inspectRule(edited, summarizeRules(edited).find((rule) => rule.nodeIds.includes(intact!.nodeIds[0]))!).steps.map((step) => step.type)).toEqual([
+    "event_update", "input_held", "condition_on_ground", "sprite_move",
+  ]);
+});
+
 it("rejects an invalid drop, moves actions and preserves unrelated data", () => {
   const graph = append(append(append(addRule({nodes:[],edges:[]}),"input_held"),"sprite_move"),"set_velocity");
   const rule = summarizeRules(graph)[0];

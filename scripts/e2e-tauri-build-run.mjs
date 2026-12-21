@@ -3744,14 +3744,19 @@ async function setSessionWindowRect(sessionId, width, height) {
   } catch {
     // Alguns drivers nao expõem fullscreen; seguir com window/rect.
   }
-  try {
-    await webdriverRequest("POST", `/session/${sessionId}/window/minimize`);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  } catch {
-    // minimize opcional.
-  }
+  // O WebKitWebDriver deste host rejeita minimize sem corpo. Com um campo
+  // focado, o teclado do Deck reduz a área e o compositor ignora o retângulo.
   let lastSize = null;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt > 0) {
+      await executeScript(
+        sessionId,
+        `const active = document.activeElement;
+         if (active instanceof HTMLElement && active !== document.body) active.blur();
+         return true;`
+      ).catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
     await webdriverRequest("POST", `/session/${sessionId}/window/rect`, {
       x: Number(process.env.RDS_E2E_WINDOW_X || 0),
       y: Number(process.env.RDS_E2E_WINDOW_Y || 0),
@@ -21747,14 +21752,44 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         node("move_l")?.params.dx === -2 && node("ground")?.type === "condition_on_ground" &&
         isDeepStrictEqual(graph.edges, before.edges);
     }, 15000, "O passo 3 não foi salvo com as conexões originais.", 200);
+    await setSessionWindowRect(sessionId, 1280, 800);
     await shot("depois");
-    await setSessionWindowRect(sessionId, 1920, 1080);
+    const savedCoords = (await readGraph()).nodes.map((node) => [node.id, node.x, node.y]);
     await click("logic-view-both");
     await waitFor(() => executeScript(sessionId, `
       const field = document.querySelector('[data-testid="node-param-move_r-dx"]');
       return field?.getBoundingClientRect().width > 0 && field.value === "3";
     `), 15000, "O valor em Nós não acompanhou o bloco.", 150);
+    const measurePairs = () => executeScript(sessionId, `
+      const rows = [];
+      for (const pair of document.querySelectorAll("[data-logic-pair][data-logic-layout='side']")) {
+        const block = pair.querySelector("[data-pair-side='block']")?.getBoundingClientRect();
+        const node = pair.querySelector("[data-pair-side='node']")?.getBoundingClientRect();
+        if (!block || !node || block.height < 1 || node.height < 1) continue;
+        rows.push({
+          id: pair.getAttribute("data-logic-pair"),
+          delta: Math.abs((block.top + block.height / 2) - (node.top + node.height / 2)),
+          blockHeight: block.height,
+          nodeHeight: node.height,
+        });
+      }
+      const section = document.querySelector("[aria-label='Blocos experimentais']");
+      return { inner: [innerWidth, innerHeight], dpr: devicePixelRatio, layout: section?.getAttribute("data-logic-layout") ?? null, rows };
+    `);
+    report.align = {};
+    await setSessionWindowRect(sessionId, 1280, 800);
+    const at1280 = report.align["1280x800"] = await measurePairs();
+    await shot("dupla-1280");
+    await setSessionWindowRect(sessionId, 1920, 1080);
+    const at1920 = report.align["1920x1080"] = await measurePairs();
     await shot("dupla");
+    const drifted = [...(at1280.rows ?? []), ...(at1920.rows ?? [])].filter((row) => row.delta > 2);
+    if (!at1280.rows?.length || !at1920.rows?.length || drifted.length) {
+      fail("Centros dos pares fora de 2 px CSS: " + JSON.stringify({ at1280, at1920 }));
+    }
+    if (!isDeepStrictEqual(savedCoords, (await readGraph()).nodes.map((node) => [node.id, node.x, node.y]))) {
+      fail("A navegação da vista dupla alterou as coordenadas salvas.");
+    }
     addReportStep(report, "edit", "passed");
     const heldGraph = await readGraph();
     const visibleGame = async (sha256, label) => {

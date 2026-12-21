@@ -52,5 +52,6 @@ describe("GameCodeLogic", () => {
     });
     expect(q("game-code-file-src/main.c")).not.toBeNull();
     expect(q("game-code-file-inc/player.h")).toBeNull();
+    expect(host.querySelector("[data-logic-pair], [data-blocks], [data-testid^='logic-thumb-']")).toBeNull();
   });
 });
