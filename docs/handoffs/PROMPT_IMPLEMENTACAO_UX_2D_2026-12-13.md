@@ -8,6 +8,64 @@
 <a id="blocos-20261220"></a>
 ### Blocos em Lógica · 20/12/2026 · Experimental
 
+<a id="vale-20261220"></a>
+#### Saci · Vale dos Ipês · 20/12/2026 · Experimental
+
+Em **Novo projeto → Modelo**, selecione o console e **Saci — Vale dos Ipês**. Abra **Projeto e camadas** para mudar de cena. **Testar projeto** recompila a fase a partir da cena de entrada. Para comparar alvos, use a revisão de portabilidade, salve o alvo e teste de novo. O modelo de uma tela [O segredo do vento](#segredo-20261220) continua disponível como **Saci do Vento**. Projetos existentes conservam a arte original.
+
+| Ato | Telas | O que experimentar |
+| --- | --- | --- |
+| Nascente | 01–03 | Acompanhe a borboleta, salte seguindo as flores e teste o encontro com o tatu. |
+| Entre as copas | 04–07 | Suba pelos galhos atravessáveis, use a balsa, procure a primeira peneira e passe pela bandeira sob o ipê rosa. |
+| Tormenta | 08–12 | Observe a preparação da bromélia, use o cogumelo e atravesse a névoa com a balsa. A segunda peneira fica na 12. |
+| Poente | 13–15 | Supere a arara e os espinhos, passe pelo vilarejo e entre no portal dourado. |
+
+**Controles do Vale.** ← e → orientam os saltitos. X no Studio, 1 no SMS ou B nos 16 bits salta. Soltar cedo diminui a altura. Há uma tolerância de seis atualizações para entrada antecipada e saída da borda. Segure ↓ para girar e inverta a direção para frear. Solte para recarregar. Acertar um inimigo em giro o lança para o lado e desfaz o redemoinho. O contato desprotegido custa um coração e aciona recuo, queda e recuperação. Uma goiaba devolve um coração. Flores recuperam energia. Há 58 flores e duas peneiras opcionais. A bandeira no cenário 07 vale durante a partida. Ao perder o último coração, a retomada é no marco ativado ou no início. Atravessar o portal conclui a fase. Depois da pose de vitória, um novo toque no salto reinicia.
+
+**Autoria.** A [receita](../../src-tauri/src/core/ipes.rs) lê [as peças originais e a montagem V01](../../data/saci_do_vento/ipes) do autor. Gera `scenes/main.json`, `scenes/ipes_02.json` a `scenes/ipes_15.json` e as folhas no projeto. O [compilador](../../src-tauri/src/compiler/ipes.rs) lê de volta as cenas salvas, os prefabs, a colisão, as paletas, os PNG e os três ramos de controle do Saci em Nós. Para conferir, na cena 03 mova o tatu, salve e recompile. Um teste desloca o tatu para X=99 e invalida uma coluna do piso para verificar o diagnóstico. A lógica do [curso](../../src-tauri/src/compiler/ipes_level.c) reaproveita os [112 quadros e o controle do vento](../../src-tauri/src/compiler/wind_runtime.rs). Os perfis e emissores resolvem a projeção dos objetos, a ordem dos bits, as paletas, o carregamento e a exibição por alvo.
+
+**Restrições do modelo.** São quinze áreas fixas com passagem lateral. Cada área tem 256 × 192, piso sólido até a base em colunas de 8 px e até três galhos suspensos. O desenho do solo no PNG e a colisão são editáveis separadamente. Mover o piso exige alinhar ambos. Flores e objetos animados no mapa encaixam na grade. Preserve os identificadores, dimensões e funções das peças. O modelo admite passos de 1 a 6 px, impulso de −160 a −32 e gravidade de 4 a 32. As rotinas de inimigos, trocas de área, ciclos ambientais e HUD são específicas da fase. Não há rolagem contínua, persistência após desligar ou autoria arbitrária desses comportamentos por blocos. A prévia do Canvas não reproduz o tempo do cartucho.
+
+| Perfil | Adaptação da mesma fonte |
+| --- | --- |
+| Master System | Modo 4, 304 padrões para arte fixa, 64 para mapa animado e 80 para sprites. O redutor aproxima padrões semelhantes. A balsa oculta duas extremidades nas linhas que cruzam o personagem. |
+| Mega Drive | H32 sem entrelaçamento. 768 padrões fixos, transferência por DMA e linhas de sprites agrupadas. |
+| Super Nintendo | Modo 1, BG1 e OAM 8 × 8. A área de jogo fica centralizada nas 224 linhas, como no MD. |
+
+As 51 páginas gráficas de 16 KiB guardam seis páginas de poses e três por tela. As cores desta revisão seguem as duas paletas do kit. Os alvos de 16 bits preservam mais detalhe espacial. O HUD, as flores e os efeitos de água e folhagem usam padrões reservados no mapa. A redução de detalhes só afeta a saída compilada.
+
+**Revisões e prova no desktop.** `f30caecf` introduziu o modelo. A [primeira rodada Windows](https://github.com/Misael-art/retro-dev-studio/actions/runs/50699832612) expôs referências ao ambiente da cena antiga e a expansão de uma macro do PVSnesLib. `4ddb402f` e `2ba2a5aa` corrigiram a composição. A [segunda rodada](https://github.com/Misael-art/retro-dev-studio/actions/runs/50701674972) compilou os três cartuchos, mas a revisão dos pixels mostrou os objetos do SNES fora da tela. A biblioteca iniciava o bit alto de X ligado. Esse resultado visual foi superado por [`a21110ec` no Tauri Windows](https://github.com/Misael-art/retro-dev-studio/actions/runs/50704257227), que também separa os bancos durante a redução de arte do SMS e restaura a paleta de cada bloco descoberto na coleta.
+
+O cenário `blocks-sms` abre o modelo pela interface, verifica a leitura das quinze cenas, usa **Testar projeto** e troca os alvos com a revisão de portabilidade. O teste verifica a identidade do cartucho no disco e no núcleo, a presença do gorro na área do personagem e a preservação da cena inicial. O quadro 120 e mais doze amostras de quatro em quatro quadros mostram o repouso. Depois vêm 122 ciclos de 32 quadros de direita + B e 15 de direita. Os 135 registros por alvo são amostras de vídeo, até o quadro 5.887. A taxa de apresentação na janela inicial de pelo menos um segundo não mede a frequência de atualização da lógica nem a execução em consoles físicos.
+
+| Alvo e núcleo | Cartucho de 1 MiB · SHA-256 | Mínimo de pixels do gorro em 13 amostras | Apresentação |
+| --- | --- | ---: | ---: |
+| SMS · Genesis Plus GX | `63db6955737c2251aa0fb6e9fa0067d08324c64907d77550ccf066421a04755c` | 90 | 60,4 fps |
+| MD · Genesis Plus GX | `8ad1cb32444ebfb30d483f8b61b27e8d585e2cd703b860eff68213e0614a9ac4` | 112 | 60,3 fps |
+| SNES · Snes9x | `498afadf3f1259b40bf6467053871b7836e40bdcfeefbc731bea29d49ef93de3` | 90 | 60,3 fps |
+
+A regressão independente de Blocos manteve X=56 com o direcional segurado e X=35 com a borda de pressão. Após uma falha deliberada de compilação, o aplicativo recuperou o mesmo cartucho de antes da falha. A cena do Vale começa com passo 2. A alteração para 3 pertence ao ensaio de Blocos no modelo anterior.
+
+**Reprodução.** Em Windows provisionado, na raiz da revisão de código, executar `npm run host:diagnose`, `npm run build:debug` e `node scripts/e2e-tauri-build-run.mjs --skip-build --scenario blocks-sms`. Em `src-tauri/target-test/validation`, conferir `*-report.json`, `*-ipes-*.png`, `*-ipes-*.ppm` e os três cartuchos demonstrativos. No Deck, a pasta de evidências é `sessions/avaliacao-ui-blocos-20261220-vQ1vyuXR/ipes` no runtime. O artefato de validação `r3.zip` tem SHA-256 `63d1e8d4a015976dcdc34025e69ba65a8ae59dc0fecfd4122d550a9c196b5ee6`.
+
+**Leitura das capturas.** No computador de teste, todos os 405 PPM do Vale reproduziram o SHA-256 dos pixels RGBA correspondente. A galeria local `Vale-dos-Ipês.html` omite 13 amostras de cor uniforme durante a mudança de área (5 SMS, 2 MD e 6 SNES). Conserva 392 amostras, permite comparar a versão de uma tela e inclui saltos e redemoinho com 224 quadros consecutivos de cada cartucho, capturados separadamente no Libretro do Deck. Os índices abaixo começam em zero e referem-se ao conjunto original de 135 capturas por plataforma.
+
+| Plataforma | Portal e placar visível | Retorno à Nascente | Quadros distintos no clipe local |
+| --- | --- | --- | ---: |
+| Master System | 081 · 52 flores | 082 | 194 de 224 |
+| Mega Drive | 073 · 49 flores | 074 | 217 de 224 |
+| Super Nintendo | 052 · 41 flores | 053 | 215 de 224 |
+
+O mesmo comando aplicado por períodos de vídeo fixos chega ao fim nos três alvos com tempos diferentes de carga e de simulação. No SMS local, o relógio de animação avançou em 200 dos 223 intervalos do clipe. Há repetição de quadros. A passagem entre áreas pode exibir brevemente uma cor plana. O alcance de todos os coletáveis na mesma partida e o comportamento no hardware físico continuam sem certificação.
+
+**Deck.** BigLinux, diagnóstico READY, ambiente gerenciado e um trabalho por vez. Reserva preventiva de 4 GiB de RAM e 10 GiB de disco, cerca de 247 GiB livres. Paginação adiou várias execuções. Fôlego autorizou o lote de validação final com previsão de 450 MiB de RAM e 198 MiB de disco, recibo `2026-12-21T01-22-09-084Z-1522977` em UTC. O Emulicious em Xvfb privado abriu o mesmo SMS do Tauri. `emulicious-1797816130399843702` contém abertura, giro, avanço com coleta e pouso. O Genesis Plus GX local registrou a vitória no quadro 3.347, 52 flores, uma peneira e dois corações. O teste C com entrada por atualização alcançou as quinze áreas, 50 flores e as duas peneiras, atingindo 8 sprites por linha e 63 entradas na SAT nas situações testadas. Exercita também queda, checkpoint, salto variável, balsa, mola, ataque, dano e reinício. O ensaio usa as rotinas do jogo com vídeo substituído. Não é uma leitura da SAT em console físico.
+
+**Entrega local e retomada.** `Saci-Vale-dos-Ipes.zip` reúne os três cartuchos, guia, galeria offline, capturas e `SHA256SUMS.txt`. SHA-256 do ZIP `6388e42e5306a343a7b3f7704fcea72f4659b3cf1891e47a2eacd52bdc43510d`. Os controles da galeria foram verificados por script nas 45 combinações de tela e console. Os totais de flores acima são leituras do HUD em travessias específicas, não metas mínimas de vitória. Para aprofundar o aceite, testar uma edição de ator e de piso em área posterior no Tauri, medir os períodos de carga e verificar o conjunto completo de coletáveis por alvo.
+
+**Certificação local.** O Fôlego recusou a reserva de 3.500 MiB de RAM e 6.000 MiB de disco para `npm run host:certify` no Deck. Havia 5.416 MiB disponíveis, paginação e outra carga ativa na última medição. Reconsultar a capacidade e, quando autorizada, executar a certificação pelo launcher. O desktop exercitado nesta revisão foi o Tauri do Windows. O site de desenvolvimento e o diagnóstico READY não substituem o aceite no desktop Linux.
+
+**Gates da revisão de código.** Em [Linux, `a21110ec`](https://github.com/Misael-art/retro-dev-studio/actions/runs/50705652961), passaram a compilação Tauri debug, árvore, lint, TypeScript, formatação Rust, Clippy e Rust (1.275 aprovados, 139 ignorados). O teste de catálogo atualizado em `1668592a` confirma o acesso ao modelo incorporado. O frontend teve 1.728 aprovações, 16 ignorados e as sete falhas preexistentes de `sonicLogicGraphs.test.ts` da [referência](https://github.com/Misael-art/retro-dev-studio/actions/runs/50669916733/attempts/2). A [CI geral](https://github.com/Misael-art/retro-dev-studio/actions/runs/50704257000) parou na auditoria de dependências. Nenhum gate foi relaxado.
+
 <a id="segredo-20261220"></a>
 #### Saci · O segredo do vento · 20/12/2026 · Experimental
 
