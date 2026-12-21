@@ -251,7 +251,7 @@ fn compose(
                 let i = row[6] as usize;
                 pair(&mut row, 7 + i * 2, x, y);
                 row[6] += 1;
-                atlas.bind(x, y, 2, 2, i * 4, 1);
+                let mut frames = Vec::new();
                 let base = crop_imm(&stage, x, y, 16, 16).to_image();
                 atlas.uncovered(20 * i + 16, 4 * i, &base);
                 for phase in 0..4 {
@@ -262,8 +262,9 @@ fn compose(
                         0,
                         0,
                     );
-                    atlas.fx(20 * i + phase as usize * 4, &tile, 1, 1);
+                    frames.push(tile);
                 }
+                atlas.composite((x, y), i * 4, i * 20, 4, &frames);
             }
             "arara" | "bromelia" | "tatu" if row[17] == 0 => {
                 row[17] = match kind {
@@ -285,14 +286,12 @@ fn compose(
                 let mut tile = crop_imm(&stage, x, y, s, s).to_image();
                 atlas.uncovered(402, if kind == "goiaba" { 53 } else { 41 }, &tile);
                 overlay(&mut tile, &im, 0, 0);
-                atlas.fx(392, &tile, 1, 1);
-                atlas.bind(
-                    x,
-                    y,
-                    s / 8,
-                    s / 8,
+                atlas.composite(
+                    (x, y),
                     if kind == "goiaba" { 53 } else { 41 },
-                    1,
+                    392,
+                    0,
+                    &[tile],
                 );
             }
             "marco" | "mola" if row[25] == 0 => {
@@ -300,7 +299,7 @@ fn compose(
                 row[25] = if spring { 1 } else { 2 };
                 pair(&mut row, 26, x, y);
                 let (w, h) = if spring { (40, 16) } else { (24, 32) };
-                atlas.bind(x, y, w / 8, h / 8, 41, 1);
+                let mut frames = Vec::new();
                 for phase in 0..if spring { 4 } else { 2 } {
                     let mut tile = crop_imm(&stage, x, y, w, h).to_image();
                     let art = if !spring && phase == 1 {
@@ -309,8 +308,9 @@ fn compose(
                         crop_imm(&im, w * phase, 0, w, h).to_image()
                     };
                     overlay(&mut tile, &art, 0, 0);
-                    atlas.fx(342 + phase as usize * 12, &tile, 1, 1);
+                    frames.push(tile);
                 }
+                atlas.composite((x, y), 41, 342, 12, &frames);
             }
             "portal" if n == 15 => {
                 row[25] = 3;
@@ -406,7 +406,7 @@ fn scenery(a: &mut Atlas, bg: &RgbaImage, n: usize) -> Result<(), String> {
         _ => (0, 144),
     };
     let leaves = png("heliconia_brisa")?;
-    a.bind(x, y, 2, 2, 60, 1);
+    let mut frames = Vec::new();
     for p in 0..6 {
         let mut strip = crop_imm(bg, x, y, 16, 16).to_image();
         overlay(
@@ -415,8 +415,9 @@ fn scenery(a: &mut Atlas, bg: &RgbaImage, n: usize) -> Result<(), String> {
             0,
             0,
         );
-        a.fx(286 + p as usize * 4, &strip, 1, 1);
+        frames.push(strip);
     }
+    a.composite((x, y), 60, 286, 4, &frames);
     Ok(())
 }
 

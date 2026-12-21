@@ -35,7 +35,7 @@ static void background(u8 bank) {
     p=find_page(bank+1);
     dmaCopyVram(p,0x2800,12288);
     dmaCopyVram(p+12288,64,1536);
-    dmaCopyCGram(p+13824,0,64);
+    dmaCopyCGram(p+13824,0,256);
     dmaCopyCGram(p+13856,128,32);
     art_number=bank+2;
     current_art=find_page(art_number);

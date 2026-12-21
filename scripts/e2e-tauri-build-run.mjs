@@ -22115,25 +22115,29 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
     await clickTopBarMenuAction(sessionId, "Fechar");
     await prepareWizardHome(sessionId);
     await click("wizard-intent-template");
-    await click("wizard-target-sms");
+    await click("wizard-target-megadrive");
     await click("template-card-saci_vale_dos_ipes");
     const valeName = "BlocksSms_Vale_" + Date.now();
     await fillInputBySelector(sessionId, 'input[placeholder="Nome do projeto"]', valeName);
     await click("wizard-create-project");
     const valeDir = await waitFor(async () => {
       const s = await state();
-      return s?.activeProjectName === valeName && s.activeTarget === "sms" && s.activeProjectDir;
+      return s?.activeProjectName === valeName && s.activeTarget === "megadrive" && s.activeProjectDir;
     }, 60000, "O Vale não abriu.", 250);
     if (process.env.RDS_E2E_KEEP_PROJECT !== "1") await cleanupTemporaryProject(dir);
     onProjectCreated(valeDir);
+    const savedVale = JSON.parse(await readFile(path.join(valeDir, "project.rds"), "utf8"));
+    if (savedVale.resolution.width !== 256 || savedVale.resolution.height !== 224) {
+      fail("O Vale precisa abrir diretamente em H32 (256×224).");
+    }
     const rooms = await Promise.all(Array.from({length:15}, (_, i) => readFile(
       path.join(valeDir, "scenes", i ? "ipes_" + String(i+1).padStart(2, "0") + ".json" : "main.json"), "utf8")));
     report.ipes = {};
     await shot("ipes-canvas");
-    for (const target of ["sms","megadrive","snes"]) {
+    for (const target of ["megadrive","sms","snes"]) {
       const port = report.ipes[target] = { trace: [] };
       try {
-        if (target !== "sms") {
+        if (target !== "megadrive") {
           await click("workspace-rail-scene");
           await selectOptionByTestIdNative(sessionId, "studio-build-target", target, {
             afterSelect: () => executeScript(sessionId, 'return !!document.querySelector("[data-testid=port-save]");'),

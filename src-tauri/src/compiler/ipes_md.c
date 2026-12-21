@@ -14,7 +14,7 @@ static u16 objects_used;
 static void background(u8 bank) {
     const u8 *p=page(bank+1);
     VDP_setEnable(FALSE);
-    PAL_setColors(0,(const u16 *)(p+13824),32,DMA);
+    PAL_setColors(0,(const u16 *)(p+13824),64,DMA);
     VDP_loadTileData((const u32 *)page(bank),32,384,DMA);
     VDP_loadTileData((const u32 *)p,416,384,DMA);
     VDP_setTileMapDataRect(BG_A,(const u16 *)(p+12288),0,2,32,24,32,DMA);

@@ -1276,10 +1276,18 @@ pub(crate) fn vale_sheet(asset: &str) -> bool {
     VALE_SHEETS.iter().any(|(path, _)| asset == *path)
 }
 
+// A new Saci project uses H32. Store the preference even when starting
+// on another console so a future port keeps the 32-column framing.
+fn configure_saci_video(project: &mut Project) {
+    project.settings.video_width = Some(256);
+    if project.target == "megadrive" {
+        project.resolution.width = 256;
+    }
+}
+
 fn seed_saci_do_vento_template(project_dir: &Path) -> Result<Scene, LoadError> {
     let mut project = load_project(project_dir)?;
-    // H32 keeps the 32-column framing when switching from SMS to Mega Drive.
-    project.settings.video_width.get_or_insert(256);
+    configure_saci_video(&mut project);
     let mut scene = saci_do_vento_scene();
     add_saci_portable_stage(&mut scene)?;
     for (asset, bytes) in VALE_SHEETS {

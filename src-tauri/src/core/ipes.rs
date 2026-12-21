@@ -101,7 +101,7 @@ const COLORS: [&[u8; 16]; 4] = [
 
 pub(crate) fn seed(root: &Path) -> Result<Scene, LoadError> {
     let mut project = load_project(root)?;
-    project.settings.video_width = Some(256);
+    configure_saci_video(&mut project);
     save_project(root, &project)?;
     write_project_bytes(root, WIND_HERO, VALE_SHEETS[0].1)?;
     let layout: Montage = serde_json::from_str(include_str!(

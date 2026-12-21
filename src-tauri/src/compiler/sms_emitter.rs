@@ -1814,6 +1814,18 @@ mod tests {
     }
 
     #[test]
+    fn ipes_starts_directly_in_mega_drive_h32() {
+        use crate::core::project_mgr as projects;
+        with_pixel_root(|root| {
+            projects::create_project_skeleton(root, "Vale", "megadrive").unwrap();
+            projects::seed_project_template(root, projects::ipes::ID, "megadrive", None).unwrap();
+            let saved = projects::load_project(root).unwrap();
+            assert_eq!(saved.settings.video_width, Some(256));
+            assert_eq!((saved.resolution.width, saved.resolution.height), (256, 224));
+        });
+    }
+
+    #[test]
     fn ipes_uses_saved_objects_and_terrain_in_all_fifteen_rooms() {
         use crate::compiler::ipes;
         use crate::core::project_mgr::{self as projects, ipes as kit};
