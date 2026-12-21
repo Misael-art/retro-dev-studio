@@ -1005,7 +1005,12 @@ where
             )
         );
     }
-    let mut scene_for_build = resolved_scene.clone();
+    let vale = super::ipes::enabled(project);
+    let mut scene_for_build = if vale {
+        super::ipes::objects(&resolved_scene)
+    } else {
+        resolved_scene.clone()
+    };
     let mut compatibility_profile_applied = false;
     let mut hw_errors = match target.target {
         "megadrive" => md_profile::validate_scene_with_video(
@@ -1017,7 +1022,7 @@ where
         .into_iter()
         .map(|error| (error.message, error.is_fatal))
         .collect::<Vec<_>>(),
-        "snes" => snes_profile::validate_scene_with_source_kind(&resolved_scene, source_kind)
+        "snes" => snes_profile::validate_scene_with_source_kind(&scene_for_build, source_kind)
             .into_iter()
             .map(|error| (error.message, error.is_fatal))
             .collect::<Vec<_>>(),
@@ -1220,25 +1225,54 @@ where
         );
         return failed_build_result(target.target, log, Some(project_dir));
     }
-    let artifacts = match target.target {
-        "snes" => {
-            let output = emit_snes_with_collision(&ast, &project.name, collision_slice);
-            EmitArtifacts {
-                main_c: output.main_c,
-                resources_res: output.resources_res,
+    let valley = if vale {
+        if target.target == "megadrive"
+            && (project.settings.video_interlace == Some(2)
+                || project.settings.video_width.is_some_and(|w| w != 256))
+        {
+            emit!("error", "Vale dos Ipês · escolha H32 sem entrelaçamento.");
+            return failed_build_result(target.target, log, Some(project_dir));
+        }
+        match super::ipes::compile(project_dir, project, target.target) {
+            Ok(game) => Some(game),
+            Err(e) => {
+                emit!("error", e);
+                return failed_build_result(target.target, log, Some(project_dir));
             }
         }
-        _ => {
-            let output = emit_sgdk_with_video(
-                &ast,
-                &project.name,
-                collision_slice,
-                project,
-                palette_plan.clone(),
-            );
-            EmitArtifacts {
-                main_c: output.main_c,
-                resources_res: output.resources_res,
+    } else {
+        None
+    };
+    let artifacts = if let Some(game) = &valley {
+        EmitArtifacts {
+            main_c: game.source.clone(),
+            resources_res: if target.target == "snes" {
+                String::new()
+            } else {
+                game.resources.clone()
+            },
+        }
+    } else {
+        match target.target {
+            "snes" => {
+                let output = emit_snes_with_collision(&ast, &project.name, collision_slice);
+                EmitArtifacts {
+                    main_c: output.main_c,
+                    resources_res: output.resources_res,
+                }
+            }
+            _ => {
+                let output = emit_sgdk_with_video(
+                    &ast,
+                    &project.name,
+                    collision_slice,
+                    project,
+                    palette_plan.clone(),
+                );
+                EmitArtifacts {
+                    main_c: output.main_c,
+                    resources_res: output.resources_res,
+                }
             }
         }
     };
@@ -1249,15 +1283,22 @@ where
         target.target,
         &artifacts.main_c,
     );
-    let workspace =
-        match prepare_workspace(project_dir, project, target, &ast, &artifacts, &source_map) {
-            Ok(workspace) => workspace,
-            Err(error) => {
-                emit!("error", error);
-                let evidence_path = build_evidence_path(project_dir, project, target);
-                return failed_build_result(target.target, log, evidence_path.as_deref());
-            }
-        };
+    let workspace = match prepare_workspace(
+        project_dir,
+        project,
+        target,
+        &ast,
+        &artifacts,
+        &source_map,
+        valley.as_ref(),
+    ) {
+        Ok(workspace) => workspace,
+        Err(error) => {
+            emit!("error", error);
+            let evidence_path = build_evidence_path(project_dir, project, target);
+            return failed_build_result(target.target, log, evidence_path.as_deref());
+        }
+    };
 
     emit!(
         "success",
@@ -1760,6 +1801,7 @@ fn prepare_workspace(
     ast: &AstOutput,
     artifacts: &EmitArtifacts,
     source_map: &BuildSourceMap,
+    valley: Option<&super::ipes::Game>,
 ) -> Result<BuildWorkspace, String> {
     let output_root = project
         .build
@@ -1829,11 +1871,28 @@ fn prepare_workspace(
     fs::write(&source_map_path, source_map_json)
         .map_err(|e| format!("Falha ao gravar '{}': {}", source_map_path.display(), e))?;
 
+    if let Some(game) = valley {
+        game.write_pages(&root, target.target == "snes")?;
+    }
     match target.target {
         "snes" => {
-            stage_snes_assets(project_dir, &src_dir, ast)?;
-            let data_asm = render_snes_data_asm(ast);
-            let hdr_asm = render_snes_header(project);
+            let empty = AstOutput {
+                nodes: vec![],
+                sprite_assets: vec![],
+                logic_scripts: vec![],
+            };
+            let (ast, data_asm, hdr_asm) = if let Some(game) = valley {
+                (
+                    &empty,
+                    game.resources.clone(),
+                    render_snes_header(project)
+                        .replace(".ROMBANKS 8", ".ROMBANKS 32")
+                        .replace("ROMSIZE $08", "ROMSIZE $0A"),
+                )
+            } else {
+                stage_snes_assets(project_dir, &src_dir, ast)?;
+                (ast, render_snes_data_asm(ast), render_snes_header(project))
+            };
             fs::write(root.join("data.asm"), &data_asm).map_err(|e| {
                 format!(
                     "Falha ao gravar 'data.asm' do SNES em '{}': {}",
@@ -1856,7 +1915,9 @@ fn prepare_workspace(
         }
         _ => {
             let mode2 = project.settings.video_interlace == Some(2);
-            stage_project_assets(project_dir, &res_dir, ast, !mode2, &native_sprites)?;
+            if valley.is_none() {
+                stage_project_assets(project_dir, &res_dir, ast, !mode2, &native_sprites)?;
+            }
             if mode2 {
                 let video = md_profile::MdVideoProfile::for_project(project);
                 stage_sgdk_interlace_maps(project_dir, &src_dir, ast, video)?;

@@ -11404,7 +11404,8 @@ pub extern "C" fn retro_run() {
     fn list_project_templates_returns_registry_entries() {
         let templates = list_project_templates().expect("list project templates");
 
-        assert_eq!(templates.len(), 10);
+        assert_eq!(templates.len(), 11);
+        assert_eq!(templates[10].id, "saci_vale_dos_ipes");
         assert_eq!(templates[0].id, "empty");
         assert_eq!(templates[1].id, "starter_guided");
         assert_eq!(templates[2].id, "reference_platformer");

@@ -78,13 +78,14 @@ export default function ProjectStartWizard(p: ProjectStartWizardProps) {
   const titles: Record<Step, string> = { home: "O que você quer criar hoje?", platform: "Para qual console?", templates: "Escolha seu ponto de partida", profiles: "Qual é a origem do projeto?", details: intent === "import" ? "Prepare a importação" : "Dê um nome ao seu jogo", open: "Continue seu projeto" };
   const candidates = p.templates.filter((t) => {
     if (t.source_kind !== "builtin" || t.id === "empty") return false;
+    if (t.id === "saci_vale_dos_ipes") return true;
     if (p.target === "sms") return t.recommended_target === "sms";
     return t.recommended_target !== "sms" && (p.target === "megadrive" || !t.mega_drive_only);
   });
   const selectedReady = Boolean(p.selectedTemplate?.available && (
-    p.target === "sms"
+    p.selectedTemplate.id === "saci_vale_dos_ipes" || (p.target === "sms"
       ? p.selectedTemplate.id === "empty" || p.selectedTemplate.recommended_target === "sms"
-      : p.selectedTemplate.recommended_target !== "sms" && (p.target === "megadrive" || !p.selectedTemplate.mega_drive_only)
+      : p.selectedTemplate.recommended_target !== "sms" && (p.target === "megadrive" || !p.selectedTemplate.mega_drive_only))
   ));
   const chooseProfile = (id: string) => { p.onProfile(id); setStep("details"); };
   const profileCard = (profile: ExternalImportProfileSummary) => <button type="button" key={profile.id}
@@ -125,7 +126,7 @@ export default function ProjectStartWizard(p: ProjectStartWizardProps) {
             <span className="rds-console-badge" aria-hidden="true">
               <Icon name="console-sms" size={60} />
             </span>
-            <strong>Sega Master System</strong><span>Crie do zero ou comece pelo Saci do Vento. Experimental.</span>
+            <strong>Sega Master System</strong><span>Crie do zero ou explore os dois jogos do Saci. Experimental.</span>
           </button>}
           {p.onNewSmsFighter ? null : <p className="rds-start-note">Outras plataformas serão apresentadas aqui quando estiverem disponíveis.</p>}
         </div>}

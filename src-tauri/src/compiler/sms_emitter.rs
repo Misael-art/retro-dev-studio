@@ -201,6 +201,21 @@ struct EmitState {
 /// Compila o projeto `sms` para um `.sms`. Não passa pelo SGDK.
 pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
     let mut log = Vec::new();
+    if super::ipes::enabled(project) {
+        return match super::ipes::compile(project_dir, project, "sms") {
+            Ok(game) => {
+                log.push(("info".into(),"Vale dos Ipês · 15 salas, 304 padrões fixos + 64 dinâmicos + 80 de atores. Cenário aproximado no modo 4.".into()));
+                cartridge(
+                    project_dir,
+                    project,
+                    game.source,
+                    Some(game.pages.concat()),
+                    log,
+                )
+            }
+            Err(e) => failed(vec![("error".into(), e)]),
+        };
+    }
     let scene = match load_scene(project_dir, &project.entry_scene) {
         Ok(scene) => scene,
         Err(error) => {
@@ -347,13 +362,28 @@ pub fn build_authored(project_dir: &Path, project: &Project) -> SmsBuildOutput {
         }
     };
 
+    cartridge(
+        project_dir,
+        project,
+        source,
+        pixels.sheets.get(WIND_HERO).map(|v| wind_banks(v)),
+        log,
+    )
+}
+
+fn cartridge(
+    project_dir: &Path,
+    project: &Project,
+    source: String,
+    banks: Option<Vec<u8>>,
+    mut log: Vec<(String, String)>,
+) -> SmsBuildOutput {
     if let Err(error) = write_main(project_dir, &source) {
         log.push(("error".into(), error));
         return failed(log);
     }
     let workdir = sms_workdir(project_dir);
-    let manifest = if let Some(frames) = pixels.sheets.get(WIND_HERO) {
-        let data = wind_banks(frames);
+    let manifest = if let Some(data) = banks {
         let banks = data.len() / 16384;
         if let Err(error) = fs::write(workdir.join("wind.bin"), data) {
             log.push(("error".into(), format!("Bancos de animação: {error}")));
@@ -1156,7 +1186,11 @@ fn bool_name(expr: &LogicBoolExpr) -> &'static str {
     }
 }
 
-fn palette_bytes(scene: &Scene, slot: u8, fallback: [u8; 16]) -> Result<[u8; 16], Vec<String>> {
+pub(super) fn palette_bytes(
+    scene: &Scene,
+    slot: u8,
+    fallback: [u8; 16],
+) -> Result<[u8; 16], Vec<String>> {
     if scene.palettes.is_empty() {
         return Ok(fallback);
     }
@@ -1777,6 +1811,56 @@ mod tests {
         drawing.frame_width = width;
         drawing.frame_height = 16;
         entity
+    }
+
+    #[test]
+    fn ipes_uses_saved_objects_and_terrain_in_all_fifteen_rooms() {
+        use crate::compiler::ipes;
+        use crate::core::project_mgr::{self as projects, ipes as kit};
+        with_pixel_root(|root| {
+            projects::create_project_skeleton(root, "Vale", "sms").unwrap();
+            projects::seed_project_template(root, kit::ID, "sms", None).unwrap();
+            projects::stamp_project_template_metadata(root, kit::ID, None).unwrap();
+            let mut count = 0;
+            for n in 1..=kit::COUNT {
+                let scene = projects::load_scene(root, &kit::scene_path(n)).unwrap();
+                count += scene
+                    .entities
+                    .iter()
+                    .filter(|e| e.entity_id.starts_with("flor_"))
+                    .count();
+            }
+            assert_eq!(count, 58);
+            for platform in ["sms", "megadrive", "snes"] {
+                let project = projects::update_project_target(root, platform).unwrap();
+                assert!(ipes::enabled(&project));
+                let game = ipes::compile(root, &project, platform).unwrap();
+                assert_eq!(game.pages.len(), 51);
+                assert!(game.pages.iter().all(|p| p.len() == 16384));
+                assert!(game.source.contains("{32,120,2,2,96,16,5,88,136"));
+                assert!(game.source.contains("wind_step("));
+            }
+            let mut scene = projects::load_scene(root, &kit::scene_path(3)).unwrap();
+            scene
+                .entities
+                .iter_mut()
+                .find(|e| e.entity_id == "tatu_1")
+                .unwrap()
+                .transform
+                .x = 99;
+            projects::save_scene(root, &kit::scene_path(3), &scene).unwrap();
+            let project = projects::load_project(root).unwrap();
+            assert!(ipes::compile(root, &project, "snes")
+                .unwrap()
+                .source
+                .contains(",1,99,145,"));
+            scene.collision_map.as_mut().unwrap().data[767] = 0;
+            projects::save_scene(root, &kit::scene_path(3), &scene).unwrap();
+            assert!(ipes::compile(root, &project, "snes")
+                .err()
+                .unwrap()
+                .contains("ipes_03"));
+        });
     }
 
     #[test]

@@ -1134,6 +1134,9 @@ pub fn list_external_import_profiles() -> Vec<ExternalImportProfileSummary> {
         .collect()
 }
 
+#[path = "ipes.rs"]
+pub(crate) mod ipes;
+
 pub fn seed_project_template(
     project_dir: &Path,
     template_id: &str,
@@ -1145,6 +1148,7 @@ pub fn seed_project_template(
         "empty" => return load_scene(project_dir, DEFAULT_ENTRY_SCENE),
         "starter_guided" => return seed_onboarding_template(project_dir, target),
         "reference_platformer" => return seed_reference_platformer_template(project_dir, target),
+        ipes::ID => return ipes::seed(project_dir),
         "saci_do_vento" => return seed_saci_do_vento_template(project_dir),
         _ => {}
     }
@@ -1895,9 +1899,9 @@ pub fn validate_project_template_target(template_id: &str, target: &str) -> Resu
             "O modelo Saci do Vento é do Master System.".into(),
         ));
     }
-    if target == "sms" && !matches!(template_id, "saci_do_vento" | "empty") {
+    if target == "sms" && !matches!(template_id, "saci_do_vento" | ipes::ID | "empty") {
         return Err(LoadError(
-            "No Master System, crie do zero ou use o modelo Saci do Vento.".into(),
+            "No Master System, crie do zero ou use Saci do Vento ou Vale dos Ipês.".into(),
         ));
     }
     let registry = template_registry()?;

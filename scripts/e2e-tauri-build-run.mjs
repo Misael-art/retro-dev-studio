@@ -22110,7 +22110,88 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
         addReportStep(report, "serra_" + target, "failed");
       }
     }
-    const errors = [report.held, ...Object.values(report.ports)].map(p => p.error).filter(Boolean);
+    // A fresh project uses the same visible wizard, target review and Build
+    // action. The original single-room proofs above remain independent.
+    await clickTopBarMenuAction(sessionId, "Fechar");
+    await prepareWizardHome(sessionId);
+    await click("wizard-intent-template");
+    await click("wizard-target-sms");
+    await click("template-card-saci_vale_dos_ipes");
+    const valeName = "BlocksSms_Vale_" + Date.now();
+    await fillInputBySelector(sessionId, 'input[placeholder="Nome do projeto"]', valeName);
+    await click("wizard-create-project");
+    const valeDir = await waitFor(async () => {
+      const s = await state();
+      return s?.activeProjectName === valeName && s.activeTarget === "sms" && s.activeProjectDir;
+    }, 60000, "O Vale não abriu.", 250);
+    if (process.env.RDS_E2E_KEEP_PROJECT !== "1") await cleanupTemporaryProject(dir);
+    onProjectCreated(valeDir);
+    const rooms = await Promise.all(Array.from({length:15}, (_, i) => readFile(
+      path.join(valeDir, "scenes", i ? "ipes_" + String(i+1).padStart(2, "0") + ".json" : "main.json"), "utf8")));
+    report.ipes = {};
+    await shot("ipes-canvas");
+    for (const target of ["sms","megadrive","snes"]) {
+      const port = report.ipes[target] = { trace: [] };
+      try {
+        if (target !== "sms") {
+          await click("workspace-rail-scene");
+          await selectOptionByTestIdNative(sessionId, "studio-build-target", target, {
+            afterSelect: () => executeScript(sessionId, 'return !!document.querySelector("[data-testid=port-save]");'),
+          });
+          await click("port-save");
+          await waitFor(async () => {
+            const s = await state();
+            return s.activeTarget === target && !s.emulatorLoaded && !s.building;
+          }, 15000, "Troca de console incompleta em " + target, 200);
+        }
+        const hash = await buildAndWait();
+        port.sha256 = hash;
+        port.video = await visibleGame(hash, "ipes-" + target);
+        const run = await invokeCoreObserve(sessionId);
+        if (!run?.disk_matches_loaded || run.rom_sha256 !== hash) fail("Origem divergente.");
+        port.core = run.core_label;
+        const ok = await executeAsyncScript(sessionId, `
+          const done = arguments[arguments.length-1];
+          window.__RDS_E2E__.loadRomForEmulation(arguments[0], {startPaused:true}).then(done).catch(() => done(false));
+        `, [run.rom_path]);
+        if (!ok) fail("Falha ao reabrir o Vale em pausa.");
+        const sessionEpoch = await invokeCoreObserveEpoch(sessionId);
+        const drive = async (frames, input, save) => {
+          const joypad = { a:false, b:false, x:false, y:false, up:false, down:false, left:false, right:false,
+            start:false, select:false, l:false, r:false, ...input };
+          if (!(await invokeCoreObserveCommand(sessionId, "emulator_send_input", { joypad, sessionEpoch }))?.ok
+            || !(await invokeCoreObserveCommand(sessionId, "emulator_run_frames", { frames }))?.ok)
+            fail("Falha de controle em " + target);
+          if (!save) return;
+          const f = await invokeCoreObserve(sessionId);
+          if (!f?.disk_matches_loaded || f.rom_sha256 !== hash || f.framebuffer_width !== 256)
+            fail("A captura não pertence à ROM do Vale.");
+          const pixels = Buffer.from(f.framebuffer_rgba);
+          const id = String(port.trace.length).padStart(3,"0");
+          port.trace.push({ id, frame:f.frames_run, pixels:f.non_black_pixels,
+            digest:createHash("sha256").update(pixels).digest("hex") });
+          await writeFile(path.join(validationDir, prefix + "-ipes-" + target + "-" + id + ".ppm"),
+            ppmFromRgba({ bytes:pixels, width:256 }));
+        };
+        await drive(120, {}, true);
+        for(let i=0;i<12;i++) await drive(4, {}, true);
+        for(let i=0;i<76;i++) {
+          await drive(32, {right:true,b:true}, true);
+          await drive(15, {right:true}, false);
+        }
+        if(new Set(port.trace.filter(f => f.pixels>15000).map(f => f.digest)).size < 10)
+          fail("O Vale não apresentou dez quadros distintos.");
+        if (!isDeepStrictEqual(JSON.parse(rooms[0]), JSON.parse(await readFile(path.join(valeDir, "scenes/main.json"), "utf8"))))
+          fail("A troca de alvo alterou a cena.");
+        addReportStep(report, "ipes_" + target, "passed");
+      } catch(error) {
+        port.error = String(error);
+        port.console = (await state()).consoleEntries.slice(-18);
+        await shot("ipes-erro-" + target).catch(() => {});
+        addReportStep(report, "ipes_" + target, "failed");
+      }
+    }
+    const errors = [report.held, ...Object.values(report.ports), ...Object.values(report.ipes)].map(p => p.error).filter(Boolean);
     if (errors.length) fail(errors.join(" / "));
     report.status = "passed";
   } catch (error) {

@@ -110,6 +110,17 @@
       "source_kind": "builtin",
       "recommended_target": "sms",
       "experimental": true
+    },
+    {
+      "id": "saci_vale_dos_ipes",
+      "name": "Saci — Vale dos Ipês",
+      "description": "15 cenas editáveis em quatro atos. Salte com 1/B, segure ↓ para girar e atravesse o portal. O Master System aproxima padrões do cenário. Flores seguem a grade de 8 px.",
+      "genre": "platformer",
+      "difficulty": "beginner",
+      "features": ["sprite", "tilemap", "physics", "collision_map", "logic", "input"],
+      "source_kind": "builtin",
+      "recommended_target": "sms",
+      "experimental": true
     }
   ]
 }
