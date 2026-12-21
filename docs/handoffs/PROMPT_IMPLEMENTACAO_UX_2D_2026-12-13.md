@@ -8,6 +8,8 @@
 <a id="blocos-20261220"></a>
 ### Blocos em Lógica · 20/12/2026 · Experimental
 
+**Retomada de 21/12/2026.** Para sincronização IDE ↔ Nós ↔ Blocos, divisão alinhada e miniaturas, siga o [prompt por etapas](PROMPT_LOGICA_IDE_NOS_BLOCOS_2026-12-21.md). A revisão gráfica do Vale abaixo é referência de regressão. O polimento adicional foi adiado para uma frente separada, registrada no [Memory Bank](../06_AI_MEMORY_BANK.md).
+
 <a id="vale-20261220"></a>
 #### Saci · Vale dos Ipês · 20/12/2026 · Experimental
 
