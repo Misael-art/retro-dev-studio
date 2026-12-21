@@ -173,7 +173,11 @@ impl Atlas {
             locked[i] |= t.iter().all(|&p| p == t[0]);
             // Give additional weight to transitions in foliage, mist and
             // cloud shadows, independent of their position in the painting.
-            if t.iter().any(|p| matches!(p, 41 | 47 | 26 | 43)) {
+            if (t.contains(&47) && t.contains(&61) && t.contains(&62))
+                || (t.contains(&41) && t.contains(&57))
+            {
+                weights[i] *= 3;
+            } else if t.iter().any(|p| matches!(p, 41 | 47 | 26 | 43)) {
                 weights[i] += weights[i] / 2;
             }
         }
@@ -318,7 +322,8 @@ impl Atlas {
         from: usize,
         stride: usize,
         frames: &[RgbaImage],
-    ) {
+    ) -> u32 {
+        let mut residual = 0;
         let (w, h) = (frames[0].width() / 8, frames[0].height() / 8);
         let limit = match self.vdp {
             Vdp::Mode4 => 2,
@@ -373,8 +378,10 @@ impl Atlas {
                         encode(self.vdp, &mut self.pages[2][at..at + 32], tile);
                     }
                 }
+                residual += best;
             }
         }
+        residual
     }
 
     pub fn bind(&mut self, x: u32, y: u32, w: u32, h: u32, slot: usize, pal: usize) {

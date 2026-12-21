@@ -119,15 +119,53 @@ fn pair(table: &mut [u8], i: usize, x: u32, y: u32) {
     table[i + 1] = y as u8;
 }
 
+// Room byte 72 is the Mode 4 flower sprite mask. Only reuse slots in
+// rooms where the butterfly excludes impact sprites and there is no foe,
+// raft or victory sequence. The hero can occupy four positions on any
+// line. Clouds and rain end before line 56. Reserve the full butterfly arc.
+fn flower_mask(n: usize, row: &[u8], flowers: &[(u32, RgbaImage)]) -> u8 {
+    if n == 15 || row[17] != 0 || row[21] != 0 || row[39] == 0 {
+        return 0;
+    }
+    let mut budget = [4u8; 192];
+    budget[..56].fill(0);
+    let y = usize::from(row[39]);
+    for free in &mut budget[y - 8..(y + 24).min(192)] {
+        *free = free.saturating_sub(2);
+    }
+    let mut best = (0, 0);
+    'masks: for mask in 1u8..(1 << flowers.len()) {
+        let mut spare = budget;
+        let mut gain = 0u32;
+        for (i, (error, _)) in flowers.iter().enumerate() {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            let y = usize::from(row[8 + i * 2]);
+            for free in &mut spare[y..y + 16] {
+                if *free < 2 {
+                    continue 'masks;
+                }
+                *free -= 2;
+            }
+            gain += error;
+        }
+        if gain > best.0 {
+            best = (gain, mask);
+        }
+    }
+    best.1
+}
+
 fn compose(
     root: &Path,
     project: &Project,
     scene: &Scene,
     n: usize,
     vdp: Vdp,
-) -> Result<(Atlas, [u8; 72]), String> {
-    let mut row = [0u8; 72];
-    row[40..].copy_from_slice(&geometry(scene)?);
+) -> Result<(Atlas, [u8; 73]), String> {
+    let mut row = [0u8; 73];
+    row[40..72].copy_from_slice(&geometry(scene)?);
     let ast = generate_ast(project, scene);
     let mut input = [0; 3];
     for script in &ast.logic_scripts {
@@ -229,6 +267,7 @@ fn compose(
         return Err("A cena precisa do Saci.".into());
     }
     atlas.stage(&stage);
+    let mut flowers = Vec::new();
     let mut occupied = [false; 768];
     for (kind, x, y, im) in actors {
         if matches!(kind, "flor" | "marco" | "mola" | "peneira" | "goiaba") {
@@ -264,7 +303,8 @@ fn compose(
                     );
                     frames.push(tile);
                 }
-                atlas.composite((x, y), i * 4, i * 20, 4, &frames);
+                let error = atlas.composite((x, y), i * 4, i * 20, 4, &frames);
+                flowers.push((error, im));
             }
             "arara" | "bromelia" | "tatu" if row[17] == 0 => {
                 row[17] = match kind {
@@ -339,6 +379,14 @@ fn compose(
     if (row[22] == 1 && row[25] != 0) || (row[39] > 0 && row[17] != 0) || (n == 15 && row[25] != 3)
     {
         return Err("A composição excede as faixas de animação ou falta o portal final.".into());
+    }
+    if vdp == Vdp::Mode4 {
+        row[72] = flower_mask(n, &row, &flowers);
+        for (i, (_, im)) in flowers.iter().enumerate() {
+            if row[72] & (1 << i) != 0 {
+                atlas.fx(i * 20, im, 1, 4);
+            }
+        }
     }
     scenery(&mut atlas, &stage, n)?;
     atlas.finish();
@@ -543,7 +591,7 @@ pub(crate) fn compile(root: &Path, project: &Project, target: &str) -> Result<Ga
         }
     }
     source.push_str(&format!(
-        "\nstatic const unsigned char rooms[15][72]={{\n{}\n}};\n",
+        "\nstatic const unsigned char rooms[15][73]={{\n{}\n}};\n",
         table.join(",\n")
     ));
     source.push_str(include_str!("ipes_state.c"));

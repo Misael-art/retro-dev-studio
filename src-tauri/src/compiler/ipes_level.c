@@ -1,6 +1,6 @@
 
 /* Room record: entry x,y, control parameters, flower count and five pairs,
-   enemy, raft, bonus, device, hazards, branches, butterfly and 32 heights. */
+   enemy, raft, bonus, device, hazards, branches, butterfly, 32 heights and sprite mask. */
 #define FLOWERS room[6]
 #define FOE room[17]
 #define RAFT room[21]
@@ -51,6 +51,13 @@ static void hud(void) {
     }
 }
 
+#ifdef MODE4
+/* Spare enemy patterns 112..127 and the gap after the cloud 136..139.
+   The underlying map is restored once, before the screen is enabled. */
+#define PETAL_SLOT(i) ((i)==4?136:112+4*(i))
+#define FLOATS(i) (room[72]&(1<<(i)))
+#endif
+
 static void flower_at(ip_byte i) {
     ip_byte phase;
     if(cleared&(1<<i)) return;
@@ -61,6 +68,12 @@ static void flower_at(ip_byte i) {
         return;
     }
     phase=flower_cycle[((wind_clock>>2)+i)&7];
+#ifdef MODE4
+    if(FLOATS(i)) {
+        upload(i*20+phase*4,PETAL_SLOT(i),4);
+        return;
+    }
+#endif
     upload(i*20+phase*4,4*i,4);
 }
 
@@ -133,14 +146,22 @@ static void enter_room(ip_byte number,ip_byte reverse) {
     score_cache=heart_cache=power_cache=loaded_foe=last_pose=255;
     pose_slot=88;
     background(art_page-2);
-    for(i=0;i<FLOWERS;++i) flower_at(i);
+    for(i=0;i<FLOWERS;++i) {
+#ifdef MODE4
+        if(FLOATS(i) && !(collected[room_id]&(1<<i))) {
+            upload(i*20+16,4*i,4);
+            patch_map(art_page,4*i,room[7+i*2]>>3,room[8+i*2]>>3,2);
+        }
+#endif
+        flower_at(i);
+    }
     if(RAFT) upload(218,128,12);
     else if(sky) upload(260,128,8);
     else if(STORM) upload(268,128,1);
     if(FOE==3) upload(230,140,1);
     if(FOE) { upload(154,112,FOE==2?16:9);loaded_foe=0; }
     else if(!room[39]) upload(256,140,4);
-    if(!FOE) upload(247,112,9);
+    if(!FOE && !room[72]) upload(247,112,9);
     atmosphere();
     devices();
     hud();
@@ -407,6 +428,14 @@ static void draw_level(void) {
         y=room[39]+wave(wind_clock*3)/8;
         actor(x,y,140,2,2);
     }
+#ifdef MODE4
+    if(room[72]) {
+        for(i=0;i<FLOWERS;++i) {
+            if(FLOATS(i) && !(collected[room_id]&(1<<i)))
+                actor(room[7+2*i],room[8+2*i],PETAL_SLOT(i),2,2);
+        }
+    }
+#endif
     if(burst && !FOE && !RAFT && !room[39] && burst_y>=56) {
         if(hit_effect) actor(burst_x,burst_y,112,3,3);
         else actor(burst_x,burst_y,140,2,2);
