@@ -66,6 +66,6 @@ static void commit_draw(void) {
     WaitForVBlank();
 }
 static void lightning(u8 on) {
-    if(on) setPaletteColor(10,32767);
-    else setPaletteColor(10,21834);
+    if(on) { setPaletteColor(10,32767); }
+    else { setPaletteColor(10,21834); }
 }
