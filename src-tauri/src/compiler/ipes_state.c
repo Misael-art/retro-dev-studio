@@ -8,6 +8,7 @@ static const ip_byte *room;
 static ip_byte room_id, art_page, hearts, flowers, saved, energy, secrets;
 static ip_byte gone[15], collected[15], invincible, pending_jump, grace;
 static ip_byte ready_jump, grounded_raft, spring, freeze_ticks, won, flee;
+static ip_byte cleared;
 static ip_byte last_pose, loaded_foe, pose_slot, score_cache, heart_cache, power_cache;
 static ip_byte checkpoint_cache, last_spring, last_item, petal;
 static ip_byte foe_pose, seed_live, burst, hit_effect, previous_jump, sky;

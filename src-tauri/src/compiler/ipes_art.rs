@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 pub(super) const BANK: usize = 16384;
 pub(super) type Bank = Vec<u8>;
 type Tile = [u8; 64];
+// Private marker, stripped before emitting the name table. Live patterns
+// are already assigned VRAM addresses and do not use the static art budget.
+const LIVE: u16 = 0x8000;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Vdp {
@@ -104,28 +107,17 @@ impl Atlas {
 
     pub fn stage(&mut self, image: &RgbaImage) {
         let mut indices = BTreeMap::new();
-        let mut weights = Vec::<u32>::new();
         for n in 0..768 {
             let (x, y) = ((n % 32) * 8, (n / 32) * 8);
             let a = self.sample(image, x, y, 0);
             let b = self.sample(image, x, y, 1);
             let pal = usize::from(b.1 < a.1 || y < 16);
             let tile = if pal == 0 { a.0 } else { b.0 };
-            let index = *indices.entry(tile).or_insert_with(|| {
+            let index = *indices.entry((pal, tile)).or_insert_with(|| {
                 self.tiles.push(tile);
-                weights.push(0);
                 self.tiles.len() - 1
             });
-            weights[index] += if y < 16 { 1000 } else { 1 };
             self.map[n as usize] = index as u16 | self.flag(pal);
-        }
-        if self.tiles.len() > self.base {
-            self.reduce(weights);
-        }
-
-        for (i, tile) in self.tiles.iter().enumerate() {
-            let at = (i % 384) * 32;
-            encode(self.vdp, &mut self.pages[i / 384][at..at + 32], tile);
         }
         for (i, &color) in self.palette.iter().flatten().enumerate() {
             let (r, g, b) = sms_to_rgb888(color);
@@ -150,16 +142,26 @@ impl Atlas {
 
     // Pair nearby 4x4 colour descriptors. Retain the more frequent pattern.
     // The original 8x8 pixels stay intact in the project and on 16-bit targets.
-    fn reduce(&mut self, mut weights: Vec<u32>) {
+    fn reduce(&mut self) {
+        let mut weights = vec![0u32; self.tiles.len()];
+        let mut banks = vec![0; self.tiles.len()];
+        for (position, &entry) in self.map.iter().enumerate() {
+            if entry & LIVE == 0 {
+                let i = usize::from(entry & 0x7ff);
+                weights[i] += if position < 64 { 1000 } else { 1 };
+                banks[i] = usize::from(entry & 0x800 != 0);
+            }
+        }
         let keys: Vec<[u8; 16]> = self
             .tiles
             .iter()
-            .map(|t| {
+            .enumerate()
+            .map(|(k, t)| {
                 std::array::from_fn(|i| {
                     let start = i / 4 * 16 + i % 4 * 2;
                     let mut mean = [0u8; 3];
                     for p in [start, start + 1, start + 8, start + 9] {
-                        let c = self.palette[0][t[p] as usize];
+                        let c = self.palette[banks[k]][t[p] as usize];
                         for (j, m) in mean.iter_mut().enumerate() {
                             *m += (c >> (j * 2)) & 3;
                         }
@@ -168,13 +170,28 @@ impl Atlas {
                 })
             })
             .collect();
-        let mut active: Vec<_> = (0..keys.len()).collect();
-        let mut owners = active.clone();
+        let mut owners: Vec<_> = (0..keys.len()).collect();
+        let mut active: Vec<_> = (0..keys.len()).filter(|&i| weights[i] != 0).collect();
+        let luma: Vec<u32> = keys
+            .iter()
+            .map(|k| {
+                k.iter()
+                    .map(|&c| {
+                        2 * u32::from(c & 3) + 3 * u32::from((c >> 2) & 3) + u32::from(c >> 4)
+                    })
+                    .sum()
+            })
+            .collect();
+        // Never compare index values across palette banks. Re-evaluate the
+        // neighborhood after each small batch instead of forcing bad pairs.
+        active.sort_unstable_by_key(|&i| (banks[i], luma[i], keys[i], i));
         while active.len() > self.base {
             let mut pairs = Vec::new();
-            active.sort_unstable_by_key(|&i| (keys[i], i));
             for (k, &i) in active.iter().enumerate() {
                 for &j in active.iter().skip(k + 1).take(24) {
+                    if banks[i] != banks[j] {
+                        break;
+                    }
                     let score: u32 = keys[i]
                         .iter()
                         .zip(keys[j])
@@ -203,7 +220,7 @@ impl Atlas {
                     }
                 }
                 removed += 1;
-                if active.len() - removed == self.base {
+                if active.len() - removed == self.base || removed >= active.len() / 5 {
                     break;
                 }
             }
@@ -218,7 +235,7 @@ impl Atlas {
                 self.tiles[i]
             })
             .collect();
-        for n in &mut self.map {
+        for n in self.map.iter_mut().filter(|e| **e & LIVE == 0) {
             *n = (*n & 0x800) | pos[owners[usize::from(*n & 0x7ff)]];
         }
     }
@@ -227,20 +244,53 @@ impl Atlas {
         for j in 0..h {
             for i in 0..w {
                 let at = ((y / 8 + j) * 32 + x / 8 + i) as usize;
-                self.map[at] = (self.base + slot + (j * w + i) as usize) as u16 | self.flag(pal);
+                self.map[at] =
+                    LIVE | (self.base + slot + (j * w + i) as usize) as u16 | self.flag(pal);
             }
         }
     }
 
     pub fn finish(&mut self) {
-        for (i, v) in self.map.iter().enumerate() {
+        if self.tiles.len() > self.base {
+            self.reduce();
+        }
+        for (i, tile) in self.tiles.iter().enumerate() {
+            let at = (i % 384) * 32;
+            encode(self.vdp, &mut self.pages[i / 384][at..at + 32], tile);
+        }
+        for (i, &v) in self.map.iter().enumerate() {
             let at = 12288 + i * 2;
-            let v = if self.vdp == Vdp::H32 { *v + 32 } else { *v };
-            self.pages[1][at..at + 2].copy_from_slice(&if self.vdp == Vdp::H32 {
-                v.to_be_bytes()
-            } else {
-                v.to_le_bytes()
-            });
+            let word = self.map_word(v & !LIVE);
+            self.pages[1][at..at + 2].copy_from_slice(&word);
+        }
+    }
+
+    fn map_word(&self, v: u16) -> [u8; 2] {
+        if self.vdp == Vdp::H32 {
+            (v + 32).to_be_bytes()
+        } else {
+            v.to_le_bytes()
+        }
+    }
+
+    // After pickup the artwork under the item needs its own palette again.
+    // Store the restored patterns and a packed 2×2 or 3×3 name table patch
+    // in the room's effects page, at pattern 416 + destination slot.
+    pub fn uncovered(&mut self, from: usize, slot: usize, image: &RgbaImage) {
+        let width = image.width() / 8;
+        for y in 0..width {
+            for x in 0..width {
+                let i = (y * width + x) as usize;
+                let a = self.sample(image, x * 8, y * 8, 0);
+                let b = self.sample(image, x * 8, y * 8, 1);
+                let pal = usize::from(b.1 < a.1);
+                let tile = if pal == 0 { a.0 } else { b.0 };
+                let word = self.map_word((self.base + slot + i) as u16 | self.flag(pal));
+                let at = (416 + slot) * 32 + 2 * i;
+                self.pages[2][at..at + 2].copy_from_slice(&word);
+                let at = (from + i) * 32;
+                encode(self.vdp, &mut self.pages[2][at..at + 32], &tile);
+            }
         }
     }
 

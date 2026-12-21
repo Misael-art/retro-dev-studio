@@ -53,8 +53,14 @@ static void hud(void) {
 
 static void flower_at(ip_byte i) {
     ip_byte phase;
-    if (collected[room_id]&(1<<i)) phase=4;
-    else phase=flower_cycle[((wind_clock>>2)+i)&7];
+    if(cleared&(1<<i)) return;
+    if(collected[room_id]&(1<<i)) {
+        upload(i*20+16,4*i,4);
+        patch_map(art_page,4*i,room[7+i*2]>>3,room[8+i*2]>>3,2);
+        cleared|=1<<i;
+        return;
+    }
+    phase=flower_cycle[((wind_clock>>2)+i)&7];
     upload(i*20+phase*4,4*i,4);
 }
 
@@ -65,6 +71,7 @@ static void devices(void) {
         if(last_item!=done) {
             if(BONUS==1) upload(done?402:392,41,9);
             else upload(done?402:392,53,4);
+            if(done) patch_map(art_page,BONUS==1?41:53,room[23]>>3,room[24]>>3,BONUS==1?3:2);
             last_item=done;
         }
     }
@@ -117,7 +124,7 @@ static void enter_room(ip_byte number,ip_byte reverse) {
     wind_left=reverse;
     invincible=28;
     pending_jump=grounded_raft=freeze_ticks=burst=seed_live=flee=0;
-    ready_jump=spring=petal=foe_pose=won=0;
+    ready_jump=spring=petal=foe_pose=won=cleared=0;
     grace=spr_saci_on_ground?6:0;
     elapsed_ticks=0;
     sky=number<3 || number==7 || number==14;

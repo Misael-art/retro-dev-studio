@@ -22,6 +22,10 @@ static void background(u8 bank) {
 static void tiles(u8 bank,u16 from,u16 slot,u8 count) {
     VDP_loadTileData((const u32 *)(page(bank)+(from<<5)),32+BASE+slot,count,DMA);
 }
+static void patch_map(u8 bank,u8 slot,u8 x,u8 y,u8 size) {
+    const u16 *p=(const u16 *)(page(bank)+((416+slot)<<5));
+    VDP_setTileMapDataRect(BG_A,p,x,y+2,size,size,size,DMA);
+}
 static void line(int x,int y,u8 t,u8 width) {
     VDP_setSpriteFull(objects_used,x,y+16,SPRITE_SIZE(width,1),TILE_ATTR_FULL(PAL1,1,0,0,32+BASE+t),objects_used+1);
     ++objects_used;

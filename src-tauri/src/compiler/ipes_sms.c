@@ -24,6 +24,10 @@ static void tiles(unsigned char bank,unsigned int from,unsigned int slot,unsigne
     SMS_mapROMBank(bank+2);
     SMS_loadTiles((const void *)(0x8000u + (from<<5)), BASE+slot, ((unsigned int)count)<<5);
 }
+static void patch_map(unsigned char bank,unsigned char slot,unsigned char x,unsigned char y,unsigned char size) {
+    SMS_mapROMBank(bank+2);
+    SMS_loadTileMapArea(x,y,(const void *)(0xb400u+(((unsigned int)slot)<<5)),size,size);
+}
 static void line(int x,int y,unsigned char t,unsigned char width) {
     if (width==4) SMS_addFourAdjoiningSprites(x,y,t+48);
     else if(width==3) SMS_addThreeAdjoiningSprites(x,y,t+48);

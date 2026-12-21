@@ -252,16 +252,16 @@ fn compose(
                 pair(&mut row, 7 + i * 2, x, y);
                 row[6] += 1;
                 atlas.bind(x, y, 2, 2, i * 4, 1);
-                for phase in 0..5 {
-                    let mut tile = crop_imm(&stage, x, y, 16, 16).to_image();
-                    if phase < 4 {
-                        overlay(
-                            &mut tile,
-                            &crop_imm(&im, phase * 16, 0, 16, 16).to_image(),
-                            0,
-                            0,
-                        );
-                    }
+                let base = crop_imm(&stage, x, y, 16, 16).to_image();
+                atlas.uncovered(20 * i + 16, 4 * i, &base);
+                for phase in 0..4 {
+                    let mut tile = base.clone();
+                    overlay(
+                        &mut tile,
+                        &crop_imm(&im, phase * 16, 0, 16, 16).to_image(),
+                        0,
+                        0,
+                    );
                     atlas.fx(20 * i + phase as usize * 4, &tile, 1, 1);
                 }
             }
@@ -283,7 +283,7 @@ fn compose(
                 pair(&mut row, 23, x, y);
                 let s = im.width();
                 let mut tile = crop_imm(&stage, x, y, s, s).to_image();
-                atlas.fx(402, &tile, 1, 1);
+                atlas.uncovered(402, if kind == "goiaba" { 53 } else { 41 }, &tile);
                 overlay(&mut tile, &im, 0, 0);
                 atlas.fx(392, &tile, 1, 1);
                 atlas.bind(

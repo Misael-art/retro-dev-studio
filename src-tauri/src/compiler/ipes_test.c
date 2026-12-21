@@ -21,6 +21,10 @@ static void begin_draw(void) {
     count=0;
 }
 static void commit_draw(void) { if(most<count) most=count; }
+static void patch_map(int bank,int slot,int x,int y,int size) {
+    assert(bank>=8 && bank<=50 && 416+slot<512);
+    assert(size>=2 && size<=3 && x+size<=32 && y+size<=24);
+}
 static void tiles(int page,int from,int slot,int length) {
     assert(page>=0 && page<51);
     assert(from>=0 && from+length<=512);

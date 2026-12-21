@@ -22175,13 +22175,25 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
             fail("A captura não pertence à ROM do Vale.");
           const pixels = Buffer.from(f.framebuffer_rgba);
           const id = String(port.trace.length).padStart(3,"0");
-          port.trace.push({ id, frame:f.frames_run, pixels:f.non_black_pixels,
+          // The HUD and animated backgrounds can move even with hidden OBJ.
+          // Look inside the first pose, away from the hearts and the shorts.
+          let cap = 0;
+          const top = 120 + (pixels.length / 1024 - 192) / 2;
+          for (let y=top; y<top+22; ++y) {
+            for (let x=32; x<64; ++x) {
+              const i = (y*256+x)*4;
+              if (pixels[i]>175 && pixels[i+1]<70 && pixels[i+2]<70) ++cap;
+            }
+          }
+          port.trace.push({ id, frame:f.frames_run, pixels:f.non_black_pixels, cap,
             digest:createHash("sha256").update(pixels).digest("hex") });
           await writeFile(path.join(validationDir, prefix + "-ipes-" + target + "-" + id + ".ppm"),
             ppmFromRgba({ bytes:pixels, width:256 }));
         };
         await drive(120, {}, true);
         for(let i=0;i<12;i++) await drive(4, {}, true);
+        if (port.trace.filter(f => f.cap >= 40).length < 10)
+          fail("O gorro do Saci não aparece na posição inicial do Vale em " + target);
         for(let i=0;i<122;i++) {
           await drive(32, {right:true,b:true}, true);
           await drive(15, {right:true}, false);
