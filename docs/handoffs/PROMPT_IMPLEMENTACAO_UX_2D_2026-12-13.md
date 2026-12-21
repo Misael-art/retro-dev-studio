@@ -11,7 +11,41 @@
 <a id="vale-20261220"></a>
 #### Saci · Vale dos Ipês · 20/12/2026 · Experimental
 
-**Atalho do Deck, 20/12 às 22h40.** O atalho **RetroDev Studio (Desenvolvimento)** abriu o executável das 06h17 quando o Fôlego adiou a recompilação. Essa versão continha apenas `saci_do_vento`. Foi substituída pelo [candidato Linux oficial de `a21110ec`](https://github.com/Misael-art/retro-dev-studio/actions/runs/50705652961), com as mesmas fontes de produto do checkout. Executável SHA-256 `0a060ea16e62a67c168d696ec7fd882a90e7c1d18f149db50992d4e48ef34a08`. O registro do launcher foi atualizado sob trava após conferir origem, pacote, binário e fontes. A verificação `bash scripts/open-development.sh --prepare` passou, recibo `2026-12-21T01-40-27-355Z-1558926`. A cópia anterior e seus registros estão em `ipes/anterior` na pasta de evidências descrita abaixo. Para abrir a fase de 15 telas escolha **Saci — Vale dos Ipês**. **Saci do Vento** abre a demonstração anterior por compatibilidade. O Fôlego não admitiu a confirmação visual local com 740 MiB de RAM e 110 MiB de disco. A próxima conferência é abrir o atalho e escolher o cartão do Vale no assistente.
+**Criação no Mega Drive e revisão gráfica · `d0710d0b` · 20/12/2026.** Substitui `a21110ec` no Vale. O assistente gravava `video_width=256` junto da resolução padrão de 320 × 224. Os dois modelos de Saci agora configuram preferência e largura H32 juntas antes de salvar. A criação direta é exercitada em Rust e no assistente desktop. As imagens originais e os projetos já salvos permanecem intactos. Abrir o modelo **Saci — Vale dos Ipês** e recompilar para ver a nova conversão.
+
+A cena de autoria continua em 256 × 192. O SMS conserva 304 padrões fixos. A busca compara as 64 amostras de cada bloco em quatro orientações no mesmo banco, favorece contornos e transições da pintura e faz três passagens em sentidos alternados. As escolhas de contraste usam as tintas do material sem elevar o brilho global. No H32 e no Mode 1 o emissor mantém até 768 padrões sem essa redução. A composição animada escolhe um banco estável por célula considerando todas as poses. Usa até quatro bancos no Mega Drive e oito de fundo no SNES. Os PNGs do modelo continuam indexados originalmente em 6 bits, o conversor não inventa gradientes de maior precisão.
+
+No SMS, o índice zero do segundo banco é opaco no fundo e transparente nos sprites. O emissor avalia subconjuntos de flores pela perda de cor, desconta quatro sprites do protagonista por linha e reserva o arco da borboleta, ajustado para ±7 px. Só reutiliza os padrões livres em salas com borboleta, sem inimigo, balsa ou vitória. No restante, as flores continuam no plano de fundo. Na Nascente, máscara 29, quatro flores em sprites e a de (112,112) composta no mapa. Cinco restaurações conferidas contra o fundo convertido, inclusive após o uso das inversões. Não há garantia de ausência de halos para toda posição editada.
+
+**Medição na Nascente, SMS.** Máscara do diagnóstico V01 com 37.857 pixels fixos e 5.732 pares originalmente contínuos nas bordas. Sem HUD, regiões móveis ou oclusões previstas. Comparação com a arte fonte na mesma grade de cores.
+
+| Indicador | Antes | Ensaio V01 | ROM revisada |
+| --- | ---: | ---: | ---: |
+| Pixels divergentes | 4.622 | 3.610 | 3.651 |
+| Emendas novas | 1.218 | 585 | 563 |
+| Serra | 302 | 171 | 290 |
+| Copa direita | 260 | 85 | 175 |
+| Piso | 160 | 0 | 0 |
+| Cachoeira | 331 | — | 155 |
+| Rio | 342 | — | 211 |
+| Nuvem | 767 | — | 593 |
+
+A redução de emendas foi de 53,8%. Não se reproduziram todos os ganhos do ensaio com pesos por coordenadas. O resultado prioriza continuidade e usa pesos extraídos das cores dos blocos em qualquer sala. Nas poses da captura original (0,0,0,1,2) as alterações entre as pétalas caem de 297 para 58 em 748 amostras de fundo, por reconstrução dos padrões do cartucho. Com todas as flores na mesma fase, as quatro contagens anteriores eram 248, 339, 383 e 335. Passaram a 58, 75, 93 e 73. Nenhuma amostra opaca mudou de tinta. Diferentes instantes de captura podem mostrar poses distintas.
+
+**Validação em 21/12/2026.** O [Tauri Windows](https://github.com/Misael-art/retro-dev-studio/actions/runs/50717780575) abriu o modelo diretamente no Mega Drive e conferiu a resolução salva, as 15 cenas e os três ciclos Build → ROM → Emulação. Foram conferidos os hashes de 135 quadros por alvo. Os arquivos ficam na sessão local `avaliacao-ui-blocos-20261220-vQ1vyuXR/ipes`, com os nomes abaixo. O ZIP, a rota e os hashes de `a21110ec` abaixo são históricos.
+
+| Cartucho | SHA-256 | Evidência de portal |
+| --- | --- | --- |
+| `v6-Vale-dos-Ipês.sms` | `f116aa87b816c00ee0cadbf3185ad63a38b4112f60e98ba9d3967cddfce0057c` | Genesis Plus GX local, `route6-31-15/061.png`, 45 flores, 2 segredos |
+| `v6-Vale-dos-Ipês.bin` | `0a82580b977d820364ae139a3e812dd9e3b92ed12ce0c1fa225a8f816e73ab34` | Genesis Plus GX, `r6-megadrive/073.png` |
+| `v6-Vale-dos-Ipês.sfc` | `ce811ea10d17e3d52c63aff05861c58ab83602603dca8fc0eb92cc9ed2b6cd04` | Snes9x, `r6-snes/052.png` |
+
+O teste de quadros do Tauri verifica vídeo e personagem, sem exigir vitória. A sequência fixa de 32 quadros com direita e salto e 15 só com direita não terminou no SMS. O replay local 31/15 do mesmo cartucho percorreu as 15 salas e venceu no quadro 2.353. A simulação C chegou ao portal com pico de 8 sprites por linha e 63 entradas na SAT. O piloto da Nascente e a ROM final rodaram no Emulicious, esta última em `emulicious-1797823211586558111`. A captura `r6-sms/000.png` tem as mesmas cores da decodificação do cartucho em toda a máscara estática. No instante capturado há 93 amostras de fundo divergentes nas flores, pois a segunda está na fase 2. Não houve validação em consoles físicos.
+
+O [candidato Linux](https://github.com/Misael-art/retro-dev-studio/actions/runs/50717783094) passou build debug, árvore, lint, TypeScript, rustfmt, Clippy e Rust (1.278 aprovados, 139 ignorados). Continuam as sete falhas de `sonicLogicGraphs.test.ts` e a [auditoria de dependências](https://github.com/Misael-art/retro-dev-studio/actions/runs/50717785236). O Deck recebeu o binário `82741972bad3ff6d5acdd361b45959e8cc670227347cb65b6aa929a9d0d1b0ed` com cópia anterior em `anterior6`. Sob Fôlego e Xvfb, o comando real do atalho criou o projeto MD em 256 × 224 com 15 cenas e canvas carregado em `saci-1797823393209595393/vale.png`. As duas travas dos testes WebDriver foram arquivadas após verificar o encerramento dos respectivos processos. O Fôlego autorizou 740 MiB de RAM e 225 MiB de disco no lote de verificação, uma carga de cada vez. A certificação completa de 3.500/6.000 MiB foi adiada por margem de RAM e paginação. Reavaliar com `folego session capacity --ram-mib 3500 --disk-mib 6000 --destination "$RDS_WORK_ROOT"` antes de `npm run host:certify`.
+
+
+**Histórico do atalho do Deck, 20/12 às 22h40.** O atalho **RetroDev Studio (Desenvolvimento)** abriu o executável das 06h17 quando o Fôlego adiou a recompilação. Essa versão continha apenas `saci_do_vento`. Foi substituída pelo [candidato Linux oficial de `a21110ec`](https://github.com/Misael-art/retro-dev-studio/actions/runs/50705652961), com as mesmas fontes de produto do checkout. Executável SHA-256 `0a060ea16e62a67c168d696ec7fd882a90e7c1d18f149db50992d4e48ef34a08`. O registro do launcher foi atualizado sob trava após conferir origem, pacote, binário e fontes. A verificação `bash scripts/open-development.sh --prepare` passou, recibo `2026-12-21T01-40-27-355Z-1558926`. A cópia anterior e seus registros estão em `ipes/anterior` na pasta de evidências descrita abaixo. Para abrir a fase de 15 telas escolha **Saci — Vale dos Ipês**. **Saci do Vento** abre a demonstração anterior por compatibilidade. O Fôlego não admitiu a confirmação visual local com 740 MiB de RAM e 110 MiB de disco. A próxima conferência é abrir o atalho e escolher o cartão do Vale no assistente.
 
 Em **Novo projeto → Modelo**, selecione o console e **Saci — Vale dos Ipês**. Abra **Projeto e camadas** para mudar de cena. **Testar projeto** recompila a fase a partir da cena de entrada. Para comparar alvos, use a revisão de portabilidade, salve o alvo e teste de novo. O modelo de uma tela [O segredo do vento](#segredo-20261220) continua disponível como **Saci do Vento**. Projetos existentes conservam a arte original.
 
