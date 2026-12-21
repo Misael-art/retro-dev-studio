@@ -20873,8 +20873,19 @@ void tick_player(void) {\n\
                 "action_seed",
                 "platformer_gm",
                 "saci_do_vento",
+                "saci_vale_dos_ipes",
             ]
         );
+        let vale = templates
+            .iter()
+            .find(|template| template.id == ipes::ID)
+            .expect("Vale dos Ipês");
+        assert!(vale.available);
+        assert_eq!(vale.source_kind, "builtin");
+        assert!(vale
+            .features
+            .iter()
+            .any(|feature| feature == "collision_map"));
         assert!(
             templates
                 .iter()
