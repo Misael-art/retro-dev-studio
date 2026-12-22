@@ -21790,6 +21790,64 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
     if (!isDeepStrictEqual(savedCoords, (await readGraph()).nodes.map((node) => [node.id, node.x, node.y]))) {
       fail("A navegação da vista dupla alterou as coordenadas salvas.");
     }
+    report.thumbs = {};
+    const collectThumbs = async (target) => {
+      await click("workspace-rail-logic");
+      await click("logic-view-both");
+      const pressed = await executeScript(sessionId, `return document.querySelector('[data-testid="logic-preview-pause"]')?.getAttribute("aria-pressed");`);
+      if (pressed !== "true") await click("logic-preview-pause");
+      const ruleIds = await executeScript(sessionId, `return [...document.querySelectorAll("[data-rule-id]")].map((node) => node.getAttribute("data-rule-id"));`);
+      const rows = [];
+      for (const ruleId of ruleIds) {
+        await clickElement(sessionId, await findElement(sessionId, `[data-rule-id="${ruleId}"]`));
+        const thumbs = await executeScript(sessionId, `
+          return [...document.querySelectorAll("[data-testid^='logic-thumb-']")].map((node) => ({
+            testId: node.getAttribute("data-testid"),
+            cadence: node.getAttribute("data-cadence"),
+            mode: node.getAttribute("data-mode"),
+            frame: node.getAttribute("data-frame"),
+            clip: node.getAttribute("data-clip"),
+            flip: node.getAttribute("data-flip"),
+            shiftX: node.getAttribute("data-shift-x"),
+            shiftY: node.getAttribute("data-shift-y"),
+            occurrence: node.getAttribute("data-occurrence"),
+          }));
+        `);
+        rows.push({ ruleId, thumbs });
+      }
+      const graph = await readGraph();
+      const expectFlip = (platform, params) => {
+        const face = params?.face_direction;
+        const requested = face === 1 || face === "1" || face === true || face === "true" || face === "TRUE";
+        const dx = Number(params?.dx ?? 0);
+        if (!requested || platform !== "megadrive" || !Number.isFinite(dx) || dx === 0) return "0";
+        return dx < 0 ? "1" : "0";
+      };
+      for (const row of rows) {
+        for (const thumb of row.thumbs) {
+          const raw = String(thumb.testId ?? "").slice("logic-thumb-".length);
+          const id = raw.startsWith("block-") ? raw.slice("block-".length) : raw;
+          if (raw.startsWith("rule-")) {
+            if (thumb.cadence !== "static" || thumb.frame !== "0" || thumb.clip !== "" || thumb.flip !== "0") {
+              fail("Miniatura do ator divergente em " + target + ": " + JSON.stringify(thumb));
+            }
+            continue;
+          }
+          const node = graph.nodes.find((item) => item.id === id);
+          if (!node || node.type !== "sprite_move") continue;
+          const shift = String(Math.sign(Number(node.params?.dx ?? 0)));
+          if (thumb.cadence !== "static" || thumb.clip !== "" || thumb.frame !== "0"
+            || thumb.shiftX !== shift || thumb.flip !== expectFlip(target, node.params)) {
+            fail("Miniatura de mover divergente do modelo em " + target + ": " + JSON.stringify({ thumb, params: node.params }));
+          }
+        }
+      }
+      if (!rows.some((row) => row.thumbs.some((thumb) => thumb.testId === "logic-thumb-block-move_r"))) {
+        fail("Miniatura do passo mover à direita ausente em " + target);
+      }
+      report.thumbs[target] = rows;
+    };
+    await collectThumbs("sms");
     addReportStep(report, "edit", "passed");
     const heldGraph = await readGraph();
     const visibleGame = async (sha256, label) => {
@@ -22061,6 +22119,7 @@ async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
           const s = await state();
           return s.activeTarget === target && !s.emulatorLoaded && !s.building;
         }, 15000, "Troca de console incompleta em " + target, 200);
+        await collectThumbs(target);
         const hash = await buildAndWait();
         port.video = await visibleGame(hash, target);
         const loaded = await invokeCoreObserve(sessionId);
