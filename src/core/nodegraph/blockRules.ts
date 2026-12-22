@@ -12,6 +12,7 @@ export const choices = {
 export type BlockKind = keyof typeof choices;
 export const isAction = (type: string) => type === "sprite_move" || type === "set_velocity";
 const output = (node: GraphNode) => node.type === "condition_on_ground" ? "true" : "exec";
+const simpleEvent = (type: string | undefined) => type === "event_update" || type === "event_start" || type === "event_vblank";
 
 export function inspectRule(graph: NodeGraph, rule: RuleSummary) {
   const ids = new Set(rule.nodeIds);
@@ -19,7 +20,7 @@ export function inspectRule(graph: NodeGraph, rule: RuleSummary) {
   const byId = new Map(nodes.map(n => [n.id,n]));
   const steps = rule.nodeIds.map(id => byId.get(id)).filter((n): n is GraphNode => !!n);
   const links = graph.edges.filter(e => ids.has(e.fromNode) || ids.has(e.toNode));
-  const linear = steps[0]?.type === "event_update" && !rule.advanced && !rule.elseBranches.length
+  const linear = simpleEvent(steps[0]?.type) && !rule.advanced && !rule.elseBranches.length
     && steps.length === ids.size && steps.length === nodes.length && links.length === steps.length - 1
     && steps.slice(1).every((n, i) => Object.prototype.hasOwnProperty.call(choices, n.type) &&
       links.some(e => e.fromNode === steps[i].id && e.fromPort === output(steps[i])

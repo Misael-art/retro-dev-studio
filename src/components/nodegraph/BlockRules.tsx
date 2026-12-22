@@ -53,7 +53,8 @@ export default function BlockRules({graph, entity, objects, choose, fps, name, s
   const items = useMemo(() => summarizeRules(graph).map(rule => ({rule, ...inspectRule(graph,rule)})), [graph]);
   const current = items.find(item => item.rule.nodeIds.includes(selected ?? "")) ?? items[0];
   const steps = current?.steps ?? [];
-  const reason = lock || current?.reason || steps.map(n => blocked(n.type)).find(Boolean);
+  // Um passo sem emissor não tranca a regra: Nós também deixa editar e mostra o motivo.
+  const reason = lock || current?.reason || null;
   const firstAction = steps.findIndex(n => isAction(n.type));
   const boundary = firstAction < 0 ? steps.length : firstAction;
   const insertLock = lock || blocked("event_update");
@@ -93,6 +94,7 @@ export default function BlockRules({graph, entity, objects, choose, fps, name, s
       {pair(node.id, <div onFocus={()=>select(node.id)} className={`my-1 flex flex-wrap items-center gap-2 border px-3 py-2 ${action ? "rounded-lg border-[#94e2d5]/60 bg-[#94e2d5]/10" : "rounded-full border-[#cba6f7]/60 bg-[#cba6f7]/10"} ${selected===node.id?"ring-1 ring-[#89b4fa]":""}`}>
         {stepThumb?.(node)}
         <strong>{action ? "" : index===1 ? "Se " : "e "}{!node.type.startsWith("input_") && choices[node.type as BlockKind]}</strong>
+        {blocked(node.type) && <span role="status" data-testid={`block-unsupported-${node.id}`}>{blocked(node.type)}</span>}
         {node.type.startsWith("input_") ? <>
           <select className={button} data-testid={`block-trigger-${node.id}`} aria-label="Disparo" value={node.type} onChange={e=>{
             const type = e.target.value === "input_held" ? "input_held" : "input_pressed";
@@ -202,7 +204,8 @@ export default function BlockRules({graph, entity, objects, choose, fps, name, s
           </div>
           {steps[0] ? pair(steps[0].id, <div className="inline-flex items-center gap-3 rounded-t-xl border border-[#f9e2af]/60 bg-[#f9e2af]/10 px-3 py-2 font-semibold text-[#f9e2af]">
             {ruleThumb}
-            <span>A cada quadro · {fps} Hz</span>
+            <span>{steps[0].type === "event_update" ? `A cada quadro · ${fps} Hz` : steps[0].type === "event_vblank" ? `No VBlank · ${fps} Hz` : current.rule.when}</span>
+            {blocked(steps[0].type) && <span role="status" data-testid={`block-unsupported-${steps[0].id}`}>{blocked(steps[0].type)}</span>}
             <button className={button} onClick={()=>steps[0] && reveal(steps[0].id)}>Ver em Nós</button>
           </div>, steps[0]) : null}
           {steps.slice(1,boundary).map((n,i)=>step(n,i+1))}

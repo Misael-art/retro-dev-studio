@@ -4056,7 +4056,7 @@ export default function NodeGraphEditor() {
   }
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden 2xl:flex-row">
+    <div className={`flex h-full w-full overflow-hidden ${showBlocks ? "flex-row" : "flex-col 2xl:flex-row"}`}>
       {showBlocks && <div data-blocks className="min-h-0 min-w-0 flex-1">
         <BlockRules fps={projectFps} graph={graph} selected={selectedId}
           choose={setSelectedEntityId}
@@ -4065,7 +4065,7 @@ export default function NodeGraphEditor() {
           lock={selectedEntity?.components.logic?.graph_ref ?
             describeGraphScope(resolveGraphScope(activeSceneSource,activeScene,selectedEntity.entity_id,!referencePending)) + " · confira o alcance em Nós" :
             selectedEntity?.prefab ? "Prefab · confira o alcance em Nós" :
-            graph.nodes.some(n => !canEditGraphNode(n)) ? "Referência somente leitura" : insertionBlock("event_update")}
+            insertionBlock("event_update")}
           blocked={insertionBlock} commit={setGraph}
           select={id=>{setSelectedId(id);setSelectedIds(new Set([id]));}}
           reveal={id=>{
@@ -4130,6 +4130,8 @@ export default function NodeGraphEditor() {
           setSplit={setLogicSplit}
           history={<>
             <LogicPreviewPause />
+            <button type="button" aria-expanded={paletteOpen} data-testid="nodegraph-toggle-palette" className="p-1" onClick={() => { setPaletteOpen((open) => !open); if (window.innerWidth < 1100) setContextOpen(false); }}>Catálogo</button>
+            <button type="button" aria-expanded={contextOpen} data-testid="nodegraph-toggle-context" disabled={fixedRound} className="p-1 disabled:opacity-50" onClick={() => { setContextOpen((open) => !open); if (window.innerWidth < 1100) setPaletteOpen(false); }}>Comportamentos</button>
             <button type="button" data-testid="nodegraph-undo" aria-label="Desfazer" disabled={!history.past.length || fixedRound} className="p-1 disabled:opacity-50" onClick={undoGraph}>↶ Desfazer</button>
             <button type="button" data-testid="nodegraph-redo" aria-label="Refazer" disabled={!history.future.length || fixedRound} className="p-1 disabled:opacity-50" onClick={redoGraph}>↷ Refazer</button>
           </>}
@@ -4137,7 +4139,7 @@ export default function NodeGraphEditor() {
             : localRun.errors.map((error,index)=><p key={index}>{error.message}</p>)}
         />
       </div>}
-      <div className={`${viewMode==="blocks" || viewMode==="code" || viewMode==="both" ? "hidden" : "flex"} min-h-0 min-w-0 flex-1 overflow-hidden bg-[#11111b]`}>
+      <div className={`${viewMode === "code" || (showBlocks && !paletteOpen && !contextOpen) ? "hidden" : "flex"} ${showBlocks ? "h-full shrink-0" : "min-h-0 min-w-0 flex-1"} overflow-hidden bg-[#11111b]`}>
 
       {/* ── Palette sidebar ── */}
       <div
@@ -4244,7 +4246,7 @@ export default function NodeGraphEditor() {
       </div>
 
       {/* ── Canvas ── */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className={showBlocks ? (contextOpen ? "relative h-full w-72 shrink-0" : "hidden") : "flex min-h-0 min-w-0 flex-1 flex-col"}>
         {readIssue && (
           <p role="alert" data-testid="nodegraph-read-issue" className="break-words px-2 py-1 text-xs text-[#f9e2af]">
             {readIssue} Somente leitura. Os dados originais foram preservados. Restaure uma revisão íntegra para editar.
@@ -4253,7 +4255,7 @@ export default function NodeGraphEditor() {
       <div
         data-testid="nodegraph-canvas-shell"
         data-zoom={view.zoom.toFixed(3)}
-        className={`relative flex-1 overflow-clip ${panning ? "cursor-grabbing" : spacePressed ? "cursor-grab" : "cursor-default"}`}
+        className={`relative flex-1 overflow-clip ${showBlocks ? "h-full [&>:not([data-blocks-keep])]:hidden" : ""} ${panning ? "cursor-grabbing" : spacePressed ? "cursor-grab" : "cursor-default"}`}
         style={{
           ...dotGridStyle,
         }}
@@ -4268,6 +4270,7 @@ export default function NodeGraphEditor() {
           data-testid="nodegraph-canvas"
           data-zoom={view.zoom.toFixed(3)}
           aria-hidden="true"
+          hidden={showBlocks}
           className="pointer-events-none absolute inset-y-0 left-0 z-0"
           style={{ right: selectedEntity && contextOpen ? 288 : 0 }}
         />
@@ -4276,13 +4279,14 @@ export default function NodeGraphEditor() {
             data-testid="nodegraph-toolbar"
             role="toolbar"
             aria-label="Organizacao do grafo"
+            hidden={showBlocks}
             className="absolute left-2 top-2 z-30 flex flex-nowrap items-center gap-1 overflow-x-auto whitespace-nowrap rounded-lg border border-[#313244] bg-[#181825]/95 p-1 text-xs shadow-lg [&>button]:min-h-8 [&>button]:shrink-0"
             style={{ maxWidth: `calc(100% - ${selectedEntity && contextOpen ? 304 : 16}px)` }}
             onMouseDown={(event) => event.stopPropagation()}
           >
             <GraphScopeChip entityId={selectedEntity.entity_id} hydrated={!referencePending} />
             <button type="button" aria-expanded={paletteOpen} onClick={() => { setPaletteOpen((open) => !open); if (window.innerWidth < 1100) setContextOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Catálogo de nós</button>
-            <button type="button" aria-expanded={contextOpen} data-testid="nodegraph-toggle-context" disabled={fixedRound} title={fixedRound ? "O round possui comportamento fixo." : undefined} onClick={() => { setContextOpen((open) => !open); if (window.innerWidth < 1100) setPaletteOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Comportamentos</button>
+            <button type="button" aria-expanded={contextOpen} data-testid={showBlocks ? undefined : "nodegraph-toggle-context"} disabled={fixedRound} title={fixedRound ? "O round possui comportamento fixo." : undefined} onClick={() => { setContextOpen((open) => !open); if (window.innerWidth < 1100) setPaletteOpen(false); }} className="rounded px-2 py-1 text-[#cdd6f4]">Comportamentos</button>
             <button type="button" data-testid="nodegraph-open-composer" aria-disabled={!!composerBlock}
               title={composerBlock ?? undefined} data-tool-hint={composerBlock ?? undefined}
               className="rounded px-2 py-1 text-[#cdd6f4] aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
@@ -4367,7 +4371,7 @@ export default function NodeGraphEditor() {
             </div>
           </div>
         )}
-        {!selectedEntity && (
+        {!showBlocks && !selectedEntity && (
           <div className="absolute inset-0 z-10 flex items-center justify-center overflow-y-auto bg-[#11111b]/90 p-4">
             <section data-testid="nodegraph-object-list" aria-labelledby="nodegraph-object-list-title" className="w-full max-w-md rounded-lg border border-[#313244] bg-[#181825] p-3 text-xs text-[#cdd6f4]">
               <h3 id="nodegraph-object-list-title" className="text-sm font-semibold">Comportamentos da cena</h3>
@@ -4399,6 +4403,7 @@ export default function NodeGraphEditor() {
 
         {selectedEntity && (
           <aside
+            data-blocks-keep=""
             data-testid="nodegraph-context-rail"
             hidden={fixedRound || !contextOpen}
             className={`absolute inset-y-0 right-0 z-20 ${!fixedRound && contextOpen ? "flex" : "hidden"} w-72 flex-col overflow-hidden border-l border-[#313244] bg-[#181825]/95 shadow-[-18px_0_40px_rgba(0,0,0,0.24)] backdrop-blur-sm`}
@@ -5107,6 +5112,7 @@ export default function NodeGraphEditor() {
               key={`group-${box.groupId}`}
               data-testid={`nodegraph-group-box-${box.groupId}`}
               data-collapsed={box.collapsed ? "true" : "false"}
+              hidden={showBlocks}
               className="absolute rounded-2xl border"
               style={{
                 left,
@@ -5152,6 +5158,7 @@ export default function NodeGraphEditor() {
         <svg
           ref={svgRef}
           data-testid="nodegraph-edges"
+          hidden={showBlocks}
           className="absolute inset-0 z-[1] h-full w-full pointer-events-none"
         >
           {(() => {
@@ -5259,7 +5266,7 @@ export default function NodeGraphEditor() {
           })()}
         </svg>
 
-        {pendingManualEdit && (
+        {!showBlocks && pendingManualEdit && (
           <div
             role="alertdialog"
             aria-labelledby="nodegraph-manual-convert-title"
@@ -5297,7 +5304,7 @@ export default function NodeGraphEditor() {
             </div>
           </div>
         )}
-        {pendingEdge && (
+        {!showBlocks && pendingEdge && (
           <div
             data-testid="nodegraph-connect-hint"
             className="pointer-events-none absolute left-1/2 top-12 z-30 -translate-x-1/2 rounded border border-[#f9e2af]/50 bg-[#11111b]/95 px-3 py-1 text-[11px] text-[#f9e2af]"
@@ -5310,7 +5317,7 @@ export default function NodeGraphEditor() {
 
         {/* Na divisão alinhada os cartões vivem ao lado dos blocos. O canvas
             oculto guarda só o estado da vista; montá-lo aqui duplicaria os nós. */}
-        {viewMode !== "both" && graph.nodes.map((node) =>
+        {!showBlocks && graph.nodes.map((node) =>
           hiddenNodeIds.has(node.id) ? null : (
             <NodeCard
               key={node.id}
@@ -5347,7 +5354,7 @@ export default function NodeGraphEditor() {
         )}
 
         {selectedEntity && visibleRoles.size > 0 && (
-          <aside aria-label="Legenda dos nós" data-testid="nodegraph-legend"
+          <aside aria-label="Legenda dos nós" data-testid="nodegraph-legend" hidden={showBlocks}
             className="absolute bottom-2 left-2 z-10 flex items-center gap-2 overflow-x-auto whitespace-nowrap rounded-lg border border-[var(--rds-border-default)] bg-[var(--rds-surface-panel)] px-2 py-1 text-[11px] text-[var(--rds-text-primary)] shadow-sm"
             style={{ maxWidth: `max(64px, calc(100% - ${(contextOpen ? 288 : 0) + (minimapOpen ? 200 : 0) + 16}px))` }}
             onMouseDown={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}>
@@ -5367,7 +5374,7 @@ export default function NodeGraphEditor() {
         {selectedEntity && graph.nodes.length > 0 && (
           <div
             data-testid="nodegraph-minimap"
-            hidden={!minimapOpen}
+            hidden={showBlocks || !minimapOpen}
             style={{ right: selectedEntity && contextOpen ? 300 : 12 }}
             className={`${minimapOpen ? "block" : "hidden"} absolute bottom-3 right-3 z-10 rounded-xl border border-[#313244] bg-[#181825]/95 p-2 shadow-lg backdrop-blur-sm`}
           >
@@ -5416,7 +5423,7 @@ export default function NodeGraphEditor() {
           </div>
         )}
 
-        {selectedEntity && guidedCommentary && graph.nodes.length > 0 && (
+        {!showBlocks && selectedEntity && guidedCommentary && graph.nodes.length > 0 && (
           <div
             data-testid="nodegraph-guided-commentary"
             className="pointer-events-none absolute bottom-3 left-3 z-10 max-w-[24rem] rounded-xl border border-[#313244] bg-[#181825]/95 px-4 py-3 text-[11px] shadow-lg backdrop-blur-sm"
@@ -5439,7 +5446,7 @@ export default function NodeGraphEditor() {
         )}
 
         {/* Empty state */}
-        {selectedEntity && graph.nodes.length === 0 && (
+        {!showBlocks && selectedEntity && graph.nodes.length === 0 && (
           <EmptyStateOverlay
             onAddEvent={() => addNode("event_update")}
             onApplyTemplate={applyQuickActionTemplate}
@@ -5452,20 +5459,20 @@ export default function NodeGraphEditor() {
             contextOpen={contextOpen}
           />
         )}
-        {!selectedEntity && graph.nodes.length === 0 && (
+        {!showBlocks && !selectedEntity && graph.nodes.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <p className="text-[#313244] text-xs select-none">
               Adicione nós pela paleta a esquerda
             </p>
           </div>
         )}
-        {selectedEntity && graph.nodes.length > 1 && graph.edges.length === 0 && (
+        {!showBlocks && selectedEntity && graph.nodes.length > 1 && graph.edges.length === 0 && (
           <div className="pointer-events-none absolute bottom-3 right-3 rounded border border-[#fab387]/40 bg-[#181825]/95 px-3 py-2 text-[10px] text-[#fab387] shadow-lg">
             Grafo sem conexoes: arraste de uma saida para uma entrada para ligar o fluxo.
           </div>
         )}
       </div>
-            {selectedEntity && !composerBlock && (
+            {selectedEntity && !composerBlock && !showBlocks && (
               <EventSequencePanel key={selectionKey} onOpen={sequence => fitRule(sequence.id)} panelRef={eventComposerRef} graph={graph} palettes={activeScene?.palettes ?? []} selected={selectedNode} selectedSteps={selectedSteps}
                 targets={(activeScene?.entities ?? []).filter((entity) => entity.components.sprite)
                   .map((entity) => ({ id: entity.entity_id, name: getEntityDisplayName(entity),

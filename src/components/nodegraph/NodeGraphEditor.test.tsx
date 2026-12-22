@@ -1,5 +1,5 @@
 import { logicSelectionKey, useCodeFocusStore } from "../../core/codeFocusStore";
-import { buildDirectionalMovement } from "../../core/nodegraph/nodeDefinitions";
+import { buildDirectionalMovement, makeGraphEdge, makeGraphNode } from "../../core/nodegraph/nodeDefinitions";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1087,6 +1087,152 @@ describe("NodeGraphEditor", () => {
       expect(container.querySelector("[data-logic-related='1']")).toBeTruthy();
       expect(container.querySelectorAll("[data-related-node]").length).toBeGreaterThan(0);
       expect(useCodeFocusStore.getState().logicView).toBe("both");
+    } finally {
+      await act(async () => { view("nodes"); });
+    }
+  });
+
+  it("gives Blocks and Nodes the same edits on the Saci graph and on a new project", async () => {
+    const view = useCodeFocusStore.getState().setLogicView;
+    const shown = (id: string) => {
+      const element = container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+      if (!element) return null;
+      for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+        if (node.hidden || node.classList.contains("hidden")) return null;
+      }
+      return element;
+    };
+    const node = (type: Parameters<typeof makeGraphNode>[0], id: string, x: number, y: number, params: Record<string, string | number> = {}) => {
+      const made = makeGraphNode(type, x, y, id);
+      made.params = { ...made.params, ...params };
+      return made;
+    };
+    const runR = node("event_update", "run_r", 0, 0);
+    const holdR = node("input_held", "hold_r", 160, 0, { pad: "JOY_1", button: "BUTTON_RIGHT" });
+    const moveR = node("sprite_move", "move_r", 320, 0, { target: "saci", dx: 2, dy: 0 });
+    const hop = node("event_update", "hop", 0, 240);
+    const press = node("input_pressed", "press", 160, 240, { pad: "JOY_1", button: "BUTTON_B" });
+    const ground = node("condition_on_ground", "ground", 320, 240, { target: "saci" });
+    const jump = node("set_velocity", "jump", 480, 240, { target: "saci", vx: 0, vy: -96 });
+    const link = (from: ReturnType<typeof makeGraphNode>, port: string, to: ReturnType<typeof makeGraphNode>, id: string) =>
+      makeGraphEdge(from, port, to, "exec", id);
+    const saci = {
+      nodes: [runR, holdR, moveR, hop, press, ground, jump],
+      edges: [
+        link(runR, "exec", holdR, "e1"), link(holdR, "exec", moveR, "e2"),
+        link(hop, "exec", press, "e5"), link(press, "exec", ground, "e6"), link(ground, "true", jump, "e7"),
+      ],
+    };
+    const start = node("event_start", "start", 40, 80);
+    const move = node("sprite_move", "move", 240, 80, { target: "player", dx: 1, dy: 0 });
+    const starter = { nodes: [start, move], edges: [makeGraphEdge(start, "exec", move, "exec", "edge_start_move")] };
+    const saciScene = buildSceneWithGraph(saci, [buildLogicSpriteEntity("saci", "Saci", saci)]);
+    try {
+      await act(async () => {
+        useEditorStore.setState({
+          activeScene: saciScene,
+          activeSceneSource: saciScene,
+          selectedEntityId: "saci",
+          activeTarget: "sms",
+        });
+        view("blocks");
+        await flush();
+      });
+      expect((shown("block-edit-move_r-dx") as HTMLInputElement | null)?.value).toBe("2");
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      const write = async (id: string, value: string) => {
+        const input = shown(id) as HTMLInputElement;
+        expect(input).toBeTruthy();
+        setValue.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        await flush();
+      };
+      await act(async () => {
+        shown("nodegraph-toggle-palette")!.click();
+        await flush();
+      });
+      expect(shown("nodegraph-add-sprite_move")).toBeTruthy();
+      expect(shown("nodegraph-toolbar")).toBeNull();
+      await act(async () => {
+        shown("nodegraph-toggle-context")!.click();
+        await flush();
+      });
+      expect(shown("behavior-add-platform_movement")).toBeTruthy();
+      expect(shown("nodegraph-toolbar")).toBeNull();
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[data-rule-id=hop]")!.click();
+        await flush();
+      });
+      expect((shown("block-edit-jump-vy") as HTMLInputElement | null)?.value).toBe("-96");
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[data-rule-id=run_r]")!.click();
+        await flush();
+      });
+      await act(async () => { await write("block-edit-move_r-dx", "5"); });
+      expect((shown("block-edit-move_r-dx") as HTMLInputElement).value).toBe("5");
+      await act(async () => { view("nodes"); await flush(); });
+      const nodeDx = () => container.querySelector<HTMLInputElement>("[data-testid='node-param-move_r-dx']");
+      expect(nodeDx()?.value).toBe("5");
+      expect(container.querySelector<HTMLInputElement>("[data-testid='node-param-jump-vy']")?.value).toBe("-96");
+      await act(async () => {
+        setValue.call(nodeDx()!, "6");
+        nodeDx()!.dispatchEvent(new Event("input", { bubbles: true }));
+        await flush();
+      });
+      await act(async () => { view("blocks"); await flush(); });
+      expect((shown("block-edit-move_r-dx") as HTMLInputElement | null)?.value).toBe("6");
+      await act(async () => {
+        shown("nodegraph-undo")!.click();
+        await flush();
+      });
+      expect((shown("block-edit-move_r-dx") as HTMLInputElement | null)?.value).toBe("2");
+
+      const blankScene = buildSceneWithGraph(EMPTY_GRAPH, [buildLogicSpriteEntity("player", "Player", EMPTY_GRAPH)]);
+      await act(async () => {
+        useEditorStore.setState({
+          activeScene: blankScene, activeSceneSource: blankScene, selectedEntityId: "player", activeTarget: "megadrive",
+        });
+        view("blocks");
+        await flush();
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[data-testid=block-create]")!.click();
+        await flush();
+      });
+      expect(container.querySelector("[data-rule-id]")).toBeTruthy();
+      await act(async () => { view("nodes"); await flush(); });
+      expect(container.querySelector("[data-testid^='node-card-']")).toBeTruthy();
+      expect(container.querySelector("[data-testid='nodegraph-add-sprite_move']")).toBeTruthy();
+
+      const starterScene = buildSceneWithGraph(starter, [buildLogicSpriteEntity("hero", "Hero", starter)]);
+      await act(async () => {
+        useEditorStore.setState({
+          activeScene: starterScene, activeSceneSource: starterScene, selectedEntityId: "hero", activeTarget: "megadrive",
+        });
+        view("blocks");
+        await flush();
+      });
+      expect(container.querySelector("[data-logic-related='1']")).toBeNull();
+      expect(container.querySelector("[data-rule-id=start]")?.textContent).toContain("Ao iniciar");
+      expect(container.querySelector("[data-rule-id=start]")?.textContent).not.toContain("A cada quadro");
+      expect((shown("block-edit-move-dx") as HTMLInputElement | null)?.value).toBe("1");
+      await act(async () => { await write("block-edit-move-dx", "4"); });
+      await act(async () => { view("nodes"); await flush(); });
+      expect(container.querySelector<HTMLInputElement>("[data-testid='node-param-move-dx']")?.value).toBe("4");
+      const smsScene = buildSceneWithGraph(starter, [buildLogicSpriteEntity("courier", "Courier", starter)]);
+      await act(async () => {
+        useEditorStore.setState({
+          activeScene: smsScene, activeSceneSource: smsScene, selectedEntityId: "courier", activeTarget: "sms",
+        });
+        view("blocks");
+        await flush();
+      });
+      expect(container.querySelector("[data-logic-related='1']")).toBeNull();
+      expect(shown("block-unsupported-start")?.textContent).toContain("event_start");
+      expect((shown("block-edit-move-dx") as HTMLInputElement | null)?.value).toBe("1");
+      await act(async () => { await write("block-edit-move-dx", "3"); });
+      await act(async () => { view("nodes"); await flush(); });
+      expect(container.querySelector<HTMLInputElement>("[data-testid='node-param-move-dx']")?.value).toBe("3");
     } finally {
       await act(async () => { view("nodes"); });
     }
