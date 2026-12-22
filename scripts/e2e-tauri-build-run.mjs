@@ -507,6 +507,7 @@ function parseArgs(argv) {
           "nodegraph-authoring",
           "blocks-sms",
           "code-draft-roundtrip",
+          "logic-face-code",
           "pose-cadence",
           "code-instance-scope",
           "rom-input",
@@ -21705,6 +21706,282 @@ async function runCodeInstanceScope(sessionId, projectDir, appPath) {
   }
 }
 
+async function runLogicFaceCode(sessionId, appPath, onProjectCreated) {
+  const scenario = "logic-face-code";
+  const reportPath = path.join(validationDir, `${scenario}-${artifactTimestamp()}-report.json`);
+  const report = {
+    scenario,
+    steps: [],
+    testedApplication: { path: appPath, sha256: createHash("sha256").update(await readFile(appPath)).digest("hex") },
+    codeView: {},
+    thumbs: {},
+  };
+  const click = (id) => clickButtonByTestIdNativeWhenReady(sessionId, id);
+  const js = (script, args = []) => executeScript(sessionId, script, args);
+  const state = () => readAutomationState(sessionId);
+  const codeLimit = "A edição de C por instância está disponível no Mega Drive com SGDK. Use Blocos ou Nós neste alvo.";
+  const readGraphFile = async (dir) => {
+    const scene = JSON.parse(await readFile(path.join(dir, "scenes/main.json"), "utf8"));
+    return JSON.parse(scene.entities.find((entity) => entity.entity_id === "saci").components.logic.graph);
+  };
+  const graphDelta = (actual, expected) => {
+    const diffs = [];
+    let position = 0;
+    const skip = new Set(["nodes", "edges"]);
+    for (const key of new Set([...Object.keys(actual), ...Object.keys(expected)])) {
+      if (!skip.has(key) && !isDeepStrictEqual(actual[key], expected[key])) diffs.push(key);
+    }
+    const expectedById = new Map(expected.nodes.map((node) => [node.id, node]));
+    for (const node of actual.nodes) {
+      const other = expectedById.get(node.id);
+      if (!other) { diffs.push("nó " + node.id); continue; }
+      for (const key of new Set([...Object.keys(node), ...Object.keys(other)])) {
+        if (isDeepStrictEqual(node[key], other[key])) continue;
+        if (key === "x" || key === "y") position = Math.max(position, Math.abs(Number(node[key]) - Number(other[key])));
+        else diffs.push(node.id + "." + key);
+      }
+    }
+    for (const node of expected.nodes) if (!actual.nodes.some((item) => item.id === node.id)) diffs.push("faltou " + node.id);
+    if (!isDeepStrictEqual(actual.edges, expected.edges)) diffs.push("edges");
+    return { diffs, position };
+  };
+  const saveScene = async () => {
+    await clickTopBarMenuAction(sessionId, "Salvar");
+    await waitFor(async () => await js(`return document.querySelector('[data-testid="scene-save-status"]')?.dataset.status;`) === "saved",
+      20000, "Salvar não concluiu.", 200);
+  };
+  const switchTarget = async (target) => {
+    await click("workspace-rail-scene");
+    await selectOptionByTestIdNative(sessionId, "studio-build-target", target, {
+      afterSelect: () => js(`return !!document.querySelector("[data-testid=port-save]");`),
+    });
+    await click("port-save");
+    await waitFor(async () => {
+      const current = await state();
+      return current?.activeTarget === target && !current.emulatorLoaded && !current.building;
+    }, 20000, "Troca de console incompleta em " + target, 200);
+  };
+  const openLogic = async (view) => {
+    await click("workspace-rail-logic");
+    await click(`logic-view-${view}`);
+  };
+  const readCodeSurface = async () => js(`
+    const view = document.querySelector('[data-testid="instance-code-view"]');
+    const paragraphs = [...document.querySelectorAll("p")].map((node) => node.textContent ?? "");
+    return {
+      view: Boolean(view),
+      limit: paragraphs.find((text) => text.includes("edição de C por instância")) ?? null,
+      note: paragraphs.find((text) => text.includes("trechos de código")) ?? null,
+      error: document.querySelector('[data-testid="instance-code-error"]')?.textContent ?? null,
+      regions: [...document.querySelectorAll('[data-testid^="code-region-"]')].map((node) => node.getAttribute("data-testid")),
+    };
+  `);
+  const waitCodeSurface = async () => waitFor(async () => {
+    const surface = await readCodeSurface();
+    if (surface.limit && !surface.view) return surface;
+    if (surface.view && (surface.regions.length > 0 || surface.note || surface.error)) return surface;
+    return false;
+  }, 20000, "A vista Código não estabilizou.", 200);
+  const selectBehaviorOption = async (testId, optionValue) => {
+    await js(`document.querySelector('[data-testid="' + arguments[0] + '"]')?.scrollIntoView({ block: "center" });`, [testId]);
+    await clickElement(sessionId, await findElement(sessionId, `[data-testid="${testId}"] option[value="${optionValue}"]`));
+    await waitFor(async () => await js(`return document.querySelector('[data-testid="' + arguments[0] + '"]')?.value ?? null;`, [testId]) === optionValue,
+      5000, `Seleção ${testId} não aplicou ${optionValue || "(vazio)"}.`, 100);
+  };
+  const readFacedThumbs = async (ids) => {
+    const pressed = await js(`return document.querySelector('[data-testid="logic-preview-pause"]')?.getAttribute("aria-pressed");`);
+    if (pressed !== "true") await click("logic-preview-pause");
+    const ruleIds = await js(`return [...document.querySelectorAll("[data-rule-id]")].map((node) => node.getAttribute("data-rule-id"));`);
+    const found = [];
+    for (const ruleId of ruleIds) {
+      await clickElement(sessionId, await findElement(sessionId, `[data-rule-id="${ruleId}"]`));
+      const batch = await js(`
+        const wanted = new Set(arguments[0]);
+        return [...document.querySelectorAll("[data-testid^='logic-thumb-']")].map((node) => ({
+          testId: node.getAttribute("data-testid"),
+          mode: node.getAttribute("data-mode"),
+          cadence: node.getAttribute("data-cadence"),
+          frame: node.getAttribute("data-frame"),
+          clip: node.getAttribute("data-clip"),
+          flip: node.getAttribute("data-flip"),
+          shiftX: node.getAttribute("data-shift-x"),
+          title: node.getAttribute("title"),
+        })).filter((thumb) => {
+          const raw = thumb.testId.slice("logic-thumb-".length);
+          const id = raw.startsWith("block-") ? raw.slice("block-".length) : raw;
+          return wanted.has(id);
+        });
+      `, [ids]);
+      for (const thumb of batch) {
+        if (!found.some((item) => item.testId === thumb.testId)) found.push(thumb);
+      }
+    }
+    return found;
+  };
+
+  try {
+    await setSessionWindowRect(sessionId, 1920, 1080);
+    await click("wizard-intent-template");
+    await click("wizard-target-sms");
+    await click("template-card-saci_do_vento");
+    const name = "LogicFace_" + Date.now();
+    await fillInputBySelector(sessionId, 'input[placeholder="Nome do projeto"]', name);
+    await click("wizard-create-project");
+    const dir = await waitFor(async () => {
+      const current = await state();
+      return current?.activeProjectName === name && current.activeTarget === "sms" && current.activeProjectDir;
+    }, 60000, "Projeto SMS não abriu.", 250);
+    onProjectCreated(dir);
+    await openLogic("blocks");
+    await selectOptionByTestIdNative(sessionId, "block-entity-switch", "saci");
+    await saveScene();
+    const authored = await readGraphFile(dir);
+    report.originalNodes = authored.nodes.length;
+    await openLogic("code");
+    report.codeView.sms = await waitCodeSurface();
+    if (report.codeView.sms.limit !== codeLimit || report.codeView.sms.view) {
+      fail("A vista Código no SMS não mostrou o limite do Mega Drive: " + JSON.stringify(report.codeView.sms));
+    }
+    addReportStep(report, "sms_code_limited", "passed");
+
+    await switchTarget("megadrive");
+    await openLogic("code");
+    report.codeView.megadrive = await waitCodeSurface();
+    if (!report.codeView.megadrive.view || report.codeView.megadrive.limit) {
+      fail("A vista Código no Mega Drive não abriu a projeção: " + JSON.stringify(report.codeView.megadrive));
+    }
+    addReportStep(report, "megadrive_code_open", "passed", { regions: report.codeView.megadrive.regions.length });
+    await saveScene();
+
+    const applyFaced = async () => {
+      await openLogic("nodes");
+      const contextHidden = await js(`return document.querySelector('[data-testid="nodegraph-context-rail"]')?.hidden === true;`);
+      if (contextHidden) await click("nodegraph-toggle-context");
+      await waitFor(async () => js(`return !!document.querySelector('[data-testid="behavior-add-platform_movement"]');`),
+        10000, "O formulário de movimento não apareceu.", 150);
+      await click("behavior-add-platform_movement");
+      const behaviorTarget = await js(`return document.querySelector('[data-testid="behavior-param-target"]')?.value ?? null;`);
+      if (behaviorTarget !== "saci") fail("O movimento não apontou para o Saci: " + behaviorTarget);
+      await selectBehaviorOption("behavior-param-left_button", "BUTTON_LEFT");
+      await selectBehaviorOption("behavior-param-jump_button", "");
+      const formState = () => js(`
+        return {
+          disabled: document.querySelector('[data-testid="behavior-apply"]')?.disabled === true,
+          errors: document.querySelector('[data-testid="behavior-errors"]')?.textContent ?? "",
+          conflicts: document.querySelector('[data-testid="behavior-conflicts"]')?.textContent ?? "",
+        };
+      `);
+      let form = await formState();
+      if (form.conflicts) {
+        report.behaviorConflicts = form.conflicts;
+        await clickElement(sessionId, await findElement(sessionId, '[data-testid="behavior-confirm-conflicts"]'));
+        form = await waitFor(async () => {
+          const next = await formState();
+          return next.disabled ? false : next;
+        }, 5000, "Confirmar o conflito não liberou Aplicar.", 100);
+      }
+      if (form.disabled) fail("O movimento com face_direction foi recusado: " + (form.errors || form.conflicts || "sem mensagem"));
+      await click("behavior-apply");
+      await saveScene();
+      const facedGraph = await readGraphFile(dir);
+      const faced = facedGraph.nodes.filter((node) => node.type === "sprite_move" && Number(node.params?.face_direction) === 1);
+      if (faced.length !== 2) fail("O comportamento não gravou os dois Mover com face_direction: " + faced.map((node) => node.id).join(","));
+      return faced;
+    };
+    // Opening Nós hydrates ports and default params in memory and skips the first
+    // autosave. Undo restores that hydrated object, so the baseline has to be the
+    // file written by one apply+undo. Existing author params must survive.
+    await applyFaced();
+    await openLogic("both");
+    await click("nodegraph-undo");
+    await saveScene();
+    let original = await readGraphFile(dir);
+    const strayFace = original.nodes.filter((node) => Number(node.params?.face_direction) === 1).map((node) => node.id);
+    const paramDrift = [];
+    for (const node of authored.nodes) {
+      const next = original.nodes.find((item) => item.id === node.id);
+      if (!next || next.type !== node.type) {
+        paramDrift.push(node.id);
+        continue;
+      }
+      for (const [key, value] of Object.entries(node.params ?? {})) {
+        if (!isDeepStrictEqual(next.params?.[key], value)) paramDrift.push(`${node.id}.${key}`);
+      }
+    }
+    if ((original.behaviors ?? []).length || strayFace.length || original.nodes.length !== authored.nodes.length
+      || !isDeepStrictEqual(original.edges, authored.edges) || paramDrift.length) {
+      fail("A hidratação seguida de um Desfazer alterou a lógica do Saci. " + JSON.stringify({
+        strayFace, paramDrift, nodes: [original.nodes.length, authored.nodes.length],
+      }));
+    }
+    addReportStep(report, "hydrated_baseline", "passed", { nodes: original.nodes.length });
+    let faced = await applyFaced();
+    report.faced = faced.map((node) => ({ id: node.id, dx: node.params.dx }));
+    addReportStep(report, "behavior_face_saved", "passed", { ids: report.faced });
+
+    const expectThumb = (platform, node, thumb) => {
+      const dx = Number(node.params.dx);
+      const shift = String(Math.sign(dx));
+      const flip = platform === "megadrive" && dx < 0 ? "1" : "0";
+      const mode = platform === "megadrive" ? "static" : "refused";
+      const title = platform === "sms" ? "SAT" : platform === "snes" ? "SNES" : "não troca o clipe";
+      if (!thumb || thumb.cadence !== "static" || thumb.frame !== "0" || thumb.clip !== ""
+        || thumb.shiftX !== shift || thumb.flip !== flip || thumb.mode !== mode || !String(thumb.title ?? "").includes(title)) {
+        fail("Miniatura divergente em " + platform + ": " + JSON.stringify({ thumb, dx, flip, mode }));
+      }
+    };
+    const checkThumbs = async (target, nodes) => {
+      if ((await state())?.activeTarget !== target) await switchTarget(target);
+      await openLogic("both");
+      const thumbs = await readFacedThumbs(nodes.map((node) => node.id));
+      report.thumbs[target] = thumbs;
+      for (const node of nodes) {
+        const copies = thumbs.filter((thumb) => thumb.testId === `logic-thumb-${node.id}` || thumb.testId === `logic-thumb-block-${node.id}`);
+        if (copies.length < 2) fail("Faltou miniatura do passo ou do nó em " + target + " para " + node.id);
+        for (const thumb of copies) expectThumb(target, node, thumb);
+      }
+    };
+    await checkThumbs("megadrive", faced);
+    await openLogic("both");
+    await click("nodegraph-undo");
+    await saveScene();
+    const restored = await readGraphFile(dir);
+    const undoDelta = graphDelta(restored, original);
+    report.undoDelta = undoDelta;
+    if (undoDelta.diffs.length) fail("Um Desfazer não devolveu o grafo do Saci. " + JSON.stringify(undoDelta));
+    addReportStep(report, "undo_restored", "passed", undoDelta);
+    faced = await applyFaced();
+    for (const target of ["sms", "snes"]) {
+      await checkThumbs(target, faced);
+      await openLogic("code");
+      report.codeView[target] = await waitCodeSurface();
+      if (report.codeView[target].limit !== codeLimit || report.codeView[target].view) {
+        fail("A vista Código em " + target + " não manteve o limite: " + JSON.stringify(report.codeView[target]));
+      }
+    }
+    addReportStep(report, "thumbs_three_targets", "passed");
+    await openLogic("nodes");
+    const instanceId = faced[0].id.split("__")[0];
+    await click(`behavior-remove-${instanceId}`);
+    await click("behavior-remove-confirm");
+    await saveScene();
+    const cleaned = await readGraphFile(dir);
+    const removeDelta = graphDelta(cleaned, original);
+    report.removeDelta = removeDelta;
+    if (removeDelta.diffs.length) fail("Remover o comportamento não devolveu o grafo do Saci. " + JSON.stringify(removeDelta));
+    addReportStep(report, "behavior_removed", "passed", removeDelta);
+    report.status = "passed";
+  } catch (error) {
+    report.status = "failed";
+    report.error = String(error);
+    await captureScreenshot(sessionId, `${scenario}-${artifactTimestamp()}-falha.png`).catch(() => null);
+    throw error;
+  } finally {
+    await ensureValidationDir();
+    await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+  }
+}
+
 async function runBlocksSms(sessionId, appPath, timeout, onProjectCreated) {
   const scenario = "blocks-sms";
   const prefix = scenario + "-" + artifactTimestamp();
@@ -32304,6 +32581,7 @@ async function main() {
     options.scenario !== "nodegraph-authoring" &&
     options.scenario !== "blocks-sms" &&
     options.scenario !== "code-draft-roundtrip" &&
+    options.scenario !== "logic-face-code" &&
     options.scenario !== "behaviors-independence" &&
     options.scenario !== "collect-goal" &&
     options.scenario !== "mugen-import" &&
@@ -34147,6 +34425,14 @@ async function main() {
 
     if (options.scenario === "code-draft-roundtrip") {
       await runCodeDraftRoundtrip(sessionId, options.app, uiBootstrapTimeoutMs, (projectDir) => {
+        temporaryProjectDir = projectDir;
+        currentE2eRunContext.project = projectDir;
+      });
+      return;
+    }
+
+    if (options.scenario === "logic-face-code") {
+      await runLogicFaceCode(sessionId, options.app, (projectDir) => {
         temporaryProjectDir = projectDir;
         currentE2eRunContext.project = projectDir;
       });
