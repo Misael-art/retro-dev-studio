@@ -4,7 +4,7 @@
 
 Pedido do operador: tornar completo o suporte a Nós, Blocos e Código, sincronizados, do simples ao avançado, com linguagem e visual que uma criança entenda, efeitos de alto nível em Super Nintendo, Mega Drive e Master System, e um motor que converta a criação para cada console aproveitando o que ele tem.
 
-- O que implementar: [LOG00–LOG14 no roadmap](../03_ROADMAP_MVP.md#logica-completa-log).
+- O que implementar: [LOG00–LOG19 no roadmap](../03_ROADMAP_MVP.md#logica-completa-log).
 - Como executar: [prompt para o agente de implementação](../handoffs/PROMPT_LOGICA_COMPLETA_NOS_BLOCOS_CODIGO_2026-12-24.md).
 
 ## 1. Resposta curta
@@ -18,6 +18,8 @@ A base está certa e deve ser mantida: um grafo no projeto é a fonte, Blocos e 
 5. **A tela parece um formulário.** Faltam o jogo ao lado da regra, figuras no lugar de termos técnicos e um caminho de aprendizado.
 
 A recomendação é começar por uma única regra completa, "apertar o botão faz o herói pular, com som e animação", idêntica nas três vistas e nos três consoles. Ela obriga a resolver a base de todos os outros lotes e dá algo para mostrar cedo.
+
+**Correção no mesmo dia.** A pergunta sobre um [jogo de luta completo](#prova-luta) mostrou que blocos melhores não bastam para um projeto grande. Faltavam fichas de personagem, motor de sprites grandes, direção de telas e escala de cartucho. LOG15–LOG19 foram acrescentados.
 
 ## 2. Como foi avaliado
 
@@ -160,6 +162,69 @@ O aceite não pode ser opinião da equipe. A proposta é observar pelo menos cin
 | Usar uma biblioteca pronta de blocos | Não usar. Ela traria modelo e histórico próprios, que concorreriam com o grafo do projeto |
 | Persona inicial em projeto novo | Guiado, com troca visível. Quem já escolheu Pro continua em Pro |
 | Seção do Master System em `docs/04` | O documento é imutável sem ordem expressa. Até lá, os limites ficam no perfil `sms_profile.rs` |
+
+<a id="prova-luta"></a>
+## 10. Prova real · Um jogo de luta completo
+
+O operador perguntou se *Master of Fighters*, jogo de luta privado feito em C no SMSForge, poderia ser criado inteiro em Blocos e Nós e depois portado pelo motor de conversão. **Com LOG00–LOG14, não.** A primeira versão deste plano ampliava o vocabulário geral e deixava de fora o que um jogo desse porte exige. LOG15–LOG19 corrigem isso.
+
+Leitura feita na v6 de 20/12/2026, sem executar a ROM nem recompilar. Os resultados de execução citados vêm dos registros do próprio jogo.
+
+| O que o jogo tem | Medida |
+| --- | --- |
+| Código escrito à mão | 14.359 linhas em 69 arquivos |
+| Parte sem chamada direta ao hardware, por busca de nomes | 4.732 linhas, cerca de um terço |
+| Cartucho | 4 MiB, dos quais 2 MiB são a abertura |
+| Hayato | 18 golpes e 116 desenhos com orientação, de 8 a 30 peças de sprite cada |
+| Técnicas de máquina | Assembly Z80, cache de poses por lutador, partes do corpo no fundo para caber em 8 sprites por linha, rolagem por faixa, som PSG e FM |
+| Cadência em combate | 46,19 a 52,93 FPS, contra o piso de 58 definido pelo projeto |
+| Pose no quadro do acerto | Atrasada em 8 dos 18 golpes e inconclusiva em 4 |
+| Compilação completa registrada | 836 segundos |
+
+### Por que só blocos não resolvem
+
+Um golpe leva comando, tempos, caixas, dano, altura, guarda, empurrão, queda, som e pose. Montado com nós genéricos, ficaria entre 15 e 25 nós, por estimativa. Seriam mais de 300 nós para um lutador, e isso não é amigável.
+
+O próprio jogo mostra a saída. As regras são únicas e cada lutador é uma **ficha de dados**, de modo que um personagem novo acrescenta uma ficha e não novas ramificações. O Studio deve oferecer essa ficha como tela, com cada golpe em uma linha do tempo sobre o desenho:
+
+```text
+CORTE CURTO   comando: (1) segurar        força 12   alcance 38 px
+ preparar ▒▒▒▒▒▒▒▒▒  acertar ██  recuperar ░░░░░░░░░░░░░░   25 tempos
+ se acertar: empurra 4, som lâmina     se defender: sem dano
+ [desenho com as caixas]   ▶ testar contra: parado · defendendo · pulando
+```
+
+Blocos e Nós ficam para o que é regra e exceção: "quando este golpe acertar, encher a barra", "quando a vida acabar, terminar a rodada". A ficha, os nós e o código editam os mesmos dados.
+
+### O que dá para prometer
+
+| Pergunta | Resposta |
+| --- | --- |
+| Hoje dá para fazer? | Não. O Master System aceita 10 dos 45 tipos de nó, e o adaptador atual de luta ajusta poucos parâmetros de uma receita em C |
+| Com o plano corrigido? | O alvo é sim, sem escrever C. Só vale depois da prova de LOG19 |
+| Sem erros? | Ninguém pode garantir. O alvo é nenhum erro silencioso: golpe sem pose, caixa fora do desenho, tela sem saída e estouro de recurso são barrados antes da ROM, com o local e a correção |
+| Igual em desempenho no Master System? | A versão à mão ainda não atinge a própria meta. O motor de personagens do LOG16 precisa ser medido contra ela |
+
+### O que o porte leva sozinho
+
+| Camada | Do Master System para Mega Drive e Super Nintendo |
+| --- | --- |
+| Fichas, tempos, caixas, dano, comandos, rodada, CPU, menus e falas | Automático. São dados e regras em 60 Hz nos três alvos. Os botões extras podem separar fraco e forte, por escolha do autor |
+| Telas de 256 × 192 | Adaptação com prévia. As duas outras telas têm mais linhas, e alguém decide o que aparece nelas |
+| Desenhos e cores | Conversão automática a partir da arte original, com cores próximas. As partes jogadas no fundo voltam a ser sprite. Partir da ROM não serve |
+| Paralaxe por faixas | A intenção passa. A técnica é refeita com os planos de cada console |
+| Efeitos e música PSG | Direto no Mega Drive, que tem um chip PSG do mesmo tipo. No Super Nintendo, novo arranjo com amostras |
+| Música FM do YM2413 | Novo arranjo nos dois consoles, com ajuste de ouvido |
+| Assembly, bancos e cache de poses | Não se porta. Cada console usa o motor do Studio |
+| Cartucho | O Super Nintendo do Studio gera hoje 256 KiB no caminho comum e 1 MiB no Vale. Precisa crescer |
+
+O porte automático entrega **o mesmo jogo com aparência de Master System**. Um jogo que pareça feito para o Mega Drive ou o Super Nintendo pede arte com mais cores, desenhos maiores, mais camadas e trilha própria. O Studio pode guardar essas versões lado a lado, com as mesmas regras, e trocar só o que o autor refizer.
+
+### A prova que decide
+
+Antes de investir em todos os lotes, montar um único golpe pela ficha e rodar nos três consoles. O Corte curto já tem valores registrados na bancada do jogo: a 24 px, contato no tempo 9, 12 de dano e adversária livre no tempo 29. Defendido, não tira vida, e ela fica livre no 18 contra 25 do atacante. A 38 px acerta, a 39 px erra, dos dois lados. Se a tela não for simples ou os números não baterem, o plano muda antes de crescer.
+
+O jogo usa personagens e temas de terceiros. Serve como referência privada, fora do repositório e dos exemplos distribuídos.
 
 ## Anexo · Tipos autorais por vista e console
 

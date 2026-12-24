@@ -4,7 +4,7 @@
 
 Você é o agente de implementação do RetroDev Studio. Faça de Nós, Blocos e Código uma só linguagem de criação de jogos, simples para uma criança e completa para um profissional, que aproveite de verdade o Mega Drive, o Super Nintendo e o Master System. Entregue comportamento funcionando no desktop real e na ROM, com testes e registro.
 
-Leia primeiro o [diagnóstico](../studio_grafico/DIAGNOSTICO_LOGICA_NOS_BLOCOS_CODIGO_2026-12-24.md) e a [tabela LOG00–LOG14](../03_ROADMAP_MVP.md#logica-completa-log). A tabela manda em entregas e aceites, e este arquivo diz como executar. Ele sucede o [prompt de 21/12](PROMPT_LOGICA_IDE_NOS_BLOCOS_2026-12-21.md), cujas provas e pendências continuam válidas.
+Leia primeiro o [diagnóstico](../studio_grafico/DIAGNOSTICO_LOGICA_NOS_BLOCOS_CODIGO_2026-12-24.md) e a [tabela LOG00–LOG19](../03_ROADMAP_MVP.md#logica-completa-log). A tabela manda em entregas e aceites, e este arquivo diz como executar. Ele sucede o [prompt de 21/12](PROMPT_LOGICA_IDE_NOS_BLOCOS_2026-12-21.md), cujas provas e pendências continuam válidas.
 
 **Escopo do envio.** Se o operador indicar lotes, execute só esses. Sem indicação, siga a ordem abaixo, sem parar entre lotes para confirmações de rotina. Pare e pergunte apenas nos casos de "Decisões do operador".
 
@@ -84,6 +84,17 @@ Próximo comando exato / bloqueio
 
 **Prova do marco A.** Criar a regra a partir do projeto vazio em cada uma das três vistas, conferir as outras duas, desfazer, salvar, reabrir, compilar e observar pulo, animação e som na ROM. Repetir nos três consoles, no Tauri real, em 1280×800.
 
+### Prova do golpe · Primeira etapa de LOG19
+
+Faça logo depois do marco A e antes do restante. Ela testa se a abordagem aguenta um jogo grande. Leia a [seção 10 do diagnóstico](../studio_grafico/DIAGNOSTICO_LOGICA_NOS_BLOCOS_CODIGO_2026-12-24.md#prova-luta).
+
+- Monte uma fatia mínima de LOG15: a ficha de um golpe, com linha do tempo, caixas sobre o desenho, comando, dano, guarda, reação e som. Evolua a bancada de frame data, `AnimationDef`, `pose_runtime.rs` e `authored_strike`. Não crie outro editor de animação nem dependa de personagem MUGEN.
+- As regras ficam em um motor de luta genérico, que lê fichas. Nenhum teste de nome, modelo ou personagem dentro da regra. O motor é o mesmo na prévia e nos três emissores, e a comparação entre eles vira teste.
+- Use dois atores originais do Studio com estes valores: ativo nos tempos 9 e 10, livre no 25, dano 12. A 24 px, contato no 9 e defensor livre no 29. Defendido, sem dano e defensor livre no 18. A 38 px acerta e a 39 px erra, nos dois lados.
+- Prove em Master System, Mega Drive e Super Nintendo, com desenho e contato no mesmo quadro. Registre custo e quantos passos a pessoa deu na tela.
+
+**Decisão.** Números iguais nos três e tela simples: siga. Caso contrário, pare, descreva a causa com evidência e proponha a mudança ao operador antes de LOG03 em diante.
+
 ### Marco B · Um jogo inteiro sem código
 
 - **LOG03.** Todos os parâmetros editáveis. Valores ligáveis onde o alvo aceita, incluindo Mover, câmera e rolagem. Reveja `previewInput` no contrato somente quando o emissor passar a traduzir.
@@ -101,6 +112,18 @@ Próximo comando exato / bloqueio
 - **LOG11.** Extraia `wind_runtime.rs`, `ipes.rs` e os arquivos `ipes_*.c` para operações e comportamentos comuns, sem depender de `template_id` nem de nome de arquivo. Compare quadro a quadro com a versão atual. Só retire o caminho antigo quando a nova versão for igual ou a diferença for aceita pelo operador. Depois siga o catálogo de efeitos do diagnóstico, um efeito por vez, com prévia, custo e recusa por alvo.
 
 **Prova do marco C.** Um projeto novo, sem ligação com os modelos, usa vento, paralaxe, degradê e impacto. Saci e Vale refeitos passam nas jornadas existentes.
+
+### Marco E · Luta de referência
+
+A referência é um jogo privado do operador, em `SMSForge/SMS_projects/master_of_fighters`, fora deste repositório. Leia sem alterar. Não copie arte, som, ROM, nomes ou capturas para o Git, para exemplos ou para testes versionados. Siga N05–N14 do [plano de autoria por Nós](../studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md), que já detalha as jornadas.
+
+- **LOG15.** Ficha completa: normais em pé, abaixado e no ar, toque e segurar, gestos, barra, agarrão, contra-ataque, golpe de vários acertos, queda e combo. Um lutador novo não pode exigir regra nova.
+- **LOG16.** Motor de poses por console. No Master System, estude o cache de quatro espaços por lutador, o pré-carregamento e o uso do fundo quando passam de 8 sprites por linha. Escreva um motor genérico, medido contra a referência.
+- **LOG17.** Mapa de telas, seleção, prólogo, falas, recompensa e sequências com pular e voltar.
+- **LOG18.** Planejar bancos e recompilar só o que mudou. Mudar um dano não pode reconverter arte.
+- **LOG19.** Uma rodada, depois o jogo completo no Master System, depois o porte. O porte parte das fichas e da arte original, nunca da ROM. Gere a lista do que passou sozinho, do que foi adaptado e do que pede arte ou som novos.
+
+**Prova do marco E.** A mesma gravação de comandos produz os mesmos estados da referência em cada quadro lógico. Separe regra, imagem, som e cadência no resultado. A referência não cumpre o próprio piso de 58 FPS. Registre a diferença e não reduza regra ou arte para fechar a conta.
 
 ### Marco D · Vitrine por console
 
@@ -130,6 +153,7 @@ Pergunte antes de:
 - acrescentar a seção do Master System em `docs/04_HARDWARE_SPECS.md`;
 - aceitar diferença visual ou sonora entre um efeito antigo e a versão por peças;
 - mudar fase, promover maturidade, publicar release ou fazer merge em `main`;
+- seguir adiante se a prova do golpe falhar;
 - afastar-se das metas propostas de desempenho ou do ensaio com crianças.
 
 Enquanto espera, siga nos lotes que não dependem da resposta.
