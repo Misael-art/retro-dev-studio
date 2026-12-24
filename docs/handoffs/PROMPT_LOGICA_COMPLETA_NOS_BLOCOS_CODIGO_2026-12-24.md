@@ -4,7 +4,7 @@
 
 Você é o agente de implementação do RetroDev Studio. Faça de Nós, Blocos e Código uma só linguagem de criação de jogos, simples para uma criança e completa para um profissional, que aproveite de verdade o Mega Drive, o Super Nintendo e o Master System. Entregue comportamento funcionando no desktop real e na ROM, com testes e registro.
 
-Leia primeiro o [diagnóstico](../studio_grafico/DIAGNOSTICO_LOGICA_NOS_BLOCOS_CODIGO_2026-12-24.md) e a [tabela LOG00–LOG19](../03_ROADMAP_MVP.md#logica-completa-log). A tabela manda em entregas e aceites, e este arquivo diz como executar. Ele sucede o [prompt de 21/12](PROMPT_LOGICA_IDE_NOS_BLOCOS_2026-12-21.md), cujas provas e pendências continuam válidas.
+Leia primeiro o [diagnóstico](../studio_grafico/DIAGNOSTICO_LOGICA_NOS_BLOCOS_CODIGO_2026-12-24.md), a [tabela LOG00–LOG24](../03_ROADMAP_MVP.md#logica-completa-log) e o [catálogo de peças prontas](../studio_grafico/CATALOGO_PECAS_PRONTAS_2026-12-24.md). A tabela manda em entregas e aceites, e este arquivo diz como executar. Ele sucede o [prompt de 21/12](PROMPT_LOGICA_IDE_NOS_BLOCOS_2026-12-21.md), cujas provas e pendências continuam válidas.
 
 **Escopo do envio.** Se o operador indicar lotes, execute só esses. Sem indicação, siga a ordem abaixo, sem parar entre lotes para confirmações de rotina. Pare e pergunte apenas nos casos de "Decisões do operador".
 
@@ -84,9 +84,22 @@ Próximo comando exato / bloqueio
 
 **Prova do marco A.** Criar a regra a partir do projeto vazio em cada uma das três vistas, conferir as outras duas, desfazer, salvar, reabrir, compilar e observar pulo, animação e som na ROM. Repetir nos três consoles, no Tauri real, em 1280×800.
 
+### Prova das peças · Primeira etapa de LOG22
+
+Faça logo depois do marco A. Ela testa se peças prontas se combinam e se a tela é simples. Leia o [catálogo](../studio_grafico/CATALOGO_PECAS_PRONTAS_2026-12-24.md) inteiro antes.
+
+- **Desenho primeiro.** Monte a proposta visual da área Peças em 1280×800 e 949×593: encontrar, experimentar, soltar, ajustar e entender. Mostre ao operador e espere a aprovação antes de mudar a interface.
+- **Formato.** Evolua `BehaviorDefinition` em `behaviorLibrary.ts`, com versão e migração. A peça continua gerando nós comuns, com procedência e edição manual preservada, como hoje. Não crie outro catálogo, store ou runtime. Os botões passam a vir do perfil do console, porque a lista atual só conhece os do Mega Drive.
+- **Dono do movimento e do estado.** Gere um por personagem, a partir do grafo. As peças pedem mudanças e ele decide pela ordem. Migre "Movimento e salto" para esse dono, com teste de projeto antigo, antes de criar a primeira peça nova.
+- **Corrida gradual.** Aceleração, velocidade máxima, freio, virada e controle no ar, com valores em subpixel. Confira a trajetória na RAM.
+- **Rajada com comando.** Meia-lua e botão, espelhada conforme o lado do herói, com comando simples opcional. Limite de rajadas na tela, reciclagem, pose e trava dos pés. O Master System ainda recusa `input_command` e `spawn_entity`: implemente os dois no emissor, com prova própria.
+- **Juntas.** O mesmo herói acelera, freia, faz a rajada parado e correndo, é atingido durante ela e volta a correr. Use a mesma entrada gravada nos três consoles e atores originais do Studio.
+
+**Decisão.** Estados iguais nos três, custo dentro do quadro e inserção sem abrir os nós: siga. Caso contrário, pare, descreva a causa com evidência e proponha a mudança ao operador antes da terceira peça.
+
 ### Prova do golpe · Primeira etapa de LOG19
 
-Faça logo depois do marco A e antes do restante. Ela testa se a abordagem aguenta um jogo grande. Leia a [seção 10 do diagnóstico](../studio_grafico/DIAGNOSTICO_LOGICA_NOS_BLOCOS_CODIGO_2026-12-24.md#prova-luta).
+Faça logo depois da prova das peças e antes do restante. Reaproveite dela comandos, estados, contato e cópias. Ela testa se a abordagem aguenta um jogo grande. Leia a [seção 10 do diagnóstico](../studio_grafico/DIAGNOSTICO_LOGICA_NOS_BLOCOS_CODIGO_2026-12-24.md#prova-luta).
 
 - Monte uma fatia mínima de LOG15: a ficha de um golpe, com linha do tempo, caixas sobre o desenho, comando, dano, guarda, reação e som. Evolua a bancada de frame data, `AnimationDef`, `pose_runtime.rs` e `authored_strike`. Não crie outro editor de animação nem dependa de personagem MUGEN.
 - As regras ficam em um motor de luta genérico, que lê fichas. Nenhum teste de nome, modelo ou personagem dentro da regra. O motor é o mesmo na prévia e nos três emissores, e a comparação entre eles vira teste.
@@ -112,6 +125,20 @@ Faça logo depois do marco A e antes do restante. Ela testa se a abordagem aguen
 - **LOG11.** Extraia `wind_runtime.rs`, `ipes.rs` e os arquivos `ipes_*.c` para operações e comportamentos comuns, sem depender de `template_id` nem de nome de arquivo. Compare quadro a quadro com a versão atual. Só retire o caminho antigo quando a nova versão for igual ou a diferença for aceita pelo operador. Depois siga o catálogo de efeitos do diagnóstico, um efeito por vez, com prévia, custo e recusa por alvo.
 
 **Prova do marco C.** Um projeto novo, sem ligação com os modelos, usa vento, paralaxe, degradê e impacto. Saci e Vale refeitos passam nas jornadas existentes.
+
+### Peças prontas · LOG20 a LOG24
+
+O catálogo manda na lista, no resultado por console e na onda. Ele é uma análise técnica: confira cada linha no SDK e no core antes de implementar, e corrija a tabela quando a prova mostrar outra coisa.
+
+- **LOG20.** Complete a área: busca por intenção, apelido e referência, prévia com boneco original, cenário de teste que não altera o projeto, alvos que acendem ao arrastar, "Usar em…" para teclado, toque e controle, e Minhas peças. Migre as ações rápidas e os padrões SGDK e retire as galerias antigas quando nada depender delas.
+- **LOG21.** Complete estados, sensores, interrupções e botões compartilhados. O teste de pares cresce com cada peça nova.
+- **LOG22.** Onda 1, dentro do marco B. O jogo sem código desse marco deve ser montado com peças.
+- **LOG23.** Onda 2 com o marco C. Ondas 3 e 4 depois do marco E. Na onda 4, faça antes um estudo curto de memória, custo e controle, e apresente ao operador.
+- **LOG24.** Conjuntos, "Como funciona" e uma missão por peça. No conjunto Lutador, a Rajada é um golpe da ficha de LOG15, sem segunda versão da mecânica.
+
+**Uma peça só está pronta com:** ficha completa, ajustes com nomes comuns, aviso de poses e sons ausentes, entrada gravada, resultado e custo medidos por console, pares testados, versão sem piscar quando houver cintilação, abertura em Nós e Blocos, Desfazer único e reabertura do projeto. Sem isso, ela não aparece como disponível naquele console.
+
+**Direitos.** Use nomes próprios para as peças. O jogo de referência aparece só como texto de aprendizado. Não copie personagem, desenho, som, música, logotipo, fase ou tabela de valores extraída de ROM.
 
 ### Marco E · Luta de referência
 
@@ -153,7 +180,9 @@ Pergunte antes de:
 - acrescentar a seção do Master System em `docs/04_HARDWARE_SPECS.md`;
 - aceitar diferença visual ou sonora entre um efeito antigo e a versão por peças;
 - mudar fase, promover maturidade, publicar release ou fazer merge em `main`;
-- seguir adiante se a prova do golpe falhar;
+- mudar a interface para a área Peças, com o desenho em mãos;
+- mostrar nomes de jogos conhecidos como referência dentro do app publicado;
+- seguir adiante se a prova das peças ou a prova do golpe falhar;
 - afastar-se das metas propostas de desempenho ou do ensaio com crianças.
 
 Enquanto espera, siga nos lotes que não dependem da resposta.

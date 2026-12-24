@@ -4,7 +4,7 @@
 
 Pedido do operador: tornar completo o suporte a Nós, Blocos e Código, sincronizados, do simples ao avançado, com linguagem e visual que uma criança entenda, efeitos de alto nível em Super Nintendo, Mega Drive e Master System, e um motor que converta a criação para cada console aproveitando o que ele tem.
 
-- O que implementar: [LOG00–LOG19 no roadmap](../03_ROADMAP_MVP.md#logica-completa-log).
+- O que implementar: [LOG00–LOG24 no roadmap](../03_ROADMAP_MVP.md#logica-completa-log).
 - Como executar: [prompt para o agente de implementação](../handoffs/PROMPT_LOGICA_COMPLETA_NOS_BLOCOS_CODIGO_2026-12-24.md).
 
 ## 1. Resposta curta
@@ -20,6 +20,8 @@ A base está certa e deve ser mantida: um grafo no projeto é a fonte, Blocos e 
 A recomendação é começar por uma única regra completa, "apertar o botão faz o herói pular, com som e animação", idêntica nas três vistas e nos três consoles. Ela obriga a resolver a base de todos os outros lotes e dá algo para mostrar cedo.
 
 **Correção no mesmo dia.** A pergunta sobre um [jogo de luta completo](#prova-luta) mostrou que blocos melhores não bastam para um projeto grande. Faltavam fichas de personagem, motor de sprites grandes, direção de telas e escala de cartucho. LOG15–LOG19 foram acrescentados.
+
+**Peças prontas.** O operador propôs uma área com mecânicas e efeitos conhecidos para arrastar e adaptar. O [catálogo](CATALOGO_PECAS_PRONTAS_2026-12-24.md) avalia 77 ideias por console, e LOG20–LOG24 registram a entrega.
 
 ## 2. Como foi avaliado
 
@@ -160,6 +162,7 @@ O aceite não pode ser opinião da equipe. A proposta é observar pelo menos cin
 | Começar esta frente agora ou depois do fechamento do MVP | Começar por LOG00 e LOG01, que corrigem defeitos e cabem no hardening. Decidir o restante com esse resultado |
 | Monaco e clangd como dependências novas | Aprovar no início do LOG06, com versão fixada e auditoria de licença. Blocos e Nós não dependem disso |
 | Usar uma biblioteca pronta de blocos | Não usar. Ela traria modelo e histórico próprios, que concorreriam com o grafo do projeto |
+| Mostrar nomes de jogos conhecidos nas peças prontas | Usar só como texto de aprendizado, com nomes próprios nas peças e sem arte, som ou logotipo. Confirmar antes de publicar o app |
 | Persona inicial em projeto novo | Guiado, com troca visível. Quem já escolheu Pro continua em Pro |
 | Seção do Master System em `docs/04` | O documento é imutável sem ordem expressa. Até lá, os limites ficam no perfil `sms_profile.rs` |
 
