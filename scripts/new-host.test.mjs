@@ -4,11 +4,26 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { acquireDevelopmentLease, checkSpace, createPlan, inside, notifyDesktopFailure, parseArgs, performStages, recordLockfiles, sessionEnvironment, stagesFor } from "./new-host.mjs";
+import { acquireDevelopmentLease, canonicalPath, checkSpace, createPlan, inside, notifyDesktopFailure, parseArgs, performStages, recordLockfiles, sessionEnvironment, stagesFor } from "./new-host.mjs";
 import { repoRoot, sourceBuildJobs } from "./host-manager.mjs";
 
 const temp = [];
-const directory = () => { const value = mkdtempSync(path.join(os.tmpdir(), "rds-new-host-")); temp.push(value); return value; };
+let managedTemp;
+function directory(temporary = os.tmpdir()) {
+  let parent = canonicalPath(temporary);
+  // These fixtures become work roots, which the launcher requires to be non-hidden.
+  if (parent.split(path.sep).some(part => part.startsWith("."))) {
+    if (!managedTemp) {
+      const { tmp } = createPlan();
+      mkdirSync(tmp, { recursive: true });
+      managedTemp = tmp;
+    }
+    parent = managedTemp;
+  }
+  const value = mkdtempSync(path.join(parent, "rds-new-host-"));
+  temp.push(value);
+  return value;
+}
 afterEach(() => { while (temp.length) rmSync(temp.pop(), { recursive: true, force: true }); });
 const posix = process.platform === "win32" ? it.skip : it;
 const makePlan = (env = {}) => createPlan({ env: { RDS_WORK_ROOT: path.join(directory(), "work"), RDS_HOST_CACHE: path.join(directory(), "cache"), ...env } });
@@ -39,6 +54,15 @@ describe("new host: storage and pinned environment", () => {
   it("rejects a hidden Ghidra temp path and a bare home directory", () => {
     expect(() => makePlan({ RDS_WORK_ROOT: path.join(directory(), ".hidden", "work") })).toThrow("non_hidden");
     expect(() => makePlan({ RDS_WORK_ROOT: os.homedir() })).toThrow("non_hidden");
+  });
+  it("creates a valid work-root fixture when the job inherits a hidden temporary path", () => {
+    const inheritedTemp = path.join(directory(), ".run", "general");
+    mkdirSync(inheritedTemp, { recursive: true });
+    const fixture = directory(inheritedTemp);
+    const plan = makePlan({ RDS_WORK_ROOT: path.join(fixture, "work") });
+    expect(inside(createPlan().tmp, fixture)).toBe(true);
+    expect(existsSync(plan.work)).toBe(false);
+    expect(readdirSync(inheritedTemp)).toEqual([]);
   });
   it("distinguishes a sibling with a common prefix from a child", () => {
     expect(inside("/repo", "/repository")).toBe(false);
@@ -132,6 +156,44 @@ describe("new host: fail-closed orchestration", () => {
       const work=directory(),lock=path.join(work,"development-operation.lock");writeFileSync(lock,raw);
       expect(()=>acquireDevelopmentLease({work},path.join(directory(),"receipt.json"),{bootId:current})).toThrow();
       expect(readFileSync(lock,"utf8")).toBe(raw);
+    }
+  });
+  it("archives an abandoned managed scope on the same boot and publishes the new owner", () => {
+    const work = directory(), session = directory(), lock = path.join(work, "development-operation.lock");
+    const bootId = "11111111-1111-4111-8111-111111111111";
+    const base = "/user.slice/user-1000.slice/user@1000.service/app.slice";
+    const prior = {path:`${base}/rds-dev-desktop-121-1234.scope`,pid_namespace:"pid:[456]",cgroup_namespace:"cgroup:[789]"};
+    const scope = {...prior,path:`${base}/rds-dev-desktop-122-5678.scope`};
+    const old = JSON.stringify({schema:"rds-development-lease/v1",pid:123,receipt:"old-receipt.json",boot_id:bootId,managed_scope:prior});
+    writeFileSync(lock, old);
+    const lease = acquireDevelopmentLease({work},path.join(session,"receipt.json"),{
+      bootId,scope, ownerGone: pid => pid === 123, scopeEmpty: previous => previous === prior.path,
+    });
+    expect(lease.recovered[0]).toMatchObject({reason:"empty_managed_scope",sha256:createHash("sha256").update(old).digest("hex")});
+    expect(readFileSync(lease.recovered[0].preserved,"utf8")).toBe(old);
+    expect(JSON.parse(readFileSync(lock,"utf8"))).toMatchObject({pid:process.pid,managed_scope:scope});
+    lease.release();
+    expect(existsSync(lock)).toBe(false);
+  });
+  it("preserves an active coordinator, an orphaned child, and incomplete scope evidence", () => {
+    const bootId = "11111111-1111-4111-8111-111111111111";
+    const base = "/user.slice/user-1000.slice/user@1000.service/app.slice";
+    const prior = {path:`${base}/rds-dev-desktop-121-1234.scope`,pid_namespace:"pid:[456]",cgroup_namespace:"cgroup:[789]"};
+    const scope = {...prior,path:`${base}/rds-dev-desktop-122-5678.scope`};
+    for (const [managed_scope, local, ownerGone, scopeEmpty] of [
+      [prior,scope,false,true], [prior,scope,true,false], [prior,prior,true,true],
+      [prior,{...scope,pid_namespace:"pid:[890]"},true,true],
+      [prior,{...scope,cgroup_namespace:"cgroup:[890]"},true,true],
+      [prior,null,true,true],
+      [{...prior,path:`${base}/../rds-dev-desktop-121-1234.scope`},scope,true,true],
+    ]) {
+      const work = directory(), lock = path.join(work,"development-operation.lock");
+      const old = JSON.stringify({schema:"rds-development-lease/v1",pid:123,receipt:"old-receipt.json",boot_id:bootId,managed_scope});
+      writeFileSync(lock,old);
+      expect(() => acquireDevelopmentLease({work},path.join(directory(),"receipt.json"),{
+        bootId, scope:local, ownerGone:() => ownerGone, scopeEmpty:() => scopeEmpty,
+      })).toThrow("development_session_busy");
+      expect(readFileSync(lock,"utf8")).toBe(old);
     }
   });
   it("serializes lease recovery and never releases another owner's file", () => {

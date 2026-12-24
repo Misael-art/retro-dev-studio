@@ -77,6 +77,21 @@ describe("Console actionable diagnostics", () => {
     vi.restoreAllMocks();
   });
 
+  it("keeps repeated causes separate by revision and exposes every record", () => {
+    const store = useEditorStore.getState();
+    store.logDiagnostic(buildDiagnostic);
+    store.logDiagnostic(buildDiagnostic);
+    useEditorStore.setState({sceneRevision:store.sceneRevision+1});
+    store.logDiagnostic(buildDiagnostic);
+    root = renderConsole(container);
+    expect(container.querySelectorAll("[data-testid^=console-entry-]")).toHaveLength(2);
+    expect(container.textContent).toContain("×2");
+    const all = Array.from(container.querySelectorAll("button")).find(b=>b.textContent==="Todos os registros");
+    act(()=>all!.click());
+    expect(container.querySelectorAll("[data-testid^=console-entry-]")).toHaveLength(3);
+    useEditorStore.setState({sceneRevision:store.sceneRevision});
+  });
+
   it("closes the drawer without discarding the diagnostic history", () => {
     useEditorStore.getState().logDiagnostic(buildDiagnostic);
     root = renderConsole(container);

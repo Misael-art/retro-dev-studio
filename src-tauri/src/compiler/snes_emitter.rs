@@ -1,3 +1,4 @@
+use super::wind_runtime;
 use crate::compiler::ast_generator::{
     collect_bgm_tracks, collect_collision_checks, collect_logic_sound_names,
     collect_parallax_layers, collect_physics_applications, collect_raster_lines,
@@ -8,8 +9,10 @@ use crate::compiler::ast_generator::{
     TilemapAsset,
 };
 use crate::compiler::build_provenance::{begin_marker, end_marker};
+use crate::compiler::sgdk_emitter::script_uses_overlap;
 use crate::core::input_commands::parse_command_notation;
-use std::collections::BTreeMap;
+use crate::core::project_mgr::WIND_HERO;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug)]
 pub struct EmitOutput {
@@ -30,6 +33,25 @@ struct SpriteSizeConfig {
     sprite_size: &'static str,
 }
 
+/// Uma celula de OBJ. Num quadrado nativo ha uma so, com deslocamento zero,
+/// para o C gerado continuar igual ao caminho antigo.
+#[derive(Debug, Clone, Copy)]
+struct OamCell {
+    dx: i32,
+    dy: i32,
+    index_offset: u16,
+    tile_delta: u16,
+}
+
+#[derive(Clone, Copy)]
+struct OamLayout<'a> {
+    var_name: &'a str,
+    base_index: u16,
+    cells: &'a [OamCell],
+    priority: u8,
+    palette: u8,
+}
+
 #[derive(Debug, Clone)]
 struct SpawnedSprite {
     var_name: String,
@@ -40,6 +62,19 @@ struct SpawnedSprite {
     priority: u8,
     tile_base: u16,
     palette_slot: u8,
+    cells: Vec<OamCell>,
+}
+
+impl SpawnedSprite {
+    fn oam_layout(&self) -> OamLayout<'_> {
+        OamLayout {
+            var_name: &self.var_name,
+            base_index: self.sprite_index,
+            cells: &self.cells,
+            priority: self.priority,
+            palette: self.palette_slot,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -54,6 +89,7 @@ struct AnimationState {
     frame_tiles: Vec<u16>,
     frame_time: u32,
     looping: bool,
+    cells: Vec<OamCell>,
 }
 
 #[derive(Debug, Clone)]
@@ -66,9 +102,11 @@ struct TilemapDraw {
 
 #[derive(Debug, Default)]
 struct SnesContext {
+    wind: bool,
     spawns: Vec<SpawnedSprite>,
     animations: Vec<AnimationState>,
     tilemaps: Vec<TilemapDraw>,
+    physics_targets: BTreeSet<String>,
 }
 
 #[allow(dead_code)] // Used in tests; production code uses emit_snes_with_collision
@@ -108,13 +146,6 @@ fn build_main_c_with_collision(
     let input_commands = collect_input_commands(ast);
     let mut unsupported_semantics =
         crate::compiler::ast_generator::collect_unsupported_semantics(ast);
-    // Sem fisica com estado de apoio no SNES: nunca traduzir para "falso" silencioso.
-    for var_name in crate::compiler::sgdk_emitter::collect_grounded_vars(ast) {
-        unsupported_semantics.push(crate::compiler::ast_generator::UnsupportedSemantic {
-            node_id: format!("condition_on_ground({var_name})"),
-            reason: "estado de apoio no chao nao existe no SNES".to_string(),
-        });
-    }
     // Runtime MUGEN so existe no emissor Mega Drive: bloquear, nunca aproximar.
     for var_name in crate::compiler::mugen_runtime::anim_done_vars(ast) {
         unsupported_semantics.push(crate::compiler::ast_generator::UnsupportedSemantic {
@@ -123,16 +154,30 @@ fn build_main_c_with_collision(
         });
     }
     let hardware_event_scripts = collect_hardware_event_scripts(ast);
-    let default_size_config = SpriteSizeConfig {
-        oam_size: "OBJ_SIZE16_L32",
-        sprite_size: "OBJ_SMALL",
+    let linear_oam = scene_linear_oam(ast);
+    // Cena mista ou retangular: um OBSEL so. 8 px e o tamanho pequeno, e cada
+    // quadro vira celulas de 8 para o gfx2snes (`-s 8`) e o oamSet concordarem.
+    let default_size_config = if linear_oam {
+        SpriteSizeConfig {
+            oam_size: "OBJ_SIZE8_L16",
+            sprite_size: "OBJ_SMALL",
+        }
+    } else {
+        SpriteSizeConfig {
+            oam_size: "OBJ_SIZE16_L32",
+            sprite_size: "OBJ_SMALL",
+        }
     };
     let asset_size_configs: std::collections::HashMap<String, SpriteSizeConfig> = ast
         .sprite_assets
         .iter()
         .map(|asset| {
-            let config = sprite_size_config(asset.frame_width, asset.frame_height)
-                .unwrap_or(default_size_config);
+            let config = if linear_oam {
+                default_size_config
+            } else {
+                sprite_size_config(asset.frame_width, asset.frame_height)
+                    .unwrap_or(default_size_config)
+            };
             (asset.resource_name.clone(), config)
         })
         .collect();
@@ -147,8 +192,8 @@ fn build_main_c_with_collision(
     for asset in &tilemap_assets {
         out.push_str(&format!("#include \"{}.inc\"\n", asset.resource_name));
     }
-    for asset in &ast.sprite_assets {
-        out.push_str(&format!("#include \"{}.inc\"\n", asset.resource_name));
+    for name in ast.sprite_assets.iter().flat_map(wind_runtime::snes_pages) {
+        out.push_str(&format!("#include \"{name}.inc\"\n"));
     }
     out.push('\n');
     render_sound_id_macros(&mut out, ast);
@@ -183,6 +228,7 @@ fn build_main_c_with_collision(
             "static s16 {}_y = {};\n",
             spawn.var_name, spawn.initial_y
         ));
+        out.push_str(&format!("static u8 {}_visible = 1;\n", spawn.var_name));
     }
     if !context.spawns.is_empty() {
         out.push('\n');
@@ -198,6 +244,17 @@ fn build_main_c_with_collision(
     for physics in &physics_applications {
         out.push_str(&format!("static s32 {}_vel_x = 0;\n", physics.var_name));
         out.push_str(&format!("static s32 {}_vel_y = 0;\n", physics.var_name));
+        // 1 quando o corpo pousou neste quadro. Sem piso fica em 0.
+        out.push_str(&format!("static u8 {}_on_ground = 0;\n", physics.var_name));
+    }
+    for var_name in crate::compiler::sgdk_emitter::collect_grounded_vars(ast) {
+        if physics_applications
+            .iter()
+            .any(|physics| physics.var_name == var_name)
+        {
+            continue;
+        }
+        out.push_str(&format!("static u8 {}_on_ground = 0;\n", var_name));
     }
     if !physics_applications.is_empty() {
         out.push('\n');
@@ -259,10 +316,82 @@ fn build_main_c_with_collision(
             out.push_str("\n};\n\n");
         }
     }
+    if let Some(ground) = physics_applications
+        .iter()
+        .find_map(|physics| physics.ground.as_ref())
+    {
+        // A sonda lê o mapa acima. O array precisa existir antes da funcao.
+        out.push_str(&format!(
+            "static u8 rds_solid_at(s16 x, s16 y)\n{{\n    if (x < 0 || y < 0) return 0;\n    u16 tx = (u16)x / {tw};\n    u16 ty = (u16)y / {th};\n    if (tx >= {mw} || ty >= {mh}) return 0;\n    return rds_collision_map[ty * {mw} + tx] != 0;\n}}\n\n",
+            tw = ground.tile_width,
+            th = ground.tile_height,
+            mw = ground.map_width,
+            mh = ground.map_height,
+        ));
+    }
 
+    let wind = context.wind;
+    let streamed = ast.sprite_assets.iter().find(|a| a.asset_path == WIND_HERO);
+    let mut upload = String::new();
+    if wind {
+        out.push_str(wind_runtime::CODE);
+    }
+    if let Some(asset) = streamed {
+        let var = format!("spr_{}", asset.resource_name);
+        let address = 0x6000 + 16 * tile_base_lookup[&asset.resource_name];
+        let mut order = vec![0];
+        if let Some(clip) = &asset.default_animation {
+            order.clone_from(&clip.frames);
+        }
+        let frames = order
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        out.push_str(&format!("static const u8 wind_order[] = {{{frames}}};\nstatic u8 wind_loaded = 255, wind_next;\nstatic u16 wind_offset;\nstatic void wind_upload(void) {{\n"));
+        let cursor = if wind {
+            "wind_pose".to_owned()
+        } else if order.len() > 1 {
+            format!("{var}_anim_cursor")
+        } else {
+            "0".into()
+        };
+        for (page, name) in wind_runtime::snes_pages(asset).enumerate() {
+            out.push_str(&format!("    if ((wind_next >> 4) == {page}) dmaCopyVram((u8 *)&{name}_til + wind_offset, 0x{address:04X}, 768);\n"));
+        }
+        out.push_str("}\n");
+        upload = format!("        wind_next = wind_order[{cursor}];\n        wind_offset = (wind_next & 15) * 768;\n");
+    }
     out.push_str("int main(void)\n{\n");
     out.push_str("    consoleInit();\n");
     out.push_str("    oamInit();\n");
+    if wind {
+        // The 816-tcc port reserves the track variables in WRAM (.bss).
+        // Never interpret power-on bytes as an active knockback or a landing.
+        out.push_str(
+            "    wind_mode = WIND_REST; wind_age = 0; wind_clock = 0; wind_sky = 0;
+    wind_left = 0; wind_lock = 0; wind_air = 0; wind_land = 0; wind_hop = 0;
+    wind_speed = 0; wind_stun = 0; wind_escape = 0; wind_origin = spr_peneira_x;
+",
+        );
+    }
+
+    // PVSnesLib uploads the debug text map at word 0x6800 by default.
+    // OBJ starts at 0x6000, so tile 128 would be overwritten by that DMA.
+    // Keep the last 0x400 words for the text map when the atlas reaches it.
+    let obj_tiles = ast
+        .sprite_assets
+        .iter()
+        .map(|a| u32::from(tile_count(a)))
+        .sum::<u32>();
+    if (129..=448).contains(&obj_tiles)
+        && ast
+            .nodes
+            .iter()
+            .any(|n| matches!(n, AstNode::DrawText { .. }))
+    {
+        out.push_str("    consoleSetTextMapPtr(0x7C00);\n");
+    }
 
     for tilemap in &context.tilemaps {
         let Some(asset) = tilemap_assets
@@ -307,8 +436,13 @@ fn build_main_c_with_collision(
             .get(&asset.resource_name)
             .copied()
             .unwrap_or(default_size_config);
+        let size = if asset.asset_path == WIND_HERO {
+            "768".into()
+        } else {
+            format!("(&{0}_tilend - &{0}_til)", asset.resource_name)
+        };
         out.push_str(&format!(
-            "    oamInitGfxSet(&{name}_til, (&{name}_tilend - &{name}_til), &{name}_pal, (&{name}_palend - &{name}_pal), {palette}, 0x{address:04X}, {oam_size});\n",
+            "    oamInitGfxSet(&{name}_til, {size}, &{name}_pal, (&{name}_palend - &{name}_pal), {palette}, 0x{address:04X}, {oam_size});\n",
             name = asset.resource_name,
             palette = asset.palette_slot,
             address = vram_address,
@@ -320,23 +454,28 @@ fn build_main_c_with_collision(
     for spawn in &context.spawns {
         let x_var = format!("{}_x", spawn.var_name);
         let y_var = format!("{}_y", spawn.var_name);
-        out.push_str(&format!(
-            "    oamSet({index}, {x}, {y}, {priority}, 0, 0, {tile}, {palette});\n",
-            index = spawn.sprite_index,
-            x = x_var,
-            y = y_var,
-            priority = spawn.priority,
-            tile = initial_tile_for_spawn(&context, &spawn.var_name).unwrap_or(spawn.tile_base),
-            palette = spawn.palette_slot
-        ));
+        let tile = initial_tile_for_spawn(&context, &spawn.var_name)
+            .unwrap_or(spawn.tile_base)
+            .to_string();
+        render_entity_oam(&mut out, "    ", spawn.oam_layout(), &x_var, &y_var, &tile);
         let spawn_size_config = asset_size_configs
             .get(&spawn.resource_name)
             .copied()
             .unwrap_or(default_size_config);
-        out.push_str(&format!(
-            "    oamSetEx({}, {}, OBJ_SHOW);\n",
-            spawn.sprite_index, spawn_size_config.sprite_size
-        ));
+        if spawn.cells.is_empty() {
+            out.push_str(&format!(
+                "    oamSetEx({}, {}, OBJ_SHOW);\n",
+                spawn.sprite_index, spawn_size_config.sprite_size
+            ));
+        } else {
+            for cell in &spawn.cells {
+                out.push_str(&format!(
+                    "    oamSetEx({}, {}, OBJ_SHOW);\n",
+                    spawn.sprite_index.saturating_add(cell.index_offset),
+                    spawn_size_config.sprite_size
+                ));
+            }
+        }
     }
 
     for (event, _) in &hardware_event_scripts {
@@ -344,7 +483,9 @@ fn build_main_c_with_collision(
     }
     for node in &ast.nodes {
         match node {
-            AstNode::ConfigureCamera(_) => {}
+            AstNode::ConfigureCamera(_)
+            | AstNode::BindRetroFxPlane { .. }
+            | AstNode::SetupWaveBand { .. } => {}
             AstNode::SpriteSystemInit
             | AstNode::LoadTilemap { .. }
             | AstNode::LoadSpritesheet { .. }
@@ -388,11 +529,11 @@ fn build_main_c_with_collision(
                 ));
             }
             AstNode::ReadInputDevice { device, state_var } => {
-                out.push_str(&format!(
-                    "        u16 {} = padsCurrent({});\n",
-                    state_var,
-                    snes_joypad_port(device)
-                ));
+                if let Some(port) = snes_joypad_port(device) {
+                    out.push_str(&format!("        u16 {state_var} = padsCurrent({port});\n"));
+                } else {
+                    out.push_str("#error \"SNES: dispositivo sem porta de controle mapeada\"\n");
+                }
             }
             AstNode::MapInputAction {
                 result_name,
@@ -432,8 +573,8 @@ fn build_main_c_with_collision(
                 max_velocity_y,
                 friction,
                 bounce,
-                floor_y: _,
-                ground: _,
+                floor_y,
+                ground,
             } => render_apply_physics(
                 &mut out,
                 &context,
@@ -445,8 +586,8 @@ fn build_main_c_with_collision(
                     max_velocity_y: *max_velocity_y,
                     friction: *friction,
                     bounce: *bounce,
-                    floor_y: None,
-                    ground: None,
+                    floor_y: *floor_y,
+                    ground: ground.clone(),
                 },
             ),
             AstNode::ObjectPath { entity_id, .. } => {
@@ -492,14 +633,47 @@ fn build_main_c_with_collision(
                 out.push_str("    while (1)\n    {\n");
             }
             AstNode::SpriteUpdate => {
+                if wind {
+                    out.push_str(wind_runtime::SNAPSHOT);
+                }
                 if !input_commands.is_empty() {
                     out.push_str("        rds_input_push_frame(padsCurrent(0));\n");
                 }
                 render_logic_scripts(&mut out, &ast.logic_scripts, &context, 8);
                 render_retrofx_frame(&mut out, &parallax_layers, &raster_lines, 8);
                 for animation in &context.animations {
-                    render_animation_update(&mut out, animation);
+                    if !wind || wind_runtime::pose(&animation.var_name).is_none() {
+                        render_animation_update(&mut out, animation);
+                    }
                 }
+                if wind {
+                    out.push_str(&wind_runtime::tick("padsCurrent(0) & (KEY_DOWN | KEY_A)"));
+                    for spawn in &context.spawns {
+                        let var = spawn.var_name.as_str();
+                        if let Some(pose) = wind_runtime::pose(var) {
+                            out.push_str(&format!("        {var}_anim_cursor = {pose};\n"));
+                        } else if !wind_runtime::DRIFT.contains(&var) {
+                            continue;
+                        }
+                        if visual_camera.is_some() {
+                            continue; // The camera already places every cell below.
+                        }
+                        if var == "spr_saci" && (0..=224).contains(&spawn.initial_x) {
+                            render_wind_position(&mut out, spawn);
+                            continue;
+                        }
+                        let tile = current_tile_expression(&context, var);
+                        render_entity_oam(
+                            &mut out,
+                            "        ",
+                            spawn.oam_layout(),
+                            &format!("{var}_x"),
+                            &format!("{var}_y"),
+                            &tile,
+                        );
+                    }
+                }
+                out.push_str(&upload);
                 if visual_camera.is_some() {
                     out.push_str("        rds_visual_camera_tick();\n");
                     if context.tilemaps.is_empty() {
@@ -515,30 +689,48 @@ fn build_main_c_with_collision(
                     }
                     for spawn in &context.spawns {
                         let var = &spawn.var_name;
-                        out.push_str(&format!("        oamSet({index}, {var}_x - rds_camera_x, {var}_y - rds_camera_y, {priority}, 0, 0, {tile}, {palette});\n",
-                            index=spawn.sprite_index,priority=spawn.priority,tile=current_tile_expression(&context,var),palette=spawn.palette_slot));
+                        let tile = current_tile_expression(&context, var);
+                        render_entity_oam(
+                            &mut out,
+                            "        ",
+                            spawn.oam_layout(),
+                            &format!("{var}_x - rds_camera_x"),
+                            &format!("{var}_y - rds_camera_y"),
+                            &tile,
+                        );
                     }
                     // The SDK transfers the prepared OAM shadow during this wait.
                     // Keep arithmetic outside VBlank; write only PPU scroll registers
                     // afterward. SNES BG scanlines start at 1, unlike sprite origins.
                     out.push_str("        WaitForVBlank();\n");
+                    if streamed.is_some() {
+                        out.push_str("        if (wind_loaded != wind_next) { wind_upload(); wind_loaded = wind_next; }\n");
+                    }
                     if context.tilemaps.is_empty() {
                         out.push_str("        bgSetScroll(0, rds_camera_scroll_x[0], rds_camera_scroll_y[0]);\n");
                     }
                     for tilemap in &context.tilemaps {
                         out.push_str(&format!("        bgSetScroll({bg}, rds_camera_scroll_x[{bg}], rds_camera_scroll_y[{bg}]);\n", bg=tilemap.bg_number));
                     }
-                } else {
-                    out.push_str("        oamUpdate();\n");
                 }
             }
             AstNode::VSync => {
+                // PVSnesLib's VBlank ISR uploads the OAM shadow once. A second
+                // DMA during active scanout mixes poses and drops cells.
                 if visual_camera.is_none() {
                     out.push_str("        WaitForVBlank();\n");
+                    if streamed.is_some() {
+                        out.push_str("        if (wind_loaded != wind_next) { wind_upload(); wind_loaded = wind_next; }\n");
+                    }
                 }
             }
             AstNode::GameLoopEnd => {
                 out.push_str("    }\n");
+            }
+            AstNode::AuthoredPosePlayback { .. }
+            | AstNode::PoseAttachment(_)
+            | AstNode::SurfaceMaterials { .. } => {
+                // The generator produces authored pose metadata only for SGDK.
             }
         }
     }
@@ -551,14 +743,21 @@ fn build_context(
     ast: &AstOutput,
     tile_base_lookup: &std::collections::HashMap<String, u16>,
 ) -> SnesContext {
-    let mut context = SnesContext::default();
+    let mut context = SnesContext {
+        wind: wind_runtime::enabled(ast),
+        ..Default::default()
+    };
     let mut spawn_lookup: std::collections::HashMap<String, usize> =
         std::collections::HashMap::new();
     let mut next_sprite_index = 0u16;
+    let linear_oam = scene_linear_oam(ast);
     let mut next_bg_number = 0u8;
 
     for node in &ast.nodes {
         match node {
+            AstNode::ApplyPhysics { var_name, .. } => {
+                context.physics_targets.insert(var_name.clone());
+            }
             AstNode::DrawTilemap {
                 resource_name,
                 x,
@@ -582,12 +781,18 @@ fn build_context(
                 y,
                 priority_high,
             } => {
-                let palette_slot = ast
+                let asset = ast
                     .sprite_assets
                     .iter()
-                    .find(|asset| asset.resource_name == *resource_name)
-                    .map(|asset| asset.palette_slot)
-                    .unwrap_or_default();
+                    .find(|asset| asset.resource_name == *resource_name);
+                let palette_slot = asset.map(|asset| asset.palette_slot).unwrap_or_default();
+                let (frame_width, frame_height) = asset
+                    .map(|asset| (asset.frame_width, asset.frame_height))
+                    .unwrap_or((0, 0));
+                let cells = oam_cells(frame_width, frame_height, linear_oam);
+                // PVSnesLib takes an OAM byte offset: sprite number * 4.
+                // Cada celula de um retangulo ocupa uma entrada.
+                let cell_span = (cells.len() as u16).saturating_mul(4);
                 let spawn = SpawnedSprite {
                     var_name: var_name.clone(),
                     resource_name: resource_name.clone(),
@@ -600,11 +805,11 @@ fn build_context(
                         .copied()
                         .unwrap_or_default(),
                     palette_slot,
+                    cells,
                 };
                 spawn_lookup.insert(var_name.clone(), context.spawns.len());
                 context.spawns.push(spawn);
-                // PVSnesLib takes an OAM byte offset: sprite number * 4.
-                next_sprite_index = next_sprite_index.saturating_add(4);
+                next_sprite_index = next_sprite_index.saturating_add(cell_span);
             }
             AstNode::SetAnimation {
                 var_name,
@@ -628,6 +833,9 @@ fn build_context(
                 let frame_tiles = normalized_animation_frames(frames)
                     .into_iter()
                     .map(|frame| {
+                        if asset.asset_path == WIND_HERO {
+                            return spawn.tile_base;
+                        }
                         spawn
                             .tile_base
                             .saturating_add(frame.saturating_mul(tiles_per_frame(asset)))
@@ -645,6 +853,7 @@ fn build_context(
                     frame_tiles,
                     frame_time: *frame_time,
                     looping: *looping,
+                    cells: spawn.cells.clone(),
                 });
             }
             _ => {}
@@ -677,15 +886,22 @@ fn render_animation_update(out: &mut String, animation: &AnimationState) {
         "                {}_cursor++;\n",
         animation.state_name
     ));
-    out.push_str(&format!(
-        "                oamSet({index}, {x}, {y}, {priority}, 0, 0, {name}_tiles[{name}_cursor], {palette});\n",
-        index = animation.sprite_index,
-        x = animation.x_var,
-        y = animation.y_var,
-        priority = animation.priority,
-        name = animation.state_name,
-        palette = animation.palette_slot
-    ));
+    let tile_expr = format!("{name}_tiles[{name}_cursor]", name = animation.state_name);
+    let oam = OamLayout {
+        var_name: &animation.var_name,
+        base_index: animation.sprite_index,
+        cells: &animation.cells,
+        priority: animation.priority,
+        palette: animation.palette_slot,
+    };
+    render_entity_oam(
+        out,
+        "                ",
+        oam,
+        &animation.x_var,
+        &animation.y_var,
+        &tile_expr,
+    );
     out.push_str("            }");
     if animation.looping {
         out.push_str(" else {\n");
@@ -693,15 +909,14 @@ fn render_animation_update(out: &mut String, animation: &AnimationState) {
             "                {}_cursor = 0;\n",
             animation.state_name
         ));
-        out.push_str(&format!(
-            "                oamSet({index}, {x}, {y}, {priority}, 0, 0, {name}_tiles[{name}_cursor], {palette});\n",
-            index = animation.sprite_index,
-            x = animation.x_var,
-            y = animation.y_var,
-            priority = animation.priority,
-            name = animation.state_name,
-            palette = animation.palette_slot
-        ));
+        render_entity_oam(
+            out,
+            "                ",
+            oam,
+            &animation.x_var,
+            &animation.y_var,
+            &tile_expr,
+        );
         out.push_str("            }\n");
     } else {
         out.push('\n');
@@ -769,6 +984,8 @@ fn render_apply_physics(out: &mut String, context: &SnesContext, physics: &Physi
     let x_var = format!("{}_x", physics.var_name);
     let y_var = format!("{}_y", physics.var_name);
 
+    out.push_str(&format!("        {}_on_ground = 0;\n", physics.var_name));
+
     if physics.gravity {
         out.push_str(&format!(
             "        {var_name}_vel_y += {gravity_strength};\n",
@@ -821,6 +1038,32 @@ fn render_apply_physics(out: &mut String, context: &SnesContext, physics: &Physi
         var_name = physics.var_name
     ));
 
+    if let Some(ground) = physics.ground.as_ref() {
+        let name = &physics.var_name;
+        let half_width = ground.body_width / 2;
+        let body_height = ground.body_height;
+        let tile_height = ground.tile_height;
+        let bottom =
+            i64::from(ground.map_height.saturating_mul(tile_height)) - i64::from(body_height);
+        out.push_str(&format!(
+            "        if ({name}_vel_y >= 0) {{ s16 rds_foot = {y_var} + {body_height} - 1; if (rds_solid_at({x_var} + {half_width}, rds_foot)) {{ {y_var} = (rds_foot / {tile_height}) * {tile_height} - {body_height}; {name}_vel_y = 0; {name}_on_ground = 1; }} }}\n"
+        ));
+        out.push_str(&format!(
+            "        if ({y_var} > {bottom}) {{ {y_var} = {bottom}; {name}_vel_y = 0; {name}_on_ground = 1; }}\n"
+        ));
+        out.push_str(&format!(
+            "        if ({name}_vel_y >= 0 && ({y_var} >= {bottom} || rds_solid_at({x_var} + {half_width}, {y_var} + {body_height}))) {name}_on_ground = 1;\n"
+        ));
+    } else if let Some(floor_y) = physics.floor_y {
+        let name = &physics.var_name;
+        out.push_str(&format!(
+            "        if ({y_var} > {floor_y}) {{ {y_var} = {floor_y}; {name}_vel_y = 0; {name}_on_ground = 1; }}\n"
+        ));
+        out.push_str(&format!(
+            "        if ({name}_vel_y >= 0 && {y_var} >= {floor_y}) {name}_on_ground = 1;\n"
+        ));
+    }
+
     if physics.bounce > 0 {
         out.push_str(&format!(
             "        if ({x_var} < 0) {{ {x_var} = 0; {var_name}_vel_x = -(({var_name}_vel_x * {bounce}) / 100); }}\n",
@@ -836,15 +1079,13 @@ fn render_apply_physics(out: &mut String, context: &SnesContext, physics: &Physi
         ));
     }
 
-    out.push_str(&format!(
-        "        oamSet({index}, {x_var}, {y_var}, {priority}, 0, 0, {tile}, {palette});\n",
-        index = spawn.sprite_index,
-        x_var = x_var,
-        y_var = y_var,
-        priority = spawn.priority,
-        tile = current_tile_expression(context, &physics.var_name),
-        palette = spawn.palette_slot
-    ));
+    // The wind track applies contact and recoil after physics and input.
+    // Publish only its final coordinates, once per frame.
+    if context.wind && physics.var_name == "spr_saci" {
+        return;
+    }
+    let tile = current_tile_expression(context, &physics.var_name);
+    render_entity_oam(out, "        ", spawn.oam_layout(), &x_var, &y_var, &tile);
 }
 
 fn render_logic_scripts(
@@ -1129,21 +1370,27 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], context: &SnesContext, in
         match op {
             LogicOp::SourceMapped {
                 graph_sha256,
+                instance_id,
                 node_id,
                 semantic_stage,
                 op,
             } => {
                 out.push_str(&format!(
                     "{indent}{}\n",
-                    begin_marker(graph_sha256, node_id, semantic_stage),
+                    begin_marker(graph_sha256, instance_id, node_id, semantic_stage),
                     indent = indent_str
                 ));
                 render_logic_ops(out, std::slice::from_ref(op.as_ref()), context, indent);
                 out.push_str(&format!(
                     "{indent}{}\n",
-                    end_marker(graph_sha256, node_id),
+                    end_marker(graph_sha256, instance_id, node_id),
                     indent = indent_str
                 ));
+            }
+            LogicOp::RawC { .. } => {
+                out.push_str(
+                    "#error \"No de codigo (code_block) so e suportado no alvo Mega Drive/SGDK. Remova-o ou troque por nodes nativos.\"\n",
+                );
             }
             LogicOp::MoveSprite {
                 target_var, dx, dy, ..
@@ -1168,15 +1415,18 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], context: &SnesContext, in
                     target = target_var,
                     dy = dy
                 ));
-                out.push_str(&format!(
-                    "{indent}oamSet({index}, {target}_x, {target}_y, {priority}, 0, 0, {tile}, {palette});\n",
-                    indent = indent_str,
-                    index = spawn.sprite_index,
-                    target = target_var,
-                    priority = spawn.priority,
-                    tile = current_tile_expression(context, target_var),
-                    palette = spawn.palette_slot
-                ));
+                if context.wind && target_var == "spr_saci" {
+                    continue;
+                }
+                let tile = current_tile_expression(context, target_var);
+                render_entity_oam(
+                    out,
+                    &indent_str,
+                    spawn.oam_layout(),
+                    &format!("{target_var}_x"),
+                    &format!("{target_var}_y"),
+                    &tile,
+                );
             }
             LogicOp::SetSpritePosition { target_var, x, y } => {
                 let x_expr = render_math_expr(x);
@@ -1198,15 +1448,15 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], context: &SnesContext, in
                     .iter()
                     .find(|spawn| spawn.var_name == *target_var)
                 {
-                    out.push_str(&format!(
-                        "{indent}oamSet({index}, {target}_x, {target}_y, {priority}, 0, 0, {tile}, {palette});\n",
-                        indent = indent_str,
-                        index = spawn.sprite_index,
-                        target = target_var,
-                        priority = spawn.priority,
-                        tile = current_tile_expression(context, target_var),
-                        palette = spawn.palette_slot
-                    ));
+                    let tile = current_tile_expression(context, target_var);
+                    render_entity_oam(
+                        out,
+                        &indent_str,
+                        spawn.oam_layout(),
+                        &format!("{target_var}_x"),
+                        &format!("{target_var}_y"),
+                        &tile,
+                    );
                 }
             }
             LogicOp::MugenSetVelocityX { .. } | LogicOp::MugenProgramStep { .. } => {
@@ -1221,7 +1471,7 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], context: &SnesContext, in
                     indent = indent_str
                 ));
             }
-            LogicOp::PaletteSwapOnHit { .. } => {
+            LogicOp::PalettePulse { .. } => {
                 out.push_str(&format!(
                     "{indent}#error \"RetroDev: troca de paleta por evento so tem adaptador Mega Drive nesta versao\"\n",
                     indent = indent_str
@@ -1231,20 +1481,20 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], context: &SnesContext, in
                 target_name,
                 vx,
                 vy,
-                ..
+                runtime_var,
             } => {
-                out.push_str(&format!(
-                    "{indent}logic_var_{target}_vx = {vx};\n",
-                    indent = indent_str,
-                    target = target_name,
-                    vx = render_math_expr(vx)
-                ));
-                out.push_str(&format!(
-                    "{indent}logic_var_{target}_vy = {vy};\n",
-                    indent = indent_str,
-                    target = target_name,
-                    vy = render_math_expr(vy)
-                ));
+                let vx = render_math_expr(vx);
+                let vy = render_math_expr(vy);
+                out.push_str(&format!("{indent_str}logic_var_{target_name}_vx = {vx};\n"));
+                out.push_str(&format!("{indent_str}logic_var_{target_name}_vy = {vy};\n"));
+                if let Some(runtime_var) = runtime_var
+                    .as_ref()
+                    .filter(|name| context.physics_targets.contains(*name))
+                {
+                    out.push_str(&format!(
+                        "{indent_str}{runtime_var}_vel_x = logic_var_{target_name}_vx;\n{indent_str}{runtime_var}_vel_y = logic_var_{target_name}_vy;\n"
+                    ));
+                }
             }
             LogicOp::SetAnimationState {
                 target_var,
@@ -1293,13 +1543,28 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], context: &SnesContext, in
                 ));
             }
             LogicOp::ShowSprite { target_var, x, y } => {
+                let Some(spawn) = context
+                    .spawns
+                    .iter()
+                    .find(|sprite| sprite.var_name == *target_var)
+                else {
+                    continue;
+                };
                 out.push_str(&format!(
-                    "{indent}{target}_x = {x}; {target}_y = {y};\n",
+                    "{indent}{target}_x = {x}; {target}_y = {y}; {target}_visible = 1;\n",
                     indent = indent_str,
                     target = target_var,
                     x = render_math_expr(x),
                     y = render_math_expr(y)
                 ));
+                render_entity_oam(
+                    out,
+                    &indent_str,
+                    spawn.oam_layout(),
+                    &format!("{target_var}_x"),
+                    &format!("{target_var}_y"),
+                    &current_tile_expression(context, target_var),
+                );
             }
             LogicOp::PathControl { path_id, .. } => {
                 out.push_str(&format!(
@@ -1307,11 +1572,23 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], context: &SnesContext, in
                 ));
             }
             LogicOp::HideSprite { target_var } => {
+                let Some(spawn) = context
+                    .spawns
+                    .iter()
+                    .find(|sprite| sprite.var_name == *target_var)
+                else {
+                    continue;
+                };
                 out.push_str(&format!(
-                    "{indent}// Hide sprite {target}\n",
-                    indent = indent_str,
-                    target = target_var
+                    "{indent_str}if ({target_var}_visible) {{\n{indent_str}    {target_var}_visible = 0;\n"
                 ));
+                for cell in &spawn.cells {
+                    let index = spawn.sprite_index.saturating_add(cell.index_offset);
+                    out.push_str(&format!(
+                        "{indent_str}    oamSetVisible({index}, OBJ_HIDE);\n"
+                    ));
+                }
+                out.push_str(&format!("{indent_str}}}\n"));
             }
             LogicOp::ConditionOverlap {
                 left,
@@ -1434,7 +1711,9 @@ fn render_logic_ops(out: &mut String, ops: &[LogicOp], context: &SnesContext, in
                 out.push_str(&format!("{indent}}}\n", indent = indent_str));
                 render_logic_ops(out, done, context, indent);
             }
-            LogicOp::TimelineSequence { counter_var, slots } => {
+            LogicOp::TimelineSequence {
+                counter_var, slots, ..
+            } => {
                 render_timeline_sequence(out, context, counter_var, slots, indent);
             }
             LogicOp::HardwareBudgetCheck {
@@ -1585,10 +1864,15 @@ fn render_bool_expr(out: &mut String, expr: &LogicBoolExpr, indent: usize) -> St
         LogicBoolExpr::Literal(value) => {
             if *value { "1".to_string() } else { "0".to_string() }
         }
-        LogicBoolExpr::Input { button, .. } => format!(
-            "(padsCurrent(0) & {})",
-            snes_button_mask(button).unwrap_or(button.as_str())
-        ),
+        LogicBoolExpr::Input { pad, button, pressed } => {
+            let Some(port) = snes_joypad_port(pad) else {
+                out.push_str("#error \"SNES: controle invalido no no de entrada. Use JOY_1 ou JOY_2.\"\n");
+                return "0".into();
+            };
+            let sample = if *pressed { "padsDown" } else { "padsCurrent" };
+            let mask = snes_button_mask(button).unwrap_or(button.as_str());
+            format!("({sample}({port}) & {mask})")
+        }
         LogicBoolExpr::InputCommand {
             command_id,
             notation,
@@ -1619,11 +1903,10 @@ fn render_bool_expr(out: &mut String, expr: &LogicBoolExpr, indent: usize) -> St
                 )
             }
         }
-        // Estado de apoio so existe na fisica do emissor Mega Drive.
-        // Placeholder: o `#error` de `render_unsupported_semantics` ja bloqueou o build.
-        LogicBoolExpr::Grounded { .. }
-        | LogicBoolExpr::Crushed { .. }
-        | LogicBoolExpr::SpriteAnimDone { .. } => "0".to_string(),
+        LogicBoolExpr::Grounded { var_name } => format!("({var_name}_on_ground)"),
+        // Esmagamento e fim de animacao MUGEN continuam sem runtime SNES.
+        // O `#error` de `render_unsupported_semantics` bloqueia esses nos.
+        LogicBoolExpr::Crushed { .. } | LogicBoolExpr::SpriteAnimDone { .. } => "0".to_string(),
         LogicBoolExpr::Overlap { left, right } => format!(
             "retro_aabb_intersects({left_x}, {left_y}, {left_w}, {left_h}, {right_x}, {right_y}, {right_w}, {right_h})",
             left_x = logic_x_expr(left),
@@ -1944,7 +2227,9 @@ fn extract_vars_from_op(op: &LogicOp, vars: &mut std::collections::BTreeSet<Stri
                 extract_vars_from_op(sub_op, vars);
             }
         }
-        LogicOp::TimelineSequence { counter_var, slots } => {
+        LogicOp::TimelineSequence {
+            counter_var, slots, ..
+        } => {
             vars.insert(counter_var.clone());
             for slot in slots {
                 for sub_op in &slot.actions {
@@ -2080,48 +2365,6 @@ fn logic_y_expr(target: &LogicCollisionTarget) -> String {
     }
 }
 
-fn script_uses_overlap(script: &LogicScript) -> bool {
-    script.ops.iter().any(op_uses_overlap)
-}
-
-fn op_uses_overlap(op: &LogicOp) -> bool {
-    match op {
-        LogicOp::ConditionOverlap { .. } => true,
-        LogicOp::ConditionBool {
-            condition,
-            if_true,
-            if_false,
-        } => {
-            bool_expr_uses_overlap(condition)
-                || if_true.iter().any(op_uses_overlap)
-                || if_false.iter().any(op_uses_overlap)
-        }
-        LogicOp::HardwareBudgetCheck { if_ok, if_warn, .. } => {
-            if_ok.iter().any(op_uses_overlap) || if_warn.iter().any(op_uses_overlap)
-        }
-        LogicOp::HardwareEvent { ops, .. } => ops.iter().any(op_uses_overlap),
-        _ => false,
-    }
-}
-
-fn bool_expr_uses_overlap(expr: &LogicBoolExpr) -> bool {
-    match expr {
-        LogicBoolExpr::Literal(_)
-        | LogicBoolExpr::Grounded { .. }
-        | LogicBoolExpr::Crushed { .. }
-        | LogicBoolExpr::SpriteAnimDone { .. } => false,
-        LogicBoolExpr::Input { .. } | LogicBoolExpr::InputCommand { .. } => false,
-        LogicBoolExpr::Overlap { .. } => true,
-        LogicBoolExpr::Compare { .. } => false,
-        // Bloqueio nao usa overlap; nao deve forcar o helper AABB no C.
-        LogicBoolExpr::Unsupported { .. } => false,
-        LogicBoolExpr::Not(value) => bool_expr_uses_overlap(value),
-        LogicBoolExpr::And { left, right, .. } => {
-            bool_expr_uses_overlap(left) || bool_expr_uses_overlap(right)
-        }
-    }
-}
-
 fn render_collision_check(out: &mut String, check: &AabbCollisionCheck) {
     out.push_str(&format!(
         "        u8 {result_name} = retro_aabb_intersects({left_x}, {left_y}, {left_width}, {left_height}, {right_x}, {right_y}, {right_width}, {right_height});\n",
@@ -2169,10 +2412,11 @@ fn render_input_binding(
     ));
 }
 
-fn snes_joypad_port(device: &str) -> u8 {
+fn snes_joypad_port(device: &str) -> Option<u8> {
     match device {
-        "joypad_2" => 1,
-        _ => 0,
+        "joypad_1" | "JOY_1" => Some(0),
+        "joypad_2" | "JOY_2" => Some(1),
+        _ => None,
     }
 }
 
@@ -2262,6 +2506,111 @@ fn build_resource_manifest(ast: &AstOutput) -> String {
     out
 }
 
+fn scene_linear_oam(ast: &AstOutput) -> bool {
+    ast.sprite_assets.iter().any(|asset| {
+        asset.frame_width > 0
+            && asset.frame_height > 0
+            && !(asset.frame_width == asset.frame_height
+                && matches!(asset.frame_width, 8 | 16 | 32 | 64))
+    })
+}
+
+fn oam_cells(width: u32, height: u32, linear: bool) -> Vec<OamCell> {
+    if !linear || width == 0 || height == 0 {
+        return vec![OamCell {
+            dx: 0,
+            dy: 0,
+            index_offset: 0,
+            tile_delta: 0,
+        }];
+    }
+    let columns = (width / 8).max(1);
+    let rows = (height / 8).max(1);
+    let mut cells = Vec::with_capacity((columns * rows) as usize);
+    for row in 0..rows {
+        for column in 0..columns {
+            let index = row * columns + column;
+            cells.push(OamCell {
+                dx: (column * 8) as i32,
+                dy: (row * 8) as i32,
+                // Cada OBJ ocupa 4 bytes no oamSet da PVSnesLib.
+                index_offset: (index * 4) as u16,
+                tile_delta: index as u16,
+            });
+        }
+    }
+    cells
+}
+
+fn offset_expr(base: &str, delta: i32) -> String {
+    match delta.cmp(&0) {
+        std::cmp::Ordering::Equal => base.to_string(),
+        std::cmp::Ordering::Greater => format!("{base} + {delta}"),
+        std::cmp::Ordering::Less => format!("{base} - {}", -delta),
+    }
+}
+
+// The 32x48 pose is streamed to fixed tiles. The initial oamSet established
+// palette, priority, tile indices and the ninth X bit. wind_step clamps X to
+// 0..224, so none of the 24 cells can change that bit. Write only XY in the
+// SDK shadow and leave the transfer to its VBlank handler.
+fn render_wind_position(out: &mut String, spawn: &SpawnedSprite) {
+    out.push_str("        if (spr_saci_visible) {\n");
+    for cell in &spawn.cells {
+        let index = spawn.sprite_index + cell.index_offset;
+        let x = offset_expr("spr_saci_x", cell.dx);
+        let y = offset_expr("spr_saci_y", cell.dy);
+        out.push_str(&format!(
+            "            oamMemory[{index}] = {x}; oamMemory[{}] = {y};\n",
+            index + 1
+        ));
+    }
+    out.push_str("        }\n");
+}
+
+fn render_entity_oam(
+    out: &mut String,
+    indent: &str,
+    layout: OamLayout<'_>,
+    x_expr: &str,
+    y_expr: &str,
+    tile_expr: &str,
+) {
+    let OamLayout {
+        var_name,
+        base_index,
+        cells,
+        priority,
+        palette,
+    } = layout;
+    let fallback = [OamCell {
+        dx: 0,
+        dy: 0,
+        index_offset: 0,
+        tile_delta: 0,
+    }];
+    let cells = if cells.is_empty() {
+        &fallback[..]
+    } else {
+        cells
+    };
+    out.push_str(&format!("{indent}if ({var_name}_visible) {{\n"));
+    for cell in cells {
+        let index = base_index.saturating_add(cell.index_offset);
+        let x = offset_expr(x_expr, cell.dx);
+        let y = offset_expr(y_expr, cell.dy);
+        let tile = if cell.tile_delta == 0 {
+            tile_expr.to_string()
+        } else {
+            format!("{tile_expr} + {}", cell.tile_delta)
+        };
+        out.push_str(&format!(
+            "{indent}    oamSet({index}, {x}, {y}, {priority}, 0, 0, {tile}, {palette});\n"
+        ));
+    }
+    out.push_str(&format!("{indent}}}\n"));
+}
+
 fn sprite_size_config(frame_width: u32, frame_height: u32) -> Option<SpriteSizeConfig> {
     if frame_width != frame_height {
         return None;
@@ -2306,6 +2655,9 @@ fn tiles_per_frame(asset: &SpriteAsset) -> u16 {
 }
 
 fn tile_count(asset: &SpriteAsset) -> u16 {
+    if asset.asset_path == WIND_HERO {
+        return tiles_per_frame(asset);
+    }
     let frame_count = asset.animation_count.max(1);
     (u32::from(tiles_per_frame(asset)) * frame_count).min(u16::MAX as u32) as u16
 }
@@ -2514,6 +2866,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "background_tilemap".to_string(),
                     asset_path: "assets/tilesets/level.ppm".to_string(),
                     map_width: 64,
@@ -2528,6 +2881,7 @@ mod tests {
                     scroll_y: 4,
                     plane: None,
                     priority_high: false,
+                    priority_regions: Vec::new(),
                 },
                 AstNode::GameLoopBegin,
                 AstNode::SpriteUpdate,
@@ -2763,6 +3117,27 @@ mod tests {
     }
 
     #[test]
+    fn snes_input_keeps_player_and_press_edge_separate() {
+        let mut errors = String::new();
+        let input = |pad: &str, pressed| LogicBoolExpr::Input {
+            pad: pad.into(),
+            button: "BUTTON_A".into(),
+            pressed,
+        };
+        for (pad, port) in [("JOY_1", 0), ("JOY_2", 1), ("joypad_2", 1)] {
+            for (pressed, function) in [(true, "padsDown"), (false, "padsCurrent")] {
+                assert_eq!(
+                    render_bool_expr(&mut errors, &input(pad, pressed), 0),
+                    format!("({function}({port}) & KEY_A)")
+                );
+            }
+        }
+        assert!(errors.is_empty());
+        render_bool_expr(&mut errors, &input("JOY_99", false), 0);
+        assert!(errors.contains("#error"));
+    }
+
+    #[test]
     fn snes_emitter_maps_button_aliases_inside_logic_conditions() {
         let ast = AstOutput {
             nodes: vec![
@@ -2811,6 +3186,7 @@ mod tests {
                         layer_name: "BG1".to_string(),
                         speed_x: 2,
                         speed_y: 1,
+                        vertical_strip: false,
                     }],
                 },
                 AstNode::SetupRasterEffect {
@@ -2901,6 +3277,144 @@ mod tests {
         assert!(output.main_c.contains(
             "oamSet(0, spr_hero_x, spr_hero_y, 3, 0, 0, spr_hero_anim_tiles[spr_hero_anim_cursor], 0);"
         ));
+        assert!(output.main_c.contains("static u8 spr_hero_on_ground = 0;"));
+        assert!(output.main_c.contains("spr_hero_on_ground = 0;"));
+    }
+
+    #[test]
+    fn snes_emitter_slices_rectangles_into_eight_pixel_cells() {
+        let mut saci = sprite_asset();
+        saci.resource_name = "saci".to_string();
+        saci.frame_width = 16;
+        saci.frame_height = 32;
+        saci.animation_count = 1;
+        let mut whirl = sprite_asset();
+        whirl.resource_name = "whirl".to_string();
+        whirl.frame_width = 8;
+        whirl.frame_height = 16;
+        whirl.animation_count = 1;
+        let target = |id: &str, width, height| LogicCollisionTarget {
+            entity_id: id.to_string(),
+            position: LogicPositionSource::SpriteVar {
+                var_name: format!("spr_{id}"),
+            },
+            offset_x: 0,
+            offset_y: 0,
+            width,
+            height,
+        };
+        let ast = AstOutput {
+            nodes: vec![
+                AstNode::SpawnSprite {
+                    var_name: "spr_saci".to_string(),
+                    resource_name: "saci".to_string(),
+                    x: 32,
+                    y: 144,
+                    priority_high: true,
+                },
+                AstNode::SpawnSprite {
+                    var_name: "spr_whirl".to_string(),
+                    resource_name: "whirl".to_string(),
+                    x: 96,
+                    y: 160,
+                    priority_high: false,
+                },
+                AstNode::GameLoopBegin,
+                AstNode::SpriteUpdate,
+                AstNode::VSync,
+                AstNode::GameLoopEnd,
+            ],
+            sprite_assets: vec![saci, whirl],
+            logic_scripts: vec![LogicScript {
+                ops: vec![LogicOp::SourceMapped {
+                    graph_sha256: "fixture".into(),
+                    instance_id: "whirl".into(),
+                    node_id: "touch".into(),
+                    semantic_stage: "condition_overlap".into(),
+                    op: Box::new(LogicOp::ConditionOverlap {
+                        left: target("saci", 16, 32),
+                        right: target("whirl", 8, 16),
+                        if_true: vec![LogicOp::HideSprite {
+                            target_var: "spr_whirl".into(),
+                        }],
+                        if_false: Vec::new(),
+                    }),
+                }],
+            }],
+        };
+
+        let output = emit_snes(&ast, "Saci");
+
+        assert!(!output.main_c.contains("oamUpdate();"));
+        assert!(output.main_c.contains("0, 0x6000, OBJ_SIZE8_L16);"));
+        assert!(output
+            .main_c
+            .contains("oamSet(0, spr_saci_x, spr_saci_y, 3, 0, 0, 0, 0);"));
+        assert!(output
+            .main_c
+            .contains("oamSet(4, spr_saci_x + 8, spr_saci_y, 3, 0, 0, 0 + 1, 0);"));
+        assert!(output
+            .main_c
+            .contains("oamSet(8, spr_saci_x, spr_saci_y + 8, 3, 0, 0, 0 + 2, 0);"));
+        assert!(output
+            .main_c
+            .contains("oamSet(32, spr_whirl_x, spr_whirl_y, 0, 0, 0, 8, 0);"));
+        assert!(output
+            .main_c
+            .contains("oamSet(36, spr_whirl_x, spr_whirl_y + 8, 0, 0, 0, 8 + 1, 0);"));
+        assert!(output.main_c.contains("static u8 retro_aabb_intersects("));
+        assert!(output
+            .main_c
+            .contains("\n            if (spr_whirl_visible) {"));
+        assert!(output.main_c.contains("oamSetVisible(32, OBJ_HIDE);"));
+        assert!(output.main_c.contains("oamSetVisible(36, OBJ_HIDE);"));
+        assert!(!output.main_c.contains("oamSet(1,"));
+    }
+
+    #[test]
+    fn snes_emitter_grounds_on_an_explicit_floor() {
+        let ast = AstOutput {
+            nodes: vec![
+                AstNode::SpawnSprite {
+                    var_name: "spr_hero".to_string(),
+                    resource_name: "hero".to_string(),
+                    x: 32,
+                    y: 48,
+                    priority_high: true,
+                },
+                AstNode::ApplyPhysics {
+                    var_name: "spr_hero".to_string(),
+                    gravity: true,
+                    gravity_strength: 1,
+                    max_velocity_x: 48,
+                    max_velocity_y: 96,
+                    friction: 0,
+                    bounce: 0,
+                    floor_y: Some(176),
+                    ground: None,
+                },
+                AstNode::GameLoopBegin,
+                AstNode::SpriteUpdate,
+                AstNode::VSync,
+                AstNode::GameLoopEnd,
+            ],
+            sprite_assets: vec![sprite_asset()],
+            logic_scripts: vec![LogicScript {
+                ops: vec![LogicOp::ConditionBool {
+                    condition: LogicBoolExpr::Grounded {
+                        var_name: "spr_hero".to_string(),
+                    },
+                    if_true: Vec::new(),
+                    if_false: Vec::new(),
+                }],
+            }],
+        };
+
+        let output = emit_snes(&ast, "Floor");
+
+        assert!(output.main_c.contains("if (spr_hero_y > 176) { spr_hero_y = 176; spr_hero_vel_y = 0; spr_hero_on_ground = 1; }"));
+        assert!(output.main_c.contains("if ((spr_hero_on_ground))"));
+        assert!(!output.main_c.contains("estado de apoio no chao nao existe"));
     }
 
     #[test]
@@ -2908,6 +3422,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "level_bg".to_string(),
                     asset_path: "assets/tilesets/level.png".to_string(),
                     map_width: 32,
@@ -2922,6 +3437,7 @@ mod tests {
                     scroll_y: 0,
                     plane: None,
                     priority_high: false,
+                    priority_regions: Vec::new(),
                 },
                 AstNode::GameLoopBegin,
                 AstNode::ScrollTilemap {
@@ -2986,6 +3502,7 @@ mod tests {
         let ast = AstOutput {
             nodes: vec![
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "level_bg".to_string(),
                     asset_path: "assets/tilesets/level.png".to_string(),
                     map_width: 32,
@@ -3000,8 +3517,10 @@ mod tests {
                     scroll_y: 0,
                     plane: None,
                     priority_high: false,
+                    priority_regions: Vec::new(),
                 },
                 AstNode::LoadTilemap {
+                    pattern_height: 8,
                     resource_name: "foreground".to_string(),
                     asset_path: "assets/tilesets/foreground.png".to_string(),
                     map_width: 32,
@@ -3016,6 +3535,7 @@ mod tests {
                     scroll_y: 0,
                     plane: None,
                     priority_high: false,
+                    priority_regions: Vec::new(),
                 },
                 AstNode::GameLoopBegin,
                 AstNode::MoveCamera {
@@ -3168,6 +3688,7 @@ mod tests {
             logic_scripts: vec![LogicScript {
                 ops: vec![LogicOp::SourceMapped {
                     graph_sha256: "fixture-graph".to_string(),
+                    instance_id: "player".to_string(),
                     node_id: "velocity".to_string(),
                     semantic_stage: "set_velocity".to_string(),
                     op: Box::new(LogicOp::SetVelocity {
@@ -3295,6 +3816,7 @@ mod tests {
             sprite_assets: Vec::new(),
             logic_scripts: vec![LogicScript {
                 ops: vec![LogicOp::TimelineSequence {
+                    triggered: false,
                     counter_var: "timeline_intro".to_string(),
                     slots: vec![
                         crate::compiler::ast_generator::LogicTimelineSlot {

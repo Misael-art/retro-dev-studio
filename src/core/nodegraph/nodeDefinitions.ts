@@ -1,3 +1,4 @@
+import { ports } from "../../../data/nodegraph_authoring/platform_support.json";
 /**
  * nodeDefinitions.ts — Definicoes canonicas de nodes e hidratacao (Experimental).
  *
@@ -10,7 +11,9 @@ import {
   EMPTY_GRAPH,
   cloneGraph,
   isNodeEdge,
+  includesPort,
   isBehaviorInstance,
+  isCodeRegionDraft,
   isNodeGraphGroup,
   isNodePort,
   isNodeType,
@@ -366,18 +369,20 @@ export const NODE_DEFS: Record<NodeType, Omit<GraphNode, "id" | "x" | "y">> = {
     params: { var_name: "i", count: 4 },
   },
   timeline_sequence: {
-    type: "timeline_sequence", label: "Timeline",
+    type: "timeline_sequence", label: "Sequência de eventos",
     inputs: [{ id: "exec", label: "▶", kind: "exec" }],
     outputs: [
       { id: "slot_0", label: "Slot 1 ▶", kind: "exec" },
       { id: "slot_1", label: "Slot 2 ▶", kind: "exec" },
       { id: "slot_2", label: "Slot 3 ▶", kind: "exec" },
+      { id: "slot_3", label: "Slot 4 ▶", kind: "exec" },
     ],
     params: {
       timeline_name: "cutscene",
       slot_0_delay: 30,
       slot_1_delay: 60,
       slot_2_delay: 90,
+      slot_3_delay: -1,
     },
   },
   hardware_budget_check: {
@@ -430,6 +435,12 @@ export const NODE_DEFS: Record<NodeType, Omit<GraphNode, "id" | "x" | "y">> = {
     inputs: [],
     outputs: [],
     params: { target: "", profile: "mugen.original_chain.v1", program_sha256: "", program_json: "" },
+  },
+  code_block: {
+    type: "code_block", label: "Código C",
+    inputs: [{ id: "exec", label: "▶", kind: "exec" }],
+    outputs: [{ id: "exec", label: "▶", kind: "exec" }],
+    params: { code: "", summary: "", replaced_type: "" },
   },
   bridge_unconverted_source: {
     type: "bridge_unconverted_source", label: "Source Bridge",
@@ -550,6 +561,61 @@ export const NODE_DEFS: Record<NodeType, Omit<GraphNode, "id" | "x" | "y">> = {
 };
 
 
+export function makeGraphNode(type: NodeType, x: number, y: number, id: string): GraphNode {
+  const def = NODE_DEFS[type];
+  return {
+    ...def,
+    id,
+    x,
+    y,
+    inputs: clonePorts(def.inputs),
+    outputs: clonePorts(def.outputs),
+    params: { ...def.params },
+  };
+}
+
+export function makeGraphEdge(
+  fromNode: GraphNode,
+  fromPort: string,
+  toNode: GraphNode,
+  toPort: string,
+  id: string
+): NodeEdge {
+  return {
+    id,
+    fromNode: fromNode.id,
+    fromPort,
+    toNode: toNode.id,
+    toPort,
+  };
+}
+
+export function templateParts() {
+  let nodes = 0;
+  let edges = 0;
+  return {
+    makeNode: (type: NodeType, x: number, y: number) => makeGraphNode(type, x, y, `model_node_${++nodes}`),
+    makeEdge: (from: GraphNode, output: string, to: GraphNode, input: string) =>
+      makeGraphEdge(from, output, to, input, `model_edge_${++edges}`),
+  };
+}
+
+export function buildDirectionalMovement(target: string): NodeGraph {
+  const { makeNode, makeEdge } = templateParts();
+  const nodes: GraphNode[] = [];
+  const edges: NodeEdge[] = [];
+  for (const [button, dx, y] of [["BUTTON_LEFT", -2, 80], ["BUTTON_RIGHT", 2, 360]] as const) {
+    const tick = makeNode("event_update", 40, y);
+    const input = makeNode("input_held", 360, y);
+    const move = makeNode("sprite_move", 680, y);
+    input.params = { ...input.params, button };
+    move.params = { ...move.params, target, dx, dy: 0 };
+    nodes.push(tick, input, move);
+    edges.push(makeEdge(tick, "exec", input, "exec"), makeEdge(input, "exec", move, "exec"));
+  }
+  return { nodes, edges };
+}
+
 export function clonePorts(ports: NodePort[]): NodePort[] {
   return ports.map((port) => ({ ...port }));
 }
@@ -627,47 +693,97 @@ function edgeConnectsValidPorts(
 
 /** Deserializacao v1: hidrata nodes com defaults canonicos e descarta arestas invalidas. */
 export function deserializeNodeGraph(serialized?: string | null): NodeGraph {
+  return tryDeserializeNodeGraph(serialized) ?? cloneGraph(EMPTY_GRAPH);
+}
+
+/** A valid file can be empty after the last node is removed. Never seed a broken reference. */
+export function tryDeserializeNodeGraph(
+  serialized?: string | null,
+  reportLoss?: (detail: string) => void,
+): NodeGraph | null {
   if (!serialized) {
-    return cloneGraph(EMPTY_GRAPH);
+    return null;
   }
 
   try {
     const parsed = JSON.parse(serialized) as unknown;
     if (!isRecord(parsed)) {
-      return cloneGraph(EMPTY_GRAPH);
+      return null;
     }
 
     const { nodes, edges } = parsed;
     if (!Array.isArray(nodes) || !Array.isArray(edges)) {
-      return cloneGraph(EMPTY_GRAPH);
+      return null;
     }
 
-    const rawEdges = edges.filter(isNodeEdge);
+    // Older compiler graphs omitted the edge id and defaulted to the exec input.
+    const usedIds = new Set(edges.filter(isRecord).map(edge => edge.id));
+    const rawEdges = edges.map((edge, index) => {
+      if (!isRecord(edge)) return edge;
+      let id = edge.id;
+      if (id === undefined) {
+        id = `legacy_edge_${index}`;
+        while (usedIds.has(id)) id = `${id}_`;
+        usedIds.add(id);
+      }
+      return { toPort: "exec", ...edge, id };
+    }).filter(isNodeEdge);
+    if (rawEdges.length !== edges.length) reportLoss?.("Há ligações com dados incompletos.");
 
     const hydratedNodes = nodes
       .map((node, index) => hydrateGraphNode(node, index))
       .filter((node): node is GraphNode => node !== null);
 
+    if (hydratedNodes.length !== nodes.length) {
+      const invalid = nodes.find(node => !isRecord(node) || !isNodeType(node.type) || typeof node.id !== "string");
+      reportLoss?.(isRecord(invalid) ? `Nó desconhecido ou incompleto — ${invalid.id} (${invalid.type}).` : "Há um nó ilegível.");
+    }
     if (hydratedNodes.length === 0) {
-      return cloneGraph(EMPTY_GRAPH);
+      return nodes.length === 0 && edges.length === 0 ? cloneGraph(EMPTY_GRAPH) : null;
     }
 
     const nodeById = new Map(hydratedNodes.map((node) => [node.id, node]));
-    const validEdges = rawEdges.filter((edge) => edgeConnectsValidPorts(edge, nodeById));
+    if (nodeById.size !== hydratedNodes.length || hydratedNodes.some(node => !node.id.trim())) {
+      reportLoss?.("Há nós sem identificador único.");
+    }
+    for (const edge of rawEdges) {
+      const source = nodeById.get(edge.fromNode);
+      const target = nodeById.get(edge.toNode);
+      if (target && !target.inputs.some(port => port.id === edge.toPort)) {
+        const bool = includesPort(ports.boolInput, target.type, edge.toPort);
+        if (bool || includesPort(ports.intInput, target.type, edge.toPort)) {
+          target.inputs.push({ id: edge.toPort, label: edge.toPort, kind: "data", dataType: bool ? "bool" : "int" });
+        }
+      }
+      if (source && ports.inputBranches.includes(source.type)
+          && (edge.fromPort === "true" || edge.fromPort === "false")
+          && !source.outputs.some((port) => port.id === edge.fromPort)) {
+        source.outputs.push({ id: edge.fromPort, label: edge.fromPort === "true" ? "Sim" : "Não", kind: "exec" });
+      }
+    }
+    const validEdges = rawEdges.filter(edge => {
+      const valid = edgeConnectsValidPorts(edge, nodeById);
+      if (!valid) reportLoss?.(`Ligação inválida — ${edge.fromNode}.${edge.fromPort} → ${edge.toNode}.${edge.toPort}.`);
+      return valid;
+    });
     const groups = (Array.isArray(parsed.groups) ? parsed.groups : [])
       .filter(isNodeGraphGroup)
       .map((group) => ({ ...group, nodeIds: group.nodeIds.filter((id) => nodeById.has(id)) }))
       .filter((group) => group.nodeIds.length > 0);
 
     const behaviors = (Array.isArray(parsed.behaviors) ? parsed.behaviors : []).filter(isBehaviorInstance);
+    const codeDrafts = (Array.isArray(parsed.codeDrafts) ? parsed.codeDrafts : [])
+      .filter(isCodeRegionDraft)
+      .filter((draft) => nodeById.has(draft.nodeId));
 
     return cloneGraph({
       nodes: hydratedNodes,
       edges: validEdges,
       ...(groups.length > 0 ? { groups } : {}),
       ...(behaviors.length > 0 ? { behaviors } : {}),
+      ...(codeDrafts.length > 0 ? { codeDrafts } : {}),
     });
   } catch {
-    return cloneGraph(EMPTY_GRAPH);
+    return null;
   }
 }

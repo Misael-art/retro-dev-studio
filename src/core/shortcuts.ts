@@ -210,7 +210,7 @@ export const DEFAULT_SHORTCUTS: ShortcutCommand[] = [
   {
     id: "workspace.scene",
     group: "Workspaces",
-    label: "Ir para Scene",
+    label: "Ir para Cena",
     keys: ["Ctrl+Alt+1"],
     scope: "global",
     editable: true,
@@ -220,7 +220,7 @@ export const DEFAULT_SHORTCUTS: ShortcutCommand[] = [
   {
     id: "workspace.logic",
     group: "Workspaces",
-    label: "Ir para Logic",
+    label: "Ir para Lógica",
     keys: ["Ctrl+Alt+2"],
     scope: "global",
     editable: true,
@@ -230,7 +230,7 @@ export const DEFAULT_SHORTCUTS: ShortcutCommand[] = [
   {
     id: "workspace.artstudio",
     group: "Workspaces",
-    label: "Ir para Art",
+    label: "Ir para Arte",
     keys: ["Ctrl+Alt+3"],
     scope: "global",
     editable: true,
@@ -308,6 +308,20 @@ export const DEFAULT_SHORTCUTS: ShortcutCommand[] = [
     label: "Encadear exec por layout",
     keys: ["Ctrl+Shift+L"],
     scope: "nodegraph",
+  },
+  {
+    id: "emulator.togglePause",
+    group: "Emulador",
+    label: "Pausar ou retomar a ROM",
+    keys: ["F8"],
+    scope: "emulator",
+  },
+  {
+    id: "emulator.stepFrame",
+    group: "Emulador",
+    label: "Avançar um quadro em pausa",
+    keys: ["F10"],
+    scope: "emulator",
   },
   {
     id: "emulator.inputA",
@@ -552,6 +566,23 @@ export function eventMatchesShortcut(
   return shortcut.keys.some((key) => normalizeShortcutChord(key) === eventKey);
 }
 
+const PROJECT_ASSET_COMMAND_PREFIX = "project.asset:";
+
+export function projectAssetCommands(paths: string[]): ShortcutCommand[] {
+  return [...new Set(paths)].map((path) => ({
+    id: PROJECT_ASSET_COMMAND_PREFIX + path,
+    label: path.split("/").pop() ?? path,
+    description: path,
+    group: "Arquivos",
+    keys: [],
+  }));
+}
+
+export function assetPathFromCommand(commandId: string): string | null {
+  return commandId.startsWith(PROJECT_ASSET_COMMAND_PREFIX)
+    ? commandId.slice(PROJECT_ASSET_COMMAND_PREFIX.length) : null;
+}
+
 function normalizeSearchText(value: string): string {
   return value
     .normalize("NFD")
@@ -737,3 +768,37 @@ export function resetShortcutCustomizations(
   return defaults.map((shortcut) => ({ ...shortcut, keys: [...shortcut.keys] }));
 }
 
+
+/** Commands owned by the active workbench. Reuse its exact action and restrictions. */
+const contextualTools = [
+  ["layers", "Camadas de paralaxe", "Abra Efeitos para ajustar as camadas.", "Layers"],
+  ["retrofx-speed-x", "Velocidade X da camada", "Em Efeitos, escolha uma camada de paralaxe.", "Speed X"],
+  ["retrofx-speed-y", "Velocidade Y da camada", "Em Efeitos, escolha uma camada de paralaxe.", "Speed Y"],
+  ["onion", "Quadros vizinhos", "Abra uma animação para exibir os quadros vizinhos.", "Onion skin"],
+  ["ghost", "Fantasma · prévia", "Abra um sprite em Pixels → Efeitos e paletas prontas."],
+  ["camera", "Câmera · configurar", "Selecione uma câmera na Cena."],
+  ["collision", "Colisão · pintar", "Abra a Cena para editar colisões."],
+  ["map", "Novo mapa de tiles", "Abra a Cena para criar um mapa."],
+  ["wave", "Onda · Ondular", "Abra Efeitos para consultar a receita do console."],
+  ["hud", "Texto · editar HUD", "Selecione um texto de HUD na Cena."],
+] as const;
+
+export function contextualToolCommands(root: Document): ShortcutCommand[] {
+  return contextualTools.map(([name, label, missing, alias]) => {
+    const id = `tool.${name}`;
+    const { reason, control } = resolveToolControl(root, id);
+    return { id, label, group: "Ferramentas", keys: [], keywords: alias ? [alias] : [], description: reason ?? (control ? "Usar na bancada atual" : missing) };
+  });
+}
+
+export function resolveToolControl(root: Document, id: string) {
+  const tool = contextualTools.find(([name]) => id === `tool.${name}`);
+  if (!tool) return { control: null, reason: null };
+  const controls = root.querySelectorAll<HTMLButtonElement | HTMLInputElement>(`:is(button, input)[data-studio-command="${tool[0]}"]`);
+  const control = controls.length === 1 ? controls[0] : null;
+  if (!control || control.closest('[hidden],[aria-hidden="true"]')) return { control: null, reason: tool[2] };
+  if (control.matches(":disabled") || control.getAttribute("aria-disabled") === "true") {
+    return { control: null, reason: control.title || control.dataset.toolHint || "A ferramenta está indisponível." };
+  }
+  return { control, reason: null };
+}

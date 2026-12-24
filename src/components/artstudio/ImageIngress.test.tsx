@@ -3,11 +3,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Scene } from "../../core/ipc/sceneService";
 
-const mocks = vi.hoisted(() => ({ prepare: vi.fn(), capture:vi.fn(),load:vi.fn(), publish: vi.fn(), propose: vi.fn(), persist: vi.fn() }));
+const mocks = vi.hoisted(() => ({ prepare: vi.fn(), detect: vi.fn(), convertSheet: vi.fn(), capture:vi.fn(),load:vi.fn(), publish: vi.fn(), propose: vi.fn(), persist: vi.fn() }));
 vi.mock("@tauri-apps/api/core",()=>({invoke:vi.fn(),convertFileSrc:(path:string)=>`asset://${path}`}));
 vi.mock("@tauri-apps/api/webviewWindow",()=>({getCurrentWebviewWindow:()=>({onDragDropEvent:async()=>()=>{}})}));
 vi.mock("../../core/ipc/artStudioService",async original=>({...await original<typeof import("../../core/ipc/artStudioService")>(),loadPixelArtDoc:mocks.load}));
-vi.mock("../../core/imageIngress", async original => ({ ...(await original<typeof import("../../core/imageIngress")>()), captureClipboardImage:mocks.capture, prepareImage: mocks.prepare, publishImage: mocks.publish, proposeImage: mocks.propose }));
+vi.mock("../../core/imageIngress", async original => ({ ...(await original<typeof import("../../core/imageIngress")>()), captureClipboardImage:mocks.capture, prepareImage: mocks.prepare, detectSpriteSheet: mocks.detect, convertSpriteSheet: mocks.convertSheet, publishImage: mocks.publish, proposeImage: mocks.propose }));
 vi.mock("../../core/scenePersistence", () => ({ persistActiveScene: mocks.persist }));
 import ImageIngress from "./ImageIngress";
 import { useEditorStore } from "../../core/store/editorStore";
@@ -56,6 +56,30 @@ it("offers the valid animation journey without an unusable background choice",as
   expect(document.querySelector('[data-testid="image-ingress-background"]')).toBeNull();
   expect(document.querySelector('[data-testid="image-ingress-sprite"]')?.textContent).toContain("Usar animação na cena");
   expect(document.querySelector('[data-testid="image-ingress-dialog"]')?.textContent).toContain("todos os 2 quadros");
+  expect(document.querySelector('[data-testid="image-ingress-sheet"]')).toBeNull();
+});
+
+it("reviews a pasted static sheet and publishes only after the converted preview is confirmed", async () => {
+  const original = { ...prepared, frame_count: 1, source_width: 80, source_height: 40, sheet_hint: true };
+  const first = { x: 0, y: 0, width: 16, height: 16 };
+  const second = { ...first, x: 24 };
+  const clip = { name: "Correr", frames: [first, second], fps: 10, loop: true, anchor: "layout" };
+  mocks.prepare.mockResolvedValueOnce(original);
+  mocks.detect.mockResolvedValueOnce({ clips: [clip], annotations: [], empty: [], background: "alpha", warnings: [], original_base64: "", preview_base64: "" });
+  mocks.convertSheet.mockResolvedValueOnce(prepared);
+  const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    await paste();
+    await click("image-ingress-sheet");
+    expect(mocks.detect).toHaveBeenCalledWith("/one", original.source_relative, "auto");
+    await click("sheet-convert");
+    expect(mocks.convertSheet).toHaveBeenCalledWith("/one", original, { clips: [clip], background: "auto", ignore: [] }, "balanced");
+    expect(document.querySelector('[data-testid="sheet-converted-preview"]')).toBeTruthy();
+    expect(mocks.publish).not.toHaveBeenCalled();
+    await click("sheet-import");
+    expect(mocks.publish).toHaveBeenCalledTimes(1);
+    expect(useEditorStore.getState().activeScene?.entities).toHaveLength(1);
+  } finally { getContext.mockRestore(); }
 });
 
 it("keeps success in the layout and removes it when moving to editing tools",async()=>{

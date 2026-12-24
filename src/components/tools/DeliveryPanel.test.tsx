@@ -50,7 +50,7 @@ describe("DeliveryPanel", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
-    useEditorStore.setState({ studio: initialStudioContext(), activeWorkspace: "debug", activeProjectDir: "/p", lastBuildArtifact: null, nativeCodeRevision: 0 });
+    useEditorStore.setState({ activeTarget: "megadrive", lastBuildFailure: null, hwStatus: null, studio: initialStudioContext(), activeWorkspace: "debug", activeProjectDir: "/p", lastBuildArtifact: null, nativeCodeRevision: 0 });
   });
   afterEach(() => {
     act(() => root.unmount());
@@ -70,6 +70,44 @@ describe("DeliveryPanel", () => {
       emulatorRomIdentity: null,
     });
   }
+
+  it("shows a DMA warning independently of the file audit and allows a verified export", async () => {
+    built(scene(2));
+    const state = useEditorStore.getState();
+    state.setHwValidationResult(state.sceneRevision, {
+      sprite_count: 1, sprite_limit: 80, scanline_sprite_peak: 1, scanline_sprite_limit: 20,
+      vram_used: 1024, vram_limit: 65536, bg_layers: 0, bg_layers_limit: 3, dma_used: 7850,
+      dma_limit: 7372, errors: [], warnings: ["DMA Warning"], palette_banks_used: 2, palette_banks_limit: 4,
+    });
+    mocks.mastering.mockResolvedValue({ sha256: "abc", checksum: { status: "ok" }, blockers: [] });
+    await render();
+    expect(q("delivery-budget")?.textContent).toContain("7850/7372 bytes por quadro (106%)");
+    expect(q("delivery-budget")?.textContent).toContain("Revise as transferências");
+    expect(q("delivery-errors")?.dataset.count).toBe("0");
+    await act(async () => q("delivery-verify-rom")!.click());
+    expect(q("delivery-export")?.hasAttribute("disabled")).toBe(false);
+    await act(async () => state.setHwValidationPending(state.sceneRevision + 1));
+    expect(q("delivery-budget")?.textContent).not.toContain("106%");
+  });
+
+  it("rejects a matching running SHA after a failure or for another target", async () => {
+    built(scene(2));
+    const state = useEditorStore.getState();
+    useEditorStore.setState({
+      lastBuildArtifact: { path: "/p/rom.sms", sha256: "abc", target: "sms", nativeCodeRevision: null },
+      emulatorRomIdentity: { sha256: "abc" } as never,
+    });
+    await render();
+    expect(q("delivery-freshness")?.textContent).toContain("outro console");
+    expect(q("delivery-verify-rom")?.hasAttribute("disabled")).toBe(true);
+    await act(async () => {
+      state.setLastBuildArtifact(null);
+      state.setLastBuildFailure({ projectDir: "/p", projectSessionId: state.projectSessionId, scenePath: state.activeScenePath,
+        sceneRevision: state.sceneRevision, target: state.activeTarget, recordedAt: 1, messages: ["failed"], diagnostics: [] });
+    });
+    expect(q("delivery-freshness")?.textContent).toContain("Falha");
+    expect(q("delivery-export")?.hasAttribute("disabled")).toBe(true);
+  });
 
   it("reviews a verified native C artifact independently of reference scenes and blocks edited C", async () => {
     built(scene(36));

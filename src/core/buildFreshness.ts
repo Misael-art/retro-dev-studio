@@ -1,3 +1,5 @@
+import { currentProjectDiagnostics } from "./projectDiagnostics";
+
 // Estado verificável da última mudança (Experimental, REQ-21). Mudar o conteúdo não implica que a ROM
 // em execução já mudou: o rótulo só diz "Confirmado na ROM atual" quando o build da revisão atual
 // é exatamente a ROM carregada no core.
@@ -10,6 +12,7 @@ export type BuildFreshness =
   | { kind: "confirmed"; label: string };
 
 export function describeBuildFreshness(input: {
+  scopeIssue?: string | null;
   sceneRevision: number;
   lastBuildSceneRevision: number | null;
   builtRomSha256: string | null;
@@ -17,6 +20,7 @@ export function describeBuildFreshness(input: {
   testedBuild?: { romSha256: string; sceneRevision: number } | null;
   nativeCode?: { revision: number; builtRevision: number } | null;
 }): BuildFreshness {
+  if (input.scopeIssue) return { kind: "rebuild-needed", label: input.scopeIssue };
   const { sceneRevision, lastBuildSceneRevision, builtRomSha256, runningRomSha256 } = input;
   if (input.nativeCode && builtRomSha256) {
     if (input.nativeCode.revision !== input.nativeCode.builtRevision) {
@@ -45,4 +49,21 @@ export function describeBuildFreshness(input: {
     return { kind: "running-previous", label: "Executando build anterior" };
   }
   return { kind: "confirmed", label: "Confirmado na ROM atual" };
+}
+
+/** Reject evidence from a different build context before considering SHA equality. */
+export function buildScopeIssue(state: import("./store/editorStore").StoreState): string | null {
+  const { lastBuildArtifact: artifact, lastBuildSourceMap: map } = state;
+  if (currentProjectDiagnostics(state).buildFailure) {
+    return state.emulatorLoaded
+      ? "Falha na compilação desta revisão · a ROM anterior continua carregada"
+      : "Falha na compilação desta revisão · compile novamente";
+  }
+  const target = artifact ? artifact.target : map?.target;
+  if (target && target !== state.activeTarget) return "ROM de outro console · compile para o console atual";
+  if ((artifact?.projectDir && artifact.projectDir !== state.activeProjectDir)
+    || (artifact?.projectSessionId != null && artifact.projectSessionId !== state.projectSessionId && artifact.nativeCodeRevision == null)) {
+    return "ROM de outra sessão do projeto · compile novamente";
+  }
+  return null;
 }

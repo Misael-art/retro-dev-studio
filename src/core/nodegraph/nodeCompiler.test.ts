@@ -316,6 +316,22 @@ describe("NodeGraph serialization", () => {
     expect(hydrated.nodes[1].outputs.length).toBeGreaterThan(0);
   });
 
+  it("preserves authored input branches supported by the Mega Drive compiler", () => {
+    const edges = ["true", "false"].map((branch) => ({
+      id: branch, fromNode: "input", fromPort: branch, toNode: branch, toPort: "exec",
+    }));
+    const graph = deserializeNodeGraph(JSON.stringify({
+      nodes: [
+        { id: "input", type: "input_pressed" },
+        { id: "true", type: "action_sound" },
+        { id: "false", type: "var_set" },
+      ],
+      edges,
+    }));
+    expect(graph.edges).toEqual(edges);
+    expect(graph.nodes[0].outputs.map(({ id }) => id)).toEqual(["exec", "true", "false"]);
+  });
+
   it("SGDK import: portos parciais no JSON fundem-se com NODE_DEFS e arestas invalidas caem fora", () => {
     const serialized = JSON.stringify({
       version: 1,
@@ -534,7 +550,10 @@ describe("compileGraphToC — SNES", () => {
 
     expect(mdCode).toContain("static void retro_on_vblank(void) {");
     expect(mdCode).toContain("SYS_setVBlankCallback(retro_on_vblank);");
-    expect(mdCode).toContain("SYS_setHIntCallback(retro_on_hblank);");
+    expect(mdCode).toContain("SYS_setHIntCallback(rds_latch_hblank);");
+    expect(mdCode).toContain("VDP_setHInterrupt(TRUE);");
+    expect(mdCode).toContain("VDP_waitDMACompletion();");
+    expect(mdCode).not.toContain("VDP_setDMACompleteCallback");
     expect(mdCode).toContain("static void retro_on_dma_done(void) {");
 
     expect(snesCode).toContain("static void retro_on_vblank(void) {");
@@ -765,6 +784,12 @@ describe("parseCToNodes", () => {
     const setNode = parsed.find((current) => current.type === "var_set");
     expect(setNode).toBeDefined();
     expect(setNode?.params.var_name).toBe("score");
+  });
+
+  it("does not emit SGDK when the graph preview target is Master System", () => {
+    const code = compileGraphToC(GRAPH_START_ONLY, "Saci", "sms");
+    expect(code).toContain("sms_emitter");
+    expect(code).not.toContain("genesis.h");
   });
 });
 

@@ -109,3 +109,18 @@ describe("summarizeRules", () => {
     expect(rules[0].advanced).toBeNull();
   });
 });
+
+it("keeps an unconditional action outside a later condition", () => {
+  const nodes = [node("tick","event_update"), node("x","sprite_move",{dx:2,dy:0}),
+    node("right","input_held",{button:"BUTTON_RIGHT"}),node("y","sprite_move",{dx:0,dy:2})];
+  const chain = (...ids:string[]) => summarizeRules({nodes, edges:ids.slice(1).map((id,i)=>edge(ids[i],"exec",id))})[0];
+  expect(chain("tick","x","right","y").advanced).toBeTruthy();
+  expect(chain("tick","right","x","y").advanced).toBeNull();
+});
+
+it("keeps HBlank, shared actions and disconnected nodes navigable", () => {
+  const rules = summarizeRules({nodes:[node("h","event_hblank"),node("u","event_update"),
+    node("a","sprite_move"),node("loose","action_sound")],edges:[edge("h","exec","a"),edge("u","exec","a")]});
+  expect(rules.flatMap(rule=>rule.nodeIds)).toEqual(expect.arrayContaining(["h","u","a","loose"]));
+  expect(rules.every(rule=>rule.advanced)).toBe(true);
+});

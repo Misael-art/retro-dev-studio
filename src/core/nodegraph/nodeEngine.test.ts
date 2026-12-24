@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { conditional, nodes as refused, ports } from "../../../data/nodegraph_authoring/platform_support.json";
 
-import { serializeNodeGraph, type GraphNode, type NodeGraph } from "./nodeTypes";
+import { includesPort, serializeNodeGraph, type GraphNode, type NodeGraph, type NodeType } from "./nodeTypes";
 import { NODE_DEFS, clonePorts, deserializeNodeGraph } from "./nodeDefinitions";
 import {
   LOCAL_TRACE_EVIDENCE_LABEL,
+  nodeTranslationReason,
   isRuntimeEvidence,
   resolveRuntimeEvidenceForGraph,
   runNodeGraphLocally,
@@ -250,6 +252,20 @@ describe("nodeEngine: executor local puro", () => {
       return;
     }
     expect(run.trace.variables).toEqual({ a: 5, b: 12 });
+    graph.edges.push({ id: "e5", fromNode: "get_a", fromPort: "value", toNode: "math", toPort: "b" });
+    expect(runNodeGraphLocally(graph)).toMatchObject({ status: "success", trace: { variables: { a: 5, b: 10 } } });
+    math.params.operator = "/";
+    graph.nodes[1].params.value = 0;
+    expect(runNodeGraphLocally(graph)).toMatchObject({ status: "error", errors: [
+      expect.objectContaining({ nodeId: "math", message: expect.stringContaining("Divisão por zero") }),
+    ] });
+    graph.edges.pop();
+    math.params.b = 0;
+    expect(validateNodeGraph(graph, { target: "megadrive" }).errors).toContainEqual(
+      expect.objectContaining({ nodeId: "math", code: "invalid_param" }));
+    math.params.b = 3;
+    graph.nodes[1].params.value = -7;
+    expect(runNodeGraphLocally(graph)).toMatchObject({ status: "success", trace: { variables: { b: -2 } } });
   });
 
   it("produz trace identico em execucoes repetidas (determinismo)", () => {
@@ -315,6 +331,13 @@ describe("validateNodeGraph param and reference checks", () => {
   });
   const entity = (entity_id: string) => ({ entity_id, display_name: null, prefab: null, transform: { x: 0, y: 0 }, components: {} });
 
+  it("aponta o controle sem mapeamento no SNES e preserva JOY_3 no Mega Drive", () => {
+    const graph = { nodes: [def("input_held", "move", { pad: "JOY_3" }), def("input_pressed", "jump", { pad: "JOY_2" })], edges: [] };
+    const controls = (target: string) => validateNodeGraph(graph, { target }).errors.filter(issue => issue.code === "invalid_param");
+    expect(controls("snes")).toEqual([expect.objectContaining({ nodeId: "move", message: expect.stringContaining("JOY_3") })]);
+    expect(controls("megadrive")).toEqual([]);
+  });
+
   it("flags broken entity refs, non-integer params, bad operators and bad var names with the node and param", () => {
     const graph = {
       nodes: [
@@ -348,6 +371,71 @@ describe("validateNodeGraph param and reference checks", () => {
   });
 });
 
+describe("Node translation before a cartridge build", () => {
+  it.each([
+    "event_start", "var_set", "set_position", "sprite_anim", "timeline_sequence",
+    "authored_strike", "action_music", "action_sound", "load_scene",
+  ] as const)("preserves the rule and identifies %s before movement for each target", type => {
+    const graph = deserializeNodeGraph(JSON.stringify({
+      nodes: [
+        ...(type === "event_start" ? [] : [{ id: "tick", type: "event_update" }]),
+        { id: "source", type },
+        { id: "walk", type: "sprite_move", params: { target: "fox", dx: 1 } },
+      ],
+      edges: [
+        ...(type === "event_start" ? [] : [{ fromNode: "tick", fromPort: "exec", toNode: "source", toPort: "exec" }]),
+        { fromNode: "source", fromPort: type === "timeline_sequence" ? "slot_0" : "exec", toNode: "walk", toPort: "exec" },
+      ],
+    }));
+    const before = serializeNodeGraph(graph);
+    expect(graph.edges).toHaveLength(type === "event_start" ? 1 : 2);
+    for (const target of ["sms", "megadrive", "snes"]) {
+      const errors = validateNodeGraph(graph, { target }).errors;
+      const refused = target === "sms" || type === "load_scene" || (type === "authored_strike" && target === "snes");
+      expect(errors.filter(e => e.code === "unsupported_on_platform").map(e => e.nodeId), target)
+        .toEqual(refused ? ["source"] : []);
+      if (type === "sprite_anim") {
+        expect(errors).toContainEqual(expect.objectContaining({ code: "missing_animation", nodeId: "source" }));
+      }
+      expect(serializeNodeGraph(graph)).toBe(before);
+    }
+  });
+
+  it.each(["megadrive", "snes", "sms"])("blocks a missing transition before movement on %s", target => {
+    const graph: NodeGraph = {
+      nodes: [
+        { ...NODE_DEFS.event_update, id: "tick", x: 0, y: 0 },
+        { ...NODE_DEFS.load_scene, id: "door", x: 160, y: 0, params: { scene: "arena" } },
+        { ...NODE_DEFS.sprite_move, id: "walk", x: 320, y: 0 },
+      ],
+      edges: [
+        { id: "a", fromNode: "tick", fromPort: "exec", toNode: "door", toPort: "exec" },
+        { id: "b", fromNode: "door", fromPort: "exec", toNode: "walk", toPort: "exec" },
+      ],
+    };
+    const before = serializeNodeGraph(graph);
+    const run = runNodeGraphLocally(graph, { target });
+    expect(run.status).toBe("error");
+    expect(run.validation.errors).toContainEqual(expect.objectContaining({
+      code: "unsupported_on_platform", nodeId: "door", message: expect.stringContaining("load_scene"),
+    }));
+    expect(serializeNodeGraph(graph)).toBe(before);
+  });
+
+  it("distinguishes a simulated assignment from the SMS cartridge", () => {
+    const graph: NodeGraph = {
+      nodes: [eventStartNode("begin"), varSetNode("damage", "life", 88)],
+      edges: [{ id: "a", fromNode: "begin", fromPort: "exec", toNode: "damage", toPort: "exec" }],
+    };
+    expect(runNodeGraphLocally(graph).status).toBe("success");
+    const issues = (target: string) => validateNodeGraph(graph, { target }).errors
+      .filter(issue => issue.code === "unsupported_on_platform").map(issue => issue.nodeId);
+    expect(issues("sms")).toEqual(["begin", "damage"]);
+    expect(issues("megadrive")).toEqual([]);
+    expect(issues("snes")).toEqual([]);
+  });
+});
+
 describe("validateNodeGraph sound references", () => {
   const soundNode = (sfx: string) => ({
     ...NODE_DEFS.action_sound,
@@ -375,14 +463,99 @@ describe("validateNodeGraph sound references", () => {
     expect(ok.errors.filter((issue) => issue.code === "missing_sfx")).toEqual([]);
   });
 
+  it.each(["event_hblank", "effect_raster", "effect_parallax", "code_block", "action_sound", "action_music"] as const)(
+    "retains imported %s for inspection and refuses its SMS translation", type => {
+      const graph = { nodes: [{ ...eventStartNode("imported"), type }], edges: [] };
+      const before = serializeNodeGraph(graph);
+      const result = validateNodeGraph(graph, { target: "sms" });
+      const error = result.errors.find(issue => issue.code === "unsupported_on_platform");
+      expect(error?.nodeId).toBe("imported");
+      expect(error?.message).toContain(type);
+      expect(error?.message).toContain("Master System");
+      expect(serializeNodeGraph(graph)).toBe(before);
+      expect(validateNodeGraph(graph, { target: "megadrive" }).errors.some(issue => issue.code === "unsupported_on_platform")).toBe(false);
+    }
+  );
+
   it("flags nodes unsupported on the project platform before the build", async () => {
     const { validateNodeGraph } = await import("./nodeEngine");
-    const graph = {
+    const ground = {
       nodes: [{ id: "g", type: "condition_on_ground" as const, label: "Chao", x: 0, y: 0, inputs: [], outputs: [], params: { target: "hero" } }],
       edges: [],
     };
-    const codes = (target: string) => validateNodeGraph(graph, { target }).errors.map((issue) => issue.code);
-    expect(codes("snes")).toContain("unsupported_on_platform");
-    expect(codes("megadrive")).not.toContain("unsupported_on_platform");
+    const crushed = {
+      nodes: [{ id: "c", type: "condition_crushed" as const, label: "Esmagado", x: 0, y: 0, inputs: [], outputs: [], params: { target: "hero" } }],
+      edges: [],
+    };
+    const codes = (graph: typeof ground | typeof crushed, target: string) => validateNodeGraph(graph, { target }).errors.map((issue) => issue.code);
+    expect(codes(ground, "snes")).not.toContain("unsupported_on_platform");
+    expect(codes(ground, "megadrive")).not.toContain("unsupported_on_platform");
+    expect(codes(crushed, "snes")).toContain("unsupported_on_platform");
+  });
+});
+
+describe("N01 · contrato de tradução", () => {
+  it.each(["sms", "megadrive", "snes"] as const)("classifica cada definição uma vez em %s", target => {
+    expect([...conditional[target], ...Object.keys(refused[target])].sort()).toEqual(Object.keys(NODE_DEFS).sort());
+    for (const type of conditional[target]) expect(nodeTranslationReason(target, type)).toBeNull();
+    for (const type of Object.keys(refused[target])) expect(nodeTranslationReason(target, type)).toContain(type);
+    expect(nodeTranslationReason(target, "unknown_step")).toContain("tradução");
+    expect(nodeTranslationReason(target, "timer")).toContain("prévia");
+  });
+
+  it("exige contrato explícito para um novo console", () => {
+    expect(nodeTranslationReason("future", "event_update")).toContain("tradução");
+  });
+});
+
+describe("N01 · portas do editor e da ROM", () => {
+  it("keeps the compiler contract aligned with every visible port", () => {
+    for (const node of Object.values(NODE_DEFS)) {
+      for (const port of node.inputs) {
+        const supported = port.kind === "exec" ? ports.execInput.includes(node.type)
+          : includesPort(ports.intInput, node.type, port.id)
+            || includesPort(ports.boolInput, node.type, port.id)
+            || includesPort(ports.previewInput, node.type, port.id);
+        expect(supported, `entrada ${node.type}.${port.id}`).toBe(true);
+      }
+      for (const port of node.outputs) {
+        const supported = port.kind === "exec" ? includesPort(ports.execOutput, port.id, node.type)
+          : includesPort(ports.intOutput, node.type, port.id) || includesPort(ports.boolOutput, node.type, port.id);
+        expect(supported, `saída ${node.type}.${port.id}`).toBe(true);
+      }
+    }
+  });
+
+  const validate = (types: NodeType[], connections: string[][]) => {
+    const graph = deserializeNodeGraph(JSON.stringify({
+      nodes: types.map((type, i) => ({ id: String(i), type })),
+      edges: connections.map(([fromNode, fromPort, toNode, toPort]) => ({ fromNode, fromPort, toNode, toPort })),
+    }));
+    expect(graph.edges).toHaveLength(connections.length);
+    return validateNodeGraph(graph, { target: "megadrive" }).errors;
+  };
+
+  it("accepts an ordered sequence but refuses branches that compete for one output", () => {
+    const sequence = [["0","slot_0","1","exec"], ["0","slot_0","2","exec"]];
+    expect(validate(["timeline_sequence", "sprite_move", "sprite_move"], sequence)).toEqual([]);
+    const duplicate = [["0","true","1","exec"], ["0","exec","2","exec"]];
+    expect(validate(["input_held", "sprite_move", "sprite_move"], duplicate)).toContainEqual(
+      expect.objectContaining({ code: "ambiguous_exec", nodeId: "0" }));
+  });
+
+  it("rejects arithmetic cycles, duplicate data and ignored movement bindings", () => {
+    expect(validate(["logic_math"], [["0","value","0","b"]])).toContainEqual(
+      expect.objectContaining({ code: "data_cycle", nodeId: "0" }));
+    expect(validate(["var_get","var_get","var_set"], [["0","value","2","value"], ["1","value","2","value"]])).toContainEqual(
+      expect.objectContaining({ code: "ambiguous_data", nodeId: "2" }));
+    expect(validate(["var_get","sprite_move"], [["0","value","1","dx"]])).toContainEqual(
+      expect.objectContaining({ code: "unsupported_on_platform", nodeId: "1" }));
+  });
+
+  it("preserves legacy guard and numeric predicate links", () => {
+    expect(validate(["condition_compare","logic_and","condition_overlap"], [
+      ["0","true","1","a"], ["1","out","2","guard"],
+    ])).toEqual([]);
+    expect(validate(["var_get","flow_if"], [["0","value","1","condition"]])).toEqual([]);
   });
 });

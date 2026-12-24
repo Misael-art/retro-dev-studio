@@ -9,6 +9,161 @@ export type LayoutMap = {
   right: number;
 };
 
+export type SceneDesk = "compose" | "animate";
+export type ProjectPanelTab = "scene" | "layers";
+export const SCENE_DOCK_PANELS = ["project", "layers", "canvas-tools", "tools", "colors", "properties", "timeline"] as const;
+export type SceneDockPanel = typeof SCENE_DOCK_PANELS[number];
+export const SCENE_DOCK_EDGES = ["left", "right", "top", "bottom"] as const;
+export type SceneDockEdge = typeof SCENE_DOCK_EDGES[number];
+export type SceneDockTarget = SceneDockEdge | "floating" | "hidden" | "inline";
+export type SceneDockPosition = { x: number; y: number };
+export type SceneDockPreferences = {
+  destinations: Record<SceneDockPanel, SceneDockTarget>;
+  active: Partial<Record<SceneDockEdge, SceneDockPanel>>;
+  collapsed: SceneDockEdge[];
+  edgeSizes?: Partial<Record<SceneDockEdge, number>>;
+  floatingSizes?: Partial<Record<SceneDockPanel, { width: number; height: number }>>;
+  floatingPositions?: Partial<Record<SceneDockPanel, SceneDockPosition>>;
+};
+
+export function defaultSceneDocks(desk: SceneDesk, propertiesLeft: boolean, tab: ProjectPanelTab): SceneDockPreferences {
+  const projectEdge = propertiesLeft ? "right" : "left";
+  const propertiesEdge = propertiesLeft ? "left" : "right";
+  return {
+    destinations: {
+      project: projectEdge, layers: projectEdge, "canvas-tools": "inline", tools: "hidden", colors: "hidden",
+      properties: propertiesEdge, timeline: desk === "animate" ? "bottom" : "hidden",
+    },
+    active: { [projectEdge]: tab === "layers" ? "layers" : "project", [propertiesEdge]: "properties" },
+    collapsed: [],
+  };
+}
+
+export function moveSceneDockPanel(layout: SceneDockPreferences, panel: SceneDockPanel, target: SceneDockTarget): SceneDockPreferences {
+  const active = { ...layout.active };
+  for (const edge of SCENE_DOCK_EDGES) if (active[edge] === panel) delete active[edge];
+  if (target !== "floating" && target !== "hidden" && target !== "inline") active[target] = panel;
+  return {
+    ...layout,
+    destinations: { ...layout.destinations, [panel]: target },
+    active,
+    collapsed: layout.collapsed.filter((edge) => edge !== target),
+  };
+}
+export type SceneDeskPreferences = {
+  desk: SceneDesk;
+  propertiesLeft: boolean;
+  projectTab: ProjectPanelTab;
+  projectPinned?: boolean;
+  docks?: SceneDockPreferences;
+};
+
+export const DEFAULT_SCENE_DESK: SceneDeskPreferences = {
+  desk: "compose",
+  propertiesLeft: false,
+  projectTab: "scene",
+};
+
+export type WorkspaceLayoutSnapshot = {
+  layout: LayoutMap;
+  scene: SceneDeskPreferences;
+  name: string;
+  timelinePercent: number;
+};
+
+export function normalizeTimelinePercent(value: unknown): number {
+  return typeof value === "number" && value >= 15 && value <= 71 ? value : 42;
+}
+
+export function readWorkspaceLayout(raw: string | null): WorkspaceLayoutSnapshot | null {
+  if (!raw) return null;
+  try {
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved !== "object") return null;
+    const { left, center, right } = saved.layout ?? saved;
+    if (![left, center, right].every((size) => typeof size === "number" && size >= 0 && size <= 100)
+        || center < 20 || Math.abs(left + center + right - 100) > 0.1) return null;
+    const scene: SceneDeskPreferences = {
+      desk: saved.scene?.desk === "animate" ? "animate" : "compose",
+      propertiesLeft: saved.scene?.propertiesLeft === true,
+      projectTab: saved.scene?.projectTab === "layers" ? "layers" : "scene",
+      ...(saved.scene?.projectPinned === true ? { projectPinned: true } : {}),
+    };
+    if (saved.scene?.docks?.destinations && typeof saved.scene.docks.destinations === "object") {
+      const defaults = defaultSceneDocks(scene.desk, scene.propertiesLeft, scene.projectTab);
+      const { destinations, active, collapsed, floatingPositions, edgeSizes, floatingSizes } = saved.scene.docks;
+      for (const panel of SCENE_DOCK_PANELS) {
+        const target = destinations[panel];
+        if ([...SCENE_DOCK_EDGES, "floating", "hidden"].some((value) => value === target)
+          || (target === "inline" && panel === "canvas-tools")) defaults.destinations[panel] = target;
+      }
+      for (const edge of SCENE_DOCK_EDGES) {
+        const panel = SCENE_DOCK_PANELS.find((value) => value === active?.[edge] && defaults.destinations[value] === edge);
+        if (panel) defaults.active[edge] = panel;
+        else {
+          const defaultPanel = defaults.active[edge];
+          if (defaultPanel && defaults.destinations[defaultPanel] !== edge) delete defaults.active[edge];
+        }
+        const size = edgeSizes?.[edge];
+        if (Number.isFinite(size) && size >= 48 && size <= 1600) defaults.edgeSizes = { ...defaults.edgeSizes, [edge]: size };
+      }
+      defaults.collapsed = SCENE_DOCK_EDGES.filter((edge) => Array.isArray(collapsed) && collapsed.includes(edge));
+      for (const panel of SCENE_DOCK_PANELS) {
+        const size = floatingSizes?.[panel];
+        if (size && [size.width, size.height].every((dimension) => Number.isFinite(dimension) && dimension >= 48 && dimension <= 1600)) {
+          defaults.floatingSizes = { ...defaults.floatingSizes, [panel]: { width: size.width, height: size.height } };
+        }
+        const point = floatingPositions?.[panel];
+        if (point && Number.isFinite(point.x) && Number.isFinite(point.y) && point.x >= 0 && point.y >= 0) {
+          defaults.floatingPositions = { ...defaults.floatingPositions, [panel]: { x: point.x, y: point.y } };
+        }
+      }
+      scene.docks = defaults;
+    }
+    return {
+      layout: { left, center, right },
+      scene,
+      name: typeof saved.name === "string" ? saved.name.trim().slice(0, 60) : "",
+      timelinePercent: normalizeTimelinePercent(saved.timelinePercent),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function readWorkspaceLayoutProfiles(raw: string | null): WorkspaceLayoutSnapshot[] {
+  try {
+    const profiles: unknown = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(profiles)) return [];
+    const byName = new Map<string, WorkspaceLayoutSnapshot>();
+    for (const entry of profiles) {
+      const profile = readWorkspaceLayout(JSON.stringify(entry));
+      if (profile?.name) byName.set(profile.name, profile);
+    }
+    return [...byName.values()];
+  } catch {
+    return [];
+  }
+}
+
+export function saveWorkspaceLayoutProfile(profiles: WorkspaceLayoutSnapshot[], profile: WorkspaceLayoutSnapshot) {
+  return [...profiles.filter((saved) => saved.name !== profile.name), profile];
+}
+
+export function placeScenePanels(layout: LayoutMap, propertiesLeft: boolean): LayoutMap {
+  return propertiesLeft ? { left: layout.right, center: layout.center, right: layout.left } : layout;
+}
+
+/** Keep explicit collapse and account for each open pane's minimum before applying the group layout. */
+export function fitWorkspaceLayout(layout: LayoutMap, width: number, leftMinimum: number, rightMinimum: number): LayoutMap {
+  if (width <= 0) return layout;
+  const left = layout.left > 0 ? Math.max(layout.left, Math.ceil(leftMinimum * 1000 / width) / 10) : 0;
+  const right = layout.right > 0 ? Math.max(layout.right, Math.ceil(rightMinimum * 1000 / width) / 10) : 0;
+  const total = left + right;
+  const scale = total > 80 ? 80 / total : 1;
+  return { left: left * scale, center: 100 - total * scale, right: right * scale };
+}
+
 export type RightPanelMode = "inspector" | "tools" | "hidden";
 
 export type WorkspaceShellConfig = {
@@ -196,14 +351,12 @@ export function resolveWorkspaceShellConfig(
     case "explorer":
       return {
         preset,
-        panels: isNarrow(shellWidth)
-          ? { left: 0, center: 100, right: 0 }
-          : { left: 0, center: 68, right: 32 },
+        panels: { left: 0, center: 100, right: 0 },
         showLeft: false,
-        showRight: true,
-        defaultRightMode: "inspector",
+        showRight: false,
+        defaultRightMode: "hidden",
         leftLabel: "Projeto",
-        rightLabel: "Inspector",
+        rightLabel: "Propriedades do arquivo",
         focusLayout: { left: 0, center: 100, right: 0 },
       };
     default:

@@ -50,6 +50,7 @@
 
 - O contrato canonico e `toolchains/host-requirements.lock.json`; o estado gerado e `src-tauri/target-test/validation/host-readiness.json`.
 - Todo agente deve rodar `npm run host:diagnose` no inicio da sessao. Sem Node ou com estado diferente de `READY`, deve executar o bootstrap `--ensure --profile full` do sistema suportado.
+- `npm run host:monitor` coleta amostras locais de recursos do host; ela informa capacidade, não altera o estado de readiness e não substitui `host:diagnose`/`host:certify`.
 - `UNSUPPORTED` nunca autoriza mutacao do host. `BLOCKED` ou `DRIFTED` impedem mudanca no produto ate reparo ou registro formal do bloqueio.
 - Instaladores podem usar `sudo`/UAC apenas no modo `ensure`, nunca armazenam credenciais e nunca aceitam download sem versao fixa e SHA-256.
 - Em BigLinux com `bigsudo` disponivel, quando `sudo` nao conseguir abrir autenticacao no terminal restrito do agente, usar `bigsudo <comando>` para a transacao privilegiada estritamente necessaria. `bigsudo` deve permanecer uma escalacao explicita via `pkexec`: nunca contornar recusa do operador, desabilitar seguranca, capturar senha ou ampliar o comando alem do plano; registrar comando, pacotes e resultado no Memory Bank.
@@ -153,8 +154,20 @@ Uma tarefa tambem nao esta concluida enquanto faltar certificacao real no escopo
 
 ---
 
+<a id="revisao-por-alvo"></a>
+
+### Revisão de arquitetura universal por alvo
+
+Para mudanças de produto, aplicar a [premissa obrigatória](06_AI_MEMORY_BANK.md#arquitetura-universal). No plano e na revisão, indicar a operação, o responsável comum, as especializações por plataforma, os alvos afetados e a evidência esperada. Ao acrescentar um console, seguir a [sequência de integração](03_ROADMAP_MVP.md#integracao-de-plataformas).
+
+- **Regra compartilhada** — verificar que o mesmo comportamento mantém o significado, as referências e a reversibilidade nos alvos afetados. Se a tradução diferir, registrar o efeito e o motivo.
+- **Recurso próprio** — verificar a opção avançada no console que a oferece e o motivo visível nos demais. Medir o custo relevante no modo testado, inclusive o caso próximo do limite. Recusar excessos com indicação de origem.
+- **Portabilidade** — exercitar ida e volta entre alvos quando o fluxo for afetado. Comparar a fonte antes e depois, testar cancelamento e reversão de adaptações e preservar a edição original. Uma mera troca de destino não autoriza conversão destrutiva.
+- **Aceite** — separar evidência de interface, persistência, geração e execução por revisão, modo e console. Para um alvo ainda sem implementação, registrar a lacuna. Não exigir que o agente implemente destinos fora do escopo.
+
 ## 7. CHECKLIST DE FECHAMENTO DE SESSAO
 
+- [ ] Para cada operação alterada, foram preservadas a autoria comum e as capacidades exclusivas, com custos, recusas e evidências discriminados por alvo afetado?
 - [ ] O estado real anunciado pelo repositorio continua honesto?
 - [ ] O roadmap central (`docs/03_ROADMAP_MVP.md`) continua coerente com o codigo?
 - [ ] O diario operacional (`docs/06_CURRENT_WAVE_AI_BANK.md`) foi atualizado se o estado mudou?

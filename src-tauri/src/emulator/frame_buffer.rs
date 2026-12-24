@@ -15,6 +15,22 @@ pub struct FramePayload {
     pub frame_index: Option<u64>,
 }
 
+impl FramePayload {
+    /// Continuous desktop playback. Keep the event metadata and send the
+    /// pixels as bytes instead of hundreds of thousands of JSON numbers.
+    /// Layout: little-endian header length, UTF-8 JSON header, RGBA.
+    pub fn into_packet(mut self) -> Result<Vec<u8>, String> {
+        let pixels = std::mem::take(&mut self.rgba);
+        let mut bytes = Vec::with_capacity(pixels.len() + 256);
+        bytes.extend_from_slice(&[0; 4]);
+        serde_json::to_writer(&mut bytes, &self).map_err(|e| e.to_string())?;
+        let header_len = u32::try_from(bytes.len() - 4).map_err(|e| e.to_string())?;
+        bytes[..4].copy_from_slice(&header_len.to_le_bytes());
+        bytes.extend_from_slice(&pixels);
+        Ok(bytes)
+    }
+}
+
 pub fn framebuffer_to_rgba(src: &[u8], size: FrameSize, pixel_format: PixelFormat) -> FramePayload {
     let pixel_count = (size.width * size.height) as usize;
     let mut rgba = vec![0u8; pixel_count * 4];

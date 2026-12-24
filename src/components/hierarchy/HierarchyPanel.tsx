@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { chooseAndImportImage } from "../../core/sceneryImport";
 import { createTilemapEntityFromAsset } from "../../core/editorEntityFactory";
 import EmptyState from "../common/EmptyState";
+import Icon, { type IconName } from "../common/Icon";
 import Panel from "../common/Panel";
 import SceneWorkspaceNotice from "../common/SceneWorkspaceNotice";
 import { useEditorStore } from "../../core/store/editorStore";
@@ -18,10 +19,8 @@ import {
 } from "../../core/ipc/sceneService";
 import { hydrateSceneResult, persistActiveScene } from "../../core/scenePersistence";
 import { listProjectAssets } from "../../core/ipc/toolsService";
-import {
-  createSpriteEntityFromAsset,
-  pickDefaultSpriteAsset,
-} from "../../core/editorEntityFactory";
+import { pickDefaultSpriteAsset } from "../../core/editorEntityFactory";
+import { classifyImageAssetInstantiation, createEntityFromProjectAsset } from "../../core/assetInstantiation";
 import { getEntityDisplayName } from "../../core/entityDisplay";
 import { resolveImportedEntityContext } from "../../core/importedEntityContext";
 import {
@@ -39,13 +38,13 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const TYPE_ICON: Record<string, string> = {
-  sprite: "◈",
-  tilemap: "▦",
-  camera: "⊙",
-  audio: "♫",
-  layer: "▬",
-  object: "○",
+const TYPE_ICON: Record<string, IconName> = {
+  sprite: "studio-art",
+  tilemap: "tilemap",
+  camera: "camera",
+  audio: "music",
+  layer: "layers",
+  object: "square",
 };
 
 const GROUP_ORDER: string[] = ["camera", "sprite", "tilemap", "audio", "object"];
@@ -149,6 +148,8 @@ export default function HierarchyPanel({
   } = useEditorStore();
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [newName, setNewName] = useState("Entity");
+  const [starterNotice, setStarterNotice] = useState("");
+  useEffect(() => setStarterNotice(""), [activeProjectDir, activeScene?.scene_id]);
   const [isAdding, setIsAdding] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isLoadingScenes, setIsLoadingScenes] = useState(false);
@@ -214,6 +215,11 @@ export default function HierarchyPanel({
     const generation = ++hydrationGenerationRef.current;
     let cancelled = false;
 
+    if (!activeProjectDir && useEditorStore.getState().projectSourceKind.startsWith("sms_")) {
+      const scene = useEditorStore.getState().activeScene;
+      setSceneItems(scene ? [{ path: ".mddev/project.json", scene_id: scene.scene_id, display_name: scene.display_name ?? "Arena", is_entry: true }] : []);
+      return;
+    }
     if (!activeProjectDir) {
       setSceneItems([]);
       setActiveScenePath("");
@@ -284,16 +290,24 @@ export default function HierarchyPanel({
     return () => {
       cancelled = true;
     };
-  }, [activeProjectDir, logMessage, setActiveScene, setActiveScenePath]);
+  }, [activeProjectDir, projectSourceKind, logMessage, setActiveScene, setActiveScenePath]);
 
   const entities = activeScene?.entities ?? [];
   const bgLayers = activeScene?.background_layers ?? [];
   const sceneLayerCount = activeScene?.layers?.length ?? 0;
 
-  const filterLower = filterText.toLowerCase();
+  const displayNameCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entity of entities) {
+      const name = getEntityDisplayName(entity).toLowerCase();
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return counts;
+  }, [entities]);
+  const filterLower = filterText.trim().toLowerCase();
   const filteredEntities = filterText
     ? entities.filter((entity) =>
-      [getEntityDisplayName(entity), entity.prefab ?? ""].some((value) =>
+      [getEntityDisplayName(entity), entity.entity_id, entity.prefab ?? ""].some((value) =>
         value.toLowerCase().includes(filterLower)
       )
     )
@@ -391,34 +405,28 @@ export default function HierarchyPanel({
     });
   }
 
-  async function resolveDefaultSpriteAsset(): Promise<string | null> {
-    if (!activeProjectDir) {
-      return null;
-    }
-
-    const assets = await listProjectAssets(activeProjectDir);
-    return pickDefaultSpriteAsset(assets);
-  }
-
   async function handleAddStarterSprite() {
     const { activeScene: currentScene } = useEditorStore.getState();
     if (!activeProjectDir || !currentScene || isAdding) return;
 
     setIsAdding(true);
     try {
-      const assetPath = await resolveDefaultSpriteAsset();
-      if (!assetPath) {
+      setStarterNotice("");
+      const assets = await listProjectAssets(activeProjectDir);
+      if (useEditorStore.getState().activeScene !== currentScene) return;
+      const candidates = assets.filter(asset => asset.kind === "image"
+        && asset.sgdk_resource?.resource_kind !== "PALETTE"
+        && classifyImageAssetInstantiation({ asset, projectSourceKind, sceneEntities: currentScene.entities }).kind === "sprite");
+      const assetPath = pickDefaultSpriteAsset(candidates);
+      const asset = candidates.find(candidate => candidate.relative_path === assetPath);
+      if (!asset) {
+        setStarterNotice("O projeto ainda não tem imagens. Desenhe e salve uma imagem em Pixels e tente de novo.");
         logMessage("warn", "[Hierarchy] Nenhum asset de imagem encontrado em assets/ para instanciar na cena.");
         return;
       }
 
-      const entity = createSpriteEntityFromAsset({
-        assetPath,
-        target: activeTarget,
-        existingEntityIds: currentScene.entities.map((candidate) => candidate.entity_id),
-        includeStarterLogic:
-          currentScene.entities.length === 0 && currentScene.background_layers.length === 0,
-      });
+      // Reuse the catalog layout, editable pixel document and occurrence times.
+      const entity = createEntityFromProjectAsset({ asset, target: activeTarget, projectSourceKind, scene: currentScene });
 
       addEntity(entity);
       setSelectedEntityId(entity.entity_id);
@@ -428,6 +436,7 @@ export default function HierarchyPanel({
         `Sprite '${getEntityDisplayName(entity)}' criado a partir de '${assetPath}'.`
       );
     } catch (error: unknown) {
+      setStarterNotice(`Não foi possível criar o sprite. ${describeError(error)}`);
       logMessage("error", `[Hierarchy] Falha ao criar sprite inicial: ${describeError(error)}`);
     } finally {
       setIsAdding(false);
@@ -586,8 +595,9 @@ export default function HierarchyPanel({
       {/* ── Modal: Nova Entidade ── */}
       {showAddDialog && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-          <div className="bg-[#181825] border border-[#313244] rounded-lg p-4 w-60 flex flex-col gap-3 shadow-2xl">
-            <h2 className="text-xs font-bold text-[#cba6f7]">Nova Entidade</h2>
+          <div role="dialog" aria-modal="true" aria-labelledby="hierarchy-add-entity-title"
+            className="bg-[#181825] border border-[#313244] rounded-lg p-4 w-60 flex flex-col gap-3 shadow-2xl">
+            <h2 id="hierarchy-add-entity-title" className="text-xs font-bold text-[#cba6f7]">Nova Entidade</h2>
             <input
               autoFocus
               type="text"
@@ -619,7 +629,7 @@ export default function HierarchyPanel({
       )}
 
       <Panel
-        title="Hierarchy"
+        title="Árvore da cena"
         className="h-full"
         headerActions={
           <div className="flex gap-1">
@@ -655,9 +665,9 @@ export default function HierarchyPanel({
             </button>
             <button
               onClick={() => void handleDeleteEntity()}
-              disabled={!selectedEntityId || !!selectedEntityId?.startsWith("layer::") || isAdding || isDeleting}
+              disabled={projectSourceKind === "sms_fighter" || !selectedEntityId || !!selectedEntityId?.startsWith("layer::") || isAdding || isDeleting}
               className="text-xs text-[#6c7086] hover:text-[#f38ba8] transition-colors px-1 disabled:opacity-30"
-              title="Remover entidade selecionada"
+              title={projectSourceKind === "sms_fighter" ? "A receita do round fixa o cenário e os dois lutadores." : "Remover entidade selecionada"}
             >
               −
             </button>
@@ -762,6 +772,8 @@ export default function HierarchyPanel({
         <div className="border-b border-[#313244] px-3 py-2 flex items-center gap-2">
           <input
             type="text"
+            aria-label="Buscar objetos na cena"
+            data-testid="hierarchy-search"
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && setFilterText("")}
@@ -797,7 +809,7 @@ export default function HierarchyPanel({
                     : "text-[#a6adc8] hover:bg-[#24243a] hover:text-[#cdd6f4]",
                 ].join(" ")}
               >
-                <span className="text-[#7f849c]">{TYPE_ICON.layer}</span>
+                <span className="text-[#7f849c]"><Icon name={TYPE_ICON.layer} size={13} /></span>
                 <span>{layer.layer_id}</span>
                 <span className="ml-auto text-[#45475a]">layer</span>
               </li>
@@ -830,10 +842,11 @@ export default function HierarchyPanel({
                 <button
                   type="button"
                   onClick={() => toggleGroup(group.type)}
-                  className="flex w-full items-center gap-1.5 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#585b70] transition-colors hover:text-[#a6adc8]"
+                  aria-expanded={!isCollapsed}
+                  className="flex w-full items-center gap-1.5 px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--rds-text-secondary)] transition-colors hover:text-[var(--rds-text-primary)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--rds-focus-ring)]"
                 >
                   <span className="text-[8px]">{isCollapsed ? "▸" : "▾"}</span>
-                  <span>{TYPE_ICON[group.type] ?? "○"}</span>
+                  <Icon name={TYPE_ICON[group.type] ?? "square"} size={12} />
                   <span>{GROUP_LABELS[group.type] ?? group.type}</span>
                   <span className="ml-auto font-mono text-[#45475a]">{group.entities.length}</span>
                 </button>
@@ -845,6 +858,8 @@ export default function HierarchyPanel({
                 {!isCollapsed && (
                   <ul>
                     {group.entities.map((entity) => {
+                      const name = getEntityDisplayName(entity);
+                      const sharedName = (displayNameCounts.get(name.toLowerCase()) ?? 0) > 1;
                       const isSelected = entity.entity_id === selectedEntityId;
                       const type = getWorkspaceEntityRole(entity);
                       const isFocusEntity = entity.entity_id === sceneContext.focusEntityId;
@@ -867,13 +882,17 @@ export default function HierarchyPanel({
                           ].join(" ")}
                         >
                           <EntityLockToggle entityId={entity.entity_id} />
-                          <span className="text-[#7f849c]">{TYPE_ICON[type] ?? "○"}</span>
-                          <span
-                            className="min-w-[4.5rem] shrink truncate"
-                            title={`${getEntityDisplayName(entity)} · ${entity.prefab ? `Prefab: ${entity.prefab}` : entity.entity_id}`}
+                          <button type="button" data-testid={`hierarchy-select-${entity.entity_id}`} aria-pressed={isSelected}
+                            aria-label={`Selecionar ${name} · ${entity.entity_id}`}
+                            className="flex min-w-[4.5rem] shrink items-center gap-1 rounded text-left focus-visible:ring-2 focus-visible:ring-[var(--rds-focus-ring)]"
+                            title={`${name} · ${entity.entity_id}${entity.prefab ? ` · Prefab: ${entity.prefab}` : ""}`}
                           >
-                            {getEntityDisplayName(entity)}
-                          </span>
+                            <span aria-hidden="true" className="text-[#7f849c]"><Icon name={TYPE_ICON[type] ?? "square"} size={13} /></span>
+                            <span className="min-w-0">
+                              <span className="block truncate">{name}</span>
+                              {sharedName ? <span className="block truncate font-mono text-[9px] text-[#a6adc8]">{entity.entity_id}</span> : null}
+                            </span>
+                          </button>
                           {importedContext.roleLabel ? (
                             <span
                               data-testid={`hierarchy-imported-role-${entity.entity_id}`}
@@ -1027,6 +1046,7 @@ export default function HierarchyPanel({
                       ? "Overlay SGDK aberto sem entidade visual. Crie um sprite inicial ou use o Asset Browser para ancorar a cena no editor."
                       : "Cena vazia. Crie um sprite inicial ou adicione uma entidade manualmente."}
                 </p>
+                {starterNotice && <p role="status" data-testid="hierarchy-starter-notice" className="text-xs text-[#f9e2af]">{starterNotice}</p>}
                 <div className="flex gap-2">
                   <button
                     type="button"
@@ -1100,11 +1120,11 @@ function EntityLockToggle({ entityId }: { entityId: string }) {
       onClick={(event) => { event.stopPropagation(); toggleEntityLock(scenePath, entityId); }}
       onDoubleClick={(event) => event.stopPropagation()}
       className={[
-        "-ml-5 w-4 shrink-0 rounded text-[10px] leading-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[#89b4fa]",
+        "-ml-5 inline-flex w-4 shrink-0 items-center justify-center rounded leading-none focus:outline-none focus-visible:ring-1 focus-visible:ring-[#89b4fa]",
         lock.locked ? "opacity-100 text-[#f9e2af]" : "opacity-0 text-[#7f849c] group-hover:opacity-100 focus-visible:opacity-100",
       ].join(" ")}
     >
-      {lock.locked ? "🔒" : "🔓"}
+      <Icon name={lock.locked ? "lock" : "unlock"} size={12} />
     </button>
   );
 }

@@ -36,6 +36,18 @@ const TEMPLATE: SgdkPatternTemplate = {
 };
 
 describe("SgdkPatternTemplateGallery", () => {
+  it("UX09 explains unavailable patterns and refuses activation", () => {
+    const onInsertTemplate = vi.fn();
+    render(<SgdkPatternTemplateGallery templates={[TEMPLATE]} onInsertTemplate={onInsertTemplate}
+      insertionBlock={() => "Master System sem paralaxe"} />);
+    act(() => { container.querySelector("button")!.click(); });
+    const item = container.querySelector<HTMLButtonElement>('[data-testid="sgdk-pattern-line_scroll"]')!;
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(item.textContent).toContain("sem paralaxe");
+    act(() => { item.click(); });
+    expect(onInsertTemplate).not.toHaveBeenCalled();
+  });
+
   it("renders experimental SGDK template gallery and inserts selected template", () => {
     const onInsertTemplate = vi.fn();
     render(<SgdkPatternTemplateGallery templates={[TEMPLATE]} onInsertTemplate={onInsertTemplate} />);

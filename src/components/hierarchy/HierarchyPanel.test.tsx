@@ -190,6 +190,34 @@ describe("HierarchyPanel", () => {
     expect(useEditorStore.getState().sceneRevision).toBe(42);
   });
 
+  it("N00 explains how to draw the first image without creating a broken actor", async () => {
+    mocks.listProjectAssets.mockResolvedValueOnce([]);
+    await act(async () => { findButton(container, "Sprite Inicial").click(); await flush(); });
+    expect(container.querySelector("[data-testid='hierarchy-starter-notice']")?.textContent).toContain("Pixels");
+    expect(useEditorStore.getState().activeScene?.entities).toHaveLength(0);
+    expect(mocks.persistActiveScene).not.toHaveBeenCalled();
+  });
+
+  it.each(["sms", "megadrive", "snes"] as const)("N04 preserves the pixel document on %s when creating the starter sprite", async activeTarget => {
+    await act(async () => { useEditorStore.setState({ activeTarget }); await flush(); });
+    const path = "assets/sprites/pixel/lua.png";
+    const documentPath = "assets/sprites/pixel/lua.rdspixel.json";
+    const sprite = {
+      asset: path, frame_width: 32, frame_height: 32, palette_slot: 0, priority: "foreground",
+      animations: { idle: { frames: [0, 1, 0], fps: 8, loop: true, frame_durations: [3, 2, 5] } },
+    };
+    mocks.listProjectAssets.mockResolvedValue([
+      { relative_path: "assets/tilesets/map.png", kind: "image" },
+      { relative_path: path, kind: "image", image_width: 64, image_height: 32,
+        sgdk_resource: { resource_name: "Lua", resource_kind: "SPRITE", sprite, pixel_document: documentPath } },
+    ]);
+    await act(async () => { findButton(container, "Sprite Inicial").click(); await flush(); });
+    const created = useEditorStore.getState().activeScene?.entities[0].components;
+    expect(created?.sprite).toEqual(sprite);
+    expect(created?.logic?.logic_hints).toContain("pixel_art:document=" + documentPath);
+    expect(created?.logic?.graph).toContain("sprite_move");
+  });
+
   it("creates a starter sprite from the empty-scene CTA", async () => {
     expect(container.querySelector("[data-testid='hierarchy-scene-notice']")?.textContent).toContain(
       "Cena importada"

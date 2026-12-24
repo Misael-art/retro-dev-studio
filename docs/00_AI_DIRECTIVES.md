@@ -25,6 +25,10 @@ Se um documento de menor prioridade estiver desatualizado, ele deve ser corrigid
 
 ---
 
+## Premissa obrigatória para qualquer agente de IA
+
+Aplicar a [arquitetura universal](06_AI_MEMORY_BANK.md#arquitetura-universal) a toda decisão de produto, inclusive para uma única plataforma. Manter autoria visual e Nós comuns, explorar os recursos específicos de cada console atual ou futuro por perfil e emissor e preservar recursos avançados ao trocar de alvo. Não criar um editor paralelo nem limitar todos ao console mais restrito. Identificar no plano o que é compartilhado, o que depende do alvo e como verificar cada resultado.
+
 ## 1. FLUXO OBRIGATORIO (ANTES DE CODIGO OU DECISOES)
 
 Antes de escrever codigo, criar arquivos, alterar CI ou propor mudancas arquiteturais, execute nesta ordem:
@@ -70,6 +74,7 @@ Estas acoes sao proibidas. Se acontecerem, o trabalho deve ser rejeitado ou refe
 Antes de escrever qualquer linha, valide mentalmente:
 
 - [ ] Li o `06_AI_MEMORY_BANK.md` e sei onde o projeto parou?
+- [ ] Identifiquei a intenção comum, os recursos próprios dos alvos afetados e os testes de preservação e [aceite por alvo](09_AGENT_DEV_MODE.md#revisao-por-alvo)?
 - [ ] A tarefa pertence a fase/sprint atual de `03_ROADMAP_MVP.md`?
 - [ ] Sei exatamente onde o arquivo deve existir segundo `08_TREE_ARCHITECTURE.md`?
 - [ ] As tecnologias que vou usar estao aprovadas em `02_TECH_STACK.md`?

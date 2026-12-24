@@ -11,6 +11,7 @@
  *   (duplicacao, edicao manual, dependencias, referencias invalidas) antes de alterar.
  */
 import { NODE_DEFS, clonePorts } from "./nodeDefinitions";
+import { nodeTranslationReason } from "./nodeEngine";
 import { layoutNodeGraph } from "./nodeLayout";
 import type { BehaviorInstance, GraphNode, NodeEdge, NodeGraph, NodeType } from "./nodeTypes";
 
@@ -66,6 +67,7 @@ export type BehaviorSceneContext = {
   platform?: string | null;
   counters?: BehaviorSceneCounter[];
   references?: BehaviorSceneReference[];
+  variableUses?: Array<{ name: string; entityId: string; nodeId: string; label: string; access: "read" | "write" }>;
   /** Nome amigavel de variaveis conhecidas (ex.: contador "Moedas"). */
   variableLabels?: Record<string, string>;
 };
@@ -209,6 +211,10 @@ const movement: BehaviorDefinition = {
   description: "Anda para os lados enquanto o botao estiver segurado e salta ao apertar, somente quando esta apoiado no chao (uma pressao no ar ou segurar o botao nao repete o salto). Usa a fisica (gravidade) da entidade. Grafos feitos a mao, como o do jogador do modelo, mantem a propria regra de salto; nada e alterado neles.",
   params: [
     { key: "target", label: "Entidade", kind: "entity", require: "sprite", help: "Quem se move." },
+    { key: "pad", label: "Controle", kind: "choice", default: "JOY_1", options: [
+      { value: "JOY_1", label: "P1 · Primeiro controle" },
+      { value: "JOY_2", label: "P2 · Segundo controle" },
+    ], help: "Escolha quem comanda o movimento e o salto desta entidade. Duas entidades podem compartilhar o mesmo controle." },
     { key: "speed", label: "Velocidade", kind: "int", min: 1, max: 8, default: 2, unit: "px por quadro" },
     { key: "right_button", label: "Andar para a direita", kind: "button", optional: false, default: "BUTTON_RIGHT" },
     { key: "left_button", label: "Andar para a esquerda", kind: "button", optional: true, default: "BUTTON_LEFT" },
@@ -221,7 +227,7 @@ const movement: BehaviorDefinition = {
   ],
   summarize: (p, context) => {
     const who = entityLabel(context, p.target);
-    const parts = [`${who} anda ${p.speed} px por quadro para a direita segurando ${buttonText(p.right_button)}`];
+    const parts = [`${p.pad === "JOY_2" ? "P2" : "P1"} · ${who} anda ${p.speed} px por quadro para a direita segurando ${buttonText(p.right_button)}`];
     if (p.left_button) parts.push(`para a esquerda com ${buttonText(p.left_button)}`);
     if (p.jump_button) {
       parts.push(`salta (so do chao) com forca ${p.jump_strength} ao apertar ${buttonText(p.jump_button)}${p.jump_animation ? ` (animacao "${p.jump_animation}")` : ""}${p.jump_sound ? ` tocando "${p.jump_sound}"` : ""}`);
@@ -232,7 +238,7 @@ const movement: BehaviorDefinition = {
     return `${parts.join(", ")}.`;
   },
   validate: (p, context, graph) => {
-    const errors = commonValidation(movement, p, context, graph);
+    const errors = commonValidation(movement, { ...p, pad: p.pad ?? "JOY_1" }, context, graph);
     if ((p.idle_animation || p.run_animation) && !(p.idle_animation && p.run_animation)) {
       errors.push("Animacoes por estado: escolha a animacao parado E a animacao andando (uma so deixaria a pose presa).");
     }
@@ -247,12 +253,13 @@ const movement: BehaviorDefinition = {
   },
   build: (p, instanceId) => {
     const target = String(p.target);
+    const pad = String(p.pad ?? "JOY_1");
     const speed = Number(p.speed);
     const states = Boolean(p.idle_animation && p.run_animation);
     const movingVar = `${instanceId}_moving`;
     const nodes: BuiltNode[] = [
       { role: "right_tick", type: "event_update", label: "A cada quadro (direita)", params: {} },
-      { role: "right_input", type: "input_held", label: "Segurar direita", params: { pad: "JOY_1", button: String(p.right_button) } },
+      { role: "right_input", type: "input_held", label: "Segurar direita", params: { pad, button: String(p.right_button) } },
       { role: "right_move", type: "sprite_move", label: "Andar para a direita", params: { target, dx: speed, dy: 0, face_direction: 1 } },
     ];
     const edges: BuiltEdge[] = [
@@ -262,7 +269,7 @@ const movement: BehaviorDefinition = {
     if (p.left_button) {
       nodes.push(
         { role: "left_tick", type: "event_update", label: "A cada quadro (esquerda)", params: {} },
-        { role: "left_input", type: "input_held", label: "Segurar esquerda", params: { pad: "JOY_1", button: String(p.left_button) } },
+        { role: "left_input", type: "input_held", label: "Segurar esquerda", params: { pad, button: String(p.left_button) } },
         { role: "left_move", type: "sprite_move", label: "Andar para a esquerda", params: { target, dx: -speed, dy: 0, face_direction: 1 } }
       );
       edges.push(
@@ -283,7 +290,7 @@ const movement: BehaviorDefinition = {
     if (p.jump_button) {
       nodes.push(
         { role: "jump_tick", type: "event_update", label: "A cada quadro (salto)", params: {} },
-        { role: "jump_input", type: "input_pressed", label: "Apertar salto", params: { pad: "JOY_1", button: String(p.jump_button) } },
+        { role: "jump_input", type: "input_pressed", label: "Apertar salto", params: { pad, button: String(p.jump_button) } },
         { role: "jump_ground", type: "condition_on_ground", label: "Esta no chao?", params: { target } },
         { role: "jump_velocity", type: "set_velocity", label: "Impulso do salto", params: { target, vx: 0, vy: -Number(p.jump_strength) } }
       );
@@ -447,7 +454,7 @@ const counter: BehaviorDefinition = {
   id: "counter",
   title: "Contador",
   description:
-    "Um numero do jogo (ex.: moedas coletadas). 'Compartilhado' e um so para a fase; 'da entidade' pertence a uma entidade (uma copia dela ganha o seu proprio). Volta ao valor inicial a cada partida. E um contador simples, nao um inventario.",
+    "Guarde um número da fase ou de uma entidade. Conte por evento, como ao pegar uma moeda, ou por atualização até um limite. Cada partida restaura o valor inicial.",
   params: [
     { key: "name", label: "Nome", kind: "text", default: "Moedas" },
     {
@@ -461,25 +468,55 @@ const counter: BehaviorDefinition = {
       ],
     },
     { key: "owner", label: "Entidade dona (se 'Uma entidade')", kind: "entity", require: "sprite", optional: true },
-    { key: "start", label: "Valor no inicio da partida", kind: "int", min: 0, max: 9999, default: 0 },
+    { key: "start", label: "Valor no início da partida", kind: "int", min: 0, max: 9999, default: 0 },
+    { key: "advance", label: "Quando contar", kind: "choice", default: "manual", options: [
+      { value: "manual", label: "Quando outra regra alterar" },
+      { value: "tick", label: "A cada atualização (+1)" },
+    ] },
+    { key: "limit", label: "Parar a contagem automática em", kind: "int", min: 0, max: 9999, default: 60,
+      help: "O limite vale para o avanço automático. Outras regras ainda podem escrever neste contador." },
   ],
   summarize: (p, context) =>
-    `Contador "${p.name}" (${p.scope === "entity" ? `de ${entityLabel(context, p.owner)}` : "compartilhado na fase"}) comeca em ${p.start} a cada partida.`,
+    `Contador "${p.name}" (${p.scope === "entity" ? `de ${entityLabel(context, p.owner)}` : "compartilhado na fase"}) começa em ${p.start} a cada partida.`
+      + (p.advance === "tick" ? ` Soma 1 por atualização até ${p.limit ?? 60}.` : ""),
   validate: (p, context, graph, instanceId) => {
-    const errors = commonValidation(counter, p, context, graph);
+    // Earlier projects have no advance or limit. Keep their event-driven behavior.
+    const errors = commonValidation(counter, { ...p, advance: p.advance ?? "manual", limit: p.advance === "tick" ? p.limit ?? 60 : 60 }, context, graph);
+    if (p.advance === "tick" && (p.limit === "" || p.start === "")) errors.push("Preencha o valor inicial e o limite.");
+    if (p.advance === "tick" && Number(p.start) > Number(p.limit ?? 60)) {
+      errors.push("O limite deve ser maior ou igual ao valor inicial.");
+    }
     if (p.scope === "entity" && !p.owner) errors.push("Entidade dona: escolha a entidade a quem o contador pertence.");
     const varName = counterVariable(p);
     const clash = (context.counters ?? []).find((other) => other.varName === varName && other.instanceId !== instanceId && other.instanceId !== p.__self);
     if (clash) errors.push(`Nome: ja existe o contador "${clash.label}" com esse nome ${p.scope === "entity" ? "para essa entidade" : "na fase"}.`);
     return errors;
   },
-  build: (p): Built => ({
-    nodes: [
-      { role: "start_tick", type: "event_start", label: "Inicio da partida", params: {} as BehaviorParams },
-      { role: "reset", type: "var_set", label: `Zerar ${p.name}`, params: { var_name: counterVariable(p), value: Number(p.start), counter_label: String(p.name) } },
-    ],
-    edges: [{ from: "start_tick", fromPort: "exec", to: "reset", toPort: "exec" }],
-  }),
+  build: (p): Built => {
+    const variable = counterVariable(p);
+    const nodes: Built["nodes"] = [
+      { role: "start_tick", type: "event_start", label: "Início da partida", params: {} },
+      { role: "reset", type: "var_set", label: `Iniciar ${p.name} em ${p.start}`, params: { var_name: variable, value: Number(p.start), counter_label: String(p.name) } },
+    ];
+    const edges: Built["edges"] = [{ from: "start_tick", fromPort: "exec", to: "reset", toPort: "exec" }];
+    if (p.advance === "tick") {
+      nodes.push(
+        { role: "update", type: "event_update", label: "A cada atualização", params: {} },
+        { role: "read", type: "var_get", label: `Ler ${p.name}`, params: { var_name: variable } },
+        { role: "below", type: "condition_compare", label: `Abaixo de ${p.limit ?? 60}?`, params: { operator: "<", b: Number(p.limit ?? 60) } },
+        { role: "increment", type: "logic_math", label: "Somar 1", params: { operator: "+", b: 1 } },
+        { role: "write", type: "var_set", label: `Atualizar ${p.name}`, params: { var_name: variable, value: 0 } },
+      );
+      edges.push(
+        { from: "update", fromPort: "exec", to: "below", toPort: "exec" },
+        { from: "read", fromPort: "value", to: "below", toPort: "a" },
+        { from: "below", fromPort: "true", to: "write", toPort: "exec" },
+        { from: "read", fromPort: "value", to: "increment", toPort: "a" },
+        { from: "increment", fromPort: "value", to: "write", toPort: "value" },
+      );
+    }
+    return { nodes, edges };
+  },
   externalRefs: (p) => (p.scope === "entity" && p.owner ? [{ kind: "entity" as const, id: String(p.owner), param: "owner" }] : []),
 };
 
@@ -618,7 +655,7 @@ const strike: BehaviorDefinition = {
   id: "strike",
   title: "Golpe autoral",
   description:
-    "Autoral (nao convertido do CNS): quando o quadro atual do atacante tem caixa de ataque encostando na caixa de corpo do alvo, tira vida do alvo uma unica vez por golpe. Exige personagens MUGEN com caixas.",
+    "Quando a caixa de ataque da pose encosta na caixa de corpo do alvo, reduz a vida uma vez por golpe. Use dois atores com caixas na timeline Mega Drive ou dois personagens MUGEN.",
   params: [
     { key: "attacker", label: "Atacante", kind: "entity", require: "sprite" },
     { key: "target", label: "Alvo", kind: "entity", require: "sprite" },
@@ -756,11 +793,19 @@ export function buildBehaviorSceneContext(
   const variables = new Set<string>();
   const counters: BehaviorSceneCounter[] = [];
   const references: BehaviorSceneReference[] = [];
+  const variableUses: NonNullable<BehaviorSceneContext["variableUses"]> = [];
   const variableLabels: Record<string, string> = {};
   graphs.forEach((graph, index) => {
     const hostEntity = entities[index]?.entity_id ?? "";
     for (const node of graph.nodes) {
-      if (node.type === "var_set" && typeof node.params.var_name === "string" && IDENTIFIER.test(node.params.var_name)) variables.add(node.params.var_name);
+      if ((node.type === "var_set" || node.type === "var_get") && typeof node.params.var_name === "string") {
+        const name = node.params.var_name;
+        if (node.type === "var_set" && IDENTIFIER.test(name)) variables.add(name);
+        if (hostEntity && name) variableUses.push({
+          name, entityId: hostEntity, nodeId: node.id, label: node.label,
+          access: node.type === "var_get" ? "read" : "write",
+        });
+      }
     }
     for (const instance of graph.behaviors ?? []) {
       const definition = getBehaviorDefinition(instance.behaviorId);
@@ -808,6 +853,7 @@ export function buildBehaviorSceneContext(
     platform,
     counters,
     references,
+    variableUses,
     variableLabels,
   };
 }
@@ -1016,6 +1062,18 @@ function instanceLabel(definition: BehaviorDefinition, params: BehaviorParams, c
   return `${definition.title} — ${who}`;
 }
 
+/** Check the actual expansion, including regenerated dependents. Unrelated imports remain editable. */
+function expansionErrors(graph: NodeGraph, ids: string[], context: BehaviorSceneContext): string[] {
+  const affected = new Set(graph.behaviors?.filter(instance => ids.includes(instance.id)).flatMap(instance => instance.nodeIds));
+  const errors = new Set<string>();
+  for (const node of graph.nodes) {
+    if (!affected.has(node.id)) continue;
+    const reason = nodeTranslationReason(context.platform, node.type);
+    if (reason) errors.add(`${node.label} · ${reason}`);
+  }
+  return [...errors];
+}
+
 /** Planeja aplicar um comportamento novo. Nada muda ate o chamador usar `plan.graph`. */
 export function planApplyBehavior(graph: NodeGraph, behaviorId: string, params: BehaviorParams, context: BehaviorSceneContext): BehaviorPlan {
   const definition = getBehaviorDefinition(behaviorId);
@@ -1037,6 +1095,8 @@ export function planApplyBehavior(graph: NodeGraph, behaviorId: string, params: 
   );
   const instanceId = nextInstanceId(graph, behaviorId, hint, context.instanceIds);
   const next = insertInstance(graph, definition, params, instanceId, instanceLabel(definition, params, context), new Map(), context);
+  const unsupported = expansionErrors(next, [instanceId], context);
+  if (unsupported.length) return { ok: false, errors: unsupported, conflicts, summary, graph: null, instanceId: null };
   return { ok: true, errors: [], conflicts, summary, graph: next, instanceId };
 }
 
@@ -1074,6 +1134,8 @@ export function planEditBehavior(graph: NodeGraph, instanceId: string, params: B
     if (depErrors.length) return { ok: false, errors: depErrors.map((error) => `${dep.label}: ${error}`), conflicts, summary: "", graph: null, instanceId };
     next = insertInstance(next, depDefinition, dep.params, dep.id, dep.label, positions, context);
   }
+  const unsupported = expansionErrors(next, [instanceId, ...deps.map(dep => dep.id)], context);
+  if (unsupported.length) return { ok: false, errors: unsupported, conflicts, summary: "", graph: null, instanceId };
   // Conexoes manuais cujas pontas continuam existindo sao preservadas.
   const alive = new Set(next.nodes.map((node) => node.id));
   for (const edge of manualEdges) if (alive.has(edge.fromNode) && alive.has(edge.toNode)) next = { ...next, edges: [...next.edges, edge] };

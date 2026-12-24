@@ -1,9 +1,10 @@
 import { UNDO_STACK_LIMIT, useEditorStore } from "../../core/store/editorStore";
 import { revertLastFileOperation } from "../../core/projectFileOps";
 import { getEntityDisplayName } from "../../core/entityDisplay";
-import { describeBuildFreshness } from "../../core/buildFreshness";
+import { buildScopeIssue, describeBuildFreshness, type BuildFreshness } from "../../core/buildFreshness";
 import { requestCameraConfiguration } from "../../core/cameraWorkflow";
-import { STUDIO_TASK_LABEL, STUDIO_TASK_WORKSPACE, type StudioTask, workspaceToStudioTask } from "../../core/studioContext";
+import { STUDIO_TASK_LABEL, effectiveStudioTask, type StudioTask } from "../../core/studioContext";
+import Icon from "./Icon";
 
 type FlowEntity = { components: { sprite?: unknown; hud?: unknown; camera?: unknown } };
 
@@ -17,7 +18,7 @@ const FLOW_STEPS: { task: StudioTask; testId: string; label: string; hint: strin
     hint: "Editar o sprite, os quadros e as animações deste objeto",
     when: (e) => Boolean(e.components.sprite),
   },
-  { task: "actions", testId: "actions", label: "Lógica (nodes)", hint: "Editar o comportamento deste objeto em nodes", when: () => true },
+  { task: "actions", testId: "actions", label: "Lógica", hint: "Editar o comportamento em Blocos ou Nós", when: () => true },
   { task: "interface", testId: "interface", label: "Interface", hint: "Editar este texto de HUD", when: (e) => Boolean(e.components.hud) },
 ];
 
@@ -25,7 +26,11 @@ const FLOW_STEPS: { task: StudioTask; testId: string; label: string; hint: strin
  * Faixa de contexto compartilhado (Experimental): mostra o que está em foco na tarefa atual e
  * oferece retorno à origem com seleção e câmera preservadas. Some quando não há nada a mostrar.
  */
-export function StudioContextBar({ compact = false }: { compact?: boolean } = {}) {
+export function StudioContextBar({ compact = false, buildFreshness, fileBreadcrumb }: {
+  compact?: boolean;
+  buildFreshness?: BuildFreshness;
+  fileBreadcrumb?: string | null;
+} = {}) {
   const studio = useEditorStore((state) => state.studio);
   const activeWorkspace = useEditorStore((state) => state.activeWorkspace);
   const activeScene = useEditorStore((state) => state.activeScene);
@@ -38,7 +43,9 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
   const artifact = useEditorStore((state) => state.lastBuildArtifact);
   const mappedRomSha = useEditorStore((state) => state.lastBuildSourceMap?.artifact.sha256 ?? null);
   const nativeCodeRevision = useEditorStore((state) => state.nativeCodeRevision);
-  const freshness = describeBuildFreshness({
+  const scopeIssue = useEditorStore(buildScopeIssue);
+  const workspaceBuild = describeBuildFreshness({
+    scopeIssue,
     sceneRevision: useEditorStore((state) => state.sceneRevision),
     lastBuildSceneRevision: useEditorStore((state) => state.lastBuildSceneRevision),
     builtRomSha256: artifact?.sha256 ?? mappedRomSha,
@@ -46,20 +53,20 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
     testedBuild: useEditorStore((state) => state.lastBuildTest),
     nativeCode: artifact?.nativeCodeRevision != null ? { revision: nativeCodeRevision, builtRevision: artifact.nativeCodeRevision } : null,
   });
+  const freshness = buildFreshness ?? workspaceBuild;
 
   const origin = studio.returnStack[studio.returnStack.length - 1] ?? null;
-  const task = STUDIO_TASK_WORKSPACE[studio.focus.task] === activeWorkspace
-    ? studio.focus.task : workspaceToStudioTask(activeWorkspace);
+  const task = effectiveStudioTask(activeWorkspace, studio.focus.task);
   const focus = studio.focus;
   const entity = selectedEntityId
     ? activeScene?.entities.find((candidate) => candidate.entity_id === selectedEntityId) ?? null
     : null;
 
-  if (!origin && !entity && !lastFileBackup && undoDepth < UNDO_STACK_LIMIT) {
+  if (!scopeIssue && !origin && !entity && !fileBreadcrumb && !lastFileBackup && undoDepth < UNDO_STACK_LIMIT) {
     return null;
   }
 
-  const crumbs = [
+  const crumbs = task === "files" ? [STUDIO_TASK_LABEL[task], fileBreadcrumb].filter(Boolean) : [
     STUDIO_TASK_LABEL[task],
     entity ? getEntityDisplayName(entity) : null,
     entity?.entity_id === focus.entityId ? focus.animation : null,
@@ -100,7 +107,7 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
           </li>
         ))}
       </ol>
-      {entity ? (
+      {entity && task !== "pixels" && task !== "files" ? (
         <div
           role="group"
           aria-label={`Trabalhar em ${getEntityDisplayName(entity)}`}
@@ -113,10 +120,10 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
               <button
                 key={step.task}
                 type="button"
-                data-testid={`studio-open-${step.testId}`}
+                data-studio-command={step.task === "interface" ? "hud" : undefined} data-testid={`studio-open-${step.testId}`}
                 aria-current={current ? "page" : undefined}
                 disabled={current}
-                title={step.hint}
+                title={current ? "Esta área já está aberta." : step.hint}
                 onClick={() => openStudioEditor({ focus: { task: step.task, entityId: entity.entity_id } })}
                 className={`border-l border-[#334155] px-2 py-1 first:border-l-0 ${
                   current ? "bg-[#1e3a5f] font-semibold text-white" : "text-[#93c5fd] hover:bg-[#1e293b]"
@@ -129,7 +136,7 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
           {entity.components.camera ? (
             <button
               type="button"
-              data-testid="studio-open-camera"
+              data-studio-command="camera" data-testid="studio-open-camera"
               title="Editar padrão, alvo, enquadramento, limites e suavidade desta câmera"
               onClick={() => {
                 if (task !== "scene") openStudioEditor({ focus: { task: "scene", entityId: entity.entity_id } });
@@ -165,9 +172,9 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
         data-testid="studio-build-freshness"
         data-kind={freshness.kind}
         title="Estado da última mudança em relação à ROM"
-        className={`text-[10px] ${compact ? "shrink-0 whitespace-nowrap" : ""} ${freshness.kind === "confirmed" || freshness.kind === "tested" ? "text-[#a6e3a1]" : "text-[#fbbf24]"}`}
+        className={`inline-flex items-center gap-1 text-[10px] ${compact ? "shrink-0 whitespace-nowrap" : ""} ${freshness.kind === "confirmed" || freshness.kind === "tested" ? "text-[#a6e3a1]" : "text-[#fbbf24]"}`}
       >
-        {freshness.kind === "confirmed" ? "✓ " : "◷ "}
+        <Icon name={freshness.kind === "confirmed" ? "check-circle" : "clock"} size={12} />
         {freshness.label}
       </span>
       {origin ? (
@@ -176,9 +183,9 @@ export function StudioContextBar({ compact = false }: { compact?: boolean } = {}
           data-testid="studio-return-origin"
           title={`${origin.label}: restaura a seleção e a câmera de onde você saiu`}
           onClick={handleReturn}
-          className="rounded border border-[#334155] px-2 py-0.5 text-[11px] text-[#93c5fd] hover:bg-[#1e293b] focus:outline focus:outline-2 focus:outline-[#60a5fa]"
+          className="min-h-6 rounded border border-[#334155] px-2 py-0.5 text-[11px] text-[#93c5fd] hover:bg-[#1e293b] focus:outline focus:outline-2 focus:outline-[#60a5fa]"
         >
-          ← {origin.label}
+          ← {origin.workspace === "scene" && activeWorkspace === "logic" ? "Voltar à cena" : origin.label}
         </button>
       ) : null}
     </nav>

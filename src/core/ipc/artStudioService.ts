@@ -102,8 +102,8 @@ export interface SavedPixelArt {
   png_absolute: string;
 }
 
-export function savePixelArtAsset(projectDir: string, name: string, png: Uint8Array, docJson: string): Promise<SavedPixelArt> {
-  return invoke<SavedPixelArt>("save_pixel_art_asset", { projectDir, name, png: Array.from(png), docJson });
+export function savePixelArtAsset(projectDir: string, name: string, png: Uint8Array, docJson: string, expectedDocJson?: string): Promise<SavedPixelArt> {
+  return invoke<SavedPixelArt>("save_pixel_art_asset", { projectDir, name, png: Array.from(png), docJson, expectedDocJson });
 }
 
 export function loadPixelArtDoc(projectDir: string, docRelative: string): Promise<string> {

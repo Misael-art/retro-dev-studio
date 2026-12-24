@@ -11,6 +11,11 @@ import {
 } from "./core/validation/liveValidationController";
 
 const mocks = vi.hoisted(() => ({
+  isTauri: vi.fn(() => false),
+  isWindowDecorated: vi.fn(async () => true),
+  minimizeWindow: vi.fn(),
+  toggleWindowMaximize: vi.fn(),
+  closeWindow: vi.fn(),
   buildProject: vi.fn(),
   validateProject: vi.fn(),
   generateCCode: vi.fn(),
@@ -545,7 +550,17 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: mocks.isTauri,
   convertFileSrc: mocks.convertFileSrc,
+}));
+
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    isDecorated: mocks.isWindowDecorated,
+    minimize: mocks.minimizeWindow,
+    toggleMaximize: mocks.toggleWindowMaximize,
+    close: mocks.closeWindow,
+  }),
 }));
 
 vi.mock("./core/ipc/buildService", () => ({
@@ -2205,6 +2220,37 @@ describe("App build flow", () => {
     expect(mocks.emulatorLoadRom).not.toHaveBeenCalled();
   });
 
+  it("N01 never runs an earlier ROM when a graph action blocks the current build", async () => {
+    const previous = { path: "previous.md", sha256: "a".repeat(64), nativeCodeRevision: null };
+    await act(async () => {
+      useEditorStore.setState({
+        lastBuildArtifact: previous,
+        lastBuildSceneRevision: useEditorStore.getState().sceneRevision,
+      });
+      await flush();
+    });
+    mocks.buildProject.mockResolvedValueOnce({
+      ok: false, rom_path: previous.path,
+      log: [{ level: "error", message: "Entidade hero · nó door · load_scene sem tradução" }],
+    });
+    await act(async () => {
+      findBuildRunButton(container).click();
+      await flush();
+      await flush();
+    });
+    expect(mocks.buildProject).toHaveBeenCalled();
+    expect(mocks.emulatorLoadRom).not.toHaveBeenCalled();
+    expect(useEditorStore.getState().lastBuildArtifact).toBeNull();
+    expect(useEditorStore.getState().lastBuildSceneRevision).toBeNull();
+    expect(useEditorStore.getState().lastRuntimeLink).toBeNull();
+    await act(async () => {
+      useEditorStore.setState({ emulatorLoaded: true });
+      await flush();
+    });
+    expect(container.textContent).toContain("a ROM anterior continua carregada");
+    expect(container.textContent).not.toContain("Confirmado na ROM atual");
+  });
+
   it("logs an actionable diagnostic instead of a generic build failure", async () => {
     mocks.buildProject.mockImplementationOnce(
       async (_projectDir: string, onLog: (line: { level: string; message: string }) => void) => {
@@ -2419,29 +2465,30 @@ describe("App build flow", () => {
   });
 
   it("disables Build & Run and explains why when live validation reports a fresh fatal error", async () => {
+    const hardwareWithError = {
+      vram_used: 70000,
+      vram_limit: 65536,
+      sprite_count: 12,
+      sprite_limit: 80,
+      scanline_sprite_peak: 6,
+      scanline_sprite_limit: 20,
+      dma_used: 70000,
+      dma_limit: 7372,
+      palette_banks_used: 2,
+      palette_banks_limit: 4,
+      bg_layers: 2,
+      bg_layers_limit: 4,
+      errors: ["Estouro de VRAM"],
+      warnings: [],
+    };
+    mocks.validateSceneDraft.mockResolvedValue({ ok: true, error: "", hw_status: hardwareWithError });
     await act(async () => {
-      useEditorStore.setState({
-        hwStatus: {
-          vram_used: 70000,
-          vram_limit: 65536,
-          sprite_count: 12,
-          sprite_limit: 80,
-          scanline_sprite_peak: 6,
-          scanline_sprite_limit: 20,
-          dma_used: 70000,
-          dma_limit: 7372,
-          palette_banks_used: 2,
-          palette_banks_limit: 4,
-          bg_layers: 2,
-          bg_layers_limit: 4,
-          errors: ["Estouro de VRAM"],
-          warnings: [],
-        },
-        hwValidationState: "fresh",
-        hwValidatedRevision: 1,
-      });
-      await flush();
+      useEditorStore.getState().requestHwValidationRefresh();
     });
+    await flushUntil(() => {
+      const state = useEditorStore.getState();
+      return state.hwValidationState === "fresh" && state.hwStatus === hardwareWithError;
+    }, 80, 25);
 
     const buildButton = findBuildRunButton(container);
     const reason = container.querySelector("[data-testid='build-disabled-reason']");
@@ -2588,6 +2635,21 @@ describe("App build flow", () => {
     expect(compactGuide?.textContent).not.toContain("Focar Entidade Guia");
     expect(compactGuide?.textContent).not.toContain("Abrir Inspector");
     expect(localStorage.getItem("retrodev-workspace-guide-expanded")).toBe("false");
+  });
+
+  it("keeps contextual help out of the stage and identifies edit, delivery and layout commands", async () => {
+    const trigger = container.querySelector<HTMLButtonElement>("[data-testid='workspace-guide-open']");
+    expect(trigger?.getAttribute("popovertarget")).toBe("studio-workspace-help");
+    const guide = container.querySelector("#studio-workspace-help");
+    expect(guide?.getAttribute("popover")).toBe("auto");
+    expect(guide?.querySelector("[data-testid='workspace-guide']")).toBeTruthy();
+    await act(async () => { findButton(container, "Menu").click(); await flush(); });
+    const menu = container.querySelector("#studio-main-menu") as HTMLElement;
+    const section = (label: string) => [...menu.children].find(group => group.firstElementChild?.textContent === label);
+    expect(section("Editar")?.textContent).toMatch(/Desfazer.*Refazer.*Histórico.*Copiar.*Colar/);
+    expect(section("Compilar, testar e entregar")?.textContent).toMatch(/Revisar projeto.*Abrir ROM externa.*Validar.*Gerar C/);
+    expect(section("Disposição")?.querySelector("[data-testid='workspace-preset-animate']")).toBeTruthy();
+    expect(container.querySelector("[data-testid='toolbar-save']")?.getAttribute("data-tool-hint")).toContain("Ctrl+S");
   });
 
   it("opens the unified top bar menu and reaches the About dialog", async () => {
@@ -2743,6 +2805,38 @@ describe("App build flow", () => {
     const state = useEditorStore.getState();
     expect(state.activeWorkspace).toBe("artstudio");
     expect(state.consoleEntries[state.consoleEntries.length - 1]?.message).toContain("Importar Asset");
+  });
+
+  it.each([true, false])("routes native window actions when decorated is %s without duplicating the title bar", async (decorated) => {
+    const projectDir = useEditorStore.getState().activeProjectDir;
+    mocks.isTauri.mockReturnValue(true);
+    mocks.isWindowDecorated.mockResolvedValue(decorated);
+    try {
+      await act(async () => {
+        root.render(<App />);
+        await flush();
+      });
+      for (const action of ["minimize", "maximize", "close"]) {
+        await act(async () => {
+          container.querySelector<HTMLButtonElement>('[data-testid="unified-topbar-menu-trigger"]')!.click();
+          await flush();
+        });
+        await act(async () => {
+          container.querySelector<HTMLButtonElement>(`[data-testid="menu-action-window-${action}"]`)!.click();
+          const inline = container.querySelector<HTMLButtonElement>(`[data-testid="toolbar-window-${action}"]`);
+          if (decorated) expect(inline).toBeNull();
+          else inline!.click();
+          await flush();
+        });
+      }
+      expect(mocks.minimizeWindow).toHaveBeenCalledTimes(decorated ? 1 : 2);
+      expect(mocks.toggleWindowMaximize).toHaveBeenCalledTimes(decorated ? 1 : 2);
+      expect(mocks.closeWindow).toHaveBeenCalledTimes(decorated ? 1 : 2);
+      expect(useEditorStore.getState().activeProjectDir).toBe(projectDir);
+    } finally {
+      mocks.isTauri.mockReturnValue(false);
+      mocks.isWindowDecorated.mockResolvedValue(true);
+    }
   });
 
   it("offers the MUGEN report from the menu and explains when the project has none", async () => {
@@ -2939,7 +3033,51 @@ describe("App build flow", () => {
     expect(container.querySelector("[data-testid='inspector']")).toBeNull();
   });
 
-  it("renders the persona selector with pro default and gates the rail per persona", async () => {
+  it("opens Projeto e camadas temporarily, restores keyboard focus, and remembers its pinned tab", async () => {
+    const button = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
+    const trigger = button("workspace-project-toggle");
+    expect(button("workspace-rail-scene").getAttribute("aria-current")).toBe("page");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => trigger.click());
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => button("workspace-project-tab-layers").click());
+    const layers = button("workspace-project-tab-layers");
+    await act(async () => {
+      layers.focus();
+      layers.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+
+    await act(async () => trigger.click());
+    expect(button("workspace-project-tab-layers")).toBe(layers);
+    expect(layers.getAttribute("aria-selected")).toBe("true");
+    const workspace = container.querySelector("[data-testid='studio-workspace-shell']")!;
+    await act(async () => {
+      workspace.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 20 }));
+      workspace.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 70 }));
+      workspace.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, clientX: 70 }));
+      await flush();
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => {
+      workspace.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 20 }));
+      workspace.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, clientX: 20 }));
+      await flush();
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => trigger.click());
+    await act(async () => button("workspace-project-pin").click());
+    await act(async () => button("workspace-rail-game").click());
+    expect(button("workspace-rail-game").getAttribute("aria-current")).toBe("page");
+    await act(async () => button("workspace-rail-scene").click());
+    expect(button("workspace-project-pin").getAttribute("aria-pressed")).toBe("true");
+    expect(button("workspace-project-tab-layers").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("keeps seven areas accessible in every persona and preserves the optional filtered rail", async () => {
     const selector = container.querySelector("[data-testid='shell-persona-selector']");
     expect(selector).toBeInstanceOf(HTMLElement);
     expect(
@@ -2970,6 +3108,15 @@ describe("App build flow", () => {
     expect(container.querySelector("[data-testid='workspace-rail-game']")).toBeInstanceOf(
       HTMLButtonElement
     );
+    for (const profile of ["criador", "hacker", "pro", "guiado"]) {
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(`[data-testid="shell-persona-${profile}"]`)!.click();
+        await flush();
+      });
+      expect(container.querySelectorAll("button[data-workspace]")).toHaveLength(7);
+      expect(container.querySelectorAll('button[data-workspace][aria-current="page"]')).toHaveLength(1);
+    }
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="workspace-show-all-areas"]')!.click());
     expect(container.querySelector("[data-testid='workspace-rail-logic']")).toBeNull();
     expect(container.querySelector("[data-testid='workspace-rail-artstudio']")).toBeNull();
     expect(container.querySelector("[data-testid='workspace-rail-retrofx']")).toBeNull();
@@ -2990,28 +3137,35 @@ describe("App build flow", () => {
   });
 
   it("shows build phases as safe-to-continue guidance when validation has warnings only", async () => {
-    await act(async () => {
-      useEditorStore.setState({
-        hwValidationState: "fresh",
-        hwStatus: {
-          vram_used: 4096,
-          vram_limit: 65536,
-          sprite_count: 7,
-          sprite_limit: 80,
-          scanline_sprite_peak: 3,
-          scanline_sprite_limit: 20,
-          dma_used: 1024,
-          dma_limit: 7372,
-          palette_banks_used: 1,
-          palette_banks_limit: 4,
-          bg_layers: 0,
-          bg_layers_limit: 4,
-          errors: [],
-          warnings: ["[SGDK Gerenciado] VRAM Analysis: mode=sgdk_managed asset_total=4KB."],
-        },
-      });
-      await flush();
+    const hardwareWithWarning = {
+      vram_used: 4096,
+      vram_limit: 65536,
+      sprite_count: 7,
+      sprite_limit: 80,
+      scanline_sprite_peak: 3,
+      scanline_sprite_limit: 20,
+      dma_used: 1024,
+      dma_limit: 7372,
+      palette_banks_used: 1,
+      palette_banks_limit: 4,
+      bg_layers: 0,
+      bg_layers_limit: 4,
+      errors: [],
+      warnings: ["[SGDK Gerenciado] VRAM Analysis: mode=sgdk_managed asset_total=4KB."],
+    };
+    mocks.getHwStatus.mockResolvedValue(hardwareWithWarning);
+    mocks.validateSceneDraft.mockResolvedValue({
+      ok: true,
+      error: "",
+      hw_status: hardwareWithWarning,
     });
+    await act(async () => {
+      useEditorStore.getState().requestHwValidationRefresh();
+    });
+    await flushUntil(() => {
+      const state = useEditorStore.getState();
+      return state.hwValidationState === "fresh" && state.hwStatus === hardwareWithWarning;
+    }, 80, 25);
 
     const phasePanel = container.querySelector("[data-testid='build-phase-panel']");
     expect(phasePanel?.textContent).toContain("Seguro continuar");
@@ -3022,33 +3176,82 @@ describe("App build flow", () => {
     expect(container.querySelector("[data-testid='build-disabled-reason']")).toBeNull();
   });
 
+  it("compares without saving, then changes the console explicitly and retains the workbench", async () => {
+    const choose = async () => {
+      const select = container.querySelector<HTMLSelectElement>('select[aria-label="Console de compilação"]')!;
+      await act(async () => {
+        select.value = "sms";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        await flush();
+      });
+    };
+    await act(async () => {
+      useEditorStore.getState().setActiveWorkspace("explorer");
+      await flush();
+    });
+    const before = useEditorStore.getState();
+    await choose();
+    expect(document.querySelector('[data-testid="port-comparison"]')?.textContent).toContain("Master System");
+    const snapshot = JSON.stringify(before.activeScene);
+    expect(mocks.validateSceneDraft).toHaveBeenCalledWith(before.activeProjectDir, snapshot, "megadrive");
+    expect(mocks.validateSceneDraft).toHaveBeenCalledWith(before.activeProjectDir, snapshot, "sms");
+    expect(document.querySelector('[data-testid="port-budget"]')?.textContent).toContain("VRAM");
+    expect(useEditorStore.getState().activeScene).toBe(before.activeScene);
+    expect(mocks.setProjectTarget).not.toHaveBeenCalled();
+    const cancel = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-testid="port-dialog"] button'))
+      .find(button => button.textContent === "Cancelar")!;
+    await act(async () => cancel.click());
+    expect(mocks.setProjectTarget).not.toHaveBeenCalled();
+    expect(useEditorStore.getState().activeTarget).toBe("megadrive");
+    await choose();
+    mocks.setProjectTarget.mockResolvedValueOnce({ ok: true });
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="port-save"]')!.click();
+      await flush();
+    });
+    expect(mocks.setProjectTarget).toHaveBeenCalledWith(before.activeProjectDir, "sms");
+    const after = useEditorStore.getState();
+    expect(after.activeTarget).toBe("sms");
+    expect(after.activeWorkspace).toBe("explorer");
+    expect(after.selectedEntityId).toBe(before.selectedEntityId);
+    expect(after.lastBuildArtifact).toBeNull();
+  });
+
   it("keeps the production shell compact and opens warning details on demand", async () => {
     const warning =
       "[SGDK Gerenciado] VRAM Analysis: mode=sgdk_managed asset_total=4KB resident=2KB.";
+    const hardwareWithWarning = {
+      vram_used: 4096,
+      vram_limit: 65536,
+      sprite_count: 7,
+      sprite_limit: 80,
+      scanline_sprite_peak: 3,
+      scanline_sprite_limit: 20,
+      dma_used: 1024,
+      dma_limit: 7372,
+      palette_banks_used: 1,
+      palette_banks_limit: 4,
+      bg_layers: 0,
+      bg_layers_limit: 4,
+      errors: [],
+      warnings: [warning],
+    };
+    mocks.getHwStatus.mockResolvedValue(hardwareWithWarning);
+    mocks.validateSceneDraft.mockResolvedValue({
+      ok: true,
+      error: "",
+      hw_status: hardwareWithWarning,
+    });
 
     await act(async () => {
       useEditorStore.setState({
         hwValidationState: "fresh",
-        hwStatus: {
-          vram_used: 4096,
-          vram_limit: 65536,
-          sprite_count: 7,
-          sprite_limit: 80,
-          scanline_sprite_peak: 3,
-          scanline_sprite_limit: 20,
-          dma_used: 1024,
-          dma_limit: 7372,
-          palette_banks_used: 1,
-          palette_banks_limit: 4,
-          bg_layers: 0,
-          bg_layers_limit: 4,
-          errors: [],
-          warnings: [warning],
-        },
+        hwStatus: hardwareWithWarning,
       });
       useEditorStore.getState().logMessage("warn", warning);
-      await flush();
     });
+    await flushUntil(() => mocks.validateSceneDraft.mock.calls.length > 0, 30, 25);
+    expect(mocks.validateSceneDraft).toHaveBeenCalled();
 
     const topbar = container.querySelector("[data-testid='unified-topbar']");
     const statusBar = container.querySelector("[data-testid='production-status-bar']");
@@ -3091,7 +3294,7 @@ describe("App build flow", () => {
     while (Date.now() < explorerDeadline) {
       const text = container.textContent ?? "";
       if (
-        text.includes("Workspace contextual de arquivos") &&
+        container.querySelector('[role="group"][aria-label="Catálogo do projeto"]') &&
         text.includes("Cenas 2") &&
         text.includes("hero.png")
       ) {
@@ -3104,7 +3307,7 @@ describe("App build flow", () => {
 
     expect(useEditorStore.getState().activeWorkspace).toBe("explorer");
     expect(useEditorStore.getState().activeViewportTab).toBe("scene");
-    expect(container.textContent).toContain("Workspace contextual de arquivos");
+    expect(container.querySelector('[aria-label="Catálogo do projeto"] button[aria-label="Atualizar arquivos"]')).toBeInstanceOf(HTMLButtonElement);
     expect(container.textContent).toContain("Cenas 2");
     expect(container.textContent).toContain("hero.png");
     expect(container.textContent).toContain("src/main.c");
@@ -3323,13 +3526,19 @@ describe("App build flow", () => {
     await wizardClick("external-import-profile-godot"); await wizardClick("external-import-confirm");
     expect(mocks.importExternalProject).toHaveBeenCalledWith("MeuProjeto","","godot","F:/Projects/RetroDevStudio/tests/fixtures");
   });
-  it("opens only an explicitly selected project.rds file from the Open branch", async () => {
+  it("opens an explicitly selected project.rds file from the shared project picker", async () => {
     mocks.dialogOpen.mockResolvedValueOnce("F:/Saved Game/project.rds");
     mocks.openProjectPath.mockResolvedValue({selected:true,path:"F:/Saved Game",name:"Saved Game"});
     await wizardHome(); await wizardClick("wizard-intent-open"); await wizardClick("wizard-open-project");
-    expect(mocks.dialogOpen).toHaveBeenCalledWith(expect.objectContaining({directory:false,filters:[{name:"Projeto RetroDev (project.rds)",extensions:["rds"]}]}));
+    expect(mocks.dialogOpen).toHaveBeenCalledWith(expect.objectContaining({directory:false,filters:[{name:"Projeto RetroDev ou SMSForge",extensions:["rds","json"]}]}));
     expect(mocks.openProjectPath).toHaveBeenCalledWith("F:/Saved Game");
     expect(mocks.createProjectFromTemplate).not.toHaveBeenCalled();
+  });
+  it("rejects a JSON file outside the SMSForge manifest directory", async () => {
+    mocks.dialogOpen.mockResolvedValueOnce("F:/Saved Game/project.json");
+    await wizardHome(); await wizardClick("wizard-intent-open"); await wizardClick("wizard-open-project");
+    expect(mocks.openProjectPath).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(".mddev/project.json");
   });
   it("keeps the open branch available after cancelling a file picker", async () => {
     mocks.dialogOpen.mockResolvedValueOnce(null);
@@ -3693,13 +3902,14 @@ describe("App build flow", () => {
   });
 
   it("shows an explicit pending live analysis summary while keeping Build & Run enabled", async () => {
+    // Keep this validation in flight while exercising the pending build controls.
+    mocks.validateSceneDraft.mockClear();
+    mocks.validateSceneDraft.mockImplementation(() => new Promise(() => {}));
     await act(async () => {
-      useEditorStore.setState({
-        hwValidationState: "pending",
-        hwValidationError: null,
-      });
-      await flush();
+      useEditorStore.getState().requestHwValidationRefresh();
     });
+    await flushUntil(() => mocks.validateSceneDraft.mock.calls.length > 0, 80, 25);
+    expect(useEditorStore.getState().hwValidationState).toBe("pending");
 
     const buildButton = findBuildRunButton(container);
     const liveState = container.querySelector("[data-testid='build-live-state']");

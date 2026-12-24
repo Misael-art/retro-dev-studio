@@ -22,11 +22,59 @@ import {
   listenToAudioStream,
   listenToFrames,
   acceptsFrame,
+  decodeFramePacket,
+  startFrameLoop,
   runSingleFrame,
 } from "./emulatorService";
 
 describe("frame presentation", () => {
   const payload = { width: 1, height: 1, rgba: [10, 20, 30, 255], core_epoch: 2, rom_sha256: "loaded", frame_sequence: 7, frame_index: 1 };
+
+  function packet() {
+    const header = new TextEncoder().encode(JSON.stringify({ ...payload, rgba: [] }));
+    const buffer = new ArrayBuffer(4 + header.length + 4);
+    new DataView(buffer).setUint32(0, header.length, true);
+    new Uint8Array(buffer, 4).set(header);
+    new Uint8Array(buffer, 4 + header.length).set(payload.rgba);
+    return buffer;
+  }
+
+  it("shares pixel storage with the response, checks the length and keeps the ROM identity", () => {
+    const bytes = packet();
+    const frame = decodeFramePacket(bytes);
+    expect(frame).toEqual({ ...payload, rgba: new Uint8Array(payload.rgba) });
+    expect((frame.rgba as Uint8Array).buffer).toBe(bytes);
+    expect(acceptsFrame(frame, 2, "loaded", null)).toBe(true);
+    expect(acceptsFrame(frame, 3, "loaded", null)).toBe(false);
+    for (const size of [3, 5, bytes.byteLength - 1]) {
+      expect(() => decodeFramePacket(bytes.slice(0, size))).toThrow();
+    }
+  });
+
+  it.each([[60, 17], [50, 20]])("includes command time in the %i Hz frame budget", async (hz, period) => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    try {
+      const off = vi.fn();
+      mocks.listen.mockReset().mockResolvedValue(off);
+      mocks.invoke.mockReset().mockResolvedValueOnce(hz)
+        .mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(packet()), 10)));
+      const present = vi.fn();
+      const stop = await startFrameLoop(present);
+      await vi.advanceTimersByTimeAsync(period - 1);
+      expect(present).toHaveBeenCalledTimes(1);
+      expect(mocks.invoke).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mocks.invoke).toHaveBeenCalledTimes(3);
+      expect(mocks.invoke).toHaveBeenLastCalledWith("emulator_run_frame", { binary: true });
+      stop();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(present).toHaveBeenCalledTimes(1);
+      expect(mocks.invoke).toHaveBeenCalledTimes(3);
+      expect(off).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("receives paused frames without commands and ignores queued events after disposal", async () => {
     mocks.invoke.mockReset();
@@ -146,6 +194,11 @@ describe("keyToJoypad", () => {
     expect(keyToJoypad(idle, "KeyX", true, "megadrive")).toEqual({ ...idle, b: true });
     expect(keyToJoypad(idle, "KeyC", true, "megadrive")).toEqual({ ...idle, a: true });
     expect(keyToJoypad({ ...idle, y: true }, "KeyZ", false)).toEqual(idle);
+  });
+
+  it("maps Master System button 1 to the X key measured on Genesis Plus GX", () => {
+    expect(keyToJoypad(idle, "KeyX", true, "sms")).toEqual({ ...idle, b: true });
+    expect(keyToJoypad(idle, "KeyC", true, "sms")).toBeNull();
   });
 
   it("keeps the native RetroPad layout for SNES", () => {

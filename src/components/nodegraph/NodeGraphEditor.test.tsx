@@ -1,3 +1,5 @@
+import { logicSelectionKey, useCodeFocusStore } from "../../core/codeFocusStore";
+import { buildDirectionalMovement, makeGraphEdge, makeGraphNode } from "../../core/nodegraph/nodeDefinitions";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -346,7 +348,9 @@ describe("NodeGraphEditor helpers", () => {
       ],
     };
 
-    const appended = appendQuickActionGraph(GRAPH_FIXTURE, quickAction, 160);
+    const groups = [{ id: "g", label: "Grupo inicial", nodeIds: ["entry_node", "move_node"] }];
+    const appended = appendQuickActionGraph({ ...GRAPH_FIXTURE, groups }, quickAction, 160);
+    expect(appended.graph.groups).toEqual(groups);
 
     expect(appended.graph.nodes).toHaveLength(5);
     expect(appended.graph.edges).toHaveLength(2);
@@ -936,6 +940,484 @@ describe("NodeGraphEditor", () => {
     container.remove();
   });
 
+  it("keeps the same graph and undo stack in Blocks and Nodes", async () => {
+    const scene = buildSceneWithGraph(buildDirectionalMovement("hero"));
+    const view = useCodeFocusStore.getState().setLogicView;
+    try {
+      await act(async () => {
+        useEditorStore.setState({activeScene:scene,activeSceneSource:scene, activeTarget:"sms"});
+        view("blocks");
+        await flush();
+      });
+      const click = async (text:string) => {
+        const target = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-blocks] button"))
+          .find(button=>button.textContent?.includes(text));
+        expect(target).toBeTruthy();
+        await act(async()=>{target!.click();await flush();});
+      };
+      await click("Andar à direita");
+      await click("+ Mover");
+      expect(container.querySelector("[data-testid=block-insert-1]")).toBeNull();
+      await act(async () => {
+        const field = container.querySelector<HTMLInputElement>("[data-blocks] input[inputmode=numeric]")!;
+        field.focus();
+        field.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+        await flush();
+      });
+      expect(document.activeElement).toBe(container.querySelector("[data-testid=block-pick-sprite_move]"));
+      expect(container.querySelector("[data-testid=block-insert-2]")).toBeNull();
+      await click("+ Mover");
+      await click("Cancelar");
+      expect(container.querySelectorAll("[data-blocks] [aria-label='Mover antes']")).toHaveLength(1);
+      await click("+ Mover");
+      await click("Inserir aqui");
+      expect(container.querySelectorAll("[data-blocks] [aria-label='Mover antes']")).toHaveLength(2);
+      await act(async()=>{view("nodes");await flush();});
+      await act(async()=>{container.querySelector<HTMLButtonElement>("[data-testid=nodegraph-undo]")!.click();await flush();});
+      await act(async()=>{view("both");await flush();});
+      expect(container.querySelectorAll("[data-blocks] [aria-label='Mover antes']")).toHaveLength(1);
+    } finally {
+      await act(async()=>{view("nodes");});
+    }
+  });
+
+  it("edits the open Blocks and Nodes pair once per change and keeps saved coordinates", async () => {
+    const movement = buildDirectionalMovement("hero");
+    const move = movement.nodes.find((node) => node.type === "sprite_move" && node.params.dx === 2)!;
+    const held = movement.nodes.find((node) => node.type === "input_held" && node.params.button === "BUTTON_RIGHT")!;
+    const scene = buildSceneWithGraph(movement, [buildLogicSpriteEntity("hero", "Herói", movement)]);
+    const view = useCodeFocusStore.getState().setLogicView;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const blockDx = () => container.querySelector<HTMLInputElement>(`[data-testid="block-edit-${move.id}-dx"]`);
+    const nodeDx = () => container.querySelector<HTMLInputElement>(`[data-testid="node-param-${move.id}-dx"]`);
+    const trigger = () => container.querySelector<HTMLSelectElement>(`[data-testid="block-trigger-${held.id}"]`);
+    const card = () => container.querySelector<HTMLElement>(`[data-testid="node-card-${move.id}"]`);
+    try {
+      await act(async () => {
+        useEditorStore.setState({ activeScene: scene, activeSceneSource: scene, selectedEntityId: "hero", activeTarget: "megadrive" });
+        view("both");
+        await flush();
+      });
+      const rule = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-blocks] button"))
+        .find((button) => button.textContent?.includes("Andar à direita"));
+      expect(rule).toBeTruthy();
+      await act(async () => { rule!.click(); await flush(); });
+      expect(useCodeFocusStore.getState().logicView).toBe("both");
+      expect(blockDx()?.value).toBe("2");
+      expect(nodeDx()?.value).toBe("2");
+      expect(container.querySelector(`[data-logic-pair="${move.id}"]`)?.getAttribute("data-logic-layout")).toBe("side");
+      expect(container.querySelectorAll(`[data-testid="logic-thumb-${move.id}"]`)).toHaveLength(1);
+      expect(container.querySelector(`[data-testid="logic-thumb-block-${move.id}"]`)).toBeTruthy();
+      expect(container.querySelectorAll("[data-testid='logic-preview-pause']")).toHaveLength(1);
+      const splitter = container.querySelector<HTMLElement>("[data-testid='logic-align-splitter']")!;
+      expect(splitter.getAttribute("aria-valuenow")).toBe("46");
+      await act(async () => {
+        splitter.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        await flush();
+      });
+      expect(container.querySelector("[data-testid='logic-align-splitter']")?.getAttribute("aria-valuenow")).toBe("48");
+      const savedX = card()?.getAttribute("data-x");
+      const savedY = card()?.getAttribute("data-y");
+      await act(async () => {
+        card()!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        await flush();
+      });
+      expect(useCodeFocusStore.getState().logicView).toBe("both");
+      expect(card()?.getAttribute("data-selected")).toBe("true");
+      expect(card()?.getAttribute("data-x")).toBe(savedX);
+      expect(card()?.getAttribute("data-y")).toBe(savedY);
+
+      await act(async () => {
+        setValue.call(blockDx()!, "3");
+        blockDx()!.dispatchEvent(new Event("input", { bubbles: true }));
+        await flush();
+      });
+      expect(blockDx()?.value).toBe("3");
+      expect(nodeDx()?.value).toBe("3");
+      expect(container.querySelector(`[data-testid="node-action-${move.id}"]`)?.textContent).toContain("3 px");
+      await act(async () => {
+        trigger()!.value = "input_pressed";
+        trigger()!.dispatchEvent(new Event("change", { bubbles: true }));
+        await flush();
+      });
+      expect(trigger()?.value).toBe("input_pressed");
+      expect(container.querySelector(`[data-testid="node-action-${held.id}"]`)?.textContent).toContain("Ao apertar");
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[data-testid=nodegraph-undo]")!.click();
+        await flush();
+      });
+      expect(trigger()?.value).toBe("input_held");
+      expect(blockDx()?.value).toBe("3");
+      expect(container.querySelector(`[data-testid="node-action-${held.id}"]`)?.textContent).toContain("Enquanto segurar");
+      await act(async () => {
+        setValue.call(nodeDx()!, "4");
+        nodeDx()!.dispatchEvent(new Event("input", { bubbles: true }));
+        await flush();
+      });
+      expect(blockDx()?.value).toBe("4");
+      expect(nodeDx()?.value).toBe("4");
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[data-testid=nodegraph-undo]")!.click();
+        await flush();
+      });
+      expect(blockDx()?.value).toBe("3");
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[data-testid=nodegraph-undo]")!.click();
+        await flush();
+      });
+      expect(blockDx()?.value).toBe("2");
+      expect(nodeDx()?.value).toBe("2");
+      expect(card()?.getAttribute("data-x")).toBe(savedX);
+      expect(card()?.getAttribute("data-y")).toBe(savedY);
+
+      const branched = {
+        ...movement,
+        edges: [...movement.edges, { ...movement.edges[0], id: "extra-edge" }],
+      };
+      const advancedScene = buildSceneWithGraph(branched, [buildLogicSpriteEntity("other", "Outro", branched)]);
+      await act(async () => {
+        useEditorStore.setState({ activeScene: advancedScene, activeSceneSource: advancedScene, selectedEntityId: "other" });
+        await flush();
+      });
+      const advanced = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-rule-id]"))
+        .find((button) => button.textContent?.includes("Avançado"));
+      expect(advanced).toBeTruthy();
+      await act(async () => { advanced!.click(); await flush(); });
+      expect(container.querySelector("[data-logic-pair]")).toBeNull();
+      expect(container.querySelector("[data-logic-related='1']")).toBeTruthy();
+      expect(container.querySelectorAll("[data-related-node]").length).toBeGreaterThan(0);
+      expect(useCodeFocusStore.getState().logicView).toBe("both");
+    } finally {
+      await act(async () => { view("nodes"); });
+    }
+  });
+
+  it("gives Blocks and Nodes the same edits on the Saci graph and on a new project", async () => {
+    const view = useCodeFocusStore.getState().setLogicView;
+    const shown = (id: string) => {
+      const element = container.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+      if (!element) return null;
+      for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+        if (node.hidden || node.classList.contains("hidden")) return null;
+      }
+      return element;
+    };
+    const node = (type: Parameters<typeof makeGraphNode>[0], id: string, x: number, y: number, params: Record<string, string | number> = {}) => {
+      const made = makeGraphNode(type, x, y, id);
+      made.params = { ...made.params, ...params };
+      return made;
+    };
+    const runR = node("event_update", "run_r", 0, 0);
+    const holdR = node("input_held", "hold_r", 160, 0, { pad: "JOY_1", button: "BUTTON_RIGHT" });
+    const moveR = node("sprite_move", "move_r", 320, 0, { target: "saci", dx: 2, dy: 0 });
+    const hop = node("event_update", "hop", 0, 240);
+    const press = node("input_pressed", "press", 160, 240, { pad: "JOY_1", button: "BUTTON_B" });
+    const ground = node("condition_on_ground", "ground", 320, 240, { target: "saci" });
+    const jump = node("set_velocity", "jump", 480, 240, { target: "saci", vx: 0, vy: -96 });
+    const link = (from: ReturnType<typeof makeGraphNode>, port: string, to: ReturnType<typeof makeGraphNode>, id: string) =>
+      makeGraphEdge(from, port, to, "exec", id);
+    const saci = {
+      nodes: [runR, holdR, moveR, hop, press, ground, jump],
+      edges: [
+        link(runR, "exec", holdR, "e1"), link(holdR, "exec", moveR, "e2"),
+        link(hop, "exec", press, "e5"), link(press, "exec", ground, "e6"), link(ground, "true", jump, "e7"),
+      ],
+    };
+    const start = node("event_start", "start", 40, 80);
+    const move = node("sprite_move", "move", 240, 80, { target: "player", dx: 1, dy: 0 });
+    const starter = { nodes: [start, move], edges: [makeGraphEdge(start, "exec", move, "exec", "edge_start_move")] };
+    const saciScene = buildSceneWithGraph(saci, [buildLogicSpriteEntity("saci", "Saci", saci)]);
+    try {
+      await act(async () => {
+        useEditorStore.setState({
+          activeScene: saciScene,
+          activeSceneSource: saciScene,
+          selectedEntityId: "saci",
+          activeTarget: "sms",
+        });
+        view("blocks");
+        await flush();
+      });
+      expect((shown("block-edit-move_r-dx") as HTMLInputElement | null)?.value).toBe("2");
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      const write = async (id: string, value: string) => {
+        const input = shown(id) as HTMLInputElement;
+        expect(input).toBeTruthy();
+        setValue.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        await flush();
+      };
+      await act(async () => {
+        shown("nodegraph-toggle-palette")!.click();
+        await flush();
+      });
+      expect(shown("nodegraph-add-sprite_move")).toBeTruthy();
+      expect(shown("nodegraph-toolbar")).toBeNull();
+      await act(async () => {
+        shown("nodegraph-toggle-context")!.click();
+        await flush();
+      });
+      expect(shown("behavior-add-platform_movement")).toBeTruthy();
+      expect(shown("nodegraph-toolbar")).toBeNull();
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[data-rule-id=hop]")!.click();
+        await flush();
+      });
+      expect((shown("block-edit-jump-vy") as HTMLInputElement | null)?.value).toBe("-96");
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[data-rule-id=run_r]")!.click();
+        await flush();
+      });
+      await act(async () => { await write("block-edit-move_r-dx", "5"); });
+      expect((shown("block-edit-move_r-dx") as HTMLInputElement).value).toBe("5");
+      await act(async () => { view("nodes"); await flush(); });
+      const nodeDx = () => container.querySelector<HTMLInputElement>("[data-testid='node-param-move_r-dx']");
+      expect(nodeDx()?.value).toBe("5");
+      expect(container.querySelector<HTMLInputElement>("[data-testid='node-param-jump-vy']")?.value).toBe("-96");
+      await act(async () => {
+        setValue.call(nodeDx()!, "6");
+        nodeDx()!.dispatchEvent(new Event("input", { bubbles: true }));
+        await flush();
+      });
+      await act(async () => { view("blocks"); await flush(); });
+      expect((shown("block-edit-move_r-dx") as HTMLInputElement | null)?.value).toBe("6");
+      await act(async () => {
+        shown("nodegraph-undo")!.click();
+        await flush();
+      });
+      expect((shown("block-edit-move_r-dx") as HTMLInputElement | null)?.value).toBe("2");
+
+      const blankScene = buildSceneWithGraph(EMPTY_GRAPH, [buildLogicSpriteEntity("player", "Player", EMPTY_GRAPH)]);
+      await act(async () => {
+        useEditorStore.setState({
+          activeScene: blankScene, activeSceneSource: blankScene, selectedEntityId: "player", activeTarget: "megadrive",
+        });
+        view("blocks");
+        await flush();
+      });
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>("[data-testid=block-create]")!.click();
+        await flush();
+      });
+      expect(container.querySelector("[data-rule-id]")).toBeTruthy();
+      await act(async () => { view("nodes"); await flush(); });
+      expect(container.querySelector("[data-testid^='node-card-']")).toBeTruthy();
+      expect(container.querySelector("[data-testid='nodegraph-add-sprite_move']")).toBeTruthy();
+
+      const starterScene = buildSceneWithGraph(starter, [buildLogicSpriteEntity("hero", "Hero", starter)]);
+      await act(async () => {
+        useEditorStore.setState({
+          activeScene: starterScene, activeSceneSource: starterScene, selectedEntityId: "hero", activeTarget: "megadrive",
+        });
+        view("blocks");
+        await flush();
+      });
+      expect(container.querySelector("[data-logic-related='1']")).toBeNull();
+      expect(container.querySelector("[data-rule-id=start]")?.textContent).toContain("Ao iniciar");
+      expect(container.querySelector("[data-rule-id=start]")?.textContent).not.toContain("A cada quadro");
+      expect((shown("block-edit-move-dx") as HTMLInputElement | null)?.value).toBe("1");
+      await act(async () => { await write("block-edit-move-dx", "4"); });
+      await act(async () => { view("nodes"); await flush(); });
+      expect(container.querySelector<HTMLInputElement>("[data-testid='node-param-move-dx']")?.value).toBe("4");
+      const smsScene = buildSceneWithGraph(starter, [buildLogicSpriteEntity("courier", "Courier", starter)]);
+      await act(async () => {
+        useEditorStore.setState({
+          activeScene: smsScene, activeSceneSource: smsScene, selectedEntityId: "courier", activeTarget: "sms",
+        });
+        view("blocks");
+        await flush();
+      });
+      expect(container.querySelector("[data-logic-related='1']")).toBeNull();
+      expect(shown("block-unsupported-start")?.textContent).toContain("event_start");
+      expect((shown("block-edit-move-dx") as HTMLInputElement | null)?.value).toBe("1");
+      await act(async () => { await write("block-edit-move-dx", "3"); });
+      await act(async () => { view("nodes"); await flush(); });
+      expect(container.querySelector<HTMLInputElement>("[data-testid='node-param-move-dx']")?.value).toBe("3");
+    } finally {
+      await act(async () => { view("nodes"); });
+    }
+  });
+
+  it("consumes guided focus only once and keeps equal local IDs scoped to the selected actor", async () => {
+    const hero = buildDirectionalMovement("hero");
+    const other = buildDirectionalMovement("other");
+    other.nodes[5].params.dx = 7;
+    const scene = buildSceneWithGraph(hero, [
+      buildLogicEntity("hero", "Gêmeo", hero), buildLogicEntity("other", "Gêmeo", other),
+    ]);
+    const focus = useCodeFocusStore.getState();
+    const { activeProjectDir, activeScenePath } = useEditorStore.getState();
+    const request = { key: logicSelectionKey(activeProjectDir, activeScenePath, "hero"), nodeId: hero.nodes[5].id };
+    const right = () => container.querySelector<HTMLInputElement>(`[data-testid="block-edit-${request.nodeId}-dx"]`);
+    try {
+      await act(async () => {
+        useEditorStore.setState({activeScene: scene, activeSceneSource: scene});
+        focus.setLogicView("blocks");
+        focus.requestNode(request);
+        await flush();
+      });
+      expect(right()?.value).toBe("2");
+      expect(useCodeFocusStore.getState().requestedNode).toBeNull();
+      await act(async () => {
+        const selector = container.querySelector<HTMLSelectElement>("[data-testid=block-entity-switch]")!;
+        selector.focus();
+        selector.value = "other";
+        selector.dispatchEvent(new Event("change", {bubbles:true}));
+        await flush();
+      });
+      expect(useEditorStore.getState().selectedEntityId).toBe("other");
+      expect(document.activeElement).toBe(container.querySelector("[data-testid=block-entity-switch]"));
+      await act(async () => { focus.requestNode(request); await flush(); });
+      expect(right()).toBeNull();
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(`[data-rule-id="${other.nodes[3].id}"]`)!.click();
+        await flush();
+      });
+      expect(right()?.value).toBe("7");
+    } finally {
+      await act(async () => { focus.requestNode(null); focus.setLogicView("nodes"); });
+    }
+  });
+
+  it("UX09 previews the real contact nodes and blocks unsupported models without replacing the graph", async () => {
+    const scene = buildSceneWithGraph(EMPTY_GRAPH, [
+      buildLogicEntity("hero", "Hero", EMPTY_GRAPH),
+      buildLogicEntity("sentinel", "Sentinela", EMPTY_GRAPH),
+    ]);
+    await act(async () => {
+      useEditorStore.setState({ activeScene: scene, activeSceneSource: scene, activeTarget: "sms" });
+      await flush();
+      await flush();
+    });
+    const button = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid='nodegraph-template-${id}']`)!;
+    expect(button("enemy_logic").disabled).toBe(true);
+    expect(button("timer_event").title).toContain("Master System");
+    expect(button("camera_rig").title).toContain("paralaxe");
+    expect(button("player_controller").disabled).toBe(false);
+    expect(container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-open-composer']")?.getAttribute("aria-disabled")).toBe("true");
+    const preview = container.querySelector("[data-testid='nodegraph-preview-enemy_logic']")!;
+    expect(preview.textContent).toContain("hero");
+    expect(preview.textContent).toContain("sentinel");
+    expect(preview.textContent).toContain("Objetos se encostam?");
+    expect(preview.querySelectorAll("li")).toHaveLength(5);
+    await act(async () => { button("enemy_logic").click(); await flush(); });
+    expect(container.querySelectorAll("[data-testid^='node-card-']")).toHaveLength(0);
+    await act(async () => { useEditorStore.setState({ activeTarget: "megadrive" }); await flush(); });
+    expect(button("enemy_logic").disabled).toBe(false);
+    await act(async () => { button("enemy_logic").click(); await flush(); });
+    expect(container.querySelectorAll("[data-testid^='node-card-']")).toHaveLength(5);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 680)); });
+    const raw = useEditorStore.getState().activeScene?.entities[0].components.logic?.graph;
+    const saved = (typeof raw === "string" ? JSON.parse(raw) : raw) as NodeGraph;
+    const id = (type: string) => saved.nodes.find(node => node.type === type)?.id;
+    expect(saved.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ fromNode: id("event_update"), toNode: id("condition_overlap") }),
+      expect.objectContaining({ fromNode: id("condition_overlap"), fromPort: "true", toNode: id("action_sound") }),
+    ]));
+    await act(async () => { useEditorStore.setState({ activeTarget: "sms" }); await flush(); });
+    const append = container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-append-template-enemy_logic']");
+    expect(append?.disabled).toBe(true);
+  });
+
+  it("N01 keeps the original graph when an imported action is unknown", async () => {
+    const scene = buildSceneWithGraph(GRAPH_FIXTURE);
+    const raw = JSON.stringify({ ...GRAPH_FIXTURE, nodes: [
+      ...GRAPH_FIXTURE.nodes, { id: "future_action", type: "action_from_future" },
+    ] });
+    scene.entities[0].components.logic!.graph = raw;
+    await act(async () => {
+      useEditorStore.setState({ activeScene: scene, activeSceneSource: scene });
+      await flush();
+    });
+    expect(container.querySelector("[data-testid='nodegraph-read-issue']")?.textContent).toContain("future_action");
+    const button = container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-append-template-player_controller']")!;
+    expect(button.disabled).toBe(true);
+    await act(async () => { button.click(); await new Promise(resolve => setTimeout(resolve, 680)); });
+    expect(useEditorStore.getState().activeScene?.entities[0].components.logic?.graph).toBe(raw);
+  });
+
+  it("N01 keeps imported rules visible and navigates to an unsupported node", async () => {
+    await act(async () => { useEditorStore.setState({ activeTarget: "sms" }); await flush(); });
+    const issue = container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-issue-entry_node']")!;
+    expect(issue.parentElement?.textContent).toContain("Master System");
+    expect(container.querySelector("[data-testid='node-translation-entry_node']")?.textContent).toContain("Ao iniciar");
+    await act(async () => { issue.click(); await flush(); });
+    await act(async () => { await new Promise(resolve => window.requestAnimationFrame(resolve)); });
+    expect(document.activeElement).toBe(container.querySelector("[data-testid='node-heading-entry_node']"));
+    expect(container.querySelector("[data-testid='node-card-entry_node']")?.getAttribute("data-selected")).toBe("true");
+    const cards = Array.from(container.querySelectorAll<HTMLElement>("[data-testid^='node-card-']"));
+    expect(cards.map(card => card.dataset.testid).sort()).toEqual(GRAPH_FIXTURE.nodes.map(node => `node-card-${node.id}`).sort());
+  });
+
+  it("N01 previews and saves a directional control for the selected SMS actor", async () => {
+    const scene = buildSceneWithGraph(EMPTY_GRAPH, [buildLogicEntity("hero", "Hero", EMPTY_GRAPH)]);
+    await act(async () => {
+      useEditorStore.setState({ activeScene: scene, activeSceneSource: scene, activeTarget: "sms" });
+      await flush();
+      await flush();
+    });
+    const button = container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-template-player_controller']")!;
+    expect(button.disabled).toBe(false);
+    expect(container.querySelectorAll("[data-testid='nodegraph-preview-player_controller'] li")).toHaveLength(6);
+    await act(async () => { button.click(); await flush(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 680)); });
+    const raw = useEditorStore.getState().activeScene?.entities[0].components.logic?.graph;
+    const saved = (typeof raw === "string" ? JSON.parse(raw) : raw) as NodeGraph;
+    expect(saved.nodes.map(n => n.type)).toEqual(["event_update", "input_held", "sprite_move", "event_update", "input_held", "sprite_move"]);
+    expect(saved.nodes.filter(n => n.type === "input_held").map(n => n.params.button)).toEqual(["BUTTON_LEFT", "BUTTON_RIGHT"]);
+    expect(saved.nodes.filter(n => n.type === "sprite_move").map(n => n.params)).toEqual([
+      { target: "hero", dx: -2, dy: 0 }, { target: "hero", dx: 2, dy: 0 },
+    ]);
+    expect(saved.edges).toHaveLength(4);
+  });
+
+  it("UX10 moves the focused node using arrows and restores its coordinates in one undo", async () => {
+    const search = container.querySelector<HTMLInputElement>('input[placeholder="Buscar nó..."]')!;
+    expect(search.getAttribute("aria-label")).toBe("Buscar nó no catálogo");
+    const heading = container.querySelector<HTMLButtonElement>("[data-testid='node-heading-entry_node']")!;
+    const point = (id: string) => {
+      const { x, y } = container.querySelector<HTMLElement>(`[data-testid='node-card-${id}']`)!.dataset;
+      return [Number(x), Number(y)];
+    };
+    const start = point("entry_node");
+    const other = point("move_node");
+    heading.focus();
+    const send = (key: string, shiftKey = false) => act(() => {
+      heading.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key, shiftKey, cancelable: true }));
+    });
+    send("ArrowRight");
+    send("ArrowUp", true);
+    expect(point("entry_node")).toEqual([start[0] + 1, start[1] - 8]);
+    expect(point("move_node")).toEqual(other);
+    expect(document.activeElement).toBe(heading);
+    act(() => container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-undo']")!.click());
+    expect(point("entry_node")).toEqual(start);
+  });
+
+  it("UX09 preserves imported references on Delete and Backspace while editable nodes remain removable", async () => {
+    const graph: NodeGraph = {
+      nodes: GRAPH_FIXTURE.nodes.slice(0, 2).map((node, i) => i ? node :
+        { ...node, params: { ...node.params, read_only: "true", source_path: "src/player.c" } }),
+      edges: [],
+    };
+    const scene = buildSceneWithGraph(graph);
+    await act(async () => {
+      useEditorStore.setState({ activeScene: scene, activeSceneSource: scene });
+      await flush();
+      await flush();
+    });
+    const heading = (i: number) => container.querySelector<HTMLButtonElement>(`[data-testid='node-heading-${graph.nodes[i].id}']`);
+    for (const i of [0, 1]) {
+      await act(async () => { heading(i)!.click(); await flush(); });
+      expect(heading(i)?.getAttribute("aria-pressed")).toBe("true");
+      for (const key of ["Delete", "Backspace"]) {
+        await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key })); await flush(); });
+        expect(heading(0)).toBeTruthy();
+      }
+    }
+    expect(heading(1)).toBeNull();
+  });
+
   it("renders overview/minimap context and focuses the entry node without mutating saved positions", async () => {
     const canvas = container.querySelector("[data-testid='nodegraph-canvas']") as HTMLDivElement | null;
     if (!canvas) {
@@ -973,6 +1455,43 @@ describe("NodeGraphEditor", () => {
     expect(useEditorStore.getState().activeScene?.entities[0].components.logic?.graph).toBe(
       serializeNodeGraph(GRAPH_FIXTURE)
     );
+  });
+
+  it("keeps the minus sign while typing sprite_move.dy and commits -2 as one undo", async () => {
+    const field = () => container.querySelector("[data-testid='node-param-move_node-dy']") as HTMLInputElement;
+    const set = (value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field(), value);
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    expect(field().value).toBe("0");
+    const rules = container.querySelector("[data-testid='rule-edit-move_node-dy']") as HTMLInputElement | null;
+    expect(rules?.value).toBe("0");
+    await act(async () => {
+      set("-");
+      await flush();
+    });
+    expect(field().value).toBe("-");
+    field().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(field().value).toBe("-");
+    await act(async () => {
+      set("-2");
+      await flush();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    });
+    expect(field().value).toBe("-2");
+    const readDy = () => {
+      const raw = useEditorStore.getState().activeScene?.entities.find((entity) => entity.entity_id === "hero")?.components.logic?.graph;
+      const saved = (typeof raw === "string" ? JSON.parse(raw) : raw) as NodeGraph;
+      return saved.nodes.find((node) => node.id === "move_node")?.params.dy;
+    };
+    expect(readDy()).toBe(-2);
+    await act(async () => {
+      (container.querySelector("[data-testid='nodegraph-undo']") as HTMLButtonElement).click();
+      await flush();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+    });
+    expect(readDy()).toBe(0);
+    expect(field().value).toBe("0");
   });
 
   it("keeps the minimap in the main toolbar, collapsible and remembered across visits", async () => {
@@ -1352,7 +1871,34 @@ describe("NodeGraphEditor", () => {
 
     expect(mocks.resolveScenePrefabs).toHaveBeenCalled();
     expect(container.querySelector("[data-testid='node-card-entry_node']")).toBeInstanceOf(HTMLDivElement);
-    expect(container.textContent).toContain("Origem do grafo: importado do graph_ref");
+    expect(container.textContent).toContain("Origem do grafo: importado de arquivo");
+  });
+
+  it("lets an empty external graph receive its first nodes but protects a broken reference", async () => {
+    const hero: Entity = {
+      entity_id: "hero", display_name: "Hero", prefab: null, transform: { x: 16, y: 24 },
+      components: { logic: { graph_ref: "hero.json", graph_origin: "user_edited_ref" } },
+    };
+    const openReference = async (graph: string) => {
+      const source = buildSceneWithGraph(EMPTY_GRAPH, [hero]);
+      const resolved = buildSceneWithGraph(EMPTY_GRAPH, [
+        { ...hero, components: { logic: { ...hero.components.logic, graph } } },
+      ]);
+      mocks.resolveScenePrefabs.mockResolvedValue({ ok: true, scene_json: JSON.stringify(resolved) });
+      await act(async () => {
+        useEditorStore.setState({ activeScene: source, activeSceneSource: source, selectedEntityId: "hero" });
+        await flush();
+      });
+      return container.querySelector<HTMLButtonElement>("[data-testid='nodegraph-template-player_controller']")!;
+    };
+
+    expect((await openReference("{")).disabled).toBe(true);
+    expect((await openReference('{"nodes":[{}],"edges":[]}')).disabled).toBe(true);
+    const insert = await openReference(serializeNodeGraph(EMPTY_GRAPH));
+    expect(insert.disabled).toBe(false);
+    expect(container.querySelector("[data-testid='nodegraph-scope']")?.getAttribute("data-scope")).toBe("shared_file");
+    await act(async () => { insert.click(); await flush(); });
+    expect(container.querySelectorAll("[data-testid^='node-card-']")).toHaveLength(3);
   });
 
   it("does not let a graph_ref re-hydration overwrite unsaved local edits", async () => {
@@ -1785,6 +2331,7 @@ describe("NodeGraphEditor", () => {
 
     const filter = container.querySelector("[data-testid='nodegraph-gap-filter']") as HTMLInputElement | null;
     expect(filter).toBeInstanceOf(HTMLInputElement);
+    expect(filter?.getAttribute("aria-label")).toBe("Filtrar lacunas da importação");
 
     await act(async () => {
       const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;

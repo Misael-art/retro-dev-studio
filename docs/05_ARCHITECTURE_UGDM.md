@@ -7,6 +7,8 @@
 > **REGRA ABSOLUTA:** Nenhuma struct, campo ou enum do UGDM pode conter referencias diretas a registradores, enderecos de memoria ou nomes de hardware especificos (ex: VDP, PPU, OAM, CRAM). A traducao para hardware ocorre EXCLUSIVAMENTE nos Hardware Profiles (`src-tauri/src/hardware/`).
 > Se voce precisar representar "paleta de cores", use `ColorPalette` — NUNCA `CRAM` ou `VDP_PAL`.
 
+Pela [premissa de arquitetura universal](06_AI_MEMORY_BANK.md#arquitetura-universal), manter a intenção autoral, os vínculos e os valores originais ao trocar de alvo. Uma capacidade exclusiva pode ter controles avançados no editor comum. O perfil interpreta seus requisitos e o emissor produz a execução adequada. Dados convertidos para um destino devem permanecer distinguíveis da fonte editável. Valer-se da mesma regra nas plataformas futuras.
+
 ---
 
 ## 1. PRINCIPIOS DE DESIGN
@@ -88,12 +90,12 @@ MeuJogo/
 |-------|------|----------------|-----------|
 | `rds_version` | string | SemVer | Versao do schema UGDM |
 | `name` | string | — | Nome do projeto |
-| `target` | string | `"megadrive"`, `"snes"` | Plataforma alvo (define qual Hardware Profile usar) |
-| `resolution` | object | Fixo por target | Resolucao nativa do console |
+| `target` | string | `"megadrive"`, `"snes"`, `"sms"` | Identifica o perfil de hardware integrado |
+| `resolution` | object | Conforme o alvo e o modo suportado | Dimensões em pixels da tela do projeto |
 | `fps` | number | `60` (NTSC), `50` (PAL) | Taxa de quadros alvo |
 | `entry_scene` | string | path relativo | Cena inicial ao rodar o jogo |
 
-**Regra para IA:** O campo `target` determina qual Hardware Profile (doc 04) sera usado para validacao. Nunca assuma valores — leia o `project.rds`.
+**Regra para IA.** Ler o `project.rds` e consultar [target_spec](../src-tauri/src/core/project_mgr.rs) e o perfil do alvo para validar a configuração. Os três identificadores acima refletem o suporte atual. Ao integrar outro destino, seguir o [roteiro do roadmap](03_ROADMAP_MVP.md#integracao-de-plataformas).
 
 ---
 

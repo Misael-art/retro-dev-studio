@@ -1,3 +1,5 @@
+import { conditional, nodes as translationRules, ports as wirePorts } from "../../../data/nodegraph_authoring/platform_support.json";
+import { studioVideoModes, type StudioVideoTarget } from "../studioVideoMode";
 /**
  * nodeEngine.ts — Contrato minimo executavel do Node Engine (Experimental).
  *
@@ -15,6 +17,8 @@
  *   de mapear execucao real para nodes.
  */
 
+import { includesPort, wiresPredicate } from "./nodeTypes";
+import { idleExecutionOutput } from "./eventSchedule";
 import type {
   GraphNode,
   NodeEdge,
@@ -31,6 +35,9 @@ import { getEntityDisplayName } from "../entityDisplay";
 export type NodeGraphValidationIssue = {
   severity: "error" | "warning";
   code:
+    | "ambiguous_exec"
+    | "ambiguous_data"
+    | "data_cycle"
     | "broken_node_ref"
     | "broken_port_ref"
     | "port_kind_mismatch"
@@ -64,14 +71,18 @@ export type NodeGraphValidationContext = {
   target?: string | null;
 };
 
-/** Mesmo contrato do backend (`compiler/platform_support.rs`). */
-export const PLATFORM_UNSUPPORTED_NODES: Record<string, Partial<Record<string, string>>> = {
-  snes: {
-    condition_on_ground: "o estado de apoio no chao so existe na fisica do Mega Drive",
-    condition_crushed: "o sinal de esmagamento por plataforma so existe na fisica do Mega Drive",
-    authored_strike: "o teste de caixas usa o runtime MUGEN, que so existe no Mega Drive",
-  },
-};
+export const PLATFORM_UNSUPPORTED_NODES: Record<string, Partial<Record<string, string>>> = translationRules;
+
+export function nodeTranslationReason(target: string | null | undefined, type: string): string | null {
+  if (!target) return null;
+  const reason = PLATFORM_UNSUPPORTED_NODES[target]?.[type];
+  if (typeof reason !== "string") {
+    if (Object.prototype.hasOwnProperty.call(conditional, target)
+      && conditional[target as keyof typeof conditional].includes(type)) return null;
+    return `${target} · ${type} · não há tradução registrada para este nó nesta plataforma.`;
+  }
+  return `${studioVideoModes[target as StudioVideoTarget]?.label ?? target} · ${type} · ${reason}.`;
+}
 
 export type NodeEngineErrorCode = "graph_empty" | NodeGraphValidationIssue["code"];
 
@@ -220,7 +231,7 @@ function findPort(
   return ports.find((port) => port.id === portId);
 }
 
-function collectExecCycles(
+function collectCycles(
   graph: NodeGraph,
   nodeById: Map<string, GraphNode>,
 ): string[][] {
@@ -233,7 +244,7 @@ function collectExecCycles(
     }
     const fromPort = findPort(fromNode, edge.fromPort, "output");
     const toPort = findPort(toNode, edge.toPort, "input");
-    if (fromPort?.kind !== "exec" || toPort?.kind !== "exec") {
+    if (!fromPort || !toPort || (fromPort.kind !== toPort.kind && !wiresPredicate(fromNode, edge.fromPort, toNode, edge.toPort))) {
       continue;
     }
     adjacency.set(edge.fromNode, [...(adjacency.get(edge.fromNode) ?? []), edge.toNode]);
@@ -414,7 +425,8 @@ const ENTITY_REF_PARAMS: Partial<Record<string, string[]>> = {
 };
 /** Params that must be integers, per node type. */
 const INT_PARAMS: Partial<Record<string, string[]>> = {
-  condition_compare: ["b"],
+  condition_compare: ["a", "b"],
+  logic_math: ["a", "b"],
   condition_overlap: ["probe_dx", "probe_dy"],
   sprite_move: ["dx", "dy"],
   set_velocity: ["vx", "vy"],
@@ -446,8 +458,9 @@ function nodeParamIssues(node: GraphNode, context?: NodeGraphValidationContext):
   for (const key of INT_PARAMS[node.type] ?? []) {
     if (!(key in node.params)) continue;
     const value = node.params[key];
-    const numeric = typeof value === "number" ? value : Number(String(value).trim());
-    if (String(value).trim() === "" || !Number.isInteger(numeric) || numeric < -32768 || numeric > 32767) {
+    const numeric = typeof value === "number" ? value
+      : typeof value === "string" && /^[+-]?\d+$/.test(value) ? Number(value) : NaN;
+    if (!Number.isInteger(numeric) || numeric < -32768 || numeric > 32767) {
       issues.push({
         severity: "error",
         code: "invalid_param",
@@ -506,18 +519,29 @@ export function validateNodeGraph(
   const issues: NodeGraphValidationIssue[] = [];
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const connectedNodeIds = new Set<string>();
-  const unsupportedHere = context?.target ? PLATFORM_UNSUPPORTED_NODES[context.target] ?? {} : {};
   for (const node of graph.nodes) {
-    const reason = unsupportedHere[node.type];
+    const reason = nodeTranslationReason(context?.target, node.type);
+    if (context?.target === "snes" && (node.type === "input_pressed" || node.type === "input_held")) {
+      const pad = String(node.params.pad ?? "JOY_1");
+      if (!["JOY_1", "JOY_2", "joypad_1", "joypad_2"].includes(pad)) {
+        issues.push({
+          severity: "error",
+          code: "invalid_param",
+          nodeId: node.id,
+          message: `SNES · ${node.label} · Controle (pad) “${pad}” sem mapeamento. Escolha JOY_1 (P1) ou JOY_2 (P2).`,
+        });
+      }
+    }
     if (reason) {
       issues.push({
         severity: "error",
         code: "unsupported_on_platform",
         nodeId: node.id,
-        message: `No '${node.label}' (${node.type}) nao e suportado em ${context?.target}: ${reason}. O build sera recusado.`,
+        message: `${reason} O compilador recusará este nó.`,
       });
     }
   }
+  const dataSources = new Set<string>();
   const validIncomingExecNodeIds = new Set<string>();
   const outgoingExecByNodePort = new Map<string, Set<string>>();
 
@@ -529,7 +553,8 @@ export function validateNodeGraph(
         severity: "error",
         code: "broken_node_ref",
         edgeId: edge.id,
-        message: `Aresta '${edge.id}' aponta para no inexistente.`,
+        nodeId: fromNode?.id ?? toNode?.id,
+        message: `Ligação incompleta em ${edge.fromNode}.${edge.fromPort} → ${edge.toNode}.${edge.toPort}.`,
       });
       continue;
     }
@@ -541,7 +566,8 @@ export function validateNodeGraph(
         severity: "error",
         code: "broken_port_ref",
         edgeId: edge.id,
-        message: `Aresta '${edge.id}' aponta para porta inexistente.`,
+        nodeId: !fromPort ? fromNode.id : toNode.id,
+        message: `Porta inexistente em ${edge.fromNode}.${edge.fromPort} → ${edge.toNode}.${edge.toPort}.`,
       });
       continue;
     }
@@ -549,7 +575,21 @@ export function validateNodeGraph(
     connectedNodeIds.add(edge.fromNode);
     connectedNodeIds.add(edge.toNode);
 
-    if (fromPort.kind !== toPort.kind) {
+    const predicate = wiresPredicate(fromNode, edge.fromPort, toNode, edge.toPort);
+    if (toPort.kind === "data") {
+      const key = JSON.stringify([toNode.id, predicate && edge.toPort === "guard" ? "condition" : edge.toPort]);
+      if (dataSources.has(key)) {
+        issues.push({ severity: "error", code: "ambiguous_data", edgeId: edge.id, nodeId: toNode.id,
+          message: `A entrada ${toNode.id}.${edge.toPort} recebe mais de um valor. Escolha uma única fonte.` });
+      }
+      dataSources.add(key);
+      if (context?.target && includesPort(wirePorts.previewInput, toNode.type, edge.toPort)) {
+        issues.push({ severity: "error", code: "unsupported_on_platform", edgeId: edge.id, nodeId: toNode.id,
+          message: `A ROM ainda não lê a ligação em ${toNode.id}.${edge.toPort}. Desconecte a porta e defina o valor no cartão.` });
+      }
+    }
+
+    if (fromPort.kind !== toPort.kind && !predicate) {
       issues.push({
         severity: "error",
         code: "port_kind_mismatch",
@@ -562,7 +602,17 @@ export function validateNodeGraph(
       validIncomingExecNodeIds.add(edge.toNode);
       const outgoingPorts =
         outgoingExecByNodePort.get(edge.fromNode) ?? new Set<string>();
-      outgoingPorts.add(edge.fromPort);
+      const output = wirePorts.inputBranches.includes(fromNode.type) && edge.fromPort === "true" ? "exec" : edge.fromPort;
+      if (outgoingPorts.has(output) && !wirePorts.orderedOutputs.includes(fromNode.type)) {
+        issues.push({
+          severity: "error",
+          code: "ambiguous_exec",
+          nodeId: fromNode.id,
+          edgeId: edge.id,
+          message: `A saída ${fromNode.id}.${edge.fromPort} tem mais de um destino. Encadeie as ações ou use eventos separados.`,
+        });
+      }
+      outgoingPorts.add(output);
       outgoingExecByNodePort.set(edge.fromNode, outgoingPorts);
     }
 
@@ -571,7 +621,7 @@ export function validateNodeGraph(
       toPort.kind === "data" &&
       fromPort.dataType &&
       toPort.dataType &&
-      fromPort.dataType !== toPort.dataType
+      fromPort.dataType !== toPort.dataType && !predicate
     ) {
       issues.push({
         severity: "error",
@@ -591,6 +641,20 @@ export function validateNodeGraph(
   }
 
   for (const node of graph.nodes) {
+    if (node.type === "logic_math") {
+      const op = String(node.params.operator ?? "+");
+      if (!["+", "-", "*", "/", "%"].includes(op)) {
+        issues.push({ severity: "error", code: "invalid_param", nodeId: node.id,
+          message: `Operador inválido em ${node.id}.operator (${op}).` });
+      } else if (op === "%" && context?.target) {
+        issues.push({ severity: "error", code: "unsupported_on_platform", nodeId: node.id,
+          message: `O resto da divisão em ${node.id}.operator está disponível apenas na prévia local.` });
+      }
+      if ((op === "/" || op === "%") && !dataSources.has(JSON.stringify([node.id, "b"]))
+        && Number(node.params.b ?? 0) === 0) {
+        issues.push(zeroDivisor(node.id));
+      }
+    }
     if (!connectedNodeIds.has(node.id)) {
       issues.push({
         severity: "warning",
@@ -618,7 +682,7 @@ export function validateNodeGraph(
       const connectedOutputs = outgoingExecByNodePort.get(node.id) ?? new Set();
       const missingOutputs = node.outputs
         .filter((port) => port.kind === "exec")
-        .filter((port) => !connectedOutputs.has(port.id));
+        .filter((port) => !connectedOutputs.has(port.id) && !idleExecutionOutput(node, port.id, connectedOutputs));
       if (missingOutputs.length > 0) {
         issues.push({
           severity: "warning",
@@ -667,12 +731,14 @@ export function validateNodeGraph(
     }
   }
 
-  for (const cycle of collectExecCycles(graph, nodeById)) {
+  for (const cycle of collectCycles(graph, nodeById)) {
+    const data = cycle.slice(1).some((id, index) => graph.edges.some(edge =>
+      edge.fromNode === cycle[index] && edge.toNode === id && edge.toPort !== "exec"));
     issues.push({
       severity: "error",
-      code: "exec_cycle",
+      code: data ? "data_cycle" : "exec_cycle",
       nodeId: cycle[0],
-      message: `Ciclo exec detectado: ${cycle.join(" -> ")}.`,
+      message: `Ciclo de ${data ? "dados" : "execução"} detectado em ${cycle.join(" → ")}.`,
     });
   }
 
@@ -812,35 +878,50 @@ function buildNodeTraceDetail(
   return node.type;
 }
 
+function zeroDivisor(nodeId: string): NodeGraphValidationIssue {
+  return { severity: "error", code: "invalid_param", nodeId,
+    message: `Divisão por zero em ${nodeId}.b. Defina um divisor diferente de zero.` };
+}
+
 /**
  * Avaliacao pura do subset de dados local: var_set/var_get/logic_math.
  * Os var_set alcancaveis sao avaliados na ordem deterministica de
- * alcancabilidade; entrada de dado nao conectada vale o param `value` do
- * proprio node ou 0. Divisao/resto por zero valem 0 (sem excecao).
+ * alcancabilidade. O cache vale para uma única atribuição. Leituras seguintes
+ * precisam observar o novo valor e divisão por zero invalida a prévia.
  */
 function evaluateLocalVariables(
   graph: NodeGraph,
   reachableNodeIds: string[],
+  errors: NodeGraphValidationIssue[],
+  step?: { previous?: VariableStep },
 ): Record<string, number> {
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
-  const variables: Record<string, number> = {};
+  const variables: Record<string, number> = Object.assign(Object.create(null), step?.previous?.variables);
 
   const findIncomingDataEdge = (toNodeId: string, toPort: string): NodeEdge | undefined =>
     graph.edges.find((edge) => edge.toNode === toNodeId && edge.toPort === toPort);
 
-  const evaluateNodeValue = (node: GraphNode, visited: Set<string>): number => {
-    if (visited.has(node.id)) {
-      return 0;
-    }
-    visited.add(node.id);
+  // Cycles are rejected before evaluation. A shared source is not a cycle.
+  const cache = new Map<string, number>();
+  const evaluateNodeValue = (node: GraphNode): number => {
 
     switch (node.type) {
-      case "var_get":
-        return variables[String(node.params.var_name ?? "temp_var")] ?? 0;
+      case "var_get": {
+        const name = String(node.params.var_name ?? "temp_var");
+        if (step && !Object.prototype.hasOwnProperty.call(variables, name)) {
+          errors.push({ severity: "error", code: "invalid_param", nodeId: node.id,
+            message: `Inicialize ${name} antes da leitura em ${node.id}.` });
+        }
+        return variables[name] ?? 0;
+      }
       case "logic_math": {
-        const left = evaluateDataInput(node, "a", visited);
-        const right = evaluateDataInput(node, "b", visited);
+        const left = evaluateDataInput(node, "a");
+        const right = evaluateDataInput(node, "b");
         const operator = String(node.params.operator ?? "+");
+        if ((operator === "/" || operator === "%") && right === 0) {
+          errors.push(zeroDivisor(node.id));
+          return 0;
+        }
         switch (operator) {
           case "+":
             return left + right;
@@ -849,9 +930,9 @@ function evaluateLocalVariables(
           case "*":
             return left * right;
           case "/":
-            return right === 0 ? 0 : Math.trunc(left / right);
+            return Math.trunc(left / right);
           case "%":
-            return right === 0 ? 0 : left % right;
+            return left % right;
           default:
             return 0;
         }
@@ -866,7 +947,6 @@ function evaluateLocalVariables(
   const evaluateDataInput = (
     node: GraphNode,
     portId: string,
-    visited: Set<string>,
   ): number => {
     const edge = findIncomingDataEdge(node.id, portId);
     const source = edge ? nodeById.get(edge.fromNode) : undefined;
@@ -874,19 +954,85 @@ function evaluateLocalVariables(
       const literal = Number(node.params[portId] ?? node.params.value ?? 0);
       return Number.isFinite(literal) ? literal : 0;
     }
-    return evaluateNodeValue(source, visited);
+    const cached = cache.get(source.id);
+    if (cached !== undefined) return cached;
+    const value = evaluateNodeValue(source);
+    if (step && (!Number.isInteger(value) || value < -2147483648 || value > 2147483647)) {
+      errors.push({ severity: "error", code: "invalid_param", nodeId: source.id,
+        message: `O valor de ${source.id} está fora do intervalo de um inteiro de 32 bits.` });
+    }
+    cache.set(source.id, value);
+    return value;
   };
+
+  const assign = (node: GraphNode) => {
+    const varName = String(node.params.var_name ?? "temp_var");
+    cache.clear();
+    variables[varName] = evaluateDataInput(node, "value");
+  };
+
+  if (step) {
+    // Visit only the selected branch. The validator has already rejected cycles
+    // and ambiguous outputs. One event may still share an action with another.
+    const phase = step.previous ? "event_update" : "event_start";
+    for (const event of graph.nodes.filter(node => node.type === phase)) {
+      let current: GraphNode | undefined = event;
+      while (current && !errors.length) {
+        reachableNodeIds.push(current.id);
+        let output = "exec";
+        if (current.type === "var_set") assign(current);
+        if (current.type === "condition_compare") {
+          cache.clear();
+          const a = evaluateDataInput(current, "a");
+          const b = evaluateDataInput(current, "b");
+          const compare: Record<string, boolean> = {
+            "==": a === b, "!=": a !== b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b,
+          };
+          output = compare[String(current.params.operator ?? "==")] ? "true" : "false";
+        }
+        const id: string = current.id;
+        const edge = graph.edges.find(e => e.fromNode === id && e.fromPort === output && e.toPort === "exec");
+        current = edge && nodeById.get(edge.toNode);
+      }
+    }
+    return variables;
+  }
 
   for (const nodeId of reachableNodeIds) {
     const node = nodeById.get(nodeId);
-    if (!node || node.type !== "var_set") {
-      continue;
-    }
-    const varName = String(node.params.var_name ?? "temp_var");
-    variables[varName] = evaluateDataInput(node, "value", new Set([node.id]));
+    if (node?.type === "var_set") assign(node);
+    if (errors.length) break;
   }
 
   return variables;
+}
+
+/** An isolated local preview. A new session runs startup once, at update zero. */
+export type VariableStep = {
+  update: number;
+  variables: Record<string, number>;
+  visited: string[];
+  errors: NodeGraphValidationIssue[];
+};
+
+function unsupportedStepNode(graph: NodeGraph) {
+  const allowed = ["event_start", "event_update", "var_set", "var_get", "logic_math", "condition_compare"];
+  return graph.nodes.find(n => !allowed.includes(n.type))?.id
+    ?? graph.edges.find(e => e.toPort === "guard" || e.toPort === "condition")?.toNode;
+}
+
+export function stepVariableGraph(graph: NodeGraph, previous?: VariableStep, paused = false): VariableStep {
+  if (previous && (paused || previous.errors.length)) return previous;
+  const { errors } = validateNodeGraph(graph);
+  const other = unsupportedStepNode(graph);
+  if (other !== undefined) {
+    errors.push({ severity: "error", code: "invalid_param", nodeId: other,
+      message: "Esta prévia isolada aceita apenas eventos de início e atualização, variáveis, contas e comparações sem guarda." });
+  }
+  const visited: string[] = [];
+  const variables = errors.length ? {} : evaluateLocalVariables(graph, visited, errors, { previous });
+  if (errors.length) return { update: previous?.update ?? 0, variables: previous?.variables ?? {}, visited, errors };
+  return { update: previous ? previous.update + 1 : 0, variables, visited, errors };
 }
 
 /**
@@ -957,9 +1103,17 @@ export type LocalNodeGraphRun =
       validation: NodeGraphValidation;
     };
 
-function buildLocalTrace(graph: NodeGraph): LocalNodeTrace {
-  const reachableNodeIds = collectReachableExecNodeIds(graph);
-  const variables = evaluateLocalVariables(graph, reachableNodeIds);
+function buildLocalTrace(graph: NodeGraph, errors: NodeGraphValidationIssue[]): LocalNodeTrace {
+  // For pure automatic counters show startup and the first actual update.
+  // The general reachability trace would apply both sides of the limit test.
+  const stepped = graph.behaviors?.some(b => b.behaviorId === "counter" && b.params.advance === "tick")
+    && unsupportedStepNode(graph) === undefined;
+  const reachableNodeIds = stepped ? [] : collectReachableExecNodeIds(graph);
+  let variables = evaluateLocalVariables(graph, reachableNodeIds, errors, stepped ? {} : undefined);
+  if (stepped && !errors.length) {
+    const previous = { update: 0, variables, visited: [...reachableNodeIds], errors: [] };
+    variables = evaluateLocalVariables(graph, reachableNodeIds, errors, { previous });
+  }
   return {
     kind: "local_node_trace",
     evidence: "simulated",
@@ -985,5 +1139,7 @@ export function runNodeGraphLocally(
   if (errors.length > 0) {
     return { status: "error", errors, validation };
   }
-  return { status: "success", validation, trace: buildLocalTrace(graph) };
+  const trace = buildLocalTrace(graph, validation.errors);
+  if (validation.errors.length) return { status: "error", errors: validation.errors, validation };
+  return { status: "success", validation, trace };
 }

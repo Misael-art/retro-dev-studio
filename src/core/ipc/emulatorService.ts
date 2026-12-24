@@ -44,15 +44,70 @@ export interface ReplayCommandResult {
   framebuffer_match: boolean | null;
 }
 
-/** Payload do evento `emulator://frame` — pixels RGBA prontos para ImageData */
+export interface EmulatorSaveIdentity {
+  rom_sha256: string;
+  rom_name: string;
+  rom_size: number;
+  core_sha256: string;
+  core_label: string;
+  core_name: string;
+  target: string;
+}
+
+export interface EmulatorSaveRecord {
+  schema_version: number;
+  id: string;
+  revision: number;
+  title: string;
+  saved_at_ms: number;
+  frame_index: number;
+  state_size_bytes: number;
+  state_sha256: string;
+  identity: EmulatorSaveIdentity;
+  favorite: boolean;
+  tags: string[];
+  note: string;
+  available: boolean;
+}
+
+export interface EmulatorSaveJourneyListResult {
+  ok: boolean;
+  message: string;
+  identity: EmulatorSaveIdentity | null;
+  records: EmulatorSaveRecord[];
+}
+
+export interface EmulatorSaveJourneyRecordResult {
+  ok: boolean;
+  message: string;
+  record: EmulatorSaveRecord | null;
+}
+
+/** A reprodução contínua recebe bytes. O passo manual usa o evento JSON. */
 export interface FramePayload {
   width: number;
   height: number;
-  rgba: number[]; // Uint8Array serializado como array JSON
+  rgba: number[] | Uint8Array;
   core_epoch?: number;
   rom_sha256?: string;
   frame_sequence?: number;
   frame_index?: number;
+}
+
+/** Contrato de FramePayload::into_packet. O recorte de pixels usa o próprio
+ * ArrayBuffer do Tauri e conserva os identificadores verificados pela tela. */
+export function decodeFramePacket(packet: ArrayBuffer): FramePayload {
+  if (packet.byteLength < 4) throw new Error("Quadro sem cabeçalho.");
+  const length = new DataView(packet).getUint32(0, true);
+  const offset = length + 4;
+  if (offset >= packet.byteLength) throw new Error("Quadro incompleto.");
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(packet, 4, length))) as FramePayload;
+  if (!Number.isSafeInteger(header.width) || !Number.isSafeInteger(header.height)
+    || header.width < 1 || header.height < 1
+    || packet.byteLength - offset !== header.width * header.height * 4) {
+    throw new Error("Tamanho do quadro incompatível com a resolução.");
+  }
+  return { ...header, rgba: new Uint8Array(packet, offset) };
 }
 
 export type FramePresentation = { epoch: number; sequence: number };
@@ -136,6 +191,33 @@ export function emulatorLoadState(): Promise<EmulatorCommandResult> {
   return invoke<EmulatorCommandResult>("emulator_load_state");
 }
 
+export function emulatorListSaveJourney(): Promise<EmulatorSaveJourneyListResult> {
+  return invoke<EmulatorSaveJourneyListResult>("emulator_list_save_journey");
+}
+
+export function emulatorSaveJourneySnapshot(metadata: {
+  title: string;
+  note: string;
+  tags: string[];
+  favorite: boolean;
+}): Promise<EmulatorSaveJourneyRecordResult> {
+  return invoke<EmulatorSaveJourneyRecordResult>("emulator_save_journey_snapshot", metadata);
+}
+
+export function emulatorLoadSaveJourneySnapshot(snapshotId: string): Promise<EmulatorSaveJourneyRecordResult> {
+  return invoke<EmulatorSaveJourneyRecordResult>("emulator_load_save_journey_snapshot", { snapshotId });
+}
+
+export function emulatorUpdateSaveJourneyMetadata(metadata: {
+  snapshotId: string;
+  title: string;
+  note: string;
+  tags: string[];
+  favorite: boolean;
+}): Promise<EmulatorSaveJourneyRecordResult> {
+  return invoke<EmulatorSaveJourneyRecordResult>("emulator_update_save_journey_metadata", metadata);
+}
+
 export function emulatorRewindStep(): Promise<EmulatorCommandResult> {
   return invoke<EmulatorCommandResult>("emulator_rewind_step");
 }
@@ -215,9 +297,7 @@ export function emulatorStop(): Promise<EmulatorCommandResult> {
 }
 
 /**
- * Inicia o loop de renderização a 60fps.
- * Chama `emulator_run_frame` a cada ~16ms e escuta `emulator://frame` para
- * entregar cada frame ao callback `onFrame`.
+ * Inicia o loop de renderização e entrega os quadros do core a `onFrame`.
  *
  * @returns função para parar o loop (chame ao desmontar o componente)
  */
@@ -229,9 +309,14 @@ export async function startFrameLoop(
   let unlisten: UnlistenFn | null = null;
 
   unlisten = await listenToFrames(onFrame);
+  const hz = await invoke<number>("emulator_video_timing").catch(() => 60);
+  const interval = 1000 / (hz >= 45 && hz <= 65 ? hz : 60);
+  let deadline = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
   function stop() {
     running = false;
+    clearTimeout(timer);
     if (unlisten) {
       unlisten();
       unlisten = null;
@@ -244,13 +329,14 @@ export async function startFrameLoop(
     onError?.(message);
   }
 
-  // Loop a ~60fps usando requestAnimationFrame via setTimeout
   async function tick() {
     if (!running) return;
     try {
-      const result = await emulatorRunFrame();
+      const result = await invoke<ArrayBuffer | EmulatorCommandResult>("emulator_run_frame", { binary: true });
       if (!running) return;
-      if (!result.ok) {
+      if (result instanceof ArrayBuffer) {
+        onFrame(decodeFramePacket(result));
+      } else if (!result.ok) {
         fail(result.message || "Falha ao executar frame do emulador.");
         return;
       }
@@ -258,7 +344,12 @@ export async function startFrameLoop(
       fail(error);
       return;
     }
-    setTimeout(tick, 16); // ~60fps
+    // Uma chamada por vez. Desconta a emulação e a pintura em PAL e NTSC,
+    // sem acumular uma fila de quadros após uma pausa longa.
+    if (!running) return;
+    const now = performance.now();
+    deadline = Math.max(now, deadline + interval);
+    timer = setTimeout(tick, Math.round(deadline - now));
   }
 
   tick();
@@ -386,7 +477,7 @@ export async function listenToAudioStream(
 
 // ── Keyboard → JoypadState mapping ───────────────────────────────────────────
 
-export type JoypadPlatform = "megadrive" | "snes";
+export type JoypadPlatform = "megadrive" | "snes" | "sms";
 
 /**
  * Teclado → RetroPad. Os campos de `JoypadState` sao ids do RetroPad Libretro,
@@ -404,6 +495,20 @@ const MEGADRIVE_KEY_MAP: Record<string, keyof JoypadState> = {
   KeyC:       "a",    // Mega Drive C
   Enter:      "start",
   ShiftRight: "select",
+};
+
+/**
+ * Master System no Genesis Plus GX: a sonda S1 mediu a tecla X como botão 1.
+ * O grafo do Saci chama esse botão de BUTTON_B, que o emissor liga a PORT_A_KEY_1.
+ */
+const SMS_KEY_MAP: Record<string, keyof JoypadState> = {
+  ArrowUp:    "up",
+  ArrowDown:  "down",
+  ArrowLeft:  "left",
+  ArrowRight: "right",
+  KeyX:       "b",
+  KeyZ:       "a",
+  Enter:      "start",
 };
 
 /** SNES: RetroPad segue o layout nativo do controle. */
@@ -450,7 +555,7 @@ export function keyToJoypad(
   pressed: boolean,
   platform: JoypadPlatform = "megadrive"
 ): JoypadState | null {
-  const button = (platform === "snes" ? SNES_KEY_MAP : MEGADRIVE_KEY_MAP)[key];
+  const button = (platform === "snes" ? SNES_KEY_MAP : platform === "sms" ? SMS_KEY_MAP : MEGADRIVE_KEY_MAP)[key];
   if (!button) return null;
   return { ...current, [button]: pressed };
 }
@@ -502,4 +607,31 @@ export function romCaptureLinks(projectDir: string, captureDir: string): Promise
 /** Grava a tela atual do jogo (planos e sprites do VDP) como cena do projeto. */
 export function captureRomScene(projectDir: string, name: string): Promise<RomSceneCapture> {
   return invoke<RomSceneCapture>("capture_rom_scene", { projectDir, name });
+}
+
+export interface MdHardwareInspection {
+  rom_sha256: string;
+  frame: number;
+  width: number;
+  height: number;
+  interlace_mode: number;
+  refresh_hz: number;
+  framebuffer_height: number;
+  sprite_limit: number;
+  scanline_limit: number;
+  pixel_limit: number;
+  sat_entries: number;
+  scanline_sprite_peak: number;
+  scanline_pixel_peak: number;
+  over_budget_lines: number[];
+  nonzero_vram_bytes: number;
+  plane_a_address: number;
+  plane_b_address: number;
+  window_address: number;
+  sat_address: number;
+  hscroll_address: number;
+}
+
+export function readMdHardwareInspection(expectedSha256: string) {
+  return invoke<MdHardwareInspection>("emulator_md_hardware_inspection", { expectedSha256 });
 }

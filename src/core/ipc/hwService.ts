@@ -17,7 +17,10 @@ export function getHwStatus(projectDir: string): Promise<HwStatus> {
 
 export function validateSceneDraft(
   projectDir: string,
-  sceneJson: string
+  sceneJson: string,
+  previewTarget?: import("../studioVideoMode").StudioVideoTarget,
 ): Promise<DraftValidationResult> {
-  return invoke<DraftValidationResult>("validate_scene_draft", { projectDir, sceneJson });
+  return invoke<DraftValidationResult>("validate_scene_draft", {
+    projectDir, sceneJson, ...(previewTarget && { previewTarget }),
+  });
 }

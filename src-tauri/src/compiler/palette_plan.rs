@@ -113,7 +113,7 @@ pub struct PlanBank {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PlanSwap {
     pub id: String,
-    /// Disparo: `golpe:<id>` (cada acerto aplicado do golpe autoral).
+    /// Disparo: `golpe:<id>` ou `fluxo` ao executar o nó no grafo.
     pub trigger: String,
     pub target_entity: String,
     pub palette: String,
@@ -204,12 +204,14 @@ fn entry_colors(entry: &PaletteEntry) -> Vec<Option<[u8; 3]>> {
     colors
 }
 
-/// Paletas de troca declaradas nas logicas (`LogicOp::PaletteSwapOnHit`).
-pub fn collect_swaps(ast: &AstOutput) -> Vec<(String, String, String, String, u16, String)> {
-    fn walk(ops: &[LogicOp], out: &mut Vec<(String, String, String, String, u16, String)>) {
+type PaletteSwap = (String, Option<String>, String, String, u16, String);
+
+/// Paletas de troca declaradas nas lógicas (`LogicOp::PalettePulse`).
+fn collect_swaps(ast: &AstOutput) -> Vec<PaletteSwap> {
+    fn walk(ops: &[LogicOp], out: &mut Vec<PaletteSwap>) {
         for op in ops {
             match op {
-                LogicOp::PaletteSwapOnHit {
+                LogicOp::PalettePulse {
                     swap_id,
                     strike_id,
                     target_entity,
@@ -247,6 +249,11 @@ pub fn collect_swaps(ast: &AstOutput) -> Vec<(String, String, String, String, u1
                     walk(if_warn, out);
                 }
                 LogicOp::HardwareEvent { ops, .. } => walk(ops, out),
+                LogicOp::TimelineSequence { slots, .. } => {
+                    for slot in slots {
+                        walk(&slot.actions, out);
+                    }
+                }
                 LogicOp::StateMachine { states, .. } => {
                     for state in states {
                         walk(&state.body, out);
@@ -270,6 +277,53 @@ pub fn collect_swaps(ast: &AstOutput) -> Vec<(String, String, String, String, u1
 /// Plano com o adaptador Mega Drive, lendo as cores dos assets do projeto pelo mesmo conversor
 /// do build.
 pub fn plan_megadrive(project_dir: &Path, scene: &Scene, ast: &AstOutput) -> PalettePlan {
+    // This emitter quantizes the scene into two shared banks before SGDK
+    // sees it. Plan the banks that the compiled tiles actually reference.
+    if scene.entities.iter().any(|e| {
+        e.components
+            .tilemap
+            .as_ref()
+            .is_some_and(|m| m.tileset.starts_with("assets/tilesets/ipes_"))
+    }) && crate::core::project_mgr::load_project(project_dir)
+        .is_ok_and(|p| super::ipes::enabled(&p))
+    {
+        let mut view = scene.clone();
+        for (bank, slot, id) in [(0, 1, "ipes_bg"), (1, 0, "ipes_obj")] {
+            if let Some(entry) = view
+                .palettes
+                .iter_mut()
+                .find(|p| p.slot == slot && p.id.is_none())
+            {
+                entry.bank = Some(bank);
+                entry.id = Some(id.into());
+                entry.uses = view
+                    .entities
+                    .iter()
+                    .filter(|e| {
+                        if bank == 0 {
+                            e.components.tilemap.is_some()
+                        } else {
+                            e.components.sprite.is_some()
+                        }
+                    })
+                    .map(|e| e.entity_id.clone())
+                    .collect();
+            }
+        }
+        return plan(&view, ast, MEGADRIVE, "megadrive", &|_, actor| {
+            let slot = u8::from(actor.is_none());
+            let colors = scene
+                .palettes
+                .iter()
+                .find(|p| p.slot == slot && p.id.is_none())
+                .ok_or("Paleta da fase ausente.")?
+                .colors
+                .iter()
+                .map(|v| parse_hex(v).ok_or_else(|| format!("Cor inválida · {v}")))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok((colors, 0, 16))
+        });
+    }
     let palette_of = |path: &str, sprite: Option<&super::ast_generator::SpriteAsset>| {
         super::build_orch::sgdk_asset_palette(project_dir, path, sprite)
     };
@@ -914,7 +968,7 @@ pub fn plan(
         }
         swaps.push(PlanSwap {
             id: swap_id,
-            trigger: format!("golpe:{strike_id}"),
+            trigger: strike_id.map_or_else(|| "fluxo".into(), |id| format!("golpe:{id}")),
             target_entity,
             palette: palette_id,
             frames,
@@ -926,6 +980,24 @@ pub fn plan(
             off_values,
             ok,
         });
+    }
+    for swap in swaps
+        .iter()
+        .filter(|swap| swap.ok && swap.trigger == "fluxo")
+    {
+        if swaps
+            .iter()
+            .any(|other| other.ok && other.id != swap.id && other.bank == swap.bank)
+        {
+            diagnostics.push(diag(
+                "error",
+                "trocas_disputam_banco",
+                format!("A troca '{}' divide um banco com outra troca temporária. As duas restaurações podem interferir.", swap.id),
+                swap.affected_uses.clone(),
+                vec![swap.palette.clone()],
+                vec!["Usar bancos distintos", "Concentrar o efeito em uma troca"],
+            ));
+        }
     }
 
     let mut entity_banks = BTreeMap::new();
@@ -1089,9 +1161,9 @@ mod tests {
             nodes: vec![],
             sprite_assets: vec![],
             logic_scripts: vec![LogicScript {
-                ops: vec![LogicOp::PaletteSwapOnHit {
+                ops: vec![LogicOp::PalettePulse {
                     swap_id: "dano".into(),
-                    strike_id: "golpe".into(),
+                    strike_id: Some("golpe".into()),
                     target_entity: target.into(),
                     palette_id: palette.into(),
                     frames: 8,

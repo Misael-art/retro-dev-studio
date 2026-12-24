@@ -1,8 +1,12 @@
 # CLAUDE.md - RetroDev Studio
 
 ## Projeto
-RetroDev Studio: plataforma desktop para desenvolvimento de jogos 16-bit (Mega Drive, SNES), preservacao e engenharia reversa orientada a patches.
-Stack base: Tauri + React + TypeScript + Rust + SGDK/PVSnesLib + Libretro.
+O RetroDev Studio é uma plataforma desktop para autoria de jogos retrô, preservação e engenharia reversa orientada a patches. Integra Mega Drive, Master System e Super Nintendo, com cobertura por operação.
+Usa Tauri, React, TypeScript, Rust, SGDK, SDCC/devkitSMS, PVSnesLib e Libretro.
+
+## Premissa obrigatória de arquitetura universal
+
+Todo agente deve seguir a [premissa central](docs/06_AI_MEMORY_BANK.md#arquitetura-universal) para plataformas atuais e futuras. Manter a autoria visual, o UGDM e os Nós comuns. Explorar ao máximo os recursos exclusivos de cada console por perfil e emissor. Preservar os recursos avançados e a fonte original na troca de alvo. Mostrar incompatibilidades e perdas, exigir escolha explícita para adaptar e [verificar o resultado por alvo](docs/09_AGENT_DEV_MODE.md#revisao-por-alvo).
 
 ## Estado Atual
 **Hardening/QA do MVP**.

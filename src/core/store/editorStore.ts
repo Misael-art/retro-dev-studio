@@ -1,6 +1,9 @@
+import { fighterGraph, fighterPositions, limitFighterX, smsFightScene, validSmsRoundProfile, type SmsRoundProfile } from "../smsFightScene";
+import { studioFrame, type StudioVideoTarget } from "../studioVideoMode";
 import { create } from "zustand";
 import type { PixelDoc } from "../pixelEditor";
-import { entityLockScopeKey } from "../sceneComposition";
+import { entityEditLock, entityLockScopeKey } from "../sceneComposition";
+import { retileTerrain, tilemapEraseCell, type TerrainBrush } from "../tilemapCells";
 
 import {
   diagnosticConsoleMessage,
@@ -17,6 +20,7 @@ import type {
 } from "../ipc/sceneService";
 import type { BuildSourceMap } from "../nodegraph/buildProvenance";
 import type { RuntimeLink } from "../runtimeLink";
+import type { MotionTraceSession } from "../motionTrace";
 import type { TestAdjustment } from "../testAdjustments";
 import type { RexBridgeRequest } from "../rexBridge";
 import type {
@@ -38,7 +42,7 @@ import {
   type StudioNavigation,
   type StudioReturnResult,
   type WorkspaceCamera,
-  workspaceToStudioTask,
+  effectiveStudioTask,
 } from "../studioContext";
 
 export const UNDO_STACK_LIMIT = 50;
@@ -135,6 +139,7 @@ export interface ConsoleEntry {
   message: string;
   timestamp: string;
   diagnostic?: ActionableDiagnostic;
+  revisionKey?: string;
 }
 
 export interface Tab {
@@ -161,10 +166,11 @@ export interface PixelEditorSession {
   layerIndex: number;
   savedPath: string | null;
   savedSource: string | null;
+  manualZoom?: number;
 }
 
 export type EditorMode = "select" | "paint" | "erase" | "collision" | "path";
-export type TilePaintTool = "pencil" | "eraser" | "picker" | "rect" | "fill" | "stamp";
+export type TilePaintTool = "pencil" | "eraser" | "picker" | "rect" | "fill" | "stamp" | "terrain" | "terrain-erase";
 
 export interface TileStampPattern {
   width: number;
@@ -180,12 +186,31 @@ export type EditorWorkspace =
   | "artstudio"
   | "debug";
 
+export type AssetCategory = "Todos" | "Sprites" | "Fundos" | "Tilesets" | "Áudio" | "Outros";
+
+/** Transient navigation only. Never part of scene history or the project on disk. */
+export interface ExplorerSession {
+  projectDir: string;
+  assetPath: string;
+  useKey: string | null;
+  view: "gallery" | "list";
+  query: string;
+  category: AssetCategory;
+  galleryLimit: number;
+  collapsedFolders: Set<string>;
+  showUses: boolean;
+  zoom: number | null;
+  scroll: [number, number][];
+  trigger: string;
+}
+
 export interface ActiveBrush {
   kind: "prefab" | "tile";
   id: string; // prefab filename or tile id
   assetPath?: string;
   /** Índice do tile no tileset quando `kind === "tile"`. 0 = vazio. */
   tileIndex?: number;
+  tilesetTileCount?: number;
 }
 
 /** Observação de joypad correlacionada por sessão de emulação + sequência
@@ -253,7 +278,7 @@ export interface BuildArtifactIdentity {
   /** Escopo explícito dos diagnósticos; builds antigos sem ele não são atribuídos. */
   projectDir?: string;
   projectSessionId?: number;
-  target?: "megadrive" | "snes";
+  target?: StudioVideoTarget;
   /** null: scene build; number: C overlay revision, independent of reference scenes. */
   nativeCodeRevision: number | null;
 }
@@ -264,7 +289,7 @@ export interface BuildFailureReceipt {
   projectSessionId: number;
   scenePath: string;
   sceneRevision: number;
-  target: "megadrive" | "snes";
+  target: StudioVideoTarget;
   recordedAt: number;
   messages: string[];
   diagnostics: ActionableDiagnostic[];
@@ -287,7 +312,11 @@ export interface StoreState {
   /** Invalida respostas assíncronas inclusive ao reabrir o mesmo caminho. */
   projectSessionId: number;
   activeProjectName: string;
-  activeTarget: "megadrive" | "snes";
+  activeTarget: StudioVideoTarget;
+  projectFps: number;
+  megadriveVideoWidth: number;
+  megadriveVideoHeight: number;
+  megadriveVideoInterlace: number;
   activeScenePath: string;
   emulatorLoaded: boolean;
   /** Identidade observada da ROM realmente carregada no core canônico. */
@@ -333,6 +362,8 @@ export interface StoreState {
   activeViewportTab: string;
   artStudioAssetPath: string | null;
   explorerAssetPath: string | null;
+  explorerSession: ExplorerSession | null;
+  retroFXDrafts: Record<string, { base: string; draft: string }>;
   pixelEditorSessions: Record<string, PixelEditorSession>;
   consoleEntries: ConsoleEntry[];
   consoleVisible: boolean;
@@ -349,6 +380,7 @@ export interface StoreState {
   lastBuildTest: BuildTestReceipt | null;
   /** Ajustes temporários da sessão de teste (não são do projeto até "Aplicar ao projeto"). */
   testAdjustments: TestAdjustment[];
+  motionTraceSession: MotionTraceSession | null;
   /** Pedido para abrir o editor de perfil REX numa instância comprovada (Experimental). */
   rexBridgeRequest: RexBridgeRequest | null;
   /** Última operação de arquivo com cópia de segurança (renomear asset, aplicar ao modelo). */
@@ -389,7 +421,7 @@ export interface StoreState {
 
 export interface StoreActions {
   setActiveProject: (dir: string, name: string) => void;
-  setActiveTarget: (target: "megadrive" | "snes") => void;
+  setActiveTarget: (target: StudioVideoTarget) => void;
   setActiveScenePath: (path: string) => void;
   setEmulatorLoaded: (loaded: boolean) => void;
   setEmulatorRomIdentity: (identity: EmulatorRomIdentity | null) => void;
@@ -428,6 +460,7 @@ export interface StoreActions {
   setActiveViewportTab: (id: string) => void;
   setArtStudioAssetPath: (path: string | null) => void;
   setExplorerAssetPath: (path: string | null) => void;
+  rememberExplorerSession: (session: ExplorerSession) => void;
   setPixelEditorSession: (projectKey: string, session: PixelEditorSession) => void;
   logMessage: (level: ConsoleEntry["level"], message: string) => void;
   logDiagnostic: (diagnostic: ActionableDiagnostic) => void;
@@ -442,6 +475,7 @@ export interface StoreActions {
   setLastRuntimeLink: (link: RuntimeLink | null) => void;
   setLastBuildSceneRevision: (revision: number | null) => void;
   recordBuildTestFrame: (coreEpoch: number, romSha256: string, frameIndex: number) => void;
+  updateMotionTrace: (update: (current: MotionTraceSession | null) => MotionTraceSession | null) => void;
   setTestAdjustments: (adjustments: TestAdjustment[]) => void;
   setRexBridgeRequest: (request: RexBridgeRequest | null) => void;
   setLastFileBackup: (backup: { id: string; reason: string } | null) => void;
@@ -460,6 +494,7 @@ export interface StoreActions {
    * de uma instância e re-resolver o modelo). Preserva seleção e histórico.
    */
   replaceScenesWithHistory: (resolved: Scene, source: Scene) => void;
+  editSmsRoundProfile: (patch: Partial<SmsRoundProfile>) => void;
   beginHistoryCapture: () => void;
   commitHistoryCapture: () => void;
   cancelHistoryCapture: () => void;
@@ -480,7 +515,7 @@ export interface StoreActions {
    * Não empurra o undo stack — use beginHistoryCapture / commitHistoryCapture
    * ao redor do drag para criar uma entrada única de undo.
    */
-  updateCollisionMap: (tileIndex: number, value: 0 | 1) => void;
+  updateCollisionMap: (tileIndex: number, value: 0 | 1, material?: string | null) => void;
   /** Substitui o mapa inteiro dentro de uma captura de histórico externa. */
   setCollisionMap: (map: CollisionMap) => void;
   undo: () => void;
@@ -509,6 +544,7 @@ export interface StoreActions {
   setEditorMode: (mode: EditorMode) => void;
   setActiveBrush: (brush: ActiveBrush | null) => void;
   setTilePaintTool: (tool: TilePaintTool) => void;
+  activateTilemapTool: (id: string, tool: TilePaintTool, sample?: { tileIndex: number; tilesetTileCount?: number }, size?: number) => void;
   setActiveTilemapId: (id: string | null) => void;
   setTilePaintSize: (size: number) => void;
   setTilePaintRectPreview: (
@@ -522,7 +558,8 @@ export interface StoreActions {
     entityId: string,
     col: number,
     row: number,
-    tileIndex: number
+    tileIndex: number,
+    terrain?: TerrainBrush,
   ) => void;
   /** Preenche o retângulo [c0..c1] × [r0..r1] inclusivo com `tileIndex`.
    *  Coordenadas fora do mapa são recortadas. Cria uma única entrada de undo. */
@@ -642,7 +679,9 @@ function preserveInheritedGraphRef(
 
   const resolvedGraphRef = resolvedEntity.components.logic?.graph_ref;
   const sourceGraphRef = sourceEntity.components.logic?.graph_ref;
-  if (!resolvedGraphRef || sourceGraphRef) {
+  // Referencia vazia explicita = edicao de codigo desligou esta instancia da definicao
+  // compartilhada (grafo inline); nao religar ao graph_ref herdado.
+  if (!resolvedGraphRef || sourceGraphRef || patchLogic.graph_ref === "") {
     return sourcePatch;
   }
 
@@ -730,7 +769,7 @@ function resolveSceneSelection(scene: Scene | null, previousSelection: string | 
 }
 
 function viewportTabForWorkspace(workspace: EditorWorkspace, current: string): string {
-  return workspace === "scene" || workspace === "logic" || workspace === "artstudio" || workspace === "game"
+  return workspace === "retrofx" || workspace === "scene" || workspace === "logic" || workspace === "artstudio" || workspace === "game"
     ? workspace
     : current;
 }
@@ -772,9 +811,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   projectSessionId: 0,
   activeProjectName: "",
   activeTarget: "megadrive",
+  projectFps: 60,
+  megadriveVideoWidth: 320,
+  megadriveVideoHeight: 224,
+  megadriveVideoInterlace: 0,
   setActiveProject: (dir, name) =>
     set((state) => ({
       activeProjectDir: dir,
+      megadriveVideoWidth: 320,
+      megadriveVideoHeight: 224,
+      megadriveVideoInterlace: 0,
       projectSessionId: state.projectSessionId + 1,
       activeProjectName: name,
       hwStatus: null,
@@ -792,6 +838,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       studio: loadStudioContext(dir),
       artStudioAssetPath: null,
       explorerAssetPath: null,
+      explorerSession: null,
     })),
   setActiveTarget: (target) => set((state) => state.activeTarget === target ? state : ({
     activeTarget: target,
@@ -889,7 +936,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           ? state.studio
           : refineStudioFocusState(state.studio, {
               entityId: state.selectedEntityId,
-              task: workspaceToStudioTask(state.activeWorkspace),
+              task: effectiveStudioTask(state.activeWorkspace, state.studio.focus.task),
             });
       const studio = navigateStudio(
         origin,
@@ -907,7 +954,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       };
     });
     const { activeProjectDir, studio } = get();
-    saveStudioContext(activeProjectDir, studio);
+    saveStudioContext(activeProjectDir, studio, get().activeScenePath);
   },
   returnToStudioOrigin: () => {
     const state = get();
@@ -923,7 +970,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       selectedEntityId: result.state.focus.entityId,
       ...(camera ? { viewportZoom: camera.zoom } : {}),
     });
-    saveStudioContext(state.activeProjectDir, result.state);
+    saveStudioContext(state.activeProjectDir, result.state, state.activeScenePath);
     return result;
   },
   refineStudioFocus: (patch) => {
@@ -935,19 +982,34 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       };
     });
     const { activeProjectDir, studio } = get();
-    saveStudioContext(activeProjectDir, studio);
+    saveStudioContext(activeProjectDir, studio, get().activeScenePath);
   },
   rememberWorkspaceCamera: (workspace, camera) =>
-    set((state) => ({ studio: rememberWorkspaceCameraState(state.studio, workspace, camera) })),
+    set((state) => {
+      const previous = state.studio.cameras[workspace];
+      if (previous?.zoom === camera.zoom && previous.panX === camera.panX && previous.panY === camera.panY
+          && previous.scenePath === camera.scenePath) return state;
+      return { studio: rememberWorkspaceCameraState(state.studio, workspace, camera) };
+    }),
 
   activeWorkspace: "scene",
-  setActiveWorkspace: (workspace) => set({ activeWorkspace: workspace }),
+  setActiveWorkspace: (workspace) => set((state) => {
+    if (workspace === state.activeWorkspace) return state;
+    const task = effectiveStudioTask(workspace, state.studio.focus.task);
+    const studio = refineStudioFocusState(state.studio, { task });
+    // A direct visit to the pending destination must not offer a return to itself.
+    if (studio.returnStack[studio.returnStack.length - 1]?.workspace === workspace) studio.returnStack = studio.returnStack.slice(0, -1);
+    return { activeWorkspace: workspace, studio };
+  }),
   activeViewportTab: "scene",
   setActiveViewportTab: (id) => set({ activeViewportTab: id }),
   artStudioAssetPath: null,
   setArtStudioAssetPath: (path) => set({ artStudioAssetPath: path }),
   explorerAssetPath: null,
-  setExplorerAssetPath: (path) => set({ explorerAssetPath: path }),
+  explorerSession: null,
+  setExplorerAssetPath: (path) => set({ explorerAssetPath: path, explorerSession: null }),
+  rememberExplorerSession: (session) => set({ explorerSession: session }),
+  retroFXDrafts: {},
   pixelEditorSessions: {},
   setPixelEditorSession: (projectKey, session) => set((state) => ({
     pixelEditorSessions: { ...state.pixelEditorSessions, [projectKey]: session },
@@ -973,7 +1035,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           timestamp: new Date().toLocaleTimeString(),
         },
       ],
-      consoleVisible: level === "error" ? true : state.consoleVisible,
+      consoleVisible: state.consoleVisible || (level === "error" && (typeof window === "undefined" || window.innerWidth > 1280 || window.innerHeight > 800)),
     })),
   logDiagnostic: (diagnostic) =>
     set((state) => {
@@ -989,12 +1051,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           {
             id: ++_entryCounter,
             level,
+            revisionKey: JSON.stringify([state.projectSessionId, state.activeScenePath, state.activeTarget, state.sceneRevision, state.nativeCodeRevision]),
             message: diagnosticConsoleMessage(diagnostic),
             timestamp: new Date().toLocaleTimeString(),
             diagnostic,
           },
         ],
-        consoleVisible: level === "error" ? true : state.consoleVisible,
+        consoleVisible: state.consoleVisible || (level === "error" && (typeof window === "undefined" || window.innerWidth > 1280 || window.innerHeight > 800)),
       };
     }),
   clearConsole: () => set({ consoleEntries: [] }),
@@ -1014,6 +1077,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   recordNativeCodeEdit: () => set((state) => ({ nativeCodeRevision: state.nativeCodeRevision + 1 })),
   setLastBuildSourceMap: (sourceMap) => set({ lastBuildSourceMap: sourceMap, lastBuildArtifact: null }),
   lastRuntimeLink: null,
+  motionTraceSession: null,
+  updateMotionTrace: (update) => set((state) => ({ motionTraceSession: update(state.motionTraceSession) })),
   setLastRuntimeLink: (link) => set({ lastRuntimeLink: link }),
   lastBuildSceneRevision: null,
   setLastBuildSceneRevision: (revision) => set({ lastBuildSceneRevision: revision }),
@@ -1088,6 +1153,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   activeScene: null,
   activeSceneSource: null,
+  editSmsRoundProfile: (patch) => {
+    const state = get();
+    if (state.projectSourceKind !== "sms_fighter" || !state.activeScene?.sms_round_profile) return;
+    const previous = state.activeScene.sms_round_profile;
+    const profile = { ...previous, ...patch };
+    const positions = fighterPositions(state.activeScene);
+    if (!positions || !validSmsRoundProfile(profile) || JSON.stringify(profile) === JSON.stringify(previous)) return;
+    // Keep the projection and compiler settings in the same history entry.
+    const scene = smsFightScene(positions, profile);
+    state.replaceScenesWithHistory(scene, scene);
+  },
   replaceScenesWithHistory: (resolved, source) =>
     set((state) => ({
       undoStack: pushHistoryEntry(state.undoStack, createUndoEntry(state)),
@@ -1167,6 +1243,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (!resolvedEntity) {
         return {};
       }
+      if (state.projectSourceKind === "sms_fighter") {
+        const positions = fighterPositions(state.activeScene);
+        if (!positions || (entityId !== "p1" && entityId !== "p2") || !patch.transform) return {};
+        const x = limitFighterX(positions, entityId, patch.transform.x + 32) - 32;
+        if (x === resolvedEntity.transform.x) return {};
+        patch = { transform: { x, y: 0 }, components: { logic: { graph: fighterGraph(entityId, x + 32, state.activeScene.sms_round_profile) } } };
+      }
       const preferredSourceScene = state.activeSceneSource ?? state.activeScene;
       const sourceScene = preferredSourceScene.entities.some((entity) => entity.entity_id === entityId)
         ? preferredSourceScene
@@ -1225,7 +1308,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
   addEntity: (entity, options) =>
     set((state) => {
-      if (!state.activeScene) return {};
+      if (!state.activeScene || state.projectSourceKind === "sms_fighter") return {};
       const sourceScene =
         state.activeSceneSource?.scene_id === state.activeScene.scene_id
           ? state.activeSceneSource
@@ -1249,7 +1332,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
   removeEntity: (entityId) =>
     set((state) => {
-      if (!state.activeScene) return {};
+      if (!state.activeScene || state.projectSourceKind === "sms_fighter") return {};
       const preferredSourceScene = state.activeSceneSource ?? state.activeScene;
       const sourceScene = preferredSourceScene.entities.some((entity) => entity.entity_id === entityId)
         ? preferredSourceScene
@@ -1286,31 +1369,36 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         sceneRevision: state.sceneRevision + 1,
       };
     }),
-  updateCollisionMap: (tileIndex, value) =>
+  updateCollisionMap: (tileIndex, value, material) =>
     set((state) => {
       if (!state.activeScene) return {};
 
       // Auto-inicializa o mapa se ainda é null.
-      const defaultDims: Record<"megadrive" | "snes", Pick<CollisionMap, "width" | "height" | "tile_width" | "tile_height">> = {
-        megadrive: { width: 40, height: 28, tile_width: 8, tile_height: 8 },
-        snes:      { width: 32, height: 28, tile_width: 8, tile_height: 8 },
-      };
-
+      const frame = studioFrame(state.activeTarget, state.megadriveVideoWidth, state.megadriveVideoHeight);
+      const width = frame.width / 8;
+      const height = frame.height / 8;
       const existingMap = state.activeScene.collision_map;
       const collisionMap: CollisionMap = existingMap ?? {
-        ...defaultDims[state.activeTarget],
-        data: Array<number>(
-          defaultDims[state.activeTarget].width * defaultDims[state.activeTarget].height
-        ).fill(0),
+        width, height, tile_width: 8, tile_height: 8,
+        data: Array<number>(width * height).fill(0),
       };
 
       // Guarda limites: ignora índice fora do array.
       const capacity = collisionMap.width * collisionMap.height;
-      if (tileIndex < 0 || tileIndex >= capacity) return {};
+      if (!Number.isInteger(tileIndex) || tileIndex < 0 || tileIndex >= capacity) return {};
+      if (material !== undefined && collisionMap.data[tileIndex] !== 1) return {};
+      if (typeof material === "string" && !collisionMap.materials?.some((item) => item.name === material)) return {};
 
       const newData = collisionMap.data.slice();
-      newData[tileIndex] = value;
-      const updatedCollisionMap = { ...collisionMap, data: newData };
+      if (material === undefined) newData[tileIndex] = value;
+      const materials = material !== undefined || value === 0
+        ? collisionMap.materials?.map((item) => {
+          const cells = item.cells.filter((cell) => cell !== tileIndex);
+          if (item.name === material) cells.push(tileIndex);
+          return { ...item, cells };
+        })
+        : collisionMap.materials;
+      const updatedCollisionMap = { ...collisionMap, data: newData, ...(materials ? { materials } : {}) };
 
       return {
         activeScene: {
@@ -1495,13 +1583,25 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setProjectLegacyIndex: (index) => set({ projectLegacyIndex: index }),
 
   editorMode: "select",
-  setEditorMode: (mode) => set({ editorMode: mode }),
+  setEditorMode: (mode) => set(state => ({ editorMode: state.projectSourceKind === "sms_fighter" ? "select" : mode })),
 
   activeBrush: null,
   setActiveBrush: (brush) => set({ activeBrush: brush }),
 
   tilePaintTool: "pencil",
   setTilePaintTool: (tool) => set({ tilePaintTool: tool }),
+  activateTilemapTool: (id, tool, sample, size = 8) => set(state => {
+    const map = state.activeScene?.entities.find(entity => entity.entity_id === id)?.components.tilemap;
+    if (!map || state.projectSourceKind === "sms_fighter" || state.pendingHistorySnapshot) return state;
+    const current = state.activeBrush;
+    const brush = sample ?? (current?.kind === "tile" && current.assetPath === map.tileset ? current : null);
+    const tileIndex = brush?.tileIndex ?? 1;
+    return {
+      activeTilemapId: id, editorMode: "paint", tilePaintTool: tool, tilePaintSize: size,
+      activeBrush: { kind: "tile", id: `tile:${tileIndex}`, assetPath: map.tileset, tileIndex,
+        tilesetTileCount: brush?.tilesetTileCount },
+    };
+  }),
 
   activeTilemapId: null,
   setActiveTilemapId: (id) => set({ activeTilemapId: id }),
@@ -1516,13 +1616,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   tileStampPattern: null,
   setTileStampPattern: (pattern) => set({ tileStampPattern: pattern }),
 
-  paintTilemapCell: (entityId, col, row, tileIndex) =>
+  paintTilemapCell: (entityId, col, row, tileIndex, terrain) =>
     set((state) => {
       if (!state.activeScene) return {};
       const entity = state.activeScene.entities.find((e) => e.entity_id === entityId);
       const tilemap = entity?.components?.tilemap;
       if (!entity || !tilemap) return {};
       if (col < 0 || row < 0 || col >= tilemap.map_width || row >= tilemap.map_height) return {};
+      if (terrain) {
+        const scope = entityLockScopeKey(state.activeProjectDir ?? "", state.activeScenePath ?? "");
+        if (terrain.tileset !== tilemap.tileset
+          || entityEditLock(entityId, state.activeScene.layers, state.lockedEntityIdsByScene[scope] ?? []).locked) return {};
+      }
       const total = tilemap.map_width * tilemap.map_height;
       const base =
         tilemap.cells && tilemap.cells.length === total
@@ -1530,9 +1635,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           : new Array<number>(total).fill(0);
       const idx = row * tilemap.map_width + col;
       const clamped = Math.max(0, Math.floor(tileIndex));
-      if (base[idx] === clamped) return {};
-      const cells = base.slice();
-      cells[idx] = clamped;
+      let cells = base;
+      if (terrain) cells = retileTerrain(base, tilemap.map_width, tilemap.map_height, col, row, terrain.firstTile, terrain.remove, tilemapEraseCell(tilemap.tileset));
+      else if (base[idx] !== clamped) {
+        cells = base.slice();
+        cells[idx] = clamped;
+      }
+      if (cells === base) return {};
       const patchedEntity: Entity = {
         ...entity,
         components: {

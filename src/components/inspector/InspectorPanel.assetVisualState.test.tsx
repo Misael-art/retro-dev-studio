@@ -171,6 +171,8 @@ describe("InspectorPanel asset visual state", () => {
     mocks.loadProjectPpmImageData.mockRejectedValueOnce(new Error("PPM invalido"));
     await renderWithEntity(spriteFixtureEntity());
 
+    expect(mocks.loadProjectPpmImageData).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("[data-testid='node-entity-thumbnail'] [data-visual-state='failed']")).toBeTruthy();
     expect(container.querySelector("[data-testid='inspector-asset-preview']")).toBeNull();
     expect(container.querySelector("[data-testid='inspector-asset-preview-fallback']")).toBeTruthy();
     expect(container.textContent).toContain("(failed)");

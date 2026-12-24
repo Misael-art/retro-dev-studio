@@ -48,7 +48,7 @@ export function CameraPatternLibrary({entity,camera,scene,onCamera,valid}:{entit
 }
 
 export default function CameraAdvancedControls({config,entities,target,fps,probe,onChange,number,onDrawRoom,onPlacePoint,onDrawActivation}:{
-  config:VisualCameraConfig;entities:Entity[];target:"megadrive"|"snes";fps:number;probe:{x:number;y:number};onChange:(patch:Partial<VisualCameraConfig>)=>void;
+  config:VisualCameraConfig;entities:Entity[];target:"megadrive"|"snes"|"sms";fps:number;probe:{x:number;y:number};onChange:(patch:Partial<VisualCameraConfig>)=>void;
   number:NumberField;onDrawRoom:(id:string)=>void;onPlacePoint:(index:number)=>void;onDrawActivation:()=>void;
 }){
   const a=cameraAdvanced(config),frame=cameraFrame(target);

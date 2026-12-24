@@ -2,10 +2,12 @@
 
 > **Retomada em host vazio:** comece por [instalação e próximo agente](docs/handoffs/NOVO_HOST_INICIO.md), pelo Memory Bank e pela [reavaliação atualizada](docs/handoffs/REAVALIACAO_PRODUTO_2026-10-24.md). Esta branch preserva o Studio recuperado; `main` não é automaticamente essa ponta. Projetos/evidências privadas exigem o backup complementar. Confira a certificação do host atual no Memory Bank; READY de outro OS não serve como prova. Usabilidade humana continua pendente.
 
-> Plataforma desktop para desenvolvimento, preservacao e engenharia reversa de jogos 16-bit, com foco atual em Mega Drive e SNES.
+> O RetroDev Studio reúne criação e preservação de jogos de Mega Drive, Super Nintendo e Master System. A [premissa de arquitetura universal](docs/06_AI_MEMORY_BANK.md#arquitetura-universal) orienta todas as plataformas atuais e futuras. A autoria visual e os Nós são compartilhados. Cada console deve aproveitar seus recursos próprios, com [cobertura verificada por operação](docs/03_ROADMAP_MVP.md#portabilidade-saci).
+>
+> O suporte a Master System é Experimental. O Studio usa SDCC/devkitSMS e emulação interna nos fluxos compatíveis. A [receita de luta do SMSForge](docs/handoffs/NOVO_HOST_INICIO.md#criar-um-jogo-de-luta-de-master-system-no-steam-deck) tem escopo próprio. O [plano de autoria por Nós](docs/studio_grafico/PLANO_AUTORIA_SMS_NOS_V005_2026-12-19.md#arquitetura-universal) descreve o trabalho para criar a partir de um projeto vazio. Consulte o [aceite por plataforma](docs/06_AI_MEMORY_BANK.md#aceite-atual-md-sms).
 
 ![Status](https://img.shields.io/badge/Status-Beta_Tecnica_%2F_Hardening-orange.svg)
-![Targets](https://img.shields.io/badge/Targets-Mega_Drive_%2B_SNES-blue.svg)
+![Alvos](https://img.shields.io/badge/Alvos-Mega_Drive_%7C_SNES_%7C_Master_System-blue.svg)
 ![Desktop](https://img.shields.io/badge/Desktop-Tauri_2-0ea5e9.svg)
 ![Pipeline](https://img.shields.io/badge/Pipeline-Build_%E2%86%92_ROM_%E2%86%92_Emulacao-green.svg)
 ![Licenca](https://img.shields.io/badge/Licenca-Proprietaria-red.svg)

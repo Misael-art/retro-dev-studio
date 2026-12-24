@@ -637,7 +637,8 @@ pub fn dependency_for_rom_path(rom_path: &Path) -> Option<&'static str> {
         .and_then(|extension| extension.to_str())
         .map(|extension| extension.to_ascii_lowercase());
     match extension.as_deref() {
-        Some("md") | Some("gen") => Some(DependencyKind::LibretroMegaDriveCore.id()),
+        // O Genesis Plus GX de `libretro_md` tambem executa cartuchos de Master System.
+        Some("md") | Some("gen") | Some("sms") => Some(DependencyKind::LibretroMegaDriveCore.id()),
         Some("sfc") | Some("smc") => Some(DependencyKind::LibretroSnesCore.id()),
         Some("bin") if has_megadrive_header(rom_path) => {
             Some(DependencyKind::LibretroMegaDriveCore.id())
@@ -796,6 +797,10 @@ mod tests {
         );
         assert_eq!(
             dependency_for_rom_path(Path::new("game.gen")),
+            Some("libretro_megadrive")
+        );
+        assert_eq!(
+            dependency_for_rom_path(Path::new("game.sms")),
             Some("libretro_megadrive")
         );
         assert_eq!(

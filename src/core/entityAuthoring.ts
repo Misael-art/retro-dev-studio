@@ -23,6 +23,21 @@ export function entityHasLogicWorkspace(entity: Entity | null | undefined): bool
   return Boolean(logic?.graph || logic?.graph_ref || resolveEntitySourceRefs(entity).length > 0);
 }
 
+export function resolveLinkedPixelAsset(entity: Entity | null | undefined): string | undefined {
+  const components = entity?.components;
+  if (!components?.logic?.logic_hints?.some((hint) => hint.startsWith("art_ingress:original=") || hint.startsWith("pixel_art:document="))) {
+    return undefined;
+  }
+  return components.sprite?.asset ?? components.tilemap?.tileset;
+}
+
+/** PixelEditor adds projectDir to this key. Do not share a draft just because two actors use one PNG. */
+export function pixelUseKey(scenePath: string, sceneId: string | undefined, entity: Entity | undefined, asset: string) {
+  const binding = entity?.components.sprite?.asset === asset ? "sprite.asset"
+    : entity?.components.tilemap?.tileset === asset ? "tilemap.tileset" : "file";
+  return JSON.stringify([scenePath, sceneId, binding === "file" ? null : entity?.entity_id, asset, binding]);
+}
+
 export function buildTilemapAuthoringBrush(entity: Entity | null | undefined): ActiveBrush | null {
   const tilemap = entity?.components.tilemap;
   if (!tilemap) {
